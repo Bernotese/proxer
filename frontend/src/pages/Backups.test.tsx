@@ -229,6 +229,20 @@ describe('without a backup server', () => {
     expect(ran).toEqual([['vm-backup', null, { storage: 'nas' }], ['vm-backup', 'web01', { storage: 'nas' }]])
   })
 
+  it('creates the job for every night in one step, and names it once it is there', async () => {
+    const saved: unknown[][] = []
+    let jobs: { id: string; name: string; schedules: string[] }[] = []
+    calls.backups = async () => overview([machine({ state: 'missing', last: null, count: 0, backups: [], jobs })], { connections: [], storages: [dir('nas')] })
+    calls.saveJobDef = async (...args) => { saved.push(args); jobs = [{ id: 'nightly-backup', name: 'Nightly backup', schedules: ['0 1 * * *'] }]; return {} }
+    await show()
+    await click('Back up every night to nas')
+    expect(saved[0][1]).toBe(true)  // a new job: never over one that exists
+    expect(saved[0][0]).toMatchObject({ id: 'nightly-backup', triggers: { schedules: ['0 1 * * *'] },
+      stages: [{ steps: [{ action: 'vm-backup', hosts: { all: true }, options: { storage: 'nas' } }] }] })
+    expect(text()).toContain('On a schedule: Nightly backup')
+    expect(text()).not.toContain('Back up every night')
+  })
+
   it('backs up each machine to a storage its node has', async () => {
     const of = (name: string, node: string) => machine({ name, node, state: 'missing', last: null, count: 0, backups: [], jobs: [] })
     calls.backups = async () => ({ ...none({ storages: [{ ...dir('one'), nodes: ['pve'] }, { ...dir('two'), node: 'pve2', nodes: ['pve2'] }] }), machines: [of('web01', 'pve'), of('web02', 'pve2')] })

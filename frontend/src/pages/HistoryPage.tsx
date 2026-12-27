@@ -7,7 +7,7 @@ import History from './History'
  * #/history and #/audit: one page with a switch, the commits of the workspace and the audit log. The audit log is for
  * admins only; everybody else gets the commits at both addresses. `open`: the commit to show opened.
  */
-export default function HistoryPage({ side, open }: { side: 'changes' | 'audit'; open?: string }) {
+export default function HistoryPage({ side, open, file }: { side: 'changes' | 'audit'; open?: string; file?: string }) {
   const { me, admin } = useRole()
   // who is logged in is not known yet: ask for nothing that may turn out to be closed
   const unknown = side === 'audit' && !me
@@ -28,7 +28,7 @@ export default function HistoryPage({ side, open }: { side: 'changes' | 'audit';
           </div>
         )}
       </header>
-      {unknown ? <p className="muted">Loading…</p> : audit ? <Audit /> : <History open={open} />}
+      {unknown ? <p className="muted">Loading…</p> : audit ? <Audit /> : <History open={open} file={file} />}
     </>
   )
 }

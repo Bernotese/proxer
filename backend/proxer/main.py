@@ -2564,8 +2564,11 @@ def file_content(path: str) -> dict:
 
 
 @app.get("/api/history")
-def history() -> list[dict]:
-    return store.history()
+def history(path: str | None = None) -> list[dict]:
+    """The last commits of the workspace; ``path`` keeps it to those that changed one file."""
+    if path is not None and (not visible_path(path) or path.startswith(("/", "-")) or ".." in path.split("/")):
+        raise HTTPException(404, "file not found")
+    return store.history(path=path)
 
 
 @app.get("/api/history/pending")

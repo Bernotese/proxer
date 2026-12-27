@@ -86,3 +86,8 @@ export function useHub() {
   useEffect(() => { load() }, [])
   return { hub, error, load, refresh, refreshing }
 }
+
+// The search found nothing in the workspace and sends its words on: the hub page opens with them in its filter.
+let asked = ''
+export const askHub = (query: string) => { asked = query }
+export const takeHubQuery = () => { const q = asked; asked = ''; return q }

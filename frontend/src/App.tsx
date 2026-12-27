@@ -214,7 +214,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'variables': page = <P.Variables key={route[1] ?? ''} view={route[1]} />; break
     case 'updates': page = <P.Updates />; break
     case 'secrets': page = <P.Secrets selected={route.slice(1).join('/') || undefined} />; break
-    case 'history': page = <P.History side="changes" open={route[1]} />; break
+    case 'history': page = route[1] === 'file' && route[2]
+      ? <P.History key={`file/${route.slice(2).join('/')}`} side="changes" file={route.slice(2).join('/')} />
+      : <P.History key="all" side="changes" open={route[1]} />; break
     case 'deletions': page = <P.Deletions />; break
     case 'audit': page = <P.History side="audit" />; break
     case 'logs': page = <P.Logs />; break

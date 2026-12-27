@@ -3,7 +3,7 @@ import { api, ApiError } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal, ReadOnlyNote } from '../components/ui'
 import { HubAppSets } from '../components/HubAppSets'
 import { DiffView, HubStateBadge, HubUpdateBadge } from '../components/HubBits'
-import { cmpVersion, moduleUse, plural, sourceLabel, useHub, useHubSources, when } from '../hub'
+import { cmpVersion, moduleUse, plural, sourceLabel, takeHubQuery, useHub, useHubSources, when } from '../hub'
 import { Icon, categoryLook } from '../components/icons'
 import { useRole } from '../me'
 import AddToMachine from '../components/AddToMachine'
@@ -47,7 +47,7 @@ const HUB_FILTERS: [HubFilter, string, (m: HubModule) => boolean][] = [
 export function HubView({ onChanged }: { onChanged: () => void }) {
   const { canWrite } = useRole()
   const { hub, error, load, refresh, refreshing } = useHub()
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(takeHubQuery)
   const [category, setCategory] = useState('')
   const [filter, setFilter] = useState<HubFilter>('all')
   const [open, setOpen] = useState<HubModule | null>(null)

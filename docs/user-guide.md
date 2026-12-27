@@ -254,7 +254,13 @@ opens *Set up this workspace*: it offers the hub's set **Base setup** (the modul
 should have) and one image (the newest Ubuntu is preselected). **Install the set and add the image** does both, each as one commit:
 the set's modules also go into the baseline, and the image becomes the default image when none is
 set, so a first machine can be created right away. **Not now** closes it for this browser. Everything it offers stays available under Modules → Hub
-and Images → From the hub. It never shows in a workspace that already has a module or an image.
+and Images → From the hub. It never shows in a workspace that already has a module or an image. An appliance (a
+finished system such as Home Assistant OS) is not offered as the image new machines start from, here or as the
+default image in the settings.
+
+Until the first machine exists, the overview keeps the way as a list that is ticked off: **Add an OS image**,
+**Build it once**, **Create the first machine**, with the next step as a link. The page of an image build that
+succeeded also leads on to the new machine.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/setup-dark.png">
@@ -317,6 +323,14 @@ Each part loads on its own, so the page also works without a Proxmox token or wh
 fails; it then says what is missing. The live state is read every 5 seconds, the runs every 10, most of the
 rest every 30, and what is slow to read, such as backups and disk space, every 5 minutes. The
 list of all machines is the **Machines** page (`#/machines`).
+
+### The search
+
+**Search** at the top of the side bar (`Ctrl K`, on a Mac `⌘ K`, or `/`) jumps to a page, to a place inside one
+(a card of the settings such as *This Proxer* for the log level, the hub, the baseline, the API tokens), to a
+machine, an app, an image, a module, a job, a connection or a secret, and it starts *New machine*, *New job* and the
+like. Pages are found by other words too: `subnet` finds *Addresses*, `vault` finds *Secrets*. Several words narrow
+the list. When nothing in the workspace matches, **Search the hub for it** opens the hub with the same words.
 
 ### What needs what
 
@@ -2591,7 +2605,10 @@ Proxer does itself (start, schedules).
 Click a commit's hash to see its files (added, modified, deleted) and what changed in each. When
 something breaks after a run, this is where you see which fields changed before it: every run
 remembers the commit it started from, its page links to that commit ("from commit …"), and the
-commit names the runs that started from it. The view is read-only; to put an old value back, save
+commit names the runs that started from it. Each file of a commit has links: to the page that edits it (the
+machine, the job, the module…), to **the file as it is now** on the page Code, and to the **history of this file**
+(`#/history/file/<path>`: only the commits that changed it; `GET /api/history?path=…`). The commit named after a
+save links to that commit. The view is read-only; to put an old value back, save
 it again or use git in the workspace. What it shows is bounded and cleaned:
 
 - values that look like credentials (passwords, tokens, private keys) and every value that is in
@@ -2726,7 +2743,8 @@ AGENTS.md          guide for people and AI agents (rewritten on every start)
                    the encrypted secret store, SSH known hosts
 ```
 
-The **Code** page shows every file except `.proxer/` and `secrets.yml`. It is read-only. **Find a file** narrows the list by a part of the path; on a narrow
+The **Code** page shows every file except `.proxer/` and `secrets.yml`. It is read-only; above a file are the links
+to the page that edits it and to the history of this file. **Find a file** narrows the list by a part of the path; on a narrow
 screen the list opens with **Other files**.
 
 You can edit the files by hand, because the UI reads them on every request. Afterwards, commit
@@ -3128,7 +3146,8 @@ store, and the folder is re-created by the next renewal ([Certificates](#certifi
 ### Copies on the NAS
 
 The archives are on the disk of the container: when it is lost, so are they. Proxer can put every backup on an **NFS share**
-as well. **Backups > Proxer itself > Copy to the NAS…** offers two ways:
+as well. **Backups > Proxer itself > Copy to the NAS…** offers two ways (the button is locked, with the reason, while
+the backups are not encrypted):
 
 - **On a connected TrueNAS** ([section 20](#20-integrations-truenas)): name a dataset (`tank/proxer`). Proxer creates it and
   a share that only Proxer's own address may mount, and makes the first copy.
@@ -4282,7 +4301,10 @@ a folder on a disk, an NFS or an SMB share. While no backup server is connected,
    When no pool is set under **Settings**, it covers every machine on Proxmox, and the card says so.
 3. **Back up all now**, or **Back up now** in the menu of a machine. With several storages you choose one on the card. In a
    cluster a machine can only go to a storage that its node has.
-4. **On a schedule:** create a job with the step **Machine backup** and enter the storage there (option `storage`).
+4. **On a schedule:** **Back up every night to `<storage>`** on the card creates the job *Nightly backup* (all
+   machines, 01:00) in one step; change it like every other job. For another time or only some machines, create a
+   job with the step **Machine backup** and enter the storage there (option `storage`). Once a job backs machines
+   up, the card names it in place of the button.
 
 What is different from a backup server:
 

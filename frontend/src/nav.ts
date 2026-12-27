@@ -84,13 +84,48 @@ const PART_OF: Record<string, string> = { vms: 'machines', hosts: 'machines', im
 /** The page of the navigation a route belongs to. */
 export const pageOf = (route: string[]) => PART_OF[route[0]] ?? route[0] ?? ''
 
-/** The pages as entries of the search (Ctrl K). The audit log is found by its name too, by those who may read it. */
+/** Other words a page is found by in the search: what people call it, and what is on it. */
+const ALSO: Record<string, string> = {
+  '': 'dashboard start home', requirements: 'needs missing setup', machines: 'vms containers lxc hosts hardware inventory',
+  rollout: 'deploy apply plan roll out', drift: 'differences adopt revert', 'what-runs': 'services ports where',
+  updates: 'apt upgrade packages container images', images: 'templates cloud image build',
+  subnets: 'subnet ipam ip address network range', dns: 'records names zone', proxy: 'nginx proxy manager hosts reverse',
+  certificates: 'tls ssl lets encrypt acme', backups: 'pbs vzdump restore test', storage: 'nas truenas nfs smb datasets',
+  runs: 'history log output queue', jobs: 'pipeline schedule cron webhook templates', checks: 'drift interval service checks space vulnerabilities',
+  schedules: 'cron next runs timetable', deletions: 'approval approve tokens', history: 'git commits changes',
+  modules: 'baseline hub software', variables: 'inputs values', secrets: 'vault password token key environment',
+  code: 'yaml files workspace git', settings: 'proxmox defaults log level public url hub', service: 'port certificate restart https',
+  integrations: 'integration connection pihole adguard technitium unifi cloudflare npm truenas pbs',
+  notifications: 'discord ntfy mail smtp webhook channel', users: 'accounts roles groups api tokens oidc sso login',
+  account: 'password', 'proxer-update': 'version release upgrade', logs: 'log journal debug',
+}
+/** Places inside a page that people look for by name, and the things one starts from the search. */
+const INSIDE: { label: string; hint: string; icon: string; path: string; page: string; also?: string }[] = [
+  { label: 'Hub', hint: 'Modules', icon: 'layers', path: '/modules/~hub', page: 'modules', also: 'install catalog sets store' },
+  { label: 'Baseline', hint: 'Modules', icon: 'shield', path: '/modules/~baseline', page: 'modules', also: 'modules for every machine' },
+  { label: 'New machine', hint: 'Machines', icon: 'plus', path: '/vms/new', page: 'machines', also: 'create add vm container' },
+  { label: 'Import from Proxmox', hint: 'Machines', icon: 'plus', path: '/import', page: 'machines', also: 'existing vms take over' },
+  { label: 'New job', hint: 'Jobs', icon: 'plus', path: '/jobs/new', page: 'jobs', also: 'create add schedule template' },
+  { label: 'New app', hint: 'Apps', icon: 'plus', path: '/apps/new', page: 'apps', also: 'install add' },
+  { label: 'New connection', hint: 'Connections', icon: 'plus', path: '/integrations/new', page: 'integrations', also: 'add integration dns proxy nas' },
+  { label: 'Proxmox connection', hint: 'Settings', icon: 'settings', path: '/settings/proxmox', page: 'settings', also: 'endpoint address token tls' },
+  { label: 'Defaults for new machines', hint: 'Settings', icon: 'settings', path: '/settings/defaults', page: 'settings', also: 'node storage bridge user ssh key image disk' },
+  { label: 'Runs', hint: 'Settings', icon: 'settings', path: '/settings/runs', page: 'settings', also: 'parallel at once backup before replace engine' },
+  { label: 'This Proxer', hint: 'Settings', icon: 'settings', path: '/settings/proxer', page: 'settings', also: 'log level public url acme e-mail' },
+  { label: 'Git remote', hint: 'Settings', icon: 'settings', path: '/settings/git', page: 'settings', also: 'mirror push repository ssh' },
+  { label: 'Hub indexes', hint: 'Settings', icon: 'settings', path: '/settings/hub', page: 'settings', also: 'sources index url refresh' },
+  { label: 'Proxmox resources', hint: 'Settings', icon: 'settings', path: '/settings/resources', page: 'settings', also: 'pool storage static templates vm ids' },
+  { label: 'API tokens', hint: 'Users', icon: 'key', path: '/users/tokens', page: 'users', also: 'token mcp cli script' },
+]
+
+/** The pages as entries of the search (Ctrl K), then what is inside them. The audit log is found by its name too, by those who may read it. */
 export function searchPages({ home, areas, settings }: ReturnType<typeof navFor>, admin: boolean) {
-  const all = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => (
-    { label: p.label, hint: a.pages.length > 1 ? a.label : 'Page', icon: p.icon, path: `/${p.path}`, also: p.path === '' ? 'dashboard start' : undefined })))
+  const all: { label: string; hint: string; icon: string; path: string; also?: string }[] = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => (
+    { label: p.label, hint: a.pages.length > 1 ? a.label : 'Page', icon: p.icon, path: `/${p.path}`, also: ALSO[p.path] })))
   const at = all.findIndex((p) => p.path === '/history')
-  if (admin && at >= 0) all.splice(at + 1, 0, { label: 'Audit log', hint: all[at].hint, icon: 'list', path: '/audit', also: undefined })
-  return all
+  if (admin && at >= 0) all.splice(at + 1, 0, { label: 'Audit log', hint: all[at].hint, icon: 'list', path: '/audit', also: 'who changed started' })
+  const open = new Set(all.map((p) => p.path.slice(1)))
+  return [...all, ...INSIDE.filter((x) => open.has(x.page)).map(({ label, hint, icon, path, also }) => ({ label, hint, icon, path, also }))]
 }
 
 /** Pages whose sub-pages stand alone, with their own way back: there the tabs of the area make room. */

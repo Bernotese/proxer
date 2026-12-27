@@ -258,8 +258,10 @@ TOOLS: list[Tool] = [
          {"kind": {"type": "string", "enum": ["vm", "host", "image", "module", "settings", "baseline", "job",
                                               "certificate", "integration", "subnet", "app", "app-set"]}},
          ["kind"], sample="/api/schema/vm"),
-    Tool("history", "The last commits of the workspace (every spec change is one).", "GET",
-         lambda a: "/api/history", sample="/api/history"),
+    Tool("history", "The last commits of the workspace (every spec change is one). path keeps it to the commits "
+                    "that changed one file (e.g. vms/web01.yaml).", "GET",
+         lambda a: "/api/history", {"path": {"type": "string"}},
+         query=lambda a: {"path": a["path"]} if a.get("path") else {}, sample="/api/history"),
     # --- machines ----------------------------------------------------------------------------
     Tool("list_vms", "Every VM and container (type) in the spec with its settings, modules, VM ID and "
                      "last known address.",

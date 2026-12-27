@@ -257,7 +257,8 @@ export const api = {
   preview: (vm: VM) => req<Record<string, string>>('POST', '/api/preview', vm),
   files: () => req<string[]>('GET', '/api/files'),
   file: (path: string) => req<{ path: string; content: string }>('GET', `/api/files/content?path=${encodeURIComponent(path)}`),
-  history: () => req<Commit[]>('GET', '/api/history'),
+  /** `path`: only the commits that changed this file */
+  history: (path?: string) => req<Commit[]>('GET', `/api/history${path ? `?path=${encodeURIComponent(path)}` : ''}`),
   commit: (hash: string) => req<CommitDetail>('GET', `/api/history/${encodeURIComponent(hash)}`),
   historyPending: () => req<PendingCommit[]>('GET', '/api/history/pending'),
   logs: (level: LogLevel, after = 0, q = '') =>

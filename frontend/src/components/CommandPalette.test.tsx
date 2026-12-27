@@ -1,11 +1,12 @@
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { takeHubQuery } from '../hub'
 import { searchKey } from '../shortcuts'
 import CommandPalette, { type PaletteItem } from './CommandPalette'
 import { Modal } from './ui'
 
-const lists = vi.hoisted(() => ({ vms: [] as { vm: { name: string } }[], images: [] as { id: string; name?: string }[] }))
+const lists = vi.hoisted(() => ({ vms: [] as { vm: { name: string } }[], images: [] as { id: string; name?: string }[], jobs: [] as { job: { id: string; name: string } }[] }))
 vi.mock('../api', () => ({
   api: {
     vms: () => Promise.resolve(lists.vms),
@@ -13,6 +14,9 @@ vi.mock('../api', () => ({
     images: () => Promise.resolve({ images: lists.images }),
     modules: () => Promise.resolve([]),
     apps: () => Promise.resolve({ apps: [], broken: {} }),
+    jobDefs: () => Promise.resolve({ jobs: lists.jobs, broken: {} }),
+    integrations: () => Promise.resolve({ integrations: [{ id: 'lab', name: 'Lab DNS', label: 'Pi-hole' }], broken: {} }),
+    secrets: () => Promise.reject(new Error('403')),
   },
 }))
 
@@ -64,6 +68,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', '#/')
   lists.vms = []
   lists.images = []
+  lists.jobs = []
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -107,7 +112,7 @@ describe('search: keyboard focus', () => {
 describe('search: list', () => {
   it('moves with the arrow keys and opens the selected entry with Enter (empty search)', async () => {
     await open()
-    expect(options()).toEqual(['MachinesManage', 'ImagesManage', 'SettingsMore'])
+    expect(options()).toEqual(['MachinesManage', 'ImagesManage', 'SettingsMore', 'Lab DNSConnection · Pi-hole'])
     await press('ArrowDown')
     await press('ArrowDown')
     await press('ArrowUp')
@@ -131,10 +136,33 @@ describe('search: list', () => {
   it('says so when nothing matches, and Enter then does nothing', async () => {
     await open()
     await type('nothing-like-this')
-    expect($('.cmdk-empty')?.textContent).toContain('Nothing matches')
+    expect($('.cmdk-empty')?.textContent).toContain('Nothing here matches')
     await press('Enter')
     expect($('.cmdk')).not.toBeNull()
     expect(window.location.hash).toBe('#/')
+  })
+})
+
+describe('search: more than pages', () => {
+  it('finds jobs and connections, takes several words, and puts a hit in the name first', async () => {
+    lists.jobs = [{ job: { id: 'nightly', name: 'Nightly update check' } }]
+    lists.vms = [{ vm: { name: 'lab-01' } }]
+    await open()
+    await type('nightly')
+    expect(options()).toEqual(['Nightly update checkJob'])
+    await type('check update')
+    expect(options()).toEqual(['Nightly update checkJob'])
+    await type('lab')
+    expect(options()).toEqual(['lab-01Machine', 'Lab DNSConnection · Pi-hole'])
+  })
+
+  it('sends words it does not find on to the hub', async () => {
+    await open()
+    await type('jellyfin')
+    await act(async () => $<HTMLButtonElement>('.cmdk-empty button')!.click())
+    expect(window.location.hash).toBe('#/modules/~hub')
+    expect(takeHubQuery()).toBe('jellyfin')
+    expect($('.cmdk')).toBeNull()
   })
 })
 
