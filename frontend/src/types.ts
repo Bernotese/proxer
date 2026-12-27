@@ -926,6 +926,19 @@ export type NasShareOffers = { nas: { id: string; name: string; pools: string[];
 export type NasUpdate = { id: string; name: string; version: string | null; available: string | null; url: string | null; error: string | null; checked: number | null }
 
 // --- backups of Proxer itself (own_backup_api.py, nasbackup.py) ---
+/** GET /api/own-config: the configuration of the Proxer service itself (proxer/ownconfig.py). */
+export type OwnConfigEntry = {
+  name: string; default: string; value: string; saved: string
+  source: 'default' | 'file' | 'installer' | 'environment'; pending: boolean; live: boolean
+}
+export type OwnConfigFact = { group: 'service' | 'paths' | 'secrets'; label: string; name: string | null; value: string; how: string; source: string | null }
+export type WebCertInfo = { names: string[]; subject: string; issuer: string; self_signed: boolean; not_before: number; not_after: number; sha256: string }
+export type OwnConfig = {
+  file: string; writable: boolean; problem: string | null; entries: OwnConfigEntry[]; others: string[]; pending: string[]
+  facts: OwnConfigFact[]
+  certificate: { file: string; key_file: string; info: WebCertInfo | null; pending: boolean; problem: string | null } | null
+  restart: { problem: string | null; runs: number }
+}
 export type OwnBackupTarget = { nfs: string; keep: number }
 export type OwnBackup = {
   local: { folder: string; count: number; newest: { file: string; time: number; size: number; encrypted: boolean } | null }

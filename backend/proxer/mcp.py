@@ -1208,6 +1208,9 @@ NOT_TOOLS: dict[str, str] = {
         "GET /api/auth/oidc/login", "GET /api/auth/oidc/callback")},
     **{r: "A deletion is approved or rejected by a person in the web UI, never by an agent" for r in (
         "POST /api/deletions/{deletion_id}/approve", "POST /api/deletions/{deletion_id}/reject")},
+    **{r: "The configuration of Proxer itself is for a person in the web UI: it decides whom Proxer trusts" for r in (
+        "GET /api/own-config", "PUT /api/own-config", "POST /api/own-config/certificate/check",
+        "POST /api/own-config/certificate", "POST /api/own-config/restart")},
     "GET /api/notifications/status": "Notification channels are tested by a person in the UI (Settings)",
     "POST /api/notifications/test": "Notification channels are tested by a person in the UI (Settings)",
     "GET /api/health": "The liveness probe; proxer_info and doctor say more",

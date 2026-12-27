@@ -138,6 +138,9 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/backups/setup": ("backup", "Set up the backup server"),
     "POST /api/own-backup/run": ("backup", "Backed up Proxer itself"),
     "POST /api/own-backup/target": ("backup", "Set where the backups of Proxer itself are copied to"),
+    "PUT /api/own-config": ("settings", "Changed the configuration of the Proxer service"),
+    "POST /api/own-config/certificate": ("settings", "Replaced the certificate of the web UI"),
+    "POST /api/own-config/restart": ("settings", "Restarted Proxer"),
     "POST /api/restore-tests/{test_id}/notes": ("backup", "Added a note to restore test"),
     "POST /api/restore-tests/{test_id}/finish": ("backup", "Closed restore test"),
 }
@@ -152,7 +155,7 @@ NOT_RECORDED: dict[str, str] = {
         "POST /api/job-defs/preview-hosts", "POST /api/import/vms/preview", "POST /api/hosts/{name}/preview",
         "POST /api/integrations/{integration_id}/proxy/import/preview", "POST /api/modules/validate",
         "POST /api/apps/preview", "POST /api/image-updates/preview",
-        "POST /api/app-sets/check", "POST /api/app-sets/draft",
+        "POST /api/app-sets/check", "POST /api/app-sets/draft", "POST /api/own-config/certificate/check",
         "POST /api/secrets/generate")},
     **{r: _READS for r in (
         "POST /api/survey", "POST /api/apps/offers", "POST /api/app-sets/running", "POST /api/hub/refresh",

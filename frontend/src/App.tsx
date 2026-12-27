@@ -195,6 +195,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'logs': page = <P.Logs />; break
     case 'users': page = <P.Users section={route[1]} />; break
     case 'settings': page = me?.machines ? account : <P.SettingsPage section={route[1]} />; break
+    case 'service': page = <P.Service />; break
     case 'notifications': page = <P.Notifications />; break
     case 'account': page = account; break
     case 'machines': page = <P.VmList key="machines" />; break
