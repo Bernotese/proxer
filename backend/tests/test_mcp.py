@@ -150,6 +150,30 @@ def test_mcp_tools_are_described(env):  # noqa: F811
     assert set(mcp.ACTIONS) == set(__import__("typing").get_args(__import__("proxer.jobs").jobs.Action))
 
 
+def test_mcp_guide_topics_are_announced_and_linked():
+    from proxer import mcp, mcp_guide
+    topics = [t for t in mcp_guide.TOPICS if t != "start"]
+    start = mcp_guide.text("start", mcp.NOT_TOOLS).split("More: guide(topic) with")[1]
+    listed = mcp.INSTRUCTIONS.split("kind of work (")[1].split(")")[0]
+    for topic in topics:
+        assert topic in [x.strip(" .\n") for x in start.replace("\n", " ").split(",")], f"guide(): no word of {topic}"
+        assert topic in [x.strip() for x in listed.split(",")], f"the instructions do not name {topic}"
+    # the way into the hub: found from where a module or a set is written, and it starts with a search
+    for topic in ("software", "apps"):
+        assert "guide('contribute')" in mcp_guide.text(topic, mcp.NOT_TOOLS), topic
+    for topic in ("software", "apps", "images"):
+        assert "hub_search(" in mcp_guide.text(topic, mcp.NOT_TOOLS), topic
+    body = mcp_guide.text("contribute", mcp.NOT_TOOLS)
+    for word in ("hub_search(q)", "validate_module", "save_module", "start_job('check', name)", "get_service_checks",
+                 "module-remove", "min_proxer", "AGENTS.md", "tools/hub.py", "share_app_set", "submit_app_set",
+                 "no tool that submits a module"):
+        assert word in body, word
+    assert body.count("start_job('configure', name)") == 3  # the second shows that nothing changes, the third
+    # that it comes back after a removal; and a change-over to the hub's copy loses no machine's inputs
+    assert body.index("hub_preview(id)") < body.index("get_usage('module', id)") < body.index("delete_module(id)") \
+        < body.index("hub_install(id)") < body.index("Put the entries back")
+
+
 def test_mcp_guide_actions_and_resources(env):  # noqa: F811
     c = env
     h = token(c, "agent", "write")

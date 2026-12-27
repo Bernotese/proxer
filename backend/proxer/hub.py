@@ -31,6 +31,7 @@ import tarfile
 import tempfile
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -494,6 +495,33 @@ class Source:
                 "fetched_at": self.fetched_at, "bundled": self.bundled}
 
 
+SEARCH_KINDS = ("modules", "images", "sets", "app_sets")
+
+
+def _is_installed(kind: str, item: dict) -> bool:
+    """Is this entry of the catalog in the workspace (a set of modules: all of it)."""
+    return not item["missing"] if kind == "sets" else bool(item["installed"])
+
+
+def _search_hit(kind: str, item: dict, usable: dict[str, bool]) -> dict:
+    """One entry of the catalog as Hub.search returns it: the same keys for every kind. The texts are made text:
+    an index of somebody's own hub may hold a number as a name. ``usable``: module id -> this Proxer can run it."""
+    here = item.get("installed")
+    if isinstance(here, list):  # an app set: its versions in the workspace, the newest first
+        here = here[0] if here else None
+    hit = {"id": item["id"], "kind": kind, "name": str(item.get("name") or item["id"]),
+           "description": str(item.get("description") or ""), "category": str(item.get("category") or "").strip(),
+           "latest": str(item.get("latest") or item.get("version") or ""), "installed": here,
+           "update": item.get("update"), "compatible": bool(item.get("compatible", True)),
+           "requires": list((item.get("requires") if kind == "modules" else item.get("modules")) or [])}
+    if kind == "sets":  # as good as its modules: installing it stops at one this Proxer cannot run
+        hit |= {"images": item.get("images") or [], "missing": item["missing"],
+                "compatible": all(usable.get(m, False) for m in hit["requires"])}
+    if item.get("helper_for"):
+        hit["helper_for"] = item["helper_for"]
+    return hit
+
+
 class Hub:
     def __init__(self, store: Store, fetch: Fetch | None = None, snapshot: Path = SNAPSHOT_DIR,
                  version: str | None = None):
@@ -775,6 +803,35 @@ class Hub:
         return {"sources": [s.public() for s in sources], "modules": modules, "images": images, "sets": sets,
                 "app_sets": self._app_sets(lock),
                 "updates": sum(1 for x in [*modules, *images] if x["update"])}
+
+    def search(self, q: str = "", kind: str | None = None, category: str | None = None,
+               installed: bool | None = None, limit: int = 25, offset: int = 0) -> dict:
+        """The catalog in a short form, narrowed down: for a caller that cannot take all of it at once.
+
+        ``q``: words that must all be in the id, name, description or category, whatever their case. ``kind``: one
+        of SEARCH_KINDS. ``installed``: only what is in the workspace, or only what is not. The best ``limit`` hits
+        from ``offset`` on; ``total``, ``kinds`` and ``categories`` count every match (``categories`` before the
+        category filter, so the others stay in view)."""
+        cat = self.catalog()
+        words = q.lower().split()
+        usable = {m["id"]: bool(m["compatible"]) for m in cat["modules"]}
+        found = []
+        for k in SEARCH_KINDS if kind is None else (kind,):
+            for item in cat[k]:
+                hit = _search_hit(k, item, usable)
+                text = " ".join((hit["id"], hit["name"], hit["description"], hit["category"])).lower()
+                if not all(w in text for w in words) or (installed is not None and installed != _is_installed(k, item)):
+                    continue
+                title = f"{hit['id']} {hit['name']}".lower()
+                rank = 0 if words and hit["id"] == " ".join(words) else 1 if all(w in title for w in words) else 2
+                found.append((rank, SEARCH_KINDS.index(k), hit["id"], hit))
+        categories = Counter(h["category"] for *_, h in found if h["category"])
+        if wanted := (category or "").strip().lower():
+            found = [f for f in found if f[3]["category"].lower() == wanted]
+        found.sort(key=lambda f: f[:3])
+        return {"total": len(found), "offset": offset, "hits": [h for *_, h in found[offset:offset + limit]],
+                "kinds": dict(Counter(h["kind"] for *_, h in found)),
+                "categories": [{"category": c, "count": n} for c, n in sorted(categories.items())]}
 
     def updates(self) -> dict:
         cat = self.catalog()

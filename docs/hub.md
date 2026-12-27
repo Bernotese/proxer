@@ -22,7 +22,8 @@ sets/<id>.yaml                a named bundle of modules (and images)
 app-sets/<id>/set.yaml        an app set, as in docs/app-sets.md
 app-sets/<id>/README.md       what the application is and how to start with it
 app-sets/<id>/<file>          the files set.yaml names, for example compose.yaml (no folders)
-tools/hub.py                  validate, version check, build of index and archives
+tools/hub.py                  a new module to start from, validate, version check, build of index and archives
+AGENTS.md                     the working order for whoever contributes, written for AI agents
 tests/                        tests of the modules (pytest, with Proxer installed from main)
 ```
 
@@ -44,6 +45,10 @@ images: []            # optional
 
 The official hub has at least the sets `base` (the seven modules above) and `router`
 (`router`, `router-firewall`, `port-forward`, `dhcp-server`, `dns-forwarder`).
+
+How a module or an app set of your own gets into the official hub is in that repository's
+[AGENTS.md](https://github.com/Bernotese/proxer-hub/blob/main/AGENTS.md) (`python tools/hub.py new <id>` writes one to
+start from); an AI agent on Proxer's MCP server reads `guide('contribute')`.
 
 A **set** is a plain list of modules. An **app set** is a whole application with questions, secrets and files
 ([app-sets.md](app-sets.md)); it has versions like a module, and in the hub it needs `min_proxer`, `description` and
@@ -236,6 +241,7 @@ All routes need a login; the ones that change the workspace need write access (`
 | Method | Route | Body | Answer |
 |---|---|---|---|
 | GET | `/api/hub` | | the catalog, see below |
+| GET | `/api/hub/search?q=&kind=&category=&installed=&limit=&offset=` | | the catalog narrowed down and in a short form, see below |
 | POST | `/api/hub/refresh` | | fetches every index now, then the catalog |
 | GET | `/api/hub/updates` | | `{checked_at, modules: [{id, name, installed, latest, state}], images: [{id, name, installed, latest, state}], app_sets: [{...the same}]}` |
 | GET | `/api/hub/modules/{id}?version=` | | preview of a version (default: latest), see below |
@@ -288,6 +294,34 @@ All routes need a login; the ones that change the workspace need write access (`
 - `update` is the version an update would install, or null. `updates` counts modules and images
   with one. An app set has every installed version in `installed`, newest first; its `update` is not counted in
   `updates`, because installing it changes no app. `sets[].missing` lists the modules and images of the set that are not in the workspace.
+
+**Search** (`GET /api/hub/search`): the same catalog for a caller that cannot take all of it at once, such as an AI
+agent. No parameter is needed.
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Words; a hit has every one of them in its id, name, description or category, whatever the case |
+| `kind` | `modules`, `images`, `sets` or `app_sets`; left out: all four |
+| `category` | Only this category (as in `categories`, whatever the case) |
+| `installed` | `true`: only what is in the workspace (a set of modules: all of it); `false`: only what is not |
+| `limit`, `offset` | At most `limit` hits (1 to 100, default 25), from the hit number `offset` on |
+
+```json
+{"total": 3, "offset": 0,
+ "hits": [{"id": "postgresql", "kind": "modules", "name": "PostgreSQL", "description": "…", "category": "Databases",
+           "latest": "1.2.0", "installed": {"version": "1.1.0", "state": "hub"}, "update": "1.2.0",
+           "compatible": true, "requires": []}],
+ "kinds": {"modules": 2, "app_sets": 1},
+ "categories": [{"category": "Databases", "count": 2}, {"category": "Documents", "count": 1}]}
+```
+
+Every hit has the keys of the example, whatever its kind. `installed` and `update` are as in the catalog (an app set: its newest version in the
+workspace; a set of modules: `null`). `requires` are the modules a module needs, or the modules of an app set or a set.
+A set of modules also has `images` and `missing`, and is `compatible` when all its modules are; a helper module has
+`helper_for`. An image has no category. The best hits
+come first: the id itself, then what has every word in its id or name, then the rest. `total` and `kinds` count every
+match, also those beyond `limit`. `categories` counts the matches before the `category` filter, so a call without `q`
+lists what the hub has. The web UI filters the catalog itself and does not use this route.
 
 **Preview** (`GET /api/hub/modules/{id}`): downloads the archive (checksum and archive rules
 apply) and answers
@@ -355,7 +389,7 @@ CLI: `proxer hub list [--installed|--updates]`, `proxer hub install <id>[@versio
 `proxer hub install --app-set <id>[@version]`, `proxer hub remove <id>`, `proxer hub refresh`. The CLI
 talks to the running service (like `proxer plan`), so each action is the same commit as from the UI;
 `proxer hub update` without ids updates every module and image that has an update. MCP tools:
-`hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`,
+`hub_search`, `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`,
 `hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image`, each one REST call.
 
 ## 6. The bundled snapshot

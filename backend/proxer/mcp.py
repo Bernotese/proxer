@@ -45,7 +45,8 @@ INSTRUCTIONS = (
     "software on the guests through modules, job definitions (pipelines), connections to DNS, proxy and NAS, "
     "certificates and a secret store. The workspace is the desired state, Proxmox is read live. "
     "Call guide() first: it explains the concepts and has one topic per kind of work (machines, addresses, software, "
-    "apps, images, runs, updates, import, connections, jobs, secrets, safety, files, limits). "
+    "apps, contribute, images, runs, updates, import, connections, backups, restore-tests, jobs, secrets, safety, "
+    "files, limits). "
     "Every change is the same cycle: read (list_*, get_*, get_schema), change the spec (save_*: one git commit, "
     "nothing happens on Proxmox yet), preview (rollout_preview, plan), run (start_job, then get_job with wait "
     "until it has ended; list_actions has every action and its options), verify (status, get_drift). "
@@ -366,9 +367,22 @@ TOOLS: list[Tool] = [
     Tool("get_module", "One module: inputs, steps, templates.", "GET", lambda a: f"/api/modules/{_q(a['id'])}",
          {"id": S}, ["id"], sample="/api/modules/x"),
     # --- hub ---------------------------------------------------------------------------------
-    Tool("hub_list", "The hub: modules, images, sets of modules and app sets (app_sets) that can be installed, what "
-                     "is installed here (state hub, "
-                     "modified or own) and which updates are available.",
+    Tool("hub_search", "Find something in the hub without loading all of it: modules, images, sets of modules and app "
+                       "sets whose id, name, description or category has every word of q. Filters: kind, category, "
+                       "installed (true: in the workspace, false: not yet). A hit has id, kind, name, description, "
+                       "category, latest, installed {version, state}, update, compatible and requires (a set: its "
+                       "modules). categories counts the matches per category: without q it shows what the hub has. "
+                       "total above the number of hits: narrow down, or go on with offset. For one hit: hub_preview "
+                       "(a module), hub_app_set_preview, hub_image_preview. A set of modules has no preview: look "
+                       "at the modules in its requires with hub_preview.",
+         "GET", lambda a: "/api/hub/search",
+         {"q": S, "kind": {"type": "string", "enum": ["modules", "images", "sets", "app_sets"]}, "category": S,
+          "installed": B, "limit": {"type": "integer", "description": "hits per call, 1 to 100 (default 25)"},
+          "offset": INT},
+         query=_pick("q", "kind", "category", "installed", "limit", "offset"), sample="/api/hub/search"),
+    Tool("hub_list", "The whole hub at once: every module, image, set of modules and app set (app_sets) with all its "
+                     "details, what is installed here (state hub, modified or own) and which updates are available, "
+                     "and the hub sources. A long answer: to find something, use hub_search.",
          "GET", lambda a: "/api/hub", sample="/api/hub"),
     Tool("hub_preview", "A module version of the hub before installing it: inputs, steps, every shell line it runs, "
                         "the diff of each file against the installed module, and missing requirements.",

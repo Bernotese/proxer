@@ -309,7 +309,8 @@ is private: read the files.**
   to the hub Proxer makes a fork in your account first. The pull request is public under your GitHub name. Only
   admins can submit.
 
-What the hub expects of a set is in its [README](https://github.com/Bernotese/proxer-hub#contributing-an-app-set).
+What the hub expects of a set is in its [README](https://github.com/Bernotese/proxer-hub#contributing-an-app-set)
+and, step by step, in its [AGENTS.md](https://github.com/Bernotese/proxer-hub/blob/main/AGENTS.md).
 
 ## Routes
 

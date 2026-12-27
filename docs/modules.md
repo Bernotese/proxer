@@ -395,6 +395,10 @@ services:
 6. Add it to a VM and run **Check software** (job `check`, nothing is changed) to see what it would do,
    then **Apply software** (job `configure`).
 
+A module that others could use belongs in the hub: its repository's
+[AGENTS.md](https://github.com/Bernotese/proxer-hub/blob/main/AGENTS.md) says what it needs on top (a version, notes,
+checks, a README and a test) and how it gets in.
+
 Tips: keep one module per service or concern (the hub's base setup and router are split that way), and give
 each its own configuration file so one can change without the others; make every
 `command` guarded; use `secret` inputs for passwords; `when: facts.os_id == 'ubuntu'` for
