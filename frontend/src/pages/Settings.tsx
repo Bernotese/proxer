@@ -10,7 +10,7 @@ import type { Check, Connection, ImageOut, Info, NodesInfo, Settings } from '../
 
 const SECTIONS = [
   ['ready', 'Ready to roll out?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults for new machines'], ['runs', 'Runs'],
-  ['proxer', 'This Proxer'], ['git', 'Git remote'], ['resources', 'Proxmox resources'], ['logos', 'Logos'],
+  ['proxer', 'This Proxer'], ['git', 'Git remote'], ['hub', 'Hub'], ['resources', 'Proxmox resources'], ['logos', 'Logos'],
 ] as const
 
 /** How Proxer itself works. The channels, the accounts and the connections have pages of their own beside it. */
@@ -164,6 +164,18 @@ export default function SettingsPage({ section }: { section?: string }) {
           </div></FormArea>
         </Card>
         <GitRemoteCard remote={s.git_remote} admin={admin} savedEpoch={epoch} onChange={(git_remote) => set({ git_remote })} />
+        <Card id="s-hub" title="Hub" actions={<a className="muted small" href="#/modules/~hub">Open the hub</a>}>
+          <FormArea readOnly={!admin}><div className="form">
+            <Field label="Indexes" hint="Where modules, images and sets are installed from: one address of an index.json per line, searched in this order. Empty = no hub.">
+              <ListInput rows={2} className="mono" value={s.hub?.sources ?? []} placeholder="https://…/index.json"
+                onChange={(sources) => set({ hub: { refresh_hours: s.hub?.refresh_hours ?? 24, sources } })} />
+            </Field>
+            <Field label="Fetched again every (hours)" hint="0 = only when somebody presses “Refresh” on the hub page">
+              <input type="number" className="num" min={0} max={720} value={s.hub?.refresh_hours ?? 24}
+                onChange={(e) => set({ hub: { sources: s.hub?.sources ?? [], refresh_hours: Number(e.target.value) } })} />
+            </Field>
+          </div></FormArea>
+        </Card>
         <section id="s-resources" className="card"><details className="card-fold"><summary><h2>Proxmox resources</h2><span className="muted small">set by the installer; rarely changed</span></summary>
           <FormArea readOnly={!admin}><div className="form">
             <div className="row gap">

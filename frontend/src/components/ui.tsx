@@ -115,16 +115,18 @@ export function useDialogFocus(box: RefObject<HTMLElement | null>, onClose: () =
 
 /**
  * A dialog: role=dialog + aria-modal, focus moves in on open and back on close, Escape and a click on
- * the backdrop close it, Tab stays inside (useDialogFocus). It renders into the shell's #overlays layer,
+ * the backdrop close it (the click only while nothing was entered), Tab stays inside (useDialogFocus). It renders into the shell's #overlays layer,
  * so nothing it is opened from can clip it or hold it in a stacking order of its own.
  */
 export function Modal({ title, onClose, children, className }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
   const box = useRef<HTMLDivElement>(null)
   const titleId = useId()
   useDialogFocus(box, onClose)
+  // a click beside a dialog closes it, but not once something was typed or ticked in it: that would be lost
+  const touched = useRef(false)
   return createPortal(
-    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div ref={box} className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !touched.current) onClose() }}>
+      <div ref={box} onInput={() => { touched.current = true }} onChange={() => { touched.current = true }} className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <section className="card">
           <header className="card-head"><h2 id={titleId}>{title}</h2>
             <button className="icon-btn" aria-label="Close" onClick={onClose}><Icon name="x" /></button></header>

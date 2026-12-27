@@ -32,7 +32,7 @@ export function UpdateBadges({ report }: { report?: UpdateReport }) {
   return (
     <div className="upd-card-row">
       {n > 0 && <a href="#/updates" className={`badge upd-badge ${s.security ? 'upd-security' : ''}`}
-        title={`${s.packages} package(s)${s.security ? `, ${s.security} security` : ''}, ${s.images_outdated + (s.images_newer ?? 0)} container image(s)`}>
+        title={`${plural(s.packages, 'package')}${s.security ? `, ${s.security} security` : ''}, ${plural(s.images_outdated + (s.images_newer ?? 0), 'container image')}`}>
         ↑ {n} update{n === 1 ? '' : 's'}</a>}
       {s.reboot && <a href="#/updates" className="badge upd-reboot" title="The guest asks for a reboot">reboot</a>}
     </div>

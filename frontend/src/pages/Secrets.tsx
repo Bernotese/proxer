@@ -103,6 +103,9 @@ export default function Secrets({ selected }: { selected?: string }) {
   const expiring = (items ?? []).filter((m) => { const x = expiry(m); return x && x.tone !== 'ok' }).length
 
   const saved = (m: SecretMeta) => { setEditing(null); load(); go(`/secrets/${m.name}`) }
+  // the cards of the environments are a choice only once somebody made one of their own
+  const [showEnvs, setShowEnvs] = useState(false)
+  const envStrip = showEnvs || env !== 'all' || !!envError || envs.length === 0 || envs.some((e) => !e.system)
 
   return (
     <>
@@ -123,7 +126,8 @@ export default function Secrets({ selected }: { selected?: string }) {
           <button onClick={load}>Reload</button>
         </div>
       )}
-      <div className="env-strip" role="group" aria-label="Environments">
+      {!envStrip && <p className="muted small">Only the built-in environments exist, so there is nothing to choose between. <button type="button" className="link small" onClick={() => setShowEnvs(true)}>Show the environments</button></p>}
+      {envStrip && <div className="env-strip" role="group" aria-label="Environments">
         <button aria-pressed={env === 'all'} className={`env-card env-all${env === 'all' ? ' active' : ''}`} onClick={() => setEnv('all')}>
           <span className="env-card-name">All environments</span>
           <span className="env-card-count">{items?.length ?? '…'}</span>
@@ -142,11 +146,11 @@ export default function Secrets({ selected }: { selected?: string }) {
             {me?.admin && <button className="icon-btn env-card-edit" aria-label={`Edit ${e.name}`} title="Access and settings" disabled={!fresh.envs} onClick={() => setEnvEditing(e)}><Icon name="edit" size={14} /></button>}
           </div>
         ))}
-      </div>
+      </div>}
       <div className="tabs">
         <button className={tab === 'entries' ? 'tab active' : 'tab'} onClick={() => setTab('entries')}>Entries{items ? ` (${shown.length})` : ''}</button>
         <button className={tab === 'approvals' ? 'tab active' : 'tab'} onClick={() => setTab('approvals')}>Approvals{open > 0 && <> <Badge tone="bad" title="Uses of secrets that need a decision">{open}</Badge></>}</button>
-        <button className={tab === 'audit' ? 'tab active' : 'tab'} onClick={() => setTab('audit')}>Audit log</button>
+        <button className={tab === 'audit' ? 'tab active' : 'tab'} onClick={() => setTab('audit')}>Access log</button>
       </div>
       {tab === 'audit' ? <AuditLog /> : tab === 'approvals' ? <SecretApprovals onOpen={setOpen} /> : (
         <>
@@ -199,7 +203,10 @@ function UsageHelp() {
   return (
     <div className="stack tight usage-help">
       <h2>Using secrets</h2>
-      <p className="muted small">Select a secret to see its details. Every reference works in module inputs of machines, the baseline and job steps, and in job parameters:</p>
+      <p className="small"><strong>The short way:</strong> type the value into the field of a module on a machine. A field that holds a secret keeps it here, encrypted, and never in git.</p>
+      <p className="small"><strong>One value in several places:</strong> create it here with “New secret” and name it in a field with <code>{'${secret:apps/db}'}</code>. Select a secret to see its details and who uses it.</p>
+      <details className="advanced"><summary>Every form of a reference</summary>
+      <p className="muted small">A reference works in module inputs of machines, the baseline and job steps, and in job parameters:</p>
       <dl className="vault-meta">
         <dt><code>{'${secret:apps/db}'}</code></dt><dd>the value of <code>apps/db</code>; the job fails if it does not exist</dd>
         <dt><code>{'${secret:apps/db|generate}'}</code></dt><dd>generated (32 characters) and stored on the first run, the same value after that</dd>
@@ -207,6 +214,7 @@ function UsageHelp() {
         <dt><code>{'${secret:certs/web#private_key}'}</code></dt><dd>a field of the entry (certificate key, chain, public key)</dd>
         <dt><code>{"{{ secret('apps/db') }}"}</code></dt><dd>in a module's own templates and steps</dd>
       </dl>
+      </details>
       <p className="muted small">For example a container's admin password: in the Docker container module set Environment to <code>{'MARIADB_ROOT_PASSWORD=${secret:apps/mariadb-root|generate}'}</code>. Values are masked in every job log.</p>
     </div>
   )
@@ -572,7 +580,7 @@ function AuditLog() {
   const actions = useMemo(() => [...new Set((rows ?? []).map((r) => r.action))].sort(), [rows])
   const shown = (rows ?? []).filter((r) => action === 'all' || r.action === action)
   return (
-    <Card title="Audit log" actions={
+    <Card title="Access log" actions={
       <div className="segmented">
         {['all', ...actions].map((a) => <button key={a} className={action === a ? 'active' : ''} onClick={() => setAction(a)}>{a}</button>)}
       </div>

@@ -36,6 +36,9 @@ function move<T>(list: T[], i: number, d: number): T[] {
   return out
 }
 
+/** A name as the ID of a job: what its file may be called. */
+export const idFrom = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60)
+
 export default function JobEditor({ id }: { id?: string }) {
   const [jd, setJd] = useState<JobDef | null>(id ? null : emptyJob())
   const [secretsSet, setSecretsSet] = useState<string[]>([])
@@ -72,6 +75,8 @@ export default function JobEditor({ id }: { id?: string }) {
   }, [id])
 
   if (!jd) return <ErrorBox error={error} />
+  // a new job gets its ID from its name, as long as the ID is empty or still the one the name gave
+  const named = (name: string) => (!id && (!jd.id || jd.id === idFrom(jd.name)) ? { name, id: idFrom(name) } : { name })
   const blocked = !!template && openPoints(template, jd, known).some((p) => p.must)
   const set = (patch: Partial<JobDef>) => setJd({ ...jd, ...patch })
   const setStage = (i: number, s: Stage) => set({ stages: jd.stages.map((x, j) => (j === i ? s : x)) })
@@ -101,7 +106,8 @@ export default function JobEditor({ id }: { id?: string }) {
         <div className="row gap">
           <button onClick={() => go(id ? `/jobs/def/${id}` : '/jobs')}>{canWrite ? 'Cancel' : 'Back'}</button>
           {canWrite
-            ? <button className="primary" disabled={saving || !jd.id || blocked} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : 'Save & commit'}</button>
+            ? <button className="primary" disabled={saving || !jd.id || blocked} onClick={save}
+                title={!jd.id ? 'Give the job a name first' : blocked ? 'Something under “Still open” has to be set before saving' : undefined}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : 'Save & commit'}</button>
             : <ReadOnlyNote role={role} />}
         </div>
       </header>
@@ -112,10 +118,10 @@ export default function JobEditor({ id }: { id?: string }) {
         {template && <OpenPoints template={template} jd={jd} known={known} onChange={setJd} />}
         <Card title="Job">
           <div className="row gap">
-            <Field label="ID" hint={id ? 'The file name; cannot change' : 'lowercase letters, digits, dots and dashes'}>
+            <Field label="Name"><input value={jd.name} placeholder={jd.id || 'Nightly configuration'} onChange={(e) => set(named(e.target.value))} /></Field>
+            <Field label="ID" hint={id ? 'The file name; cannot change' : 'The file name, from the name unless you type one: lowercase letters, digits, dots and dashes'}>
               <input value={jd.id} disabled={!!id} placeholder="nightly-config" onChange={(e) => set({ id: e.target.value.toLowerCase() })} />
             </Field>
-            <Field label="Name"><input value={jd.name} placeholder={jd.id} onChange={(e) => set({ name: e.target.value })} /></Field>
           </div>
           <Field label="Description"><input value={jd.description} onChange={(e) => set({ description: e.target.value })} /></Field>
           <label className="check"><input type="checkbox" checked={jd.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled (schedules and the API trigger only start enabled jobs)</label>

@@ -152,7 +152,9 @@ everything.
 - A state that other pages link to is part of the address: `#/runs/failed`, `#/drift/<machine>`.
 - A page an account cannot use has no tab, and an area without a page has no entry (`navFor`).
 - Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`6` the areas, `,` settings, `T` light/dark,
-  `?` the list of keys. They do nothing while typing in a field or while a dialog is open.
+  `?` the list of keys. They do nothing while typing in a field or while a dialog is open. A text that names the key
+  uses `MOD` (`shortcuts.ts`): the command key on a Mac, Ctrl elsewhere. A click beside a `<Modal>` closes it only
+  while nothing was entered in it.
 - A flow in steps (new machine) is a row of `.steps`: the number in an ink circle on the open
   step, a green tick on the ones done. `Ctrl/Cmd+Enter` goes on and saves on the last step. The same
   areas of an existing object are plain `.tabs`. Layout: `.wizard` (form card + `.wizard-side` summary),

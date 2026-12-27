@@ -6,6 +6,7 @@ import { show } from '../components/PlanTable'
 import { Badge, Card, ErrorBox, Led, ReadOnlyNote, type Tone } from '../components/ui'
 import { machineHref } from '../machines'
 import { go, takeFlash } from '../router'
+import { plural } from '../hub'
 import { baseId, moduleLabel } from '../modules'
 import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
@@ -67,22 +68,22 @@ function stageViews(r: Rollout): Record<RolloutStage, StageView> {
   return {
     spec: {
       tone: Object.keys(s.broken).length ? 'bad' : s.since_last_rollout.length ? 'busy' : 'ok',
-      headline: s.last_rollout ? `${s.since_last_rollout.length} new commit(s)` : 'never rolled out',
-      detail: `${s.vms} machine(s)${s.head ? ` · ${s.head.hash}` : ''}`,
+      headline: s.last_rollout ? plural(s.since_last_rollout.length, 'new commit') : 'never rolled out',
+      detail: `${plural(s.vms, 'machine')}${s.head ? ` · ${s.head.hash}` : ''}`,
     },
     proxmox: {
       tone: p.error ? 'bad' : bad ? 'bad' : nChanges ? 'busy' : 'ok',
-      headline: p.error ? 'Proxmox not reachable' : nChanges ? `${nChanges} change(s)` : 'up to date',
+      headline: p.error ? 'Proxmox not reachable' : nChanges ? plural(nChanges, 'change') : 'up to date',
       detail: p.error ? '' : Object.entries(p.summary).map(([k, n]) => `${n} ${kindOf(k).word}`).join(' · ') || 'nothing to create or change',
     },
     guests: {
       tone: runs.length ? 'busy' : 'none',
-      headline: runs.length ? `${runs.length} machine(s)` : 'nothing to run',
-      detail: runs.length ? `${nMods} module(s), check first, fix the rest` : 'no started machine has modules',
+      headline: runs.length ? plural(runs.length, 'machine') : 'nothing to run',
+      detail: runs.length ? `${plural(nMods, 'module')}, check first, fix the rest` : 'no started machine has modules',
     },
     verify: {
       tone: v.checked == null ? 'none' : v.error ? 'bad' : v.ok ? 'ok' : 'drift',
-      headline: v.checked == null ? 'never checked' : v.error ? 'check failed' : v.ok ? 'matches the spec' : `${v.infra + v.guest} difference(s)`,
+      headline: v.checked == null ? 'never checked' : v.error ? 'check failed' : v.ok ? 'matches the spec' : plural(v.infra + v.guest, 'difference'),
       detail: v.checked == null ? 'run a drift check to compare' : v.error ? `${v.error.slice(0, 120)} (${ago(v.checked)})` : `last check ${ago(v.checked)}`,
     },
   }
@@ -399,7 +400,7 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
                 <span className={`ro-sym t-${k.tone}`} aria-hidden>{k.sym}</span>
                 <strong className="mono">{name}</strong>
                 {cs[0].vmid ? <span className="muted small">#{cs[0].vmid}</span> : null}
-                <Badge tone={k.tone}>{main ? k.word : `${cs.length} change(s)`}</Badge>
+                <Badge tone={k.tone}>{main ? k.word : plural(cs.length, 'change')}</Badge>
               </div>
               <ul className="ro-fields">
                 {cs.filter((c) => c !== main || c.field || c.note).map((c, i) => {
@@ -448,7 +449,7 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
             {v.modules.length > 0 && (
               <ol className="ro-mods">
                 {v.modules.map((mod) => (
-                  <li key={mod.id} className={mod.error ? 'bad' : ''} title={mod.error ?? `${mod.steps} step(s)`}>
+                  <li key={mod.id} className={mod.error ? 'bad' : ''} title={mod.error ?? plural(mod.steps, 'step')}>
                     <a href={`#/modules/${encodeURIComponent(baseId(mod.id))}`}>{moduleLabel(mod.id, mod.name)}</a>
                     <span className="muted small">{mod.steps} steps{mod.source === 'baseline' ? ' · baseline' : ''}</span>
                   </li>
@@ -469,7 +470,7 @@ function VerifyStage({ r, on }: { r: Rollout; on: boolean }) {
     <StageCard id="verify" n={4} title="Verify: does reality match the spec?" on={on} actions={<a href="#/drift" className="small">see the drift</a>}>
       <p className="muted small">A drift check compares and changes nothing. You decide about each difference on the page Drift.</p>
       {v.checked == null ? <p className="muted">Never checked yet.</p> : (
-        <p><Led tone={v.error ? 'bad' : v.ok ? 'ok' : 'drift'} /> {v.error ? v.error : v.ok ? 'Everything matched the spec' : `${v.infra} Proxmox and ${v.guest} guest difference(s)`} <span className="muted small">({when(v.checked)})</span></p>
+        <p><Led tone={v.error ? 'bad' : v.ok ? 'ok' : 'drift'} /> {v.error ? v.error : v.ok ? 'Everything matched the spec' : `${v.infra} on Proxmox and ${v.guest} on the guests differ`} <span className="muted small">({when(v.checked)})</span></p>
       )}
     </StageCard>
   )
@@ -497,7 +498,7 @@ export function RunStages({ job, status, events }: { job: Job; status: string; e
       : reachedGuests || !running ? (status === 'failed' && !reachedGuests ? 'failed' : status === 'cancelled' && !reachedGuests ? 'cancelled' : 'succeeded') : status
     views.proxmox = {
       tone: pveFailed ? 'bad' : st.proxmox === 'running' ? 'busy' : 'ok',
-      headline: job.action === 'plan' ? `${plan?.changes.length ?? 0} change(s) planned` : `${applied} change(s) applied`,
+      headline: job.action === 'plan' ? `${plural(plan?.changes.length ?? 0, 'change')} planned` : `${plural(applied, 'change')} applied`,
       detail: plan ? `${plan.changes.length} in the plan` : '',
     }
   }
@@ -516,7 +517,7 @@ export function RunStages({ job, status, events }: { job: Job; status: string; e
   if (active.includes('verify')) {
     st.verify = status
     const d = [...events].reverse().find((e) => e.type === 'drift') as (JobEvent & { items: unknown[] }) | undefined
-    views.verify = { tone: !d ? 'none' : d.items.length ? 'drift' : 'ok', headline: d ? (d.items.length ? `${d.items.length} difference(s)` : 'matches the spec') : 'checking…', detail: '' }
+    views.verify = { tone: !d ? 'none' : d.items.length ? 'drift' : 'ok', headline: d ? (d.items.length ? plural(d.items.length, 'difference') : 'matches the spec') : 'checking…', detail: '' }
   }
   return (
     <Card title="Stages" actions={<a className="small" href={job.target ? `#/rollout/${encodeURIComponent(job.target)}` : '#/rollout'}>rollout page</a>}>

@@ -2,7 +2,7 @@ import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, sessionRestored, UNAUTHORIZED } from './api'
 import { areaPath, navFor, searchPages } from './nav'
 import { go, useRouting } from './router'
-import { dialogOpen, isTyping, searchKey } from './shortcuts'
+import { dialogOpen, isTyping, MOD, searchKey } from './shortcuts'
 import { usePageFade } from './motion'
 import { useTheme } from './theme'
 import type { AuthStatus, Info, Me, StatusReport } from './types'
@@ -81,13 +81,13 @@ export default function App() {
 }
 
 const SHORTCUTS: [string[], string][] = [
-  [['Ctrl K', '/'], 'Search and jump to a page, app, machine, host, image or module'],
+  [[`${MOD} K`, '/'], 'Search and jump to a page, app, machine, host, image or module'],
   [['D'], 'Open the overview'],
   [['1', '…', '6'], 'Open an area of the side bar, in its order'],
   [[','], 'Open the settings'],
   [['T'], 'Switch between light and dark'],
   [['?'], 'Show this overview'],
-  [['Ctrl Enter'], 'Machine editor: next step, or save'],
+  [[`${MOD} Enter`], 'Machine editor: next step, or save'],
   [['B'], 'Machine editor: show or hide the blueprint (YAML)'],
   [['Esc'], 'Close a dialog'],
 ]
@@ -125,7 +125,19 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     return () => { stop = true; window.clearTimeout(timer) }
   }, [])
   useEffect(() => { api.settings().then((s) => setNode(s.default_node ?? '')).catch(() => {}) }, [])
-  const nav = useMemo(() => navFor({ admin: !!me?.admin, limited: !!me?.machines }), [me])
+  // the tab Deletions is for those whose tokens ask before they delete: without a request, ever, it is not shown
+  const [deletions, setDeletions] = useState(false)
+  const onDeletions = route[0] === 'deletions'
+  useEffect(() => {
+    if (!me || me.machines) return
+    let stop = false
+    const ask = () => { api.deletions().then((d) => { if (!stop) setDeletions(d.length > 0) }).catch(() => {}) }
+    ask()
+    const timer = window.setInterval(ask, 60_000)
+    return () => { stop = true; window.clearInterval(timer) }
+  }, [me, onDeletions])
+  const access = useMemo(() => ({ admin: !!me?.admin, limited: !!me?.machines }), [me])
+  const nav = useMemo(() => navFor({ ...access, deletions: deletions || onDeletions }), [access, deletions, onDeletions])
   // keyboard: Ctrl/Cmd+K and "/" search, D the overview, digits jump to the areas, "," settings, T theme, ? the overview
   const keys = useRef({ toggleTheme, nav })
   useEffect(() => { keys.current = { toggleTheme, nav } })
@@ -148,7 +160,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  const pages = useMemo<PaletteItem[]>(() => searchPages(nav, !!me?.admin), [nav, me])
+  const pages = useMemo<PaletteItem[]>(() => searchPages(navFor(access), !!me?.admin), [access, me])
   const tokenSet = info ? (info.token_present ?? info.secrets_present) : true
   const connTone = away ? 'warn' : !tokenSet ? 'warn' : !conn ? 'none' : conn.ok ? 'ok' : conn.configured ? 'bad' : 'warn'
   const connNode = Object.values(conn?.vms ?? {}).find((v) => v.node)?.node ?? node
@@ -165,9 +177,9 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   let page
   switch (at[0]) {
     case 'vms': page = <P.VmEditor key={route[1] === 'new' ? `new/${route[2] ?? ''}` : route[1]} name={route[1] === 'new' ? undefined : route[1]} from={route[1] === 'new' ? route[2] : undefined}
-      addModule={route[1] !== 'new' && route[2] === 'add-module' ? route[3] : undefined} />; break
+      addModule={route[1] !== 'new' && route[2] === 'add-module' ? route[3] : undefined} modulesFirst={route[1] !== 'new' && route[2] === 'modules'} />; break
     case 'hosts':
-      page = route[1] ? <P.HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} addModule={route[1] !== 'new' && route[2] === 'add-module' ? route[3] : undefined} /> : <P.VmList key="hosts" kind="host" />
+      page = route[1] ? <P.HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} addModule={route[1] !== 'new' && route[2] === 'add-module' ? route[3] : undefined} modulesFirst={route[1] !== 'new' && route[2] === 'modules'} /> : <P.VmList key="hosts" kind="host" />
       break
     case 'apps':
       if (!route[1]) page = <P.Apps />
@@ -206,7 +218,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'deletions': page = <P.Deletions />; break
     case 'audit': page = <P.History side="audit" />; break
     case 'logs': page = <P.Logs />; break
-    case 'users': page = <P.Users section={route[1]} />; break
+    case 'users': page = <P.Users section={route[1]} minPassword={minPassword} />; break
     case 'settings': page = <P.SettingsPage section={route[1]} />; break
     case 'proxer-update': page = <P.ProxerUpdate />; break
     case 'service': page = <P.Service />; break

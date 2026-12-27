@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
+import { copyText } from '../copy'
 import type { ApiToken, TokenScope } from '../types'
 import { Icon } from './icons'
 import { Card, ErrorBox } from './ui'
@@ -12,13 +13,14 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
   const [days, setDays] = useState('')
   const [asks, setAsks] = useState(true)
   const [created, setCreated] = useState<{ name: string; token: string } | null>(null)
+  const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const asked = useRef(0) // an older answer must not put an old setting back
   const load = () => { const mine = ++asked.current; return api.tokens().then((t) => { if (mine === asked.current) setTokens(t) }).catch((e) => setError(e.message)) }
   useEffect(() => { load() }, [])
   const create = async () => {
     setError(null)
-    try { setCreated(await api.createToken(name, scope, days ? Number(days) : null, scope !== 'read' && asks)); setName(''); setDays(''); load(); onChanged() } catch (e) { setError((e as Error).message) }
+    try { setCopied(false); setCreated(await api.createToken(name, scope, days ? Number(days) : null, scope !== 'read' && asks)); setName(''); setDays(''); load(); onChanged() } catch (e) { setError((e as Error).message) }
   }
   const change = async (t: ApiToken) => {
     if (t.approve_deletes && !confirm(`Let ${t.name} delete on its own? Nobody is asked any more before it destroys a machine or removes something.`)) return
@@ -37,7 +39,8 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
         <strong>secrets</strong> reaches only the secret store. Which secrets a token that is not admin may list, read or write is set per environment on the <a href="#/secrets">Secrets</a> page.</p>
       <p className="muted small">AI agents can also use Proxer as an <strong>MCP server</strong> at <code>{window.location.origin}/api/mcp</code> with the same token, e.g. <code>claude mcp add --transport http proxer {window.location.origin}/api/mcp --header &quot;Authorization: Bearer &lt;token&gt;&quot;</code>. The token's scope decides which tools it gets.</p>
       {created && (
-        <div className="warn small token-secret"><span>Token <strong>{created.name}</strong> is shown only once. Copy it now:</span><code className="break">{created.token}</code></div>
+        <div className="warn small token-secret"><span>Token <strong>{created.name}</strong> is shown only once. Copy it now:</span><code className="break">{created.token}</code>
+          <button className="small" style={{ alignSelf: "flex-start" }} onClick={() => { void copyText(created.token).then(() => setCopied(true)) }}>{copied ? 'Copied' : 'Copy'}</button></div>
       )}
       {tokens.map((t) => (
         <div key={t.name} className="list-row">
@@ -53,7 +56,7 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
         </div>
       ))}
       <div className="row gap wrap" style={{ marginTop: 12 }}>
-        <input style={{ flex: '1 1 200px' }} placeholder="token name, e.g. laptop-cli" value={name} onChange={(e) => setName(e.target.value)} />
+        <input style={{ flex: '1 1 200px' }} placeholder="token name, e.g. laptop-cli" aria-label="Name of the new token" value={name} onChange={(e) => setName(e.target.value)} />
         <select style={{ width: 130, flex: "0 0 auto" }} value={scope} onChange={(e) => setScope(e.target.value as TokenScope)} title="What the token may do" aria-label="What the token may do">
           <option value="read">read</option><option value="write">write</option><option value="admin">admin</option><option value="secrets">secrets only</option>
         </select>

@@ -131,8 +131,9 @@ describe('Settings: the form', () => {
   it('has the cards by what they are about, the installer\'s values folded', async () => {
     await act(async () => root.render(<Settings />))
     expect([...document.querySelectorAll('.settings-toc a')].map((a) => a.textContent)).toEqual([
-      'Ready to roll out?', 'Proxmox connection', 'Defaults for new machines', 'Runs', 'This Proxer', 'Git remote', 'Proxmox resources', 'Logos'])
+      'Ready to roll out?', 'Proxmox connection', 'Defaults for new machines', 'Runs', 'This Proxer', 'Git remote', 'Hub', 'Proxmox resources', 'Logos'])
     const labels = (id: string) => [...document.querySelectorAll(`#${id} .field-label`)].map((x) => x.textContent)
+    expect(labels('s-hub')).toEqual(['Indexes', 'Fetched again every (hours)'])
     expect(labels('s-runs')).toEqual(['Machines checked at once', 'Runs at the same time', 'Backup before a VM is replaced', 'Current means at most (hours)'])
     expect(labels('s-proxer')).toEqual(['Public URL', 'ACME account e-mail (optional)', 'Log level'])
     expect(document.querySelector<HTMLDetailsElement>('#s-resources details')!.open).toBe(false)

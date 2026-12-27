@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { plural } from '../hub'
 import { api, type ApiError } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, ReadOnlyNote } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -106,7 +107,7 @@ export default function ImportVms() {
               <span><strong>The import does not change the machines.</strong> Proxer only touches VMs that carry the <code>proxer</code> tag, and containers that carry <code>proxer-ct</code> too. An imported machine without it shows up as “not managed” in the plan and stays read-only: no apply, no modules, no power actions.</span>
               <span>Handing a machine over is a separate step for an admin on its machine page (“Let Proxer manage this VM” or “… this container”). It adds the tag; after that the plan may propose changes (never a replace or a destroy of an imported machine because of its image).</span>
             </div>
-            {conflicts.length > 0 && <p className="bad-text" role="alert">{conflicts.length} machine(s) cannot be imported as they are. Fix the name or go back and unpick them; nothing is written while a conflict is open.</p>}
+            {conflicts.length > 0 && <p className="bad-text" role="alert">{conflicts.length === 1 ? '1 machine' : `${conflicts.length} machines`} cannot be imported as {conflicts.length === 1 ? 'it is' : 'they are'}. Fix the name or go back and unpick them; nothing is written while a conflict is open.</p>}
             <div className="row gap" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
               <button onClick={() => { setPreview(null); setError(null) }}>Back</button>
               <button className="primary" disabled={busy || conflicts.length > 0 || !canWrite} onClick={doImport}>{busy ? 'Working…' : `Import ${preview.length} machine${preview.length === 1 ? '' : 's'} into the spec`}</button>
@@ -147,7 +148,7 @@ function Entry({ e, name, onRename, onApply, busy }: { e: ImportEntry; name: str
             {vm.networks.map((n, i) => (
               <tr key={i}><th>net{i}</th><td className="small">bridge <code>{n.bridge}</code>{n.vlan ? <> · VLAN {n.vlan}</> : null} · MAC <code>{n.mac ?? '—'}</code> · {n.mode === 'static' ? <>{n.address}{n.gateway ? ` via ${n.gateway}` : ''}</> : 'DHCP'}{n.firewall ? ' · firewall' : ''}</td></tr>
             ))}
-            <tr><th>User / SSH keys</th><td className="small"><code>{vm.user}</code> · {vm.ssh_keys.length} key(s)</td></tr>
+            <tr><th>User / SSH keys</th><td className="small"><code>{vm.user}</code> · {plural(vm.ssh_keys.length, 'key')}</td></tr>
             <tr><th>Tags</th><td className="small">{vm.tags.join(', ') || '—'}</td></tr>
             <tr><th>State</th><td className="small">{vm.started ? 'running' : 'stopped'}{vm.on_boot ? ' · starts with the host' : ''}</td></tr>
           </tbody>

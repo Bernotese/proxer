@@ -15,7 +15,7 @@ import { EffectList, StepTimeline } from '../components/ModuleWork'
 
 /** Which sources the catalog comes from, and whether they could be reached. */
 export function HubSources({ hub }: { hub: HubCatalog }) {
-  if (!hub.sources.length) return <p className="status-line warn-text"><Led tone="warn" />No hub is set. Add an index URL under <a href="#/settings">Settings</a>.</p>
+  if (!hub.sources.length) return <p className="status-line warn-text"><Led tone="warn" />No hub is set. Add the address of an index under <a href="#/settings/hub">Settings &gt; Hub</a>.</p>
   return (
     <div className="hub-sources">
       {hub.sources.map((s) => (
@@ -123,7 +123,7 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
         </section>
       )}
 
-      {!list.length && <Card><Empty title="The hub is empty">No hub index has modules. Check the sources under Settings, or upload an archive.</Empty></Card>}
+      {!list.length && <Card><Empty title="The hub is empty">No hub index has modules. Check the indexes under <a href="#/settings/hub">Settings &gt; Hub</a>, or upload an archive.</Empty></Card>}
       {list.length > 0 && !shown.length && <p className="muted">No module in the hub matches. <button className="link" onClick={() => { setQuery(''); setFilter('all'); setCategory('') }}>Reset the filters</button></p>}
       {groups.map((g) => {
         const [icon, color] = categoryLook(g)

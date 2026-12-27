@@ -18,7 +18,7 @@ import ModuleSelector from './ModuleSelector'
 const BASELINE_NOTE = 'Off by default on a host, unlike on a VM: the machine was set up before Proxer knew it, and the baseline (SSH settings, automatic updates and so on) would change that. Switch it on when you want that, and run a check first.'
 
 /** #/hosts/new and #/hosts/<name>: the spec of a physical host, its connection, and the applications found on it. */
-export default function HostEditor({ name, addModule }: { name?: string; addModule?: string }) {
+export default function HostEditor({ name, addModule, modulesFirst }: { name?: string; addModule?: string; modulesFirst?: boolean }) {
   const isNew = !name
   const [host, setHost] = useState<Host | null>(isNew ? emptyHost() : null)
   const [out, setOut] = useState<HostOut | null>(null)
@@ -27,7 +27,7 @@ export default function HostEditor({ name, addModule }: { name?: string; addModu
   const [catalogRead, setCatalogRead] = useState(false)  // an empty catalog is an answer too
   const [baseline, setBaseline] = useState<Baseline | null>(null)
   const [support, setSupport] = useState<HostSupport | null>(null)
-  const [tab, setTab] = useState<'general' | 'modules'>('general')
+  const [tab, setTab] = useState<'general' | 'modules'>(modulesFirst ? 'modules' : 'general')
   const [preview, setPreview] = useState<Record<string, string>>({})
   const [previewFile, setPreviewFile] = useState(0)
   const [error, setError] = useState<string | null>(null)

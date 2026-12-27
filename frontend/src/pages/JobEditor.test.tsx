@@ -51,6 +51,16 @@ it('offers the actions in groups, each with a line', () => {
   expect(select.selectedOptions[0].textContent).toBe('Software only: Run the modules on the machines (check, then fix)')
 })
 
+it('gives a new job the ID of its name until one is typed', async () => {
+  await enter(label('ID').querySelector('input')!, '')
+  expect(button('Save & commit').title).toBe('Give the job a name first')
+  await enter(label('Name').querySelector('input')!, 'Nightly: Update check!')
+  expect(label('ID').querySelector('input')!.value).toBe('nightly-update-check')
+  await enter(label('ID').querySelector('input')!, 'mine')
+  await enter(label('Name').querySelector('input')!, 'Something else')
+  expect(label('ID').querySelector('input')!.value).toBe('mine')
+})
+
 it('starts from a template, which can be changed, and goes back to an empty job', async () => {
   const ask = vi.fn(() => false)
   vi.stubGlobal('confirm', ask)

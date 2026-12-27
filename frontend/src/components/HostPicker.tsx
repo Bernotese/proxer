@@ -31,7 +31,7 @@ export function HostPicker({ scope, vms, about, onChange }: { scope: HostScope; 
   return (
     <div className="host-picker">
       <div className="row gap center">
-        <span className="field-label">Hosts</span>
+        <span className="field-label">Machines</span>
         <div className="segmented">
           <button className={scope.all ? 'active' : ''} onClick={() => onChange({ ...scope, all: true })}>All machines</button>
           <button className={!scope.all ? 'active' : ''} onClick={() => onChange({ ...scope, all: false })}>By name / tag</button>

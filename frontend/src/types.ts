@@ -262,7 +262,7 @@ export type Settings = {
   git_remote: GitRemote
   /** the second place for the backups of Proxer itself: an NFS share (server:/path, '' = none) and how many copies stay there (0 = all) */
   own_backup?: OwnBackupTarget
-  /** where modules and images are installed from; the settings form has no field for it and sends it back as it came */
+  /** where modules and images are installed from (Settings > Hub) */
   hub?: HubSettings
   templates: Record<string, Template>
 }
