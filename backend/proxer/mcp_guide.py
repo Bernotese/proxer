@@ -12,13 +12,13 @@ START = """\
 # Proxer in one page
 
 Proxer manages a homelab on one Proxmox VE host from a git repository, the *workspace*. The workspace is the
-desired state: one YAML file per VM, physical host, subnet, OS image, module, job definition, connection and
+desired state: one YAML file per machine, app, subnet, OS image, module, job definition, connection and
 certificate. Proxmox and the guests are read live as the actual state. Nothing else is stored: no database, no
 state file.
 
 Words
-- machine: a VM (vms/<name>.yaml, built and changed through Proxmox) or a physical host (hosts/<name>.yaml,
-  reached over SSH only).
+- machine: a VM or LXC container (vms/<name>.yaml, built and changed through Proxmox) or a physical host
+  (hosts/<name>.yaml, reached over SSH only).
 - image: a cloud image that Proxer turns into a Proxmox template; a VM is cloned from it.
 - module: software or configuration for a guest (docker, nginx, ...): YAML steps that check first and fix only
   what differs. Modules come from the hub or are written in the workspace.
@@ -437,6 +437,8 @@ A job (jobs/<id>.yaml) is stages of steps; each step is an action on a host scop
 (`hosts: {all, names, tags, exclude}`), with optional modules, target, options and params.
 
 1. get_schema('job'), list_job_defs / get_job_def(id) for examples, list_actions for the options of a step.
+   The actions only a job has (dns-record, proxy-host, nas-share, command, http, wait, ...) are not in it:
+   guide('files').
 2. preview_hosts(scope) shows which machines a scope matches now. cron_preview(cron) validates a schedule and
    gives its next runs.
 3. save_job_def(job), then run_job_def(id, params) and get_job(run id, wait=50).

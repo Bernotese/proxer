@@ -6,7 +6,7 @@ set on a machine.
 
 Sets come from the [hub](https://bernotese.github.io/proxer-hub/app-sets/) or are written in the workspace. The Hub view of
 the Modules page shows those of the hub; apps are set up on the page **Apps** ([user guide](user-guide.md#apps-finished-applications)), through the API or MCP. A set of your own is written as files or through the API; there is no page for that yet. The
-*sets* of the hub (`base`, `router`) are something else: plain lists of modules.
+*sets* of the hub (`base`, `router`, ...) are something else: plain lists of modules.
 
 ## From the hub to a running app
 
@@ -29,7 +29,7 @@ id: paperless           # = file name; also the name of its module copies (compo
 set: paperless
 version: 1.0.0          # stays until somebody moves the app to another version
 machine: docker01       # VM, container or physical host; fixed
-values: {address: docs.example.com, port: 8000}     # answers to the questions of the set
+values: {port: 8000, documents: /data/paperless}    # answers to the questions of the set
 ```
 
 A set that needs a database adds where it is, see [What is there already](#what-is-there-already).

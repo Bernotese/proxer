@@ -129,12 +129,12 @@ everything.
  Proxer                Machines  Rollout  Drift  What runs where  Updates  Images
  [ Search   Ctrl K ]   -------------------------------------------------------------------
    Overview            Machines   4 machines  3 running    [Add hardware] [New machine]
- > Machines            [ All 4 | Virtual machines 3 | Hardware 1 ]  [ Search            ]
-   Network             +-----------------------------------------------------------------+
-   Storage and backups | pve  [ db-01      | gateway |                                  ] |
-   Activity            | gateway  * running   10.0.0.101   2 CPU, 2 GB   CPU --  RAM - … |
-   Building blocks     | db-01    * running   10.0.0.105   4 CPU, 8 GB   CPU -   RAM - … |
-                       +-----------------------------------------------------------------+
+   Apps                [ All 4 | Virtual machines 3 | Hardware 1 ]  [ Search            ]
+ > Machines            +-----------------------------------------------------------------+
+   Network             | pve  [ db-01      | gateway |                                  ] |
+   Storage and backups | gateway  * running   10.0.0.101   2 CPU, 2 GB   CPU --  RAM - … |
+   Activity            | db-01    * running   10.0.0.105   4 CPU, 8 GB   CPU -   RAM - … |
+   Building blocks     +-----------------------------------------------------------------+
 
  * pve
    Settings

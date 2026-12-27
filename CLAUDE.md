@@ -12,7 +12,7 @@ Ansible, no database and no state file. The workspace in git is the desired stat
 read live as the actual state.
 
 Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API table),
-[docs/engine-plan.md](docs/engine-plan.md) (plan and roadmap, section 13 = next milestones),
+[docs/engine-plan.md](docs/engine-plan.md) (plan and roadmap, section 14 = what is done, open and decided against),
 [docs/modules.md](docs/modules.md) (module format), [docs/hub.md](docs/hub.md) (the hub: contract of index, lock file,
 API and migration),
 [docs/app-sets.md](docs/app-sets.md) (app sets and apps), [docs/hermes.md](docs/hermes.md) (Hermes Agent on the MCP server;
@@ -27,7 +27,7 @@ The README is the short overview with screenshots; details belong in `docs/`.
 backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyproject.toml
   proxer/main.py         FastAPI app, all /api routes, serves the built UI from proxer/static/
   proxer/models.py       Pydantic models for every workspace file (VM, Host, Image, Baseline, JobDef, Integration,
-                         Certificate, Subnet, Settings)
+                         Certificate, Subnet, App, Settings)
                          and the strict option models per action (check_options)
   proxer/yamlcache.py    YAML reading for the workspace: a text that was read before is not parsed again (no secrets)
   proxer/store.py        Workspace git repo: read/write YAML, commit, migrations of old workspaces
@@ -53,7 +53,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/openchanges.py  What is saved but not rolled out (GET /api/open-changes, the bar on every page): the note
                          .proxer/rolled-out.json, kept by runs, plans and guest checks
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again
-  proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift interval, certificate renewal)
+  proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift and update check intervals, certificate renewal)
   proxer/notify.py       Sending to a Discord webhook, and the summary of new findings
   proxer/notifications.py  Global channels (Discord, ntfy, SMTP, webhook) and their events, sent by one worker thread; a new
                          event = an entry in models.NOTIFY_EVENTS + `notifier.emit(...)`;
@@ -186,7 +186,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
   src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, VmList (`#/machines`: VMs, containers and hosts), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
-                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Drift, Modules + ModuleEditor + Hub, Secrets,
+                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Deletions, Drift, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= Connections) + IntegrationEditor, Variables, CodeBrowser,
                          HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login
   src/components/        Shared UI (ui.tsx, icons.tsx, CatalogFilter, ModuleInputs, PlanTable, RunButtons, LiveStatus,

@@ -121,7 +121,7 @@ def run_checks(settings: Settings, status: StatusService, ssh_key: Path, passwor
     add(Check(id="mount", label=f"Shared storage mounted at {mount}", ok=writable,
               detail="" if writable else (f"{snippets} is not writable" if snippets.is_dir()
                                           else ("snippets/ is missing" if mount.is_dir() else "missing")),
-              hint="Re-run the host installer (it adds the bind mount; then restart the container), "
+              hint="Re-run the host installer (it adds the mount; then restart the container), "
                    "or see docs/first-deploy.md.",
               warn_only=True))
 
@@ -166,7 +166,8 @@ def run_checks(settings: Settings, status: StatusService, ssh_key: Path, passwor
             v = client.version()
         except ProxmoxError as e:
             add(Check(id="api", label="Proxmox API reachable", ok=False, detail=str(e),
-                      hint="Check the endpoint and 'skip TLS verification' in Settings."))
+                      hint="Check the endpoint and 'skip TLS verification' in Settings. Another address for the "
+                           "token: `proxer trust --endpoint URL`."))
             return checks
         add(Check(id="api", label="Proxmox API reachable", ok=True,
                   detail=f"{settings.proxmox_endpoint} (Proxmox VE {v.get('version', '?')})"))

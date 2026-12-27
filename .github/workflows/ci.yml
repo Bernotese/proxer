@@ -1,7 +1,7 @@
 # Proxer CI: lint and test on every pull request and on main; build and publish a release on tags.
 # Once a week it runs on main as well, for the dependency audits: a vulnerability becomes known
 # without a commit.
-# Tool versions are pinned to majors so updates stay predictable.
+# Actions, Python and Node.js are pinned to majors, uv and pip-audit to exact versions, so updates stay predictable.
 name: CI
 
 on:

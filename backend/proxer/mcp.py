@@ -50,7 +50,8 @@ INSTRUCTIONS = (
     "Every change is the same cycle: read (list_*, get_*, get_schema), change the spec (save_*: one git commit, "
     "nothing happens on Proxmox yet), preview (rollout_preview, plan), run (start_job, then get_job with wait "
     "until it has ended; list_actions has every action and its options), verify (status, get_drift). "
-    "Runs go one at a time. Destroying or replacing a VM needs explicit options and the user's consent. "
+    "Runs that could meet do not go together: 409, or queue=true to wait. "
+    "Destroying or replacing a VM needs explicit options and the user's consent. "
     "Secret values are only returned by reveal_secret and every reveal is audited. Your token's scope decides "
     "which tools you see; a refused call (403) is a missing right: tell the user, do not work around it. "
     "An answer with status waiting_for_approval means that nothing was deleted yet and a person decides. "
@@ -403,7 +404,7 @@ TOOLS: list[Tool] = [
          body=lambda a: {k: a[k] for k in ("version", "mode") if a.get(k) is not None},
          sample="/api/hub/modules/x/update", read_only=False, destructive=True),
     Tool("hub_remove", "Remove a module from the workspace. Refused while a machine, a physical host, the baseline, a "
-                       "job definition or an image's defaults uses it (the answer lists them).",
+                       "job definition, an image's defaults or the set of an app uses it (the answer lists them).",
          "DELETE", lambda a: f"/api/hub/modules/{_q(a['id'])}", {"id": S}, ["id"],
          sample="/api/hub/modules/x", read_only=False, destructive=True),
     # --- apps -----------------------------------------------------------------------------------
@@ -659,7 +660,7 @@ TOOLS: list[Tool] = [
                       "with the same params. Not for vm-restore.", "POST",
          lambda a: f"/api/jobs/{_q(a['id'])}/rerun", {"id": S, "queue": QUEUE}, ["id"],
          body=lambda a: {"queue": bool(a.get("queue"))}, sample="/api/jobs/x/rerun", read_only=False, destructive=True),
-    Tool("list_actions", "The actions start_job and the steps of a job definition can run: what each does, what "
+    Tool("list_actions", "The actions start_job can run, which job steps have too: what each does, what "
                          "`target` names and the JSON Schema of its options. action limits it to one.",
          "GET", lambda a: "", {"action": {"type": "string", "enum": list(ACTIONS)}}, sample="/api/jobs",
          local=_actions),
@@ -1214,8 +1215,8 @@ NOT_TOOLS: dict[str, str] = {
     **{r: "The configuration of Proxer itself is for a person in the web UI: it decides whom Proxer trusts" for r in (
         "GET /api/own-config", "PUT /api/own-config", "POST /api/own-config/certificate/check",
         "POST /api/own-config/certificate", "POST /api/own-config/restart")},
-    "GET /api/notifications/status": "Notification channels are tested by a person in the UI (Settings)",
-    "POST /api/notifications/test": "Notification channels are tested by a person in the UI (Settings)",
+    "GET /api/notifications/status": "Notification channels are tested by a person in the UI (page Notifications)",
+    "POST /api/notifications/test": "Notification channels are tested by a person in the UI (page Notifications)",
     "GET /api/health": "The liveness probe; proxer_info and doctor say more",
     "GET /api/jobs/{job_id}/stream": "A live stream; get_job with wait follows a run",
     "POST /api/hooks/jobs/{job_id}": "Called by other systems with a job's trigger token; run_job_def starts a job",

@@ -85,7 +85,7 @@ def _certificate_triggers(store: Store) -> list[Trigger]:
 
 
 def all_schedules(store: Store) -> list[Trigger]:
-    """Triggers from the four sources. A source that cannot be read (a broken proxer.yaml, an unreadable
+    """Triggers from every source. A source that cannot be read (a broken proxer.yaml, an unreadable
     folder) is logged and left out; it never takes the schedules of the others down with it."""
     out: list[Trigger] = []
     for what, source in (("job definitions", _job_triggers), ("images", _image_triggers),

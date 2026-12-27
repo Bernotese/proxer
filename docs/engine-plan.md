@@ -12,7 +12,7 @@ Status: accepted · 2026-12-12
 > webhooks and Discord notifications, the module editor, baseline (v0.4); the secret store with
 > environments and an audit trail, users and roles, image customisation (v0.5); the rollout page,
 > the MCP server, the vulnerability scan (v0.6); the system log (v0.7); see
-> [Current roadmap](#14-current-roadmap) for what came with 0.8 and 0.9. Modules added: ssh,
+> [Current roadmap](#14-current-roadmap) for what came with 0.8 and later. Modules added: ssh,
 > firewall, motd, zsh, compose-app, container, apache, mariadb, nfs, router. With 0.12 the
 > base setup and the router were split into one module per concern, and apt, sudo, journald, logrotate,
 > unattended-upgrades, prometheus, grafana and portainer were added.
@@ -65,14 +65,14 @@ or an AI can read and write.
 | Module runner | `proxer/engine/modules.py`, `proxer/engine/steps.py`, `proxer/engine/ssh.py` | Loads modules, renders steps, runs check/fix over SSH, handlers, facts. |
 | Image builder | `proxer/engine/images.py` | Cloud image → verified download → build VM → bake → template; one per image, replaced by a rebuild. |
 | Scheduler | `proxer/scheduler.py` | Starts due triggers: schedules of job definitions, image `schedule:` fields, the drift interval. (A backup runs as a step of a job definition, not as a schedule of its own.) |
-| Jobs | `proxer/jobs.py` | One mutating job at a time, persisted logs and events, SSE stream. |
+| Jobs | `proxer/jobs.py` | The runs: several at once when they cannot meet (`parallel_runs`), else a queue; persisted logs and events, SSE stream. |
 
 ## 3. Workspace layout
 
 ```
 proxer.yaml              settings: endpoint, defaults, storage names
 vms/<name>.yaml          one VM: hardware, network, image, modules + inputs
-images/<id>.yaml         one OS image: source URL, checksum, bake steps, retention
+images/<id>.yaml         one OS image: source URL, checksum, bake steps, schedule
 modules/<id>/            modules: installed from the hub or your own
 jobs/<id>.yaml           job definitions (pipelines, cron and API triggers)
 AGENTS.md                generated guide for AIs: formats, commands, rules
@@ -92,10 +92,10 @@ means copying one drifted field of a managed VM into its spec.
 
 | Spec field | Proxmox | Change type |
 |---|---|---|
-| `cores`, `memory_mb` | `cores`, `memory` | update, takes effect after reboot (marked "reboot required") unless hotplug is on |
+| `cores`, `memory_mb` | `cores`, `memory` | update, takes effect after a reboot (the plan says so) |
 | `disk.size_gb` | `scsi0` size | resize (grow only; shrink is refused) |
-| `network.bridge/vlan` | `net0` (MAC kept) | update |
-| `network.mode/address/gateway`, `user`, `ssh_keys` | `ipconfig0`, `ciuser`, `sshkeys` | update + cloud-init regenerate (applies on next boot) |
+| `networks[].bridge/vlan` | `net0`, `net1`, … (MAC kept) | update |
+| `networks[].mode/address/gateway`, `user`, `ssh_keys` | `ipconfig0`, `ipconfig1`, …, `ciuser`, `sshkeys` | update + cloud-init regenerate (applies on next boot) |
 | `tags`, `description`, `on_boot` | `tags`, `description`, `onboot` | update |
 | `started` | status | start / stop |
 | `node` | location | replace (destroy + create): needs `allow_replace` |
@@ -153,8 +153,8 @@ Step types (each has a check and a fix; all idempotent):
 Common keys on every step: `name`, `when` (Jinja expression), `notify`, `loop` (list; `item`
 in templates) and `register`. Steps always run as root (the planned `become` key was not
 built). The current format is in [modules.md](modules.md). Template context: `inputs` (this module's
-inputs), `vm` (the spec), `facts` (`os_id`, `os_version`, `codename`, `arch`, `hostname`),
-`secret(...)` for secret inputs.
+inputs), `vm` (the spec), `facts` (`os_id`, `os_version`, `codename`, `arch`, `hostname`, `cpus`,
+`memory_mb`, `interfaces`), `secret(...)` for secret inputs.
 
 **Why this is AI-friendly:** one file per module, a fixed small vocabulary, a JSON Schema
 (`GET /api/schema/module`), a generated `AGENTS.md`, and a dry-run that shows exactly what a
@@ -207,13 +207,13 @@ Build pipeline (all through the API plus the shared storage):
    image: the one of the build before is renamed `ubuntu-24-04-old` and deleted once the new one is
    ready (0.11; before that, `keep` versions named `<id>-<YYYYmmdd-HHMM>`).
 
-Shipped images: Ubuntu 26.04, Ubuntu 24.04, Ubuntu 22.04, Debian 13, Debian 12.
+Proxer ships no images; the hub has Ubuntu 26.04, 24.04 and 22.04, Debian 13 and 12, and Home Assistant OS.
 
 ## 8. Schedules
 
 Since 0.4, schedules are cron triggers on job definitions (`jobs/<id>.yaml`, `triggers.schedules`);
 entries from the old `schedules.yaml` are migrated into job definitions on start and the file is
-removed (0.8). The scheduler starts due jobs (queued if one is running), records the last run and result,
+removed (0.8). The scheduler starts due jobs (queued when a run is in the way), records the last run and result,
 and shows the next run in the UI. Image `schedule:` fields and the drift interval stay built in.
 
 ## 9. UI, API and code parity
@@ -235,7 +235,7 @@ and shows the next run in the UI. Image `schedule:` fields and the drift interva
   exec, because Proxer downloads images itself instead of using `download-url` (see section 7).
   (The plan listed `Sys.Modify`, `Datastore.AllocateTemplate` and
   `VM.GuestAgent.Unrestricted`; none is granted.)
-- **Storage:** the installer creates a directory storage `proxer` (content `snippets,import`)
+- **Storage:** the installer creates a directory storage `proxer` (content `snippets,import,vztmpl`)
   at `/var/lib/proxer-storage` on the host and bind-mounts it into the LXC. The API cannot
   upload snippets, and cloud-init vendor data is how the guest agent gets in.
 - **Disk import:** PVE 8.4+/9 accept `import-from` on disk options and `.qcow2` names for the
@@ -254,7 +254,7 @@ The "State" column is brought up to date as of 0.16; the version numbers the pla
 | Secrets | DB passwords, tokens: kept out of git, injected at runtime | done: the secret store (v0.5) |
 | Snapshots before risky changes | one-click rollback when an apply or module run breaks a VM | decided against (2026-12): see the list in section 14 |
 | Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | done after 0.13 |
-| Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | done: Discord per job definition; global channels (Discord, ntfy, e-mail, webhook) for failed runs, image builds, certificates and backups, missed schedules, the git mirror, locked logins, new drift, findings and updates, changed machines and successful runs |
+| Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | done: global channels (Discord, ntfy, e-mail, webhook), which a job can also name for itself, for failed runs, image builds, certificates and backups, missed schedules, the git mirror, locked logins, new drift, findings and updates, changed machines and successful runs |
 | IP address management | avoid collisions, hand out static IPs from a range | done: subnets (Network > Addresses) |
 | DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under Integrations (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
 | LXC guests | many homelab services run better as containers | done: `type: container` |
@@ -332,10 +332,13 @@ A page that shows what runs where and which job is behind it.
 Also since then, from the earlier open list: a git mirror of the workspace, service checks of modules, IP address
 management (subnets), the caddy module in the hub, signed release manifests, and app sets with their apps and the pages for them.
 
-Open, in no fixed order:
+Done in 0.20 to 0.23: the page Requirements, space checks and newer versions of container images, appliances (Home Assistant OS),
+capacity warnings, a queue and runs at the same time, deletions of API tokens that wait for approval, renaming and duplicating
+machines, the page Checks, modules explained in words. Done after 0.23.0: the configuration of the service and the update of
+Proxer in the web UI.
 
-- NFS shares of a connected NAS offered for choice in module inputs.
-- Pending TrueNAS updates shown in the UI.
+Open:
+
 - Signed release tags.
 
 Decided against for now (2026-12):

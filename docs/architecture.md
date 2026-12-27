@@ -54,7 +54,7 @@ AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, space.json, service-checks/,
                       outputs.json (addresses), rolled-out.json (what of the spec is rolled out),
                       restores/ (a restore that is under way), rename.json (a rename that is under way),
-                      schedules.json (trigger state), job-tokens.json
+                      schedules.json (trigger state), hosts.json (connection checks), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
                       vault-audit.jsonl, audit.jsonl (audit log),
                       integrations.json (DNS records, proxy hosts and NAS items Proxer owns,
@@ -62,9 +62,11 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       osv/ (advisory cache), ssh/, certificates.json (per certificate: last
                       attempt, result, error, expiry, pending deploy job), subnet-scans.json
                       (addresses that answered the last scan), hub/ (cached indexes), restore-tests/ (reports),
-                      apps.json (published addresses), survey.json, analysis.json, git-sync.json, notify.json,
+                      apps.json (published addresses), apps-running.json, survey.json, analysis.json, git-sync.json, notify.json,
                       own-backup.json (how the last copy on the NAS went), deletions.json (deletions that wait
-                      for a person, and the last 100 decided ones; the stored request is encrypted)
+                      for a person, and the last 100 decided ones; the stored request is encrypted),
+                      pending-commits.json (saved, but not committed yet), releases.json and self-update.json
+                      (releases of Proxer, its last update), hub-migrated (marker), own-backup-id
 ```
 
 Next to the workspace, `/var/lib/proxer/acme/{production,staging,server-<host>-<hash>}/{config,work,logs}`
@@ -113,7 +115,8 @@ Rules:
 - **The Proxmox token is bound to one endpoint** (`PROXMOX_VE_ENDPOINT` in `secrets.env`) and the
   certificate is verified against the pinned cluster CA (`pve-ca.pem`); API tokens have scopes
   (read, write, admin, secrets). Users, API tokens, the system log, the audit log, notifications, machine groups, the
-  login provider, writing settings and the git remote, handing over an imported VM, submitting an app set
+  login provider, the service's own configuration, starting an update of Proxer, writing settings and the git remote,
+  the target of Proxer's own backups, handing over an imported VM, submitting an app set
   and managing secret environments need the admin role or an admin token. Revealing a vault value does not
   depend on the role alone: it needs read access to the entry's environment, for a user and for
   a token alike (admins have it in every environment).
@@ -224,6 +227,13 @@ the workspace holds at that moment, so existing jobs keep running.
 | `backups.py` | Backups of the machines: settings of a backup server's datastore (check, apply, certificate pinning), vzdump runs, what is backed up when. |
 | `certs.py` | Let's Encrypt certificates: when one is due, the Certbot run, the DNS-01 hooks, the write to the secret store, the deploy job afterwards. |
 | `dnscheck.py` | A minimal DNS client: is a TXT record on every authoritative name server of its zone? |
+| `restore.py`, `restoretest.py`, `restore-net.sh` | Restore of a machine in place, restore tests and the network for them (see Integrations). |
+| `servicechecks.py`, `explain.py` | The service checks of a module (see [Service checks](#service-checks)); what a module does in words, read from its steps. |
+| `hosts.py`, `analyze.py`, `bootstrap.sh` | Physical hosts: bootstrap package, connection check, application analysis and its import. |
+| `appsets.py`, `appupdate.py`, `setdraft.py`, `setshare.py`, `survey.py`, `offers.py`, `publish.py` | App sets and apps: format and derived modules, updates, a draft from a compose file, sharing, what is on the machines and what of it fits, the address of an app. |
+| `declared.py` | Job steps whose options are the desired state (see Integrations): find, add, move. |
+| `space.py` | Space check: disks of the machines and storages of Proxmox. |
+| `ssh.py` | The OpenSSH client wrapper, one shared connection per guest. |
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |
 
@@ -740,8 +750,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, POST | `/api/hosts/{name}/analysis`, `/analyze`, `/import` | Application analysis, started by a person only: no run or schedule calls it. The import writes modules, the host file and secrets, all or nothing |
 | GET | `/api/certificates`, `/api/certificates/{id}` | Certificate definitions with `status` (`state`: valid, expiring, expired, failed, never; expiry, last attempt, result, error, next renewal); `broken` lists files that do not load |
 | PUT, DELETE | `/api/certificates/{id}` | Create or change a definition (`?create=true`: 409 when it exists; the DNS connection must be able to set TXT records, the deploy job must exist, the author needs write access to the target secret's environment and jobs must be allowed there); remove it (the secret stays). Issuing is the job action `certificate` |
-| GET | `/api/checks` | Every check that repeats (drift, updates, service checks, disk space, certificates, backups, restore tests): on or off, where that is set, last result, channels that are told (`checks.py`; stores nothing) |
-| GET | `/api/schedules` | All cron triggers (jobs, images, drift) with next and last run (read-only: schedules are triggers of job definitions) |
+| GET | `/api/checks` | Every check that repeats (drift, updates, service checks, disk space, certificates, backups, restore tests, releases of Proxer): on or off, where that is set, last result, channels that are told (`checks.py`; stores nothing) |
+| GET | `/api/schedules` | All cron triggers (jobs, images, drift, update check, certificate renewal) with next and last run (read-only: schedules are triggers of job definitions) |
 | GET | `/api/status`, `/api/vms/{name}/status`, `/api/nodes` | Live status, node usage, storages, bridges |
 | GET | `/api/container-templates` | System templates for containers, read live (`?node=`): `id` (a container's `image`), version, `downloaded` |
 | GET | `/api/doctor`, `/api/proxmox/check` | Readiness checks |
@@ -830,7 +840,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, PUT, DELETE | `/api/app-sets`, `/api/app-sets/{id}`; POST `/api/app-sets/check` | The app sets of the workspace, one folder per version |
 | POST | `/api/app-sets/running`, `/api/app-sets/draft` | What runs in Docker on a machine; a set made from it or from a compose file, saved nowhere and without its passwords |
 | GET, POST | `/api/app-sets/{id}/share`, `.../archive`, `.../submit` | What others would get, the archive for another Proxer, the pull request to the hub (admins) |
-| POST | `/api/jobs` `{action, target, options, queue}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the `job` that is in the way when it cannot start now. `configure`, `check`, `power` and `updates` take several machines as `options.machines` instead of a target; `vm-rename` (target = the new name, `options.old`) is started by the rename |
+| POST | `/api/jobs` `{action, target, options, queue}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `restore-test` (target = machine, or `options.count` machines), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the `job` that is in the way when it cannot start now. `configure`, `check`, `power` and `updates` take several machines as `options.machines` instead of a target; `vm-rename` (target = the new name, `options.old`) is started by the rename |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE. A waiting run has `position`, `waits_for` and `waits_why` |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel, or take a waiting run out of the queue (`{waiting}`: only that); run again (`{queue}`) |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
@@ -890,11 +900,11 @@ as the same user resumes; a login as another user, or leaving the dialog, reload
 
 API tokens (`pxr_…`, stored as SHA-256) carry a scope and an optional expiry: `read` tokens GET
 (plus a few POSTs that change no file of the spec and no machine: `/api/preview`, `/api/plan/preview`,
-`/api/images/preview`, `/api/apps/preview`, `/api/app-sets/check`, `/api/job-defs/preview-hosts`,
+`/api/images/preview`, `/api/apps/preview`, `/api/image-updates/preview`, `/api/app-sets/check`, `/api/job-defs/preview-hosts`,
 `/api/cron/preview`, `/api/secrets/generate`, `/api/hub/refresh`; not the Proxmox import and not the
 `GET`s below `/api/integrations/{id}/proxy/`), `write` tokens may
 not touch the admin-only routes (see *Rules* above), `admin` tokens may do everything, and
-`secrets` tokens reach only the secret store (and `/api/auth/me`). Every response carries a CSP and `X-Frame-Options: DENY` (not `/api/docs`, whose
+`secrets` tokens reach only the secret store (and `/api/auth/me`, their own requests under `/api/deletions`, and the MCP server). Every response carries a CSP and `X-Frame-Options: DENY` (not `/api/docs`, whose
 Swagger UI loads from a CDN). Writes with a foreign `Origin` header are refused
 (CSRF), and five failed logins lock that client out for 15 minutes or until the owner's password is set anew. `PROXER_AUTH=off` hands
 login to a reverse proxy.

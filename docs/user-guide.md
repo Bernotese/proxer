@@ -100,6 +100,9 @@ The UI, the API and this guide use these words in one meaning each.
   Debian 13 of Proxer's container, and the installer says so. Tested with 8.4.21 and 9.3.
 - `default_node` in Settings selects the node, by default the one Proxer runs on. In a cluster see
   [Proxmox cluster](#proxmox-cluster).
+- Internet access from the host and from the container: Debian and Ubuntu mirrors, cloud images,
+  and nodejs.org for the one-time UI build.
+- Guests: Ubuntu or Debian (apt and systemd).
 
 ### Proxmox cluster
 
@@ -116,9 +119,6 @@ node works as on a single host. For a machine on another node, set **Node** on i
 - **Proxer does not move machines.** Move them in Proxmox, by hand or through high availability. Proxer finds the
   machine on its new node and keeps configuring it. The plan shows the node as different: press **Adopt** on the
   Drift page. Rolling it out instead would build the machine again, which needs the **Allow replacing** tick.
-- Internet access from the host and from the container: Debian and Ubuntu mirrors, cloud images,
-  and nodejs.org for the one-time UI build.
-- Guests: Ubuntu or Debian (apt and systemd).
 
 ### Run the installer
 
@@ -223,7 +223,7 @@ Inside the **container**:
 | `/etc/proxer/ssh/id_ed25519` | Proxer's SSH key for the VMs |
 | `/etc/proxer/admin.hash`, `session.key`, `api-tokens.json` | Login and API tokens |
 | `/etc/proxer/vault.key` | Key of the secret store (created on first start, mode 600) |
-| `/etc/proxer/proxer.env` | Service environment (rewritten on every update) |
+| `/etc/proxer/proxer.env` | Service environment (an update rewrites the installer's lines and keeps the ones you added) |
 | `/var/lib/proxer/workspace` | The workspace (git repository) |
 | `/var/lib/proxer/backups` | Daily backups |
 | `/var/lib/proxer/acme` | Certbot's data for [certificates](#certificates): ACME account keys and its own copies (mode 700; not in backups, re-created when missing) |
@@ -281,10 +281,9 @@ and Images → From the hub. It never shows in a workspace that already has a mo
 - **Login provider:** People can also sign in through an OpenID Connect provider, see
   [Login provider](#login-provider).
 - **External login:** If a reverse proxy with its own login (Authelia, Authentik) sits in front,
-  you can turn off the built-in login with `PROXER_AUTH=off`. Set it in a systemd drop-in
-  (`systemctl edit proxer`, then `[Service]` and `Environment=PROXER_AUTH=off`), because
-  `/etc/proxer/proxer.env` is rewritten on every update. Only do that if the port cannot be
-  reached any other way.
+  you can turn off the built-in login: add the line `PROXER_AUTH=off` to `/etc/proxer/proxer.env`
+  in the container (an update keeps it) and restart the service (`systemctl restart proxer`). Only
+  do that if the port cannot be reached any other way.
 
 If no password is set yet, the login page tells you to run `proxer passwd` in the container.
 
@@ -315,7 +314,8 @@ many there are. The page changes nothing itself; every part opens the page behin
   its number.
 
 Each part loads on its own, so the page also works without a Proxmox token or while one source
-fails; it then says what is missing. The live state is read every 5 seconds, the rest every 30. The
+fails; it then says what is missing. The live state is read every 5 seconds, the runs every 10, most of the
+rest every 30, and what is slow to read, such as backups and disk space, every 5 minutes. The
 list of all machines is the **Machines** page (`#/machines`).
 
 ### What needs what
@@ -645,7 +645,8 @@ template. New VMs are always cloned from the **newest** template of their image.
 
 Proxer itself brings no image definitions. They come from the [hub](hub.md) (**From the hub**, see
 below), or you write your own (**Own image**). The official hub offers `ubuntu-26.04`, `ubuntu-24.04`,
-`ubuntu-22.04`, `debian-13` and `debian-12` (all amd64), and `home-assistant-os`, which is an
+`ubuntu-22.04`, `debian-13` and `debian-12` (all amd64), `ubuntu-24.04-ai-host` (the same Ubuntu with
+the CPU type `host`, for the module set *AI host*), and `home-assistant-os`, which is an
 [appliance](#appliances-home-assistant-os).
 
 ### Build an image
@@ -672,8 +673,8 @@ example because you made linked clones of it by hand) stays as `<image>-old`, th
 and the next build tries again. The first build after an update from Proxer 0.10 or older also
 removes the templates it left (`<image>-<YYYYmmdd-HHMM>`, two per image).
 
-If the build fails, the build VM is kept so that you can look at its console. Delete it by hand
-afterwards.
+If the build fails, the build VM is kept so that you can look at its console. The next build of the
+same image removes it.
 
 The Images page shows the built template (VM ID and name) for every image.
 
@@ -925,7 +926,7 @@ system, a partition "rest of the disk" that is not the last one.
 
 Two things make a layout real. A rollout (its part on Proxmox, `apply`) adds the disks on Proxmox (slots `scsi10`, `scsi11`, … in
 the order of the list, so a disk you attached by hand is never taken for one) and grows them. The
-module **`disks`** ("Disks and file systems", in the baseline by default) sets them up on the guest:
+module **`disks`** ("Disks and file systems", part of the module set *Base setup*) sets them up on the guest:
 GPT partition table, partitions, file systems, an `/etc/fstab` entry by UUID, mount. It has no
 inputs: the layout of the machine is its input. A machine with partitions but without that module
 shows a warning.
@@ -1195,7 +1196,7 @@ Both start a run and open its log. Viewers see neither. The preview of everythin
 **Review and roll out** in the [bar with open changes](#changes-not-rolled-out).
 
 A power action is one-off: it does not change the spec. Shut down and Reboot ask first
-(the dialog also offers a hard **Stop**). If the spec says *Running* and you shut the machine
+(the dialog of Shut down also offers **Stop (hard)**). If the spec says *Running* and you shut the machine
 down, it then shows "should be running", counts as drift, and the next deploy or apply starts
 it again. The dialog therefore offers **Also set `started: false` in the spec** (one commit);
 starting a machine whose spec says stopped offers the reverse.
@@ -1676,6 +1677,8 @@ a module from the hub changes your copy in the workspace: it becomes *modified*.
 | Inputs | The settings a machine fills in: key, type (string, text, int, bool, list, choice, secret), label, default, help, required, and validation (pattern, min/max, options) |
 | Steps | The steps in order. *Add step* offers the ten step types; each step gets a form with its parameters, and *Conditions, loop and handlers* for `when`, `loop`, `notify` and `register`. Move, duplicate and delete steps. |
 | Handlers | Steps that run once at the end when a notifying step changed something (e.g. reload nginx) |
+| Service checks | What has to answer when the module works, see [below](#service-checks-does-it-really-answer) |
+| Removal | The steps that take the module off a machine again, see [below](#removing-a-module-from-a-machine) |
 | Templates & files | The `templates/*.j2` and `files/*` of the module |
 | YAML | The `module.yaml` the form produces. *Edit as YAML* lets you write it by hand; *Apply to form* reads it back, or save it as written (comments are kept). |
 
@@ -1697,8 +1700,8 @@ before a run, so a typo in a port or a database name is caught before it reaches
 ### Baseline: what every machine gets
 
 The baseline (`baseline.yaml` in the workspace) is a list of modules, with values, that every
-machine gets **before its own modules**. By default it holds the base setup of a machine, one
-module per concern: **Disks and file systems**, **QEMU guest agent**, **Timezone**, **APT packages**, **Unattended upgrades**,
+machine gets **before its own modules**. It is empty until you fill it: the setup at the first login
+offers the module set *Base setup* for it, one module per concern: **Disks and file systems**, **QEMU guest agent**, **Timezone**, **APT packages**, **Unattended upgrades**,
 **SSH hardening** and **Journal (journald)**. Edit it with **Edit baseline** on the Modules page:
 tick modules, set their values, switch the baseline off, or exclude machines. A machine can also
 opt out in its editor (Modules tab, *This machine gets the baseline*). When a machine lists a
@@ -1719,7 +1722,8 @@ workspace (History). A module `base` or `router` of your own in `modules/` is le
 ### Modules of the hub
 
 Proxer ships no modules itself. They are installed from the hub ([hub.md](hub.md)) into `modules/` of
-your workspace, one by one or as a set (`base` is the base setup below, `router` the router modules).
+your workspace, one by one or as a set (`base` is the base setup below, `router` the router modules,
+`gitlab` GitLab with a runner, `ai-host` a machine for AI coding projects).
 A workspace that was created with Proxer 0.12 or older keeps the modules it uses: the upgrade copies
 them into `modules/` once, unchanged. These are the modules of the official hub:
 
@@ -1738,8 +1742,8 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `sudo` | Who may use sudo with or without a password, own sudoers rules and sudo's defaults in `/etc/sudoers.d/60-proxer-sudo`, checked with `visudo` before it is put in place; Proxer's own login always keeps its access | `admins`, `nopasswd_admins`, `rules`, `timestamp_timeout`, `log_commands`, `use_pty`, `passwd_tries` |
 | `firewall` | ufw: deny incoming except SSH and the listed ports, optionally only from one network | `allow` (e.g. 80/tcp), `allow_from` (CIDR) |
 | `docker` | Docker Engine and the compose plugin from the official repository, with log rotation | `users` (empty = the machine's user), `log_rotation`, `log_max_size`, `log_max_files` |
-| `compose-app` | One Docker Compose stack in `/opt/stacks/<name>`; checks that all services run. Needs `docker`. | `name`, `compose` (compose.yaml), `env` (.env file, in git), `env_secret` (vault entry of kind text holding the .env with passwords) |
-| `container` | One container with `docker run`, no compose file; recreated when an input changes, started when it is not running. Needs `docker`. | `name`, `image`, `ports`, `volumes`, `env`, `restart` |
+| `compose-app` | One Docker Compose stack in `/opt/stacks/<name>`; checks that all services run. Needs `docker`. | `name`, `compose` (compose.yaml), `env` (.env file, in git), `env_secret` (vault entry of kind text holding the .env with passwords), `check_url` (page that must answer) |
+| `container` | One container with `docker run`, no compose file; recreated when an input changes, started when it is not running. Needs `docker`. | `name`, `image`, `ports`, `volumes`, `env`, `restart`, `check_url` (page that must answer) |
 | `nginx` | Nginx with a static site or a reverse proxy (with WebSocket support). Conflicts with `apache`. | `server_name`, `proxy_pass`, `max_body_size` |
 | `apache` | Apache with a static site or a reverse proxy. Conflicts with `nginx`. | `server_name`, `proxy_pass` |
 | `caddy` | Caddy as reverse proxy or static web server, one `name = target` per line, with automatic HTTPS (Let's Encrypt), its own authority for internal names, or a certificate of the `ssl` module; checked with `caddy validate` before it is used. Conflicts with `nginx` and `apache`. | `sites`, `https` (public, internal, files, off), `email`, `cert_path`, `key_path`, `insecure_targets`, `compress`, `extra` |
@@ -1762,27 +1766,29 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `dns-forwarder` | Caching DNS forwarder on one network of the machine (dnsmasq), with a local domain for the names of DHCP clients | `interface`, `upstream`, `local_domain`, `cache_size` |
 | `router-firewall` | Firewall of a router (nftables table `inet proxer_router_fw`): forwarding dropped except LAN to WAN, replies, port forwards and allowed networks; the router's own ports limited. Needs `router`. | `wan`, `lan`, `trust_lan`, `input_allow`, `allow_from_wan` |
 | `port-forward` | Port forwards from the WAN to machines in the LAN (nftables table `inet proxer_portfwd`). Needs `router`. | `wan`, `lan`, `forwards` (`8080/tcp=10.10.0.10:80`) |
-| `nfs` | Mounts NFS shares through /etc/fstab (optionally as systemd automounts); `remove` unmounts and deletes entries | `mounts` (one `server:/export /mnt/point [options]` per line), `options`, `version`, `automount`, `idle_timeout`, `remove` |
+| `nfs` | Mounts NFS shares through /etc/fstab (optionally as systemd automounts); `remove` unmounts and deletes entries | `name`, `mounts` (one `server:/export /mnt/point [options]` per line), `options`, `version`, `automount`, `idle_timeout`, `remove` |
 | `ssl` | A TLS certificate from the secret store (certificate, chain, private key 0600) at paths you choose; reloads or restarts the services that use it when a file changed. See [Certificates](#certificates). | `certificate`, `private_key`, `chain` (secret references), `fullchain_path`, `key_path`, `cert_path`, `chain_path`, `owner`, `group`, `key_mode`, `cert_mode`, `reload`, `restart`, `command` |
 | `ssh` | OpenSSH server settings in a drop-in that wins over the others, checked with `sshd -t` before it is used; never locks Proxer out | `port` (+ `confirm_port`), `password_auth`, `pubkey_only`, `permit_root_login`, `allow_users`, `allow_groups`, forwarding toggles, `modern_crypto`, `banner`, `authorized_keys` |
-| `motd` | Removes the vendor login message and installs a fast, colourful status screen (system, storage, network, updates, reboot, Docker, last login, Proxer modules) | `banner`, `banner_text`, `colors`, `accent`, `compact`, `message`, `show_docker` |
+| `motd` | Removes the vendor login message and installs a fast, colourful status screen (system, storage, network, updates, reboot, Docker, last login, Proxer modules) | `banner`, `banner_text`, `colors`, `accent`, `compact`, `message`, `show_docker`, `disable_vendor` |
 | `users` | Login users with SSH keys, groups and optional sudo; deletes the accounts you list as removed (their home directories stay) | `users`, `ssh_keys`, `sudo`, `groups`, `shell`, `absent` |
 | `zsh` | zsh with autosuggestions, syntax highlighting, fzf and a fast git-aware prompt for every user; good for the baseline | `users`, `prompt`, `fzf`, `starship`, `history_size`, `aliases`, `extra_aliases`, `extra` |
 | `claude-code` | Claude Code from Anthropic's apt repository; every user signs in once with `claude` | `channel`, `settings` (managed settings, JSON) |
 | `codex` | OpenAI's Codex for every user of the machine, with daily updates; every user signs in once with `codex login --device-auth` | `version`, `auto_update`, `config` (TOML) |
 | `docker-sandboxes` | Docker Sandboxes (`sbx`): coding agents each in a microVM of its own. Ubuntu 24.04 or newer in a VM with the CPU type `host` (nested virtualization), not in a container. A sandbox stops when its last session ends; `sbx run -d` keeps it running. | `user`, `docker_id`, `docker_token`, `network` |
 | `hermes-agent` | Hermes Agent as a service, with its web app on port 9120 (local, or with a password on the network). Needs 4 GB of memory. | `webapp`, `port`, `webapp_user`, `webapp_password`, `public_url`, `trusted_proxies`, `auto_update` |
+| `ai-projects` | A list of projects for coding agents, each with a sandbox that keeps running (Claude Code and Codex in it) and a Hermes agent of its own. Ubuntu only. Needs `docker-sandboxes` and `hermes-agent`; all three are the module set *AI host*. | `projects` (one per line), `cpus`, `memory_gb`, `provider`, `model`, `claude_token`, `claude_api_key`, `openai_api_key` (secrets) |
 | `gitlab-ce` | GitLab Community Edition: git, issues, CI/CD, optionally a container registry. For a machine of its own with 4 GB of memory at least, better 8 GB. Updates stop at the versions GitLab must not skip. | `external_url` (empty = the machine's address), `http_port`, `trusted_proxies`, `certificate`, `certificate_key`, `root_password` (secret, first run only), `root_email`, `sign_up`, `ssh_port`, `registry_url`, `registry_port`, `memory`, `extra_config` |
 | `gitlab-runner` | Runs GitLab's CI/CD jobs in Docker containers or a shell. Next to `gitlab-ce` it registers itself (module set *GitLab*), for another GitLab enter its address and a runner token. | `url`, `token` (secret), `name`, `tags`, `run_untagged`, `executor`, `image`, `concurrent`, `privileged`, `volumes`, `extra_hosts`, `ca_file` |
 
-Modules run in this order: `requires` first, then `order` (the base setup 0 to 2, ssh 3, firewall 5,
-docker 10, the router modules 20 to 24, most others 50, the exporters for databases and containers 60,
-database dumps 80, restic 90), then the order on the VM. If a module needs
+Modules run in this order: `requires` first, then `order` (the base setup 0 to 2, ssh and sudo 3, firewall 5,
+docker and users 10, the router modules 20 to 24, nfs 30, databases, `ssl`, GitLab and the AI tools 40, modules that name
+no order, such as the web servers and `compose-app`, 50, the exporters for databases and containers 60,
+database dumps and zsh 80, restic and motd 90), then the order on the VM. If a module needs
 another one that is not ticked, the machine editor shows "Needs the … module too" with a button to
 add it; conflicting modules are flagged.
 
-Taking a module off a machine stops Proxer from managing that part; it does not undo what the
-module set up. Where a module has an *Enabled* switch (`unattended-upgrades`, `ssh-hardening`),
+Unticking a module on a machine stops Proxer from managing that part; it does not undo what the
+module set up ([Removing a module from a machine](#removing-a-module-from-a-machine) is the other way). Where a module has an *Enabled* switch (`unattended-upgrades`, `ssh-hardening`),
 switch it off and run Configure once to have its files removed, then take the module off.
 
 ### Monitoring: node exporter, Prometheus, Grafana
@@ -2203,7 +2209,8 @@ where it comes from:
 |---|---|
 | module default | Set nowhere; the `default` in `module.yaml` |
 | baseline | Set in `baseline.yaml` (for modules that come from the baseline) |
-| machine | Set in `vms/<name>.yaml`; wins. If a machine lists a baseline module itself, only its own values count |
+| machine | Set in `vms/<name>.yaml` or `hosts/<name>.yaml`; wins. If a machine lists a baseline module itself, only its own values count |
+| app | Set by an [app](#apps-finished-applications) on the machine; change it in the app |
 | unset | No value; a required one is flagged as missing |
 
 Views:
@@ -2246,7 +2253,7 @@ For each item you can:
 
 | Button | Effect |
 |---|---|
-| **Adopt** | Copies the value that Proxmox has into the spec, and commits it. This works for cores, memory, disk size, bridge, VLAN, tags, description, start on boot, running state, user and IP configuration, and for a pending replace: adopting image, storage or node sets the spec back to what the VM has, so it is kept. SSH keys cannot be adopted. Proxer adopts **the value you saw**: it reads Proxmox again, and if the value changed since the drift check (or no longer differs), nothing is written and the message says what Proxmox has now. Run **Check drift** again and decide anew. |
+| **Adopt** | Copies the value that Proxmox has into the spec, and commits it. This works for cores, memory, disk size, swap, nesting and volume sizes of a container, bridge, VLAN, tags, description, start on boot, running state, user and IP configuration, and for a pending replace: adopting image, storage or node sets the spec back to what the VM has, so it is kept. SSH keys cannot be adopted. Proxer adopts **the value you saw**: it reads Proxmox again, and if the value changed since the drift check (or no longer differs), nothing is written and the message says what Proxmox has now. Run **Check drift** again and decide anew. |
 | **Revert…** | Opens the Rollout page for this VM. It shows everything an apply would change on it (the drifted value and any spec change you saved but did not roll out yet); **Infrastructure only** (under **More options**) then puts Proxmox back to the spec. Nothing is applied before you start it there. |
 | **Fix** | Runs configure for this VM (all its modules), so that the guest goes back to what the modules describe. |
 
@@ -2289,7 +2296,7 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
 - **Host scope:** *all machines*, or machines by name and/or tag, minus *except*. The editor shows
   which machines match right now. Machines that are not started in the spec are skipped, unless
   you named them.
-- **Modules** (configure, check, deploy): *each VM's own* runs the modules every machine has in its
+- **Modules** (configure, check, deploy): *Each machine's own* runs the modules every machine has in its
   spec (baseline first), like the Configure button. *These modules* runs exactly the modules you
   list, with the inputs you set, on every matched machine, like an Ansible playbook against the
   inventory. Secret inputs of such a list are stored in the secret store
@@ -2503,12 +2510,12 @@ alerts* on the page Notifications one for new vulnerabilities (`alerts.discord_w
 them, in one commit: with the same webhook, the same mention, and told about the same things as before. Jobs with
 the same secret and mention share a channel, and a channel you already have for that secret is used. Two secrets that
 hold the same URL stay two channels; if both are told about the same thing, untick it on one of them. The old
-fields are deprecated: 0.21 still reads them when a file or an API request brings them back, and turns them into
-channels at its next start; the version after it ignores them.
+fields are deprecated: Proxer still reads them when a file or an API request brings them back, and turns them into
+channels at its next start; a later version will ignore them.
 
 There can be 20 channels. If all are taken and none fits, the old field stays, still works, and the system log names
 it at every start. Then remove a channel you do not need, restart Proxer, and look on the Notifications page whether
-the new channel is there **before** you update to the version after 0.21.
+the new channel is there, because a later version will not read the old field.
 
 ### Space check: warn before a disk is full
 
@@ -2695,8 +2702,9 @@ JSON Schemas for every file type are at `/api/schema/vm`, `/api/schema/image`,
 `/api/schema/job`, `/api/schema/integration`, `/api/schema/certificate`, `/api/schema/subnet`,
 `/api/schema/app` and `/api/schema/app-set`.
 
-A broken YAML file in `vms/` makes most pages fail until you fix it. Use the API where you can,
-because it validates input first.
+A broken YAML file in `vms/` is left out until you fix it: the machine is missing from the lists, and the overview
+names the file. A broken `proxer.yaml` or `baseline.yaml` makes most pages fail. Use the API where you can, because it
+validates input first.
 
 ### Mirror the workspace in a private git repository
 
@@ -2773,7 +2781,7 @@ Every token has a **scope** and can **expire**:
 
 | Scope | May |
 |---|---|
-| `read` | `GET` everything except what is for admins (users, tokens, the system log, the audit log, notification tests, machine groups, the login provider), plus the POSTs that change nothing: `/api/preview`, `/api/images/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/hub/refresh`, `/api/apps/preview`, `/api/app-sets/check` and `/api/secrets/generate`. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
+| `read` | `GET` everything except what is for admins (users, tokens, the system log, the audit log, notification tests, machine groups, the login provider, the configuration of Proxer itself) or needs `write` (the import of machines from Proxmox, the proxy hosts read from a proxy), plus the POSTs that change nothing: `/api/preview`, `/api/plan/preview`, `/api/images/preview`, `/api/image-updates/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/hub/refresh`, `/api/apps/preview`, `/api/app-sets/check` and `/api/secrets/generate`. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
 | `write` (default) | Everything a deploy needs: VMs, images, modules, jobs, runs. Not users, tokens, the system log, the audit log or `PUT /api/settings` |
 | `admin` | Everything |
 | `secrets` | Only the secret store (`/api/secrets*`, `/api/secret-envs`, `/api/secret-approvals`), within the environments the token is granted; for agents and CI that only fetch secrets |
@@ -2819,7 +2827,7 @@ shows what goes, which disks or data are lost, which token asked and when the re
 |---|---|
 | Runs | `destroy`, `vm-restore`, `module-remove`, `app-remove`, `pbs-apply` (retention); `apply` and `deploy` with `allow_destroy` or `allow_replace`; `dns-apply`, `proxy-apply` and `nas-apply`, unless `delete` is `false` |
 | Workspace | Removing a machine, host, module, image, app, app set, job, subnet, certificate or connection, releasing an address, and replacing your own changes with the hub's version |
-| Secret store and keys | Deleting a secret or an environment, withdrawing an approval, forgetting a host key |
+| Secret store and keys | Deleting a secret or an environment, withdrawing an approval, revoking a job's trigger token, forgetting a host key |
 | Jobs | Starting (or repeating) a job with such a step. Saving one that starts by itself: with a schedule, a trigger token, or after a certificate renewal. Removing a step that declares a DNS record, proxy host or share, giving it another name or domain, and other retention rules for a backup server |
 
 Creating, changing, deploying, updating and power on or off do not ask.
@@ -2910,8 +2918,8 @@ change the spec and start runs, a `secrets` token only the secret-store tools (w
 was granted), and every change is a git commit with the token's name as author. Machine groups limit a
 token to some machines here as everywhere. If the token's [deletions need
 approval](#deletions-that-need-your-approval), a call that deletes answers that it waits, and `get_deletion` has the decision.
-The tools of the last row need an `admin` token. Give each
-agent its own token so you can revoke it alone.
+The tools of the last row need an `admin` token, and so do `manage_imported_vm`, `submit_app_set` and
+`set_own_backup_target`. Give each agent its own token so you can revoke it alone.
 
 **What has no tool, on purpose** (`guide('limits')` gives an agent the same list):
 
@@ -2920,7 +2928,8 @@ agent its own token so you can revoke it alone.
   secret environment, and a job's trigger token. An agent with an admin token could otherwise give itself
   more rights. These stay with a person, in the UI or the CLI.
 - Testing a notification channel (Notifications page), uploading a module archive (an agent writes a module with
-  `save_module`), logging in and out, and the update of Proxer itself (`proxer_update_check` only reads).
+  `save_module`), logging in and out, the configuration of Proxer itself (Settings > Proxer service), and its update
+  (`proxer_update_check` only reads).
 
 ### Common API calls
 
@@ -2977,8 +2986,8 @@ are the options of ad-hoc runs; in the steps of a job definition they are refuse
 `configure`, `check`, `power` and `updates` also take several machines: no target, and
 `options.machines: ["web01", "web02"]` (a step of a job has its host scope for this).
 The other actions a job step can have ([section 9](#9-jobs-pipelines-runs-and-history)), such as
-`vm-backup`, `restore-test`, `certificate` or `dns-apply`, can be started the same way, except `backup`
-(a job step or `proxer backup`).
+`vm-backup`, `restore-test`, `certificate` or `dns-apply`, can be started the same way. Only in jobs
+are `backup` (or `proxer backup`), `dns-record`, `dns-machines`, `proxy-host`, `nas-share`, `command`, `http` and `wait`.
 
 With `allow_replace`, pass the replacements you checked in the plan as `replace_vms` (the UI does):
 one entry per VM, `{"vmid": 120, "changes": [{"field", "current", "desired", "loses"}]}`, with the
@@ -3038,7 +3047,7 @@ proxer …`. The commands run as the `proxer` user.
 | `proxer vm-backup [MACHINE] [--storage NAME]` | Back up one machine, or every one, with Proxmox |
 | `proxer pbs check [CONNECTION]`, `proxer pbs apply [CONNECTION]` | Check or apply retention, garbage collection and verification of one backup connection, or of every enabled one |
 | `proxer cert issue ID [--force]`, `proxer cert renew [--force]`, `proxer cert list` | Issue or renew one certificate, renew every certificate that is due, list state and expiry |
-| `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N]`, `proxer token list\|revoke NAME` | API tokens |
+| `proxer token create NAME [--scope read\|write\|admin\|secrets] [--expires-days N] [--deletes ask\|alone]`, `proxer token set NAME --deletes ask\|alone`, `proxer token list`, `proxer token revoke NAME` | API tokens |
 | `proxer user add NAME [--role admin\|operator\|viewer] [--stdin]`, `proxer user list`, `proxer user remove NAME` | Further logins with a role |
 | `proxer set KEY VALUE` | Change one setting in `proxer.yaml` (validated and committed), e.g. `proxer set drift_interval_min 30` |
 | `proxer trust [--endpoint URL] [--ca FILE] [-y]` | Bind the Proxmox token to an endpoint and pin its certificate |
@@ -3213,7 +3222,7 @@ What is different after a restore into a new container:
   did not let the installer create a token, the one from the archive is restored.
   `--backup-token` takes the archive's token (and CA) in any case.
 - **Proxmox address:** it comes from the backup, like all settings. If the host has a new address,
-  `proxer doctor` says that the token is bound to another endpoint: correct it under **Settings**.
+  `proxer doctor` says that the token is bound to another endpoint: run `proxer trust --endpoint URL` with the new one.
 - **Backup passphrase:** the new container has its own (or none), because the file is never part of
   a backup. To keep using yours for new backups, run
   `proxer backup --set-passphrase --stdin --force` and type it in.
@@ -3312,7 +3321,8 @@ This way also takes a snapshot of the container. The simplest is to **run the in
 install:
 
 ```bash
-bash /root/proxer/install/proxer.sh                       # installed with variant a or b (the container clones)
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/install/proxer.sh)"   # variant a
+bash /root/proxer/install/proxer.sh                       # installed with variant b (the container clones)
 bash /root/proxer/install/proxer.sh --source /root/proxer # installed with variant c (after `git pull` or a checkout of the tag)
 ```
 
@@ -3535,7 +3545,7 @@ written. The log of a single run (what a job did on which machine) is on the run
 | Plan: "not managed: tag missing" | An imported VM that Proxer may not touch yet. Open the machine and choose **Let Proxer manage this VM…**, or leave it read-only. |
 | "another job is still running" | The new run cannot go [at the same time](#several-runs-at-once) as one that is going or waiting. In the UI a new run waits, so this means that 20 runs wait already; over the API send `"queue": true` to wait, and with a full queue try again later or take a waiting run back. The message links to the run that is in the way: wait for it or cancel it. |
 | A run shows "interrupted" | Proxer restarted during the run. Open the Rollout page (or run `proxer plan`) to see where things stand, then start it again. |
-| A page shows an internal error after a hand edit | A YAML file in the workspace is invalid. Check `git -C /var/lib/proxer/workspace diff` and fix or revert it. |
+| A page shows an internal error after a hand edit | `proxer.yaml` or `baseline.yaml` in the workspace is invalid. Check `git -C /var/lib/proxer/workspace diff` and fix or revert it. |
 | Login locked | Wait 15 minutes, or run `systemctl restart proxer` in the container. `proxer passwd` sets a new password. |
 | Web UI does not load | `systemctl status proxer` and `journalctl -u proxer -n 50` in the container. Check the port in `/etc/proxer/proxer.env`. |
 
@@ -4279,8 +4289,8 @@ them, so somebody who takes over the Proxmox host cannot delete them. Whoever co
 
 ### Restore a machine
 
-*Restore...* in the menu of a machine on the **Backups** page puts it back to one of its backups. Choose the backup, type the name
-of the machine, and the run does the rest:
+**Restore…** in the menu of a machine on the **Backups** page puts it back to one of its backups. Choose the backup,
+type the name of the machine, and the run does the rest:
 
 1. It looks first. Whatever can be known to go wrong is refused while the machine still runs.
 2. It shuts the machine down and backs up its current state. That backup is in the list afterwards ("before a restore"), so
@@ -4329,20 +4339,20 @@ disks of `/etc/fstab` are mounted; Docker and its containers run; the databases 
 | Result | Meaning |
 |---|---|
 | passed | everything that was asked is fine |
-| passed, not everything could be checked | nothing failed, but some things make no sense in a copy without a network, or do not work on the machine itself either |
+| passed, with gaps | nothing failed, but some things make no sense in a copy without a network, or do not work on the machine itself either |
 | failed | the backup cannot be restored, the copy does not start, or something in it does not work. The report says what |
 | not carried out | no backup, no space, the network is missing, ... This says nothing about the backup |
 
 The report also names disks that are **not in the backup**, because Proxmox was told to leave them out.
 
-**Start one:** with **Test…** next to the machine on the **Backups** page, as a run (`restore-test` with the machine as its
+**Start one:** with **Test the backup…** in the menu of the machine on the **Backups** page, as a run (`restore-test` with the machine as its
 target), from an agent through [MCP](#mcp-server-for-ai-agents), or in a job
 on a schedule. It takes as long as reading the whole backup, and other runs wait meanwhile. It needs room for the disks on
 the default storage and free memory for the machine (`memory_mb` gives the copy less).
 
 | Option | Meaning |
 |---|---|
-| `backup` | the volume ID of an older backup; left out = the newest |
+| `backup` | the volume ID of an older backup; left out = the newest. Not in a job |
 | `storage`, `memory_mb` | where the copy goes and how much memory it gets |
 | `boot_min` | minutes until somebody can log in, before the copy counts as broken (10) |
 | `hold_min` | keep the copy that long (at most 60) for a look at it. Not in a job |
