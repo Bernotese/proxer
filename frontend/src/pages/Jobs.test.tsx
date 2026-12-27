@@ -29,6 +29,7 @@ let root: Root
 let host: HTMLElement
 const pill = () => host.querySelector('h1 .badge')?.textContent
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent!.includes(text))
+const card = (title: string) => [...host.querySelectorAll('.card')].find((c) => c.querySelector('h2')?.textContent === title)!
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -123,7 +124,42 @@ describe('the state of a run that was just started', () => {
     await act(async () => root.render(<Jobs route={['j1']} />))
     // the stream sends the events
     await act(async () => { for (const e of events) Stream.last.dispatchEvent(new MessageEvent('ev', { data: JSON.stringify(e) })) })
-    expect([...host.querySelectorAll('.task-row')].map((r) => r.textContent!.trim())).toEqual([
+    expect([...card('Results').querySelectorAll('.task-row')].map((r) => r.textContent!.trim())).toEqual([
       'unchangedbox · container', 'unreachableweb · VM', 'unreachablepi · host', 'failedgone · machine'])
+  })
+
+  it('says on top of a failed run what failed where and why, and opens that part of the log', async () => {
+    const events = [
+      { type: 'vm-backup', vm: 'web01', status: 'succeeded', t: 1, ctx: { stage: 0, step: 0, host: 'web01' } },
+      { type: 'vm-backup', vm: 'db01', status: 'failed', error: 'storage pbs is not reachable', t: 2, ctx: { stage: 0, step: 0, host: 'db01' } },
+    ]
+    const pipeline = { name: 'nightly', stages: [{ name: 'main', status: 'failed', steps: [
+      { name: 'Back up', action: 'vm-backup', hosts: ['web01', 'db01'], skipped_hosts: [], modules: null, continue_on_error: false, status: 'failed', host_status: { web01: 'succeeded', db01: 'failed' } }] }] }
+    const log = ['▶ web01', '✔ web01: backed up', '▶ db01', '✘ db01: storage pbs is not reachable', '✘ 1 of 2 backups failed']
+    const sections = [{ type: 'section', stage: 0, step: 0, host: 'web01', line: 0, t: 1 }, { type: 'section', stage: 0, step: 0, host: 'db01', line: 2, t: 2 }, { type: 'section', stage: null, step: null, host: null, line: 4, t: 3 }]
+    job.mockResolvedValue({ ...run('failed'), action: 'pipeline', job_def: 'nightly', events: [...sections, ...events], log, pipeline } as unknown as JobFull)
+    await act(async () => root.render(<Jobs route={['j1']} />))
+    await act(async () => { Stream.last.dispatchEvent(new Event('error')); (Stream.last as unknown as { onerror: () => void }).onerror?.() })  // no stream: the page reads the whole run
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+    const failed = card('What failed')
+    expect(failed.querySelector('.bad-text')!.textContent).toBe('1 of 2 backups failed')
+    expect([...failed.querySelectorAll('.task-row')].map((r) => r.textContent!.trim())).toEqual(['faileddb01 · Back up: backup logstorage pbs is not reachable'])
+    // a filter typed before would hide the lines: the button clears it and shows the machine's part of the step
+    const filter = host.querySelector<HTMLInputElement>('.log-filter')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filter, 'web01')
+      filter.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => { [...failed.querySelectorAll('button')].find((b) => b.textContent === 'log')!.click() })
+    expect(filter.value).toBe('')
+    const shown = card('Log').textContent!
+    expect(shown).toContain('✘ db01: storage pbs is not reachable')
+    expect(shown).not.toContain('✔ web01: backed up')
+  })
+
+  it('has no such card on a run that succeeded', async () => {
+    job.mockResolvedValue({ ...run('succeeded'), events: [{ type: 'vm-backup', vm: 'db01', status: 'failed', error: 'x', t: 2 }] } as unknown as JobFull)
+    await act(async () => root.render(<Jobs route={['j1']} />))
+    expect([...host.querySelectorAll('.card h2')].map((h) => h.textContent)).not.toContain('What failed')
   })
 })

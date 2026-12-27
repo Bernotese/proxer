@@ -2398,7 +2398,12 @@ page or the API. Narrow it to what is running, what waits for its turn or what f
 - **Job detail** (click a job): the pipeline as stage columns, the triggers with the next three
   times, the curl command for the webhook, and the history of runs (status, trigger, who,
   duration) with **Rerun**.
-- **Run view:** the pipeline with a lamp per stage, step and machine, updated live. Click a step
+- **Run view:** a run that failed starts with the card **What failed**: one row per machine (or connection,
+  certificate) with the step and the reason the run gave, at most 20 of them (the log has the rest), and above
+  them the line the run ended with when it says more than "finished with errors". What stopped the run comes
+  first; the failure of a step that may fail is marked *failed (allowed)*. In a job run **log** on a row opens
+  that step's part of the log. The card says only what the run reported; where a step gave no reason, it says
+  that the log has it. Below it the pipeline with a lamp per stage, step and machine, updated live. Click a step
   or a machine to see only its part of the log. The log is split into collapsible sections per
   step and machine (successful long sections start collapsed) and has a filter box. **Cancel**
   stops the run after the machines in work or the current step; **Rerun** starts it again (a job definition

@@ -969,7 +969,7 @@ class Engine:
         what = name or "Proxmox storages"
         if error:
             r.log(f"✘ {what}: {error}")
-            r.event("space", vm=name, disk=None, status="error", new=found["new_error"])
+            r.event("space", vm=name, disk=None, status="error", new=found["new_error"], error=error[:300])
             return False
         for d in found["disks"]:
             r.log(f"{'✘' if d['full'] else '✔'} {what} · {d['name']}: {d['percent']}% used, "
