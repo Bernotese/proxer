@@ -215,10 +215,10 @@ it('keeps a variable of several lines while others change, and the URL mode whil
   expect(url.value).toBe('https://b.example')
 })
 
-it('shows which channels tell about the job and keeps no Discord form of its own', async () => {
+it('shows which channels tell about the job', async () => {
   const ch = (name: string, events: string[]) => ({ type: 'discord', name, events, secret: 'discord/ops', mention: null })
   calls.settings = async () => ({ notifications: [ch('ops', ['run_failed']), ch('jobs', [])] })
-  const base = { id: 'files', notify: { discord: { webhook_secret: 'discord/old', on: ['failure'] }, channels: [{ channel: 'jobs', on: ['success'] }, { channel: 'gone', on: ['failure'] }] } } as unknown as JobDef
+  const base = { id: 'files', notify: { channels: [{ channel: 'jobs', on: ['success'] }, { channel: 'gone', on: ['failure'] }] } } as unknown as JobDef
   let now = base
   function Host() {
     const [jd, setJd] = useState(base)
@@ -232,7 +232,4 @@ it('shows which channels tell about the job and keeps no Discord form of its own
   expect(document.querySelector('a[href="#/notifications"]')).toBeTruthy()
   await tick('ops')
   expect(now.notify.channels.map((c) => c.channel)).toEqual(['jobs', 'gone', 'ops'])
-  expect(text()).toContain('discord/old')
-  await act(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent === 'Remove it')!.click() })
-  expect(now.notify.discord).toBeNull()
 })

@@ -1,0 +1,29 @@
+# Managed by Proxer. Safe to edit by hand; the UI reads this file.
+id: nightly
+name: Nightly
+description: ''
+enabled: true
+stages:
+- name: one
+  steps:
+  - name: p
+    action: plan
+    hosts:
+      all: true
+      names: []
+      tags: []
+      exclude: []
+    options: {}
+    continue_on_error: false
+triggers:
+  schedules:
+  - 0 3 * * *
+  api: false
+notify:
+  discord:
+    webhook_secret: discord/ops
+    'on':
+    - always
+    mention: '@here'
+  channels: []
+params: {}
