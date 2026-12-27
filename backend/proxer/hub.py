@@ -612,7 +612,7 @@ class Hub:
         def run() -> None:
             try:
                 self.refresh()
-            except Exception:  # noqa: BLE001 - a background refresh must never take the service down
+            except Exception:  # a background refresh must never take the service down
                 log.exception("hub refresh failed")
 
         if wait:

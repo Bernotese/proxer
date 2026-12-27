@@ -155,7 +155,7 @@ class RestoreTests:
         while True:
             try:
                 self.tidy()
-            except Exception:  # noqa: BLE001 - this thread is what removes forgotten copies: it must not end
+            except Exception:  # this thread is what removes forgotten copies: it must not end
                 log.exception("clearing up restore tests failed")
             if self._stop.wait(TICK):
                 return

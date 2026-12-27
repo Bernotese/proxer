@@ -80,9 +80,9 @@ def _day(t: float) -> str:
 
 
 class Restore:
-    def __init__(self, engine: Engine, r: Reporter, actor: str, vm: VM, opts: dict[str, Any]):
+    def __init__(self, engine: Engine, r: Reporter, vm: VM, opts: dict[str, Any]):
         self.engine, self.r, self.vm, self.opts = engine, r, vm, opts
-        self.vmbackup = VmBackup(engine, actor)
+        self.vmbackup = VmBackup(engine)
         self.settings = engine.store.load_settings()
         self.node = vm.node or self.settings.default_node
         self.api = api_of(vm)

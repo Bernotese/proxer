@@ -27,7 +27,7 @@ export const stateWord = (j: Job) => (j.waiting ? 'waiting' : j.status)
 /** It waits, or ended while it waited: there is no start and no duration to show. */
 export const neverStarted = (j: Job) => !!j.waiting || !!j.never_started
 export const waitText = (j: Job) => `waits for ${j.waits_for ? runTitle(j.waits_for) : j.waits_why ? 'a free slot' : 'another run'}${j.waits_why ? ` (${j.waits_why})` : ''}`
-export { actionWord, runTitle, startedBy } from '../runWords'
+export { runTitle, startedBy } from '../runWords'
 
 // --- cron ------------------------------------------------------------------------------------------
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']

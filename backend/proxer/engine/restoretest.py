@@ -455,7 +455,7 @@ class RestoreTest:
             why = str(e)
         except EngineError as e:
             result, why = "failed", str(e)
-        except Exception as e:  # noqa: BLE001 - the copy has to go whatever happened
+        except Exception as e:  # the copy has to go whatever happened
             log.exception("restore test %s of %s: internal error", rep["id"], self.vm.name)
             why = f"internal error: {type(e).__name__}"
         rep.update(result=result, summary=why, finished=time.time())

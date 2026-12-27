@@ -84,7 +84,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, runner: JobRunner, a
             raise HTTPException(e.status, str(e)) from None
         except JobBusy:
             raise  # 409 with the run that is going
-        except Exception as e:  # noqa: BLE001 - whatever it was: say how to go on
+        except Exception as e:  # whatever it was: say how to go on
             log.exception("the rename of %s to %s was cut off", name, new)
             raise HTTPException(500, f"the rename was cut off ({type(e).__name__}): send it again, or restart Proxer, "
                                      "and it goes on where it stopped") from None

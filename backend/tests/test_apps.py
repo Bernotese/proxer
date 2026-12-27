@@ -302,7 +302,7 @@ def test_missing_modules_come_from_the_hub(c, monkeypatch):
 
 
 # --- the checks a set brings ---------------------------------------------------------------------------------
-def test_checks_of_a_set(c, tmp_path, monkeypatch):  # noqa: F811
+def test_checks_of_a_set(c, tmp_path, monkeypatch):
     from proxer.engine import servicechecks
 
     data = yaml.safe_load(SET)
@@ -340,7 +340,7 @@ def _with_images(version, db="postgres:17.6", app="notes:1.0"):
     return {"yaml": yaml.safe_dump(data), "files": {"compose.yaml": compose}}
 
 
-def test_update_backs_up_first_and_keeps_the_database_version(c, monkeypatch):  # noqa: F811
+def test_update_backs_up_first_and_keeps_the_database_version(c, monkeypatch):
     from proxer.engine import EngineError
 
     e, backups, works = c.main.engine, [], [True]
@@ -432,7 +432,7 @@ def test_modules_proxer_adds_for_a_database():
     assert appsets.helper_info("postgresql") == {"helper_for": [], "helper": "postgresql-database"}
 
 
-def test_the_first_run_is_remembered_whoever_does_it(c, monkeypatch):  # noqa: F811
+def test_the_first_run_is_remembered_whoever_does_it(c, monkeypatch):
     e = c.main.engine
     for v, db in (("4.0.0", "postgres:17"), ("6.0.0", "postgres:18")):
         assert c.put("/api/app-sets/notes", json=_with_images(v, db=db)).status_code == 200

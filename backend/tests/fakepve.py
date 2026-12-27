@@ -212,7 +212,7 @@ class FakePVE:
             return out
         return httpx.Response(200, json={"data": out})
 
-    def route(self, method: str, path: str, data: dict, params: dict):  # noqa: C901 - a router
+    def route(self, method: str, path: str, data: dict, params: dict):
         n = self.node
         if method == "GET" and path == "/version":
             return {"version": "9.1.2", "release": "9.1", "repoid": "abcdef"}

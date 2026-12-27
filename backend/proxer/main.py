@@ -295,7 +295,7 @@ def _resume_rename() -> None:
     """Finish a rename that was cut off, before anything reads the workspace or can run."""
     try:
         renamer.resume()
-    except Exception:  # noqa: BLE001 - Proxer must start: until it is finished it only reads (renamer.blocked)
+    except Exception:  # Proxer must start: until it is finished it only reads (renamer.blocked)
         log.exception("the interrupted rename of a machine is not finished: %s", renamer.blocked())
 
 
@@ -564,7 +564,7 @@ async def _logged(request: Request, call_next) -> Response:
     except ClientDisconnect:  # gone (or cut off by BodyLimit) while an endpoint read the body itself
         log.debug("%s %s: the request body ended early", request.method, path)
         return Response(status_code=400)
-    except Exception:  # noqa: BLE001 - nothing may leave without a trace and a clean answer
+    except Exception:  # nothing may leave without a trace and a clean answer
         log.exception("%s %s failed with an unhandled error (%s)", request.method, path,
                       getattr(request.state, "actor", None) or "-")
         return JSONResponse({"detail": "Internal error. The Proxer log has the details "

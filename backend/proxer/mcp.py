@@ -1259,7 +1259,7 @@ class McpServer:
             result = await self._dispatch(method, params, allowed, call_api)
         except Rpc as e:
             return _error(mid, e.code, e.message)
-        except Exception as e:  # noqa: BLE001 - a JSON-RPC client gets a JSON-RPC error, never HTTP 500
+        except Exception as e:  # a JSON-RPC client gets a JSON-RPC error, never HTTP 500
             log.exception("MCP %s failed: %s", method, type(e).__name__)
             return _error(mid, -32603, "internal error")
         return {"jsonrpc": "2.0", "id": mid, "result": result}

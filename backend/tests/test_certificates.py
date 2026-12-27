@@ -884,7 +884,7 @@ def test_ssl_module_distributes_reloads_once_and_hides_the_key(tmp_path):
     assert marker.read_text() == "reloaded\n"
 
     # renewed in the secret store: check mode reports drift without the content, a run replaces and reloads once
-    pem2, key2, chain2 = make_cert(["example.org"])
+    pem2, key2, _ = make_cert(["example.org"])
     v.put("certs/web", pem2, "certificate", fields={"private_key": key2, "chain": chain})
     res, dump = go(check_only=True)
     drift = [x for x in res.results if x.status == "drift"]

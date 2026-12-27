@@ -839,7 +839,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         return {"id": found.id, "version": found.version, "yaml": text, "files": made.files, "spec": made.spec,
                 "variables": made.variables, "notes": notes, "errors": found.errors}
 
-    def shared(set_id: str, version: str, request: Request) -> tuple[LoadedSet, setshare.Shared]:
+    def shared(set_id: str, version: str) -> tuple[LoadedSet, setshare.Shared]:
         found = the_set(set_id, version)
         folder = Path(found.path)
         files = {SET_FILE: (folder / SET_FILE).read_text(), **set_files(folder)}
@@ -861,15 +861,15 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 "repository": setshare.repository(store.load_settings().hub.sources)}
 
     @app.get("/api/app-sets/{set_id}/share")
-    def share_set(set_id: str, request: Request, version: str = "") -> dict:
+    def share_set(set_id: str, version: str = "") -> dict:
         """The set as others would get it. Addresses, DNS names and mail addresses of this homelab are replaced
         (``changes``), ``check`` names what a person has to look at, ``problems`` what the hub would refuse."""
-        return share_out(*shared(set_id, version, request))
+        return share_out(*shared(set_id, version))
 
     @app.get("/api/app-sets/{set_id}/archive")
-    def set_archive(set_id: str, request: Request, version: str = "") -> Response:
+    def set_archive(set_id: str, version: str = "") -> Response:
         """The set as a .tar.gz another Proxer takes (POST /api/hub/upload), cleaned like for ``share``."""
-        found, out = shared(set_id, version, request)
+        found, out = shared(set_id, version)
         if leaks := [p for p in out.problems if p.endswith(setshare.LEAK)]:
             raise HTTPException(422, "; ".join(leaks))
         return Response(setshare.archive(found.id, out.files), media_type="application/gzip", headers={
@@ -879,7 +879,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     def submit_set(set_id: str, body: SubmitIn, request: Request) -> dict:
         """Open a pull request with the set on GitHub, for the public hub. Everything ``share`` shows is public
         then, with the GitHub account of the token as its author, and cannot be taken back. Admins only."""
-        found, out = shared(set_id, body.version, request)
+        found, out = shared(set_id, body.version)
         if out.problems:
             raise HTTPException(422, "; ".join(out.problems))
         if out.digest != body.digest:

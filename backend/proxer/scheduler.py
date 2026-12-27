@@ -167,7 +167,7 @@ class Scheduler:
                 self.run_due(datetime.now())
                 for hook in self.idle_hooks:
                     hook()
-            except Exception:  # noqa: BLE001 - the scheduler must keep going
+            except Exception:  # the scheduler must keep going
                 log.exception("scheduler tick failed")
 
     def overview(self, now: datetime | None = None) -> list[dict]:

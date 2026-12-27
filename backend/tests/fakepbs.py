@@ -52,7 +52,7 @@ class FakePBS:
     def ok(data) -> httpx.Response:
         return httpx.Response(200, json={"data": data})
 
-    def route(self, method: str, path: str, data: dict, req_verbose: str | None) -> httpx.Response:  # noqa: C901 - a router
+    def route(self, method: str, path: str, data: dict, req_verbose: str | None) -> httpx.Response:
         st = self.store
         if method == "GET":
             job = {"store": st, "next-run": 1798000000}

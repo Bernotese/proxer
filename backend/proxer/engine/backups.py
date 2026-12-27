@@ -299,7 +299,7 @@ class PbsRunner:
 
 # --- backup runs --------------------------------------------------------------------------------------------
 class VmBackup:
-    def __init__(self, engine: Engine, actor: str):
+    def __init__(self, engine: Engine):
         self.engine, self.store = engine, engine.store
         self.poll = 2.0
 
