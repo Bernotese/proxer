@@ -583,3 +583,23 @@ def test_a_rollback_while_the_container_shuts_down(tmp_path: Path, system: str, 
     assert done.returncode == 0, done
     assert ("start proxer.service" in (tmp_path / "calls").read_text().splitlines()) is starts
     assert ("starts with the container" in done.stdout) is not starts
+
+
+@pytest.mark.parametrize(("given", "node"), [
+    ({}, "26"), ({"PROXER_NODE_MAJOR": "24"}, "24"), ({"PROXER_NODE_MAJOR": "22"}, "22"),
+    # taken over from an installer before 0.24, which hands its own default on; and from one that says who chose it
+    ({"PROXER_INSTALLER_REEXEC": "1", "PROXER_NODE_MAJOR": "22"}, "26"),
+    ({"PROXER_INSTALLER_REEXEC": "1", "PROXER_NODE_MAJOR": "24"}, "24"),
+    ({"PROXER_INSTALLER_REEXEC": "1", "PROXER_NODE_MAJOR": "22", "PROXER_NODE_CHOSEN": "yes"}, "22")])
+def test_the_node_version_of_the_fetched_installer_counts(tmp_path: Path, given: dict, node: str):
+    environ = {k: v for k, v in os.environ.items() if not k.startswith("PROXER_")} | given | {"PROXER_INSTALL_LIB": "1"}
+    script = f"source '{INSTALL}/proxer-install.sh'; echo \"node $NODE_MAJOR\"; "
+    if "PROXER_INSTALLER_REEXEC" not in given:  # what the next installer gets: the choice, never the default
+        (tmp_path / "src" / "install").mkdir(parents=True)
+        (tmp_path / "src" / "install" / "proxer-install.sh").write_text(
+            'echo "next ${PROXER_NODE_MAJOR:-none} ${PROXER_NODE_CHOSEN:-no}"\n')
+        script += f"SRC_DIR='{tmp_path}/src'; SRC_REF=main; use_release_installer"
+    done = subprocess.run(["bash", "-c", script], env=environ, capture_output=True, text=True, timeout=30)
+    assert f"node {node}\n" in done.stdout, done
+    if "PROXER_INSTALLER_REEXEC" not in given:
+        assert (f"next {node} yes" if given else "next none no") in done.stdout, done
