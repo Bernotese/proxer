@@ -469,7 +469,7 @@ the workspace. Only admins see the page, and no API token can use it.
 
 | What you can change | Meaning |
 |---|---|
-| Trusted reverse proxies | The addresses or networks of the reverse proxies in front of Proxer (`PROXER_FORWARDED_ALLOW_IPS`). Only they may say who is calling and by which name. `*` and networks that hold every address are refused. While you use Proxer through such a proxy, the entry cannot be emptied |
+| Trusted reverse proxies | The addresses or networks of the reverse proxies in front of Proxer (`PROXER_FORWARDED_ALLOW_IPS`). Only they may say who is calling. `*` and networks that hold every address are refused. While you use Proxer through such a proxy, the entry cannot be emptied |
 | Log format | Text, or one JSON object per line (`PROXER_LOG_FORMAT`). How much is logged is the *Log level* under Settings > Engine |
 | Author of Proxer's own commits | Name and e-mail of workspace commits that no account made (`PROXER_GIT_NAME`, `PROXER_GIT_EMAIL`). Counts at once |
 | Certificate of the web UI | **Replace…** takes a certificate (PEM, with its intermediate certificates) and its private key |
@@ -482,7 +482,7 @@ paths, the login switch `PROXER_AUTH`, and which secrets are set (never what the
 made for a web server and names an address. RSA keys from 2048 bits and the curves P-256 and P-384 work in browsers. Then
 it shows the names, the expiry and what to think about, for example when it is not valid for the address you are using.
 The certificate before it is kept beside it (`proxer.crt.previous`). When Proxer finds at a start that certificate and key
-cannot be used, it takes that one again, keeps the bad files as `*.refused` and says so in the log. Proxer does not renew
+cannot be used, or one of them is gone, it takes that one again, keeps the bad files as `*.refused` and says so in the log. Proxer does not renew
 this certificate. Browsers remember that an address had a trusted certificate: after that, they accept no untrusted one
 for the same name (HSTS). Open Proxer by its IP address then.
 

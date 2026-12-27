@@ -149,8 +149,8 @@ def register(app: FastAPI, *, own: OwnConfig, cert: WebCert, restarter: Restarte
 
     @app.post("/api/own-config/restart")
     def restart(request: Request) -> dict:
-        """Restart Proxer. 409 with the reason while runs are going or waiting, during an update, and where nothing
-        would start it again. GET /api/health has another ``instance`` when it is back."""
+        """Restart Proxer. 409 with the reason while runs are going or waiting, and where nothing would start it
+        again. GET /api/health has another ``instance`` when it is back."""
         _person(request)
         try:
             restarter.request(actor(request))

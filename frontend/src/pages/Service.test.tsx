@@ -15,11 +15,11 @@ const CONFIG: OwnConfig = {
   },
   restart: { problem: null, runs: 0 },
 }
-const s = vi.hoisted(() => ({ config: null as unknown, sent: [] as unknown[], restart: null as null | (() => Promise<unknown>), back: true }))
+const s = vi.hoisted(() => ({ config: null as unknown, sent: [] as unknown[], restart: null as null | (() => Promise<unknown>), back: true, wait: Promise.resolve() as Promise<void> }))
 vi.mock('../api', () => ({ api: {
   ownConfig: () => Promise.resolve(structuredClone(s.config)),
-  saveOwnConfig: (v: unknown) => { s.sent.push(v); return Promise.resolve(structuredClone(s.config)) },
-  checkWebCertificate: (c: string, k: string) => { s.sent.push(['check', c, k]); return k === 'bad' ? Promise.reject(new Error('the key does not belong to this certificate')) : Promise.resolve({ info: { ...CONFIG.certificate!.info!, names: ['new.lab'] }, warnings: ['It is self-signed.'] }) },
+  saveOwnConfig: (v: unknown) => { s.sent.push(v); return s.wait.then(() => structuredClone(s.config)) },
+  checkWebCertificate: (c: string, k: string) => { s.sent.push(['check', c, k]); return k === 'slow' ? s.wait.then(() => ({ info: CONFIG.certificate!.info!, warnings: [] })) : k === 'bad' ? Promise.reject(new Error('the key does not belong to this certificate')) : Promise.resolve({ info: { ...CONFIG.certificate!.info!, names: ['new.lab'] }, warnings: ['It is self-signed.'] }) },
   saveWebCertificate: (c: string, k: string) => { s.sent.push(['save', c, k]); return Promise.resolve({ ...structuredClone(CONFIG), pending: ['certificate'] }) },
   restartProxer: () => s.restart!(),
 } }))
@@ -29,7 +29,7 @@ let root: Root, host: HTMLElement
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('confirm', () => true)
-  s.config = structuredClone(CONFIG); s.sent = []; s.back = true; s.restart = () => Promise.resolve({ restarting: true })
+  s.config = structuredClone(CONFIG); s.sent = []; s.back = true; s.wait = Promise.resolve(); s.restart = () => Promise.resolve({ restarting: true })
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
 afterEach(async () => { await act(async () => root.unmount()); host.remove() })
@@ -51,6 +51,54 @@ describe('Proxer service', () => {
     expect(button('Restart Proxer').disabled).toBe(true)  // save first
     await act(async () => button('Save').click())
     expect(s.sent).toEqual([{ PROXER_FORWARDED_ALLOW_IPS: '10.0.0.5', PROXER_GIT_NAME: null }])
+  })
+
+  it('writes a default that has to win over a value from outside of the file', async () => {
+    s.config = { ...CONFIG, entries: CONFIG.entries.map((e) => (e.name === 'PROXER_GIT_NAME' ? { ...e, saved: 'Lab', value: 'Lab', source: 'environment' } : e)) }
+    await show()
+    await type(input('Lab'), 'Proxer')
+    await act(async () => button('Save').click())
+    expect(s.sent).toEqual([{ PROXER_GIT_NAME: 'Proxer' }])
+  })
+
+  it('keeps what is typed while it saves', async () => {
+    let done = () => {}
+    s.wait = new Promise((r) => { done = r })
+    await show()
+    await type(input('Proxer'), 'Lab')
+    await act(async () => button('Save').click())
+    await type(input('proxer@localhost'), 'lab@localhost')
+    s.config = { ...CONFIG, entries: CONFIG.entries.map((e) => (e.name === 'PROXER_GIT_NAME' ? { ...e, saved: 'Lab' } : e)) }
+    await act(async () => done())
+    expect(input('lab@localhost')).toBeTruthy()
+    expect(button('Save').disabled).toBe(false)
+  })
+
+  it('allows the restart when the runs are done, without losing an edit', async () => {
+    vi.useFakeTimers()
+    try {
+      s.config = { ...CONFIG, restart: { problem: null, runs: 1 } }
+      await show()
+      await type(input('Proxer'), 'Lab')
+      s.config = CONFIG
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(host.textContent).not.toContain('going or waiting')
+      expect(input('Lab')).toBeTruthy()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('drops the answer about a certificate that was changed meanwhile', async () => {
+    let done = () => {}
+    s.wait = new Promise((r) => { done = r })
+    await show()
+    await act(async () => button('Replace…').click())
+    const [cert, key] = Array.from(document.querySelectorAll('textarea'))
+    await type(cert, 'crt'); await type(key, 'slow')
+    await act(async () => button('Check').click())
+    await type(key, 'other')
+    await act(async () => done())
+    expect(button('Replace the certificate')).toBeUndefined()
+    expect(button('Check').disabled).toBe(false)
   })
 
   it('says what waits, restarts and says when Proxer is back', async () => {

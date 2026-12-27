@@ -140,7 +140,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/own-backup/target": ("backup", "Set where the backups of Proxer itself are copied to"),
     "PUT /api/own-config": ("settings", "Changed the configuration of the Proxer service"),
     "POST /api/own-config/certificate": ("settings", "Replaced the certificate of the web UI"),
-    "POST /api/own-config/restart": ("settings", "Restarted Proxer"),
+    "POST /api/own-config/restart": ("settings", "Asked Proxer to restart"),
     "POST /api/restore-tests/{test_id}/notes": ("backup", "Added a note to restore test"),
     "POST /api/restore-tests/{test_id}/finish": ("backup", "Closed restore test"),
 }

@@ -237,8 +237,9 @@ the header you name.
 They are in `/etc/proxer/proxer.env`, which systemd reads at every start of the service. Admins change four of them in the
 web UI, under [Settings > Proxer service](user-guide.md#proxer-service): `PROXER_FORWARDED_ALLOW_IPS`,
 `PROXER_LOG_FORMAT`, `PROXER_GIT_NAME` and `PROXER_GIT_EMAIL`. The page shows the others that matter. A line you add to the file by hand counts
-after a restart (`systemctl restart proxer`). An update writes the file anew: it resets the paths, the ports and the
-certificate files, keeps every other variable, and drops comments.
+after a restart (`systemctl restart proxer`). An update writes the file anew: it resets the paths, the listen address
+(`PROXER_HOST`, back to `0.0.0.0`), the ports and the certificate files, keeps the variables the installer does not set
+itself, and drops comments.
 
 Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFIG_DIR`
 (default `/etc/proxer`), `PROXER_SECRETS` (default `$PROXER_CONFIG_DIR/secrets.env`),

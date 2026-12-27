@@ -152,7 +152,14 @@ class WebCert:
     def __init__(self, cert: str | None, key: str | None, home: Path):
         self.cert, self.key = (Path(cert), Path(key)) if cert and key else (None, None)
         self.home = home
-        self._started = self._now()
+        self._started = self._chain()
+
+    def _chain(self) -> list[str]:
+        """Every certificate in the file, without line breaks: new intermediate certificates are a change as well."""
+        try:
+            return ["".join(b.split()) for b in PEM_RE.findall(self.cert.read_text())] if self.cert else []
+        except (OSError, ValueError):
+            return []
 
     def _now(self) -> dict[str, Any] | None:
         try:
@@ -171,8 +178,8 @@ class WebCert:
 
     @property
     def pending(self) -> bool:
-        now = self._now()
-        return bool(now and self._started and now["sha256"] != self._started["sha256"])
+        now = self._chain()
+        return bool(now and self._started and now != self._started)
 
     def report(self) -> dict[str, Any] | None:
         if self.cert is None:
@@ -206,7 +213,7 @@ def _put(pem: bytes, key: bytes, cert_file: Path, key_file: Path) -> None:
 
 def settle(cert: str, key: str) -> None:
     """Before the web server starts: when the pair in place cannot be used (a replacement that was cut off, a file
-    copied by hand), the one before it is put back, and the bad files stay as ``<file>.refused``."""
+    copied by hand, one that is gone), the one before it is put back, and the bad files stay as ``<file>.refused``."""
     c, k = Path(cert), Path(key)
     why = _loads(c, k)
     if why is None:
@@ -216,7 +223,7 @@ def settle(cert: str, key: str) -> None:
         log.error("the web UI's certificate %s cannot be used with its key: %s", c, why)
         return
     try:
-        for p in (c, k):
+        for p in (p for p in (c, k) if p.exists()):
             shutil.copy2(p, p.with_name(p.name + ".refused"), follow_symlinks=False)
         _put(old_c.read_bytes(), old_k.read_bytes(), c, k)
     except OSError as e:

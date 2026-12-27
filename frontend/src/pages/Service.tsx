@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { Icon } from '../components/icons'
 import { Badge, Card, ErrorBox, Field, FormArea, Led, Modal, PageSkeleton } from '../components/ui'
@@ -27,14 +27,26 @@ export default function Service() {
   useDirtyGuard(dirty)
   const load = () => api.ownConfig().then((r) => { setC(r); setError(null) }).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
+  const blocked = (c?.restart.runs ?? 0) > 0
+  useEffect(() => {  // until the runs in the way are done; only this part, so nothing that is being edited or saved is touched
+    if (!blocked) return
+    const timer = window.setInterval(() => {
+      if (!document.hidden) api.ownConfig().then((r) => setC((now) => now && { ...now, restart: r.restart })).catch(() => {})
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [blocked])
   if (!c) return error ? <ErrorBox error={error} /> : <PageSkeleton title="Proxer service" />
 
   const save = async () => {
     setBusy(true); setError(null)
     try {
-      // what is typed as the default is stored as the default: the line leaves the file
-      setC(await api.saveOwnConfig(Object.fromEntries(Object.entries(changed).map(([n, v]) => [n, v.trim() === entry(n)?.default ? null : v.trim() || null]))))
-      setDraft({}); setSaved(true)
+      // the default is stored as no line at all, unless the value comes from outside of the file: then only a line wins over it
+      setC(await api.saveOwnConfig(Object.fromEntries(Object.entries(changed).map(([n, v]) => {
+        const e = entry(n)!, value = v.trim() || e.default
+        return [n, value === e.default && e.source !== 'environment' ? null : value]
+      }))))
+      setDraft((d) => Object.fromEntries(Object.entries(d).filter(([n, v]) => v !== draft[n])))  // what was typed meanwhile stays
+      setSaved(true)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   const field = (name: string) => ({ value: draft[name] ?? entry(name)?.saved ?? '', set: (v: string) => { setSaved(false); setDraft((d) => ({ ...d, [name]: v })) } })
@@ -53,7 +65,7 @@ export default function Service() {
         <RestartCard c={c} dirty={dirty} onBack={load} />
         <Card id="s-config" title="Configuration">
           <FormArea readOnly={!c.writable}><div className="form">
-            <Field label={LABEL[PROXIES]} hint="Addresses or networks, separated by commas. Only they may tell Proxer who is really calling and by which name. Name your proxy here when Proxer is behind one.">
+            <Field label={LABEL[PROXIES]} hint="Addresses or networks, separated by commas. Only they may tell Proxer who is really calling. Name your proxy here when Proxer is behind one.">
               <input value={proxies.value} spellCheck={false} placeholder={entry(PROXIES)?.default} onChange={(e) => proxies.set(e.target.value)} />
             </Field>
             <EntryNote e={entry(PROXIES)} />
@@ -190,7 +202,15 @@ function ReplaceCertificate({ onClose, onSaved }: { onClose: () => void; onSaved
     setBusy(true); setError(null)
     try { await work() } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  const edit = (set: (v: string) => void) => (v: string) => { set(v); setFound(null) }
+  const pair = useRef(0)  // counts the edits: an answer about an earlier pair is dropped
+  const edit = (set: (v: string) => void) => (v: string) => { pair.current++; set(v); setFound(null) }
+  const check = async () => {
+    const asked = pair.current
+    try {
+      const r = await api.checkWebCertificate(cert, key)
+      if (asked === pair.current) setFound(r)
+    } catch (e) { if (asked === pair.current) throw e }
+  }
   const file = (set: (v: string) => void, label: string) => (
     <input type="file" aria-label={label} onChange={(e) => { const f = e.target.files?.[0]; if (f) f.text().then(edit(set)) }} />
   )
@@ -217,7 +237,7 @@ function ReplaceCertificate({ onClose, onSaved }: { onClose: () => void; onSaved
           <button onClick={onClose}>Cancel</button>
           {found
             ? <button className="primary" disabled={busy} onClick={() => run(async () => onSaved(await api.saveWebCertificate(cert, key)))}>{busy ? 'Saving…' : 'Replace the certificate'}</button>
-            : <button className="primary" disabled={busy || !cert.trim() || !key.trim()} onClick={() => run(async () => setFound(await api.checkWebCertificate(cert, key)))}>{busy ? 'Checking…' : 'Check'}</button>}
+            : <button className="primary" disabled={busy || !cert.trim() || !key.trim()} onClick={() => run(check)}>{busy ? 'Checking…' : 'Check'}</button>}
         </div>
       </div>
     </Modal>

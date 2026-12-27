@@ -159,8 +159,8 @@ def changed_text(text: str, values: dict[str, str | None]) -> str:
             new.append(line)
     kept = [line for i, line in enumerate(lines) if i not in drop]
     if new:
-        while kept and not kept[-1].strip():
-            kept.pop()
+        if not kept[-1:] or kept[-1] == "":  # the end of the last line
+            kept = kept[:-1]
         kept += [*new, ""]
     return "\n".join(kept)
 
@@ -256,7 +256,10 @@ class OwnConfig:
             want = {n: v for n, v in {**now, **clean}.items() if v is not None}
             if parse(text) != want:  # nothing but these may change
                 raise ConfigError(f"{self.path} has to be changed by hand: it is written in an unusual way")
-            write_atomic(self.path, text.encode(), like=self.path)
+            data = text.encode()
+            if len(data) > MAX_SIZE:  # it could not be read again
+                raise ConfigError(f"{self.path} would be too large: shorten it by hand first")
+            write_atomic(self.path, data, like=self.path)
             for name, value in clean.items():
                 if ENTRIES[name].live:
                     for d in (self.environ, self._started):

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from test_auth import PW, client, mod  # noqa: F401 - pytest fixtures
 
-from proxer import restart, webcert
+from proxer import ownconfig, restart, webcert
 from proxer.jobs import Job, JobBusy
 from proxer.ownconfig import ENTRIES, INSTALLER, ConfigError, OwnConfig, parse
 
@@ -84,6 +84,21 @@ def test_a_shell_reads_what_was_meant(own, values):
                           capture_output=True, text=True, check=True,
                           env={"PATH": os.environ["PATH"], "c": "", "LC_ALL": "C.UTF-8"}).stdout.splitlines()
     assert said == list(values.values())
+
+
+@pytest.mark.parametrize("text", ["", "A=1", "A=1\n", "A=1\n \t\n\n", "\n\n"])
+def test_a_new_line_goes_below_what_is_there(own, text):
+    own.path.write_text(text)
+    own.save({F: "json"})
+    assert own.path.read_text() == text + ("\n" if text and text[-1] != "\n" else "") + "PROXER_LOG_FORMAT=json\n"
+
+
+def test_the_file_never_gets_too_large_to_be_read_again(own):
+    text = "#" * (ownconfig.MAX_SIZE - 1) + "\n"
+    own.path.write_text(text)
+    with pytest.raises(ConfigError, match="too large"):
+        own.save({F: "json"})
+    assert own.path.read_text() == text
 
 
 def test_a_link_and_a_strange_file_are_left_alone(own, tmp_path):
@@ -195,6 +210,17 @@ def test_a_new_pair_takes_the_place_and_the_old_one_stays(tls):
     assert {p.name for p in tls.iterdir()} == {"proxer.crt", "proxer.crt.previous", "proxer.key", "proxer.key.previous"}
 
 
+def test_other_intermediate_certificates_wait_for_a_restart_too(tls):
+    crt, key = (tls / "proxer.crt").read_text(), (tls / "proxer.key").read_text()
+    w = web(tls)
+    w.replace(crt.replace("\n", "\r\n"), key)
+    assert not w.pending  # the same one, only written differently
+    w.replace(crt + pair(["ca.lab"])[0], key)
+    assert w.pending
+    w.replace(*pair())
+    assert (tls / "proxer.crt.previous").read_text() == crt  # still the one in use
+
+
 def test_pairs_that_would_not_work_are_refused(tls):
     from cryptography.hazmat.primitives.asymmetric import ec, rsa
     from cryptography.x509 import ExtendedKeyUsageOID
@@ -245,6 +271,24 @@ def test_a_replacement_that_was_cut_off_does_not_stop_the_start(tls, broken):
     assert {n: (tls / n).read_text() for n in old} == old and (tls / "proxer.key.refused").exists()
     assert webcert._loads(*map(Path, files)) is None
     webcert.settle(*files)  # nothing to do
+
+
+@pytest.mark.parametrize("gone", [["proxer.key"], ["proxer.crt"], ["proxer.crt", "proxer.key"]])
+def test_a_file_that_is_gone_comes_back_and_https_with_it(tls, monkeypatch, gone):
+    from proxer import cli
+
+    old = {n: (tls / n).read_text() for n in ("proxer.crt", "proxer.key")}
+    web(tls).replace(*pair())
+    for n in gone:
+        (tls / n).unlink()
+    monkeypatch.setenv("PROXER_TLS_CERT", str(tls / "proxer.crt"))
+    monkeypatch.setenv("PROXER_TLS_KEY", str(tls / "proxer.key"))
+    monkeypatch.delenv("PROXER_HTTP_REDIRECT_PORT", raising=False)
+    monkeypatch.setattr("proxer.logs.setup", lambda: None)
+    seen = []
+    monkeypatch.setattr(restart, "serve", lambda config: seen.append(config.ssl_certfile) or 0)
+    assert cli.main(["serve"]) == 0 and seen == [str(tls / "proxer.crt")]
+    assert {n: (tls / n).read_text() for n in old} == old
 
 
 def test_a_bad_pair_without_an_earlier_one_stays_as_it_is(tls, caplog):

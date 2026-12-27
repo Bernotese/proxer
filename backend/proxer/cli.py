@@ -223,9 +223,9 @@ def main(argv: list[str] | None = None) -> int:
     host = getattr(args, "host", os.environ.get("PROXER_HOST", "0.0.0.0"))
     port = getattr(args, "port", int(os.environ.get("PROXER_PORT", "8080")))
     cert, key = os.environ.get("PROXER_TLS_CERT"), os.environ.get("PROXER_TLS_KEY")
+    if cert and key:
+        webcert.settle(cert, key)  # first: it can bring back a file that is gone
     tls = bool(cert and key and os.path.exists(cert) and os.path.exists(key))
-    if tls:
-        webcert.settle(cert, key)  # type: ignore[arg-type]
     redirect = os.environ.get("PROXER_HTTP_REDIRECT_PORT")
     if tls and redirect and redirect.isdigit() and int(redirect) != port:
         _http_redirect(host, int(redirect), port)
