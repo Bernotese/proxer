@@ -29,6 +29,7 @@ let root: Root
 let host: HTMLElement
 const pill = () => host.querySelector('h1 .badge')?.textContent
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent!.includes(text))
+const card = (title: string) => [...host.querySelectorAll('.card')].find((c) => c.querySelector('h2')?.textContent === title)!
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -123,7 +124,30 @@ describe('the state of a run that was just started', () => {
     await act(async () => root.render(<Jobs route={['j1']} />))
     // the stream sends the events
     await act(async () => { for (const e of events) Stream.last.dispatchEvent(new MessageEvent('ev', { data: JSON.stringify(e) })) })
-    expect([...host.querySelectorAll('.task-row')].map((r) => r.textContent!.trim())).toEqual([
+    expect([...card('Results').querySelectorAll('.task-row')].map((r) => r.textContent!.trim())).toEqual([
       'unchangedbox · container', 'unreachableweb · VM', 'unreachablepi · host', 'failedgone · machine'])
+  })
+
+  it('says on top of a failed run what failed where and why, and opens that part of the log', async () => {
+    const events = [
+      { type: 'vm-backup', vm: 'web01', status: 'succeeded', t: 1 },
+      { type: 'vm-backup', vm: 'db01', status: 'failed', error: 'storage pbs is not reachable', t: 2 },
+    ]
+    job.mockResolvedValue({ ...run('failed'), action: 'vm-backup', events, log: ['… db01', '✘ 1 of 2 backups failed'] } as unknown as JobFull)
+    await act(async () => root.render(<Jobs route={['j1']} />))
+    await act(async () => {
+      const stream = Stream.last as unknown as { onmessage: (e: MessageEvent) => void }
+      for (const line of ['… db01', '✘ 1 of 2 backups failed']) stream.onmessage(new MessageEvent('message', { data: line }))
+      for (const e of events) Stream.last.dispatchEvent(new MessageEvent('ev', { data: JSON.stringify(e) }))
+    })
+    const failed = card('What failed')
+    expect(failed.querySelector('.bad-text')!.textContent).toBe('1 of 2 backups failed')
+    expect([...failed.querySelectorAll('.task-row')].map((r) => r.textContent!.trim())).toEqual(['faileddb01 · backupstorage pbs is not reachable'])
+  })
+
+  it('has no such card on a run that succeeded', async () => {
+    job.mockResolvedValue({ ...run('succeeded'), events: [{ type: 'vm-backup', vm: 'db01', status: 'failed', error: 'x', t: 2 }] } as unknown as JobFull)
+    await act(async () => root.render(<Jobs route={['j1']} />))
+    expect([...host.querySelectorAll('.card h2')].map((h) => h.textContent)).not.toContain('What failed')
   })
 })

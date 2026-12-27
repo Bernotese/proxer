@@ -169,6 +169,16 @@ def test_run_by_hand(app):
     assert [m["name"] for m in c.get("/api/space").json()["machines"]] == ["db"]
 
 
+def test_a_machine_that_cannot_be_asked_says_why_in_its_event(app):
+    """The run page reads the reason of a failed run from its events, not from the log."""
+    c = app
+    c.guest.res = Result(1, "", "df: cannot read table of mounted file systems")
+    j = wait(c, c.post("/api/jobs", json={"action": "space-check", "target": "web", "options": {"storages": False}}))
+    errors = [e for e in j["events"] if e["type"] == "space" and e["status"] == "error"]
+    assert j["status"] == "failed" and len(errors) == 1 and errors[0]["vm"] == "web" and errors[0]["error"]
+    assert any(errors[0]["error"] in x for x in j["log"])
+
+
 def test_the_step_in_a_job(app):
     c = app
     save_job(c, {"max_used": 95})

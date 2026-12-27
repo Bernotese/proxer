@@ -328,6 +328,9 @@ def test_failure_keeps_the_last_valid_version(cenv):
     j = run(c, "certificate", "web", force=True)
     assert j["status"] == "failed" and "NXDOMAIN" in "\n".join(j["log"])
     assert "stays in use" in "\n".join(j["log"])
+    # the event carries the reason too: the run page shows it without the log
+    failed = [e for e in j["events"] if e["type"] == "certificate" and e["status"] == "failed"]
+    assert len(failed) == 1 and "NXDOMAIN" in failed[0]["error"]
     after = c.main.vault.get_entry("certs/web")
     assert (after["value"], after["fields"], after["version"]) == (before["value"], before["fields"], 1)
     st = c.get("/api/certificates/web").json()["status"]

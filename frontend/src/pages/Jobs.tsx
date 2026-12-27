@@ -9,6 +9,7 @@ import { useRole } from '../me'
 import { loadOpenChanges } from '../openChanges'
 import type { Change, JobDefOut, JobEvent, JobFull, PipelineState } from '../types'
 import JobEditor from './JobEditor'
+import { failures, lastWord, type Failure } from './runFailures'
 import { RunStages } from './Rollout'
 import { PipelineGraph, RunStrip, StatusPill } from './JobParts'
 import {
@@ -391,19 +392,49 @@ function RunView({ id }: { id: string }) {
         </span></p>
       )}
       <div className="stack">
+        {status === 'failed' && <WhatFailed events={events} lines={lines} pipeline={pipeline} onOpen={(at) => { setSel(at); document.getElementById('run-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />}
         {pipeline && (
           <Card title="Pipeline" actions={sel ? <button className="link small" onClick={() => setSel(null)}>show all</button> : <span className="muted small">click a step or a host to see its log</span>}>
             <PipelineGraph stages={graphFromState(pipeline)} sel={sel} onSelect={setSel} />
           </Card>
         )}
         {!pipeline && job && status && !waiting && <RunStages job={job} status={status} events={events} />}
-        {!pipeline && job && <AdhocResults events={events} />}
+        {job && <AdhocResults events={events} />}
         {stagedUpdates(events).map((st, i) => <StagedUpdate key={i} state={st} />)}
-        {!waiting && <Card title="Log" actions={<input className="log-filter" placeholder="filter lines…" value={filter} onChange={(e) => setFilter(e.target.value)} />}>
+        {!waiting && <Card id="run-log" title="Log" actions={<input className="log-filter" placeholder="filter lines…" value={filter} onChange={(e) => setFilter(e.target.value)} />}>
           <LogView lines={lines} sections={sections} pipeline={pipeline} sel={sel} filter={filter} follow={!ended} />
         </Card>}
       </div>
     </>
+  )
+}
+
+/**
+ * On top of a failed run: what failed where, and the reason the run gave, so nobody has to find the line in the log.
+ * Only what the events and the last line of the log say; without either, the card says that the log has it.
+ */
+function WhatFailed({ events, lines, pipeline, onOpen }: {
+  events: JobEvent[]; lines: string[]; pipeline: PipelineState | null; onOpen: (at: NonNullable<Failure['at']>) => void
+}) {
+  const rows = useMemo(() => failures(events, pipeline), [events, pipeline])
+  const last = useMemo(() => lastWord(lines), [lines])
+  const MAX = 20
+  return (
+    <Card title="What failed">
+      {last && <p className="bad-text">{last}</p>}
+      {rows.slice(0, MAX).map((f, i) => (
+        <div key={i} className="task-row">
+          <span className="status-failed">failed</span>
+          <span>
+            {f.where && <><code>{f.where}</code> · </>}{f.what}
+            {f.at && <> <button className="link small" title="Show this part of the log" onClick={() => onOpen(f.at!)}>log</button></>}
+            {f.why ? <pre>{f.why}</pre> : <span className="muted"> the reason is in the log</span>}
+          </span>
+        </div>
+      ))}
+      {rows.length > MAX && <p className="muted small">and {rows.length - MAX} more, all in the log below.</p>}
+      {!rows.length && !last && <p className="muted">The run did not say in one line why it failed. The end of the log below has it.</p>}
+    </Card>
   )
 }
 

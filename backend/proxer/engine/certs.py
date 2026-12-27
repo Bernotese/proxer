@@ -353,7 +353,7 @@ def issue(engine: Any, r: Reporter, cert: Certificate, force: bool = False) -> d
         if st.get("not_after", 0) > now:
             r.log(f"  the certificate in the secret store stays in use (valid until {_day(st.get('not_after'))})")
         log.warning("certificate %s: issue failed: %s", cert.id, msg[:300])
-        r.event("certificate", id=cert.id, status="failed")
+        r.event("certificate", id=cert.id, status="failed", error=msg[:300])
         return _update_state(store, cert.id, **base, result="failed", error=msg[:1000])
 
 
