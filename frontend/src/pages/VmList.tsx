@@ -19,6 +19,7 @@ import type { BackupOverview, Check, HostList, Module, NodesInfo, UpdateReport, 
 import { nodeUsage } from './dashboardUtils'
 import HostIntro from './HostIntro'
 import { BulkBar } from './MachineBulk'
+import RemoveMachines, { notRemovable } from './RemoveMachines'
 import { UpdateBadges } from './Updates'
 import { nounOf } from './machineSteps'
 import { NO_FILTER, isFiltered, loadFilter, matches, saveFilter, type MachineFilter, type MachineKind } from './machineFilter'
@@ -44,6 +45,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   const [updates, setUpdates] = useState(() => seen<{ vms: Record<string, UpdateReport> }>('/api/updates')?.vms ?? {})
   const [power, setPower] = useState<{ vm: VM; action: PowerAction } | null>(null)
   const [renaming, setRenaming] = useState<MachineItem | null>(null)
+  const [removing, setRemoving] = useState<MachineItem[] | null>(null)
   const [ticked, setTicked] = useState<string[]>([])
   const [proxmox, setProxmox] = useState('')  // the address of Proxmox, for the links to its own pages
   const [checking, setChecking] = useState<string | null>(null)
@@ -51,6 +53,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   const [filter, setFilterState] = useState<MachineFilter>(() => (kind ? { ...NO_FILTER, kind } : loadFilter()))
   const live = useLiveStatus()
   const { canWrite, can, limited } = useRole()
+  const mayDelete = (name: string) => can(name, 'delete')
   const open = useOpenChanges()
   const setFilter = (f: MachineFilter) => { setFilterState(f); saveFilter(f) }
 
@@ -127,6 +130,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
       if (vm) out.push({ label: 'Duplicate…', icon: 'copy', note: 'A new machine with the same settings, without its data.', href: `#/vms/new/${encodeURIComponent(m.name)}` })
       out.push({ label: 'Rename…', icon: 'edit', onPick: () => setRenaming(m) })
     }
+    if (vm && can(m.name, 'delete')) out.push({ label: 'Remove…', icon: 'trash', note: 'Out of the spec. It stays on Proxmox until a rollout destroys it.', onPick: () => setRemoving([m]) })
     return [...out, ...inProxmox]
   }
   const rows = (list: MachineItem[]) => (
@@ -175,7 +179,8 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
           )}
         </div>
       )}
-      {picked.length > 0 && <BulkBar picked={picked} tags={canWrite} onClear={() => setTicked([])} onTagged={load} />}
+      {picked.length > 0 && <BulkBar picked={picked} tags={canWrite} onClear={() => setTicked([])} onTagged={load}
+        onRemove={picked.some((m) => !notRemovable(m, mayDelete)) ? () => setRemoving(picked) : undefined} />}
       {loaded && noHosts && <div className="stack"><HostIntro support={hosts.support} /></div>}
       {total > 0 && shown.length === 0 && !noHosts && (
         <section className="card stack-gap" aria-label="No machine matches">
@@ -211,6 +216,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
         </section>
       )}
       {power && <PowerDialog vm={power.vm} action={power.action} onClose={() => setPower(null)} onSpecChange={load} />}
+      {removing && <RemoveMachines picked={removing} may={mayDelete} onClose={() => setRemoving(null)} onRemoved={() => { setTicked([]); load() }} />}
       {renaming && <RenameMachine name={renaming.name} kind={renaming.kind} onClose={() => setRenaming(null)} onRenamed={load} />}
     </>
   )

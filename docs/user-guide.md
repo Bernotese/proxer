@@ -817,7 +817,7 @@ account that sees only some machines does not get the bar.
 
 The **three dots** at the end of a row hold what you can do with it: edit, review the rollout (while it has open
 changes), check or apply its software, start, reboot or shut down, and for hardware check the connection. For a VM or
-container there is also **Duplicate…**, and for every machine [**Rename…**](#rename-a-machine). An entry with "…" asks first.
+container there is also **Duplicate…** and [**Remove…**](#delete-a-machine), and for every machine [**Rename…**](#rename-a-machine). An entry with "…" asks first.
 
 **Open in Proxmox** and **Console** lead to the page and the console of the machine in the web interface of Proxmox, in
 a new tab. The page of the machine has the same links under *On Proxmox*. They use the address of the
@@ -1172,7 +1172,7 @@ Destructive changes need an explicit tick on the rollout page:
 
 | Plan line | Cause | Needed |
 |---|---|---|
-| `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers. This only works with an apply for *all* VMs, not for one. |
+| `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers, then a second confirmation that lists each VM, every disk that is deleted with it and its newest backup (as for a replace; a missing backup does not stop a destroy). This only works with an apply for *all* VMs, not for one. |
 | `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM, the reason and every disk that is deleted with it. The run is bound to exactly that: when the plan it makes at its start replaces anything else, it fails before it changes anything |
 | `error` | E.g. the disk would shrink, there is no template for the image, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
 | `unmanaged` | An [imported](#import-vms-that-already-exist-on-proxmox) VM that does not carry the `proxer` tag yet. Not an error: runs skip it. | Nothing, or hand it over on its machine page |
@@ -1206,6 +1206,7 @@ Tick the boxes in front of the machines, or **Select all**. A bar then offers:
 | **Check for updates…** | Reads the pending updates. Installs nothing. |
 | **Roll out software…** | Runs the modules of each machine. |
 | **Tags…** | Adds and removes tags on all of them, in one commit. |
+| **Remove…** | Takes the VMs and containers among them [out of the spec](#delete-a-machine), one commit each. Nothing is destroyed by that. |
 
 Each one asks first. It names the machines it will work on, and those it leaves out with the reason: a stopped machine
 cannot be shut down, a physical host cannot be started. All of them are one run. A machine that fails does not hold
@@ -1364,11 +1365,14 @@ account may not see are left out. When you remove a machine or a module, the que
 
 ### Delete a machine
 
-1. In the editor, click **Remove**. This only removes the file from the spec, and the VM keeps
-   running on Proxmox. It is no longer on the Machines page.
-2. Proxer takes you to the **Rollout** page and says that the VM still exists. Stage 2 now shows
-   `destroy <name>`. Tick **Allow destroying…** and click **Roll out**
-   (or keep it to **Infrastructure only** under **More options**). Proxer stops the VM and deletes it including its disks.
+1. Take it out of the spec: **Remove…** in the menu of its row on the Machines page, **Remove…** in the bar for
+   several ticked machines, or **Remove** in its editor. The question names what still uses the machine. This only
+   removes the file from the spec, and the VM keeps running on Proxmox. It is no longer on the Machines page.
+2. Open the **Rollout** page (**Review rollout** in the dialog; the editor takes you there). It says that the VM
+   still exists, stage 2 shows `destroy <name>` with its disks and its newest backup, and **Infrastructure only** is
+   chosen under **More options**, so the run destroys the machine and runs no software on the others.
+   Tick **Allow destroying…**, click **Roll out: infrastructure only** and confirm the list of what is deleted.
+   Proxer stops the VM and deletes it including its disks.
 
 To keep the VM but stop managing it, remove the `proxer` tag in Proxmox before step 2.
 
@@ -1737,6 +1741,10 @@ offers the module set *Base setup* for it, one module per concern: **Disks and f
 tick modules, set their values, switch the baseline off, or exclude machines. A machine can also
 opt out in its editor (Modules tab, *This machine gets the baseline*). When a machine lists a
 baseline module itself, the machine's values win, for that module only.
+
+The modules an [app](#apps) brings run on its machine too. The Modules tab of the machine lists them under
+**From apps**, by app, with a link to the app: their values are set there, not on the machine. A module that is
+ticked on the machine as well runs with the machine's values.
 
 Configure, check and guest drift all include the baseline, so a machine without any modules of
 its own still gets its base configuration. Nothing configures a guest outside of modules: what a

@@ -1,4 +1,5 @@
 import { act } from 'react'
+import { takeRemoval } from './rolloutHints'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
@@ -188,9 +189,9 @@ describe('Machines: one list for everything', () => {
     vi.spyOn(api, 'vms').mockResolvedValue([{ ...FLEET[0], modules_effective: [{ id: 'nginx', source: 'baseline' }] } as VMOut, FLEET[2], vm('new', 0)])
     withHosts(host('pi', true), host('nas', false))
     await render()
-    expect(labels(await menu('gateway'))).toEqual(['Edit', 'Check software', 'Roll out software', 'Reboot…', 'Shut down…', 'Duplicate…', 'Rename…', 'Open in Proxmox', 'Console'])
-    expect(labels(await menu('web-02'))).toEqual(['Edit', 'Start…', 'Duplicate…', 'Rename…', 'Open in Proxmox', 'Console'])
-    expect(labels(await menu('new'))).toEqual(['Edit', 'Duplicate…', 'Rename…'])
+    expect(labels(await menu('gateway'))).toEqual(['Edit', 'Check software', 'Roll out software', 'Reboot…', 'Shut down…', 'Duplicate…', 'Rename…', 'Remove…', 'Open in Proxmox', 'Console'])
+    expect(labels(await menu('web-02'))).toEqual(['Edit', 'Start…', 'Duplicate…', 'Rename…', 'Remove…', 'Open in Proxmox', 'Console'])
+    expect(labels(await menu('new'))).toEqual(['Edit', 'Duplicate…', 'Rename…', 'Remove…'])
     expect(labels(await menu('pi'))).toEqual(['Edit', 'Check software', 'Roll out software', 'Rename…'])
     expect(labels(await menu('nas'))).toEqual(['Edit', 'Check connection', 'Rename…'])
     await act(async () => root.unmount()); root = createRoot(box)
@@ -276,6 +277,23 @@ describe('Machines: several at once', () => {
     await press('Shut down', dialog())
     expect(start).toHaveBeenCalledWith('power', null, { machines: ['web-01'], action: 'shutdown' })
     expect(window.location.hash).toBe('#/jobs/r1')
+  })
+
+  it('takes the ticked machines out of the spec in place, says who still uses them, and leads to the rollout', async () => {
+    const gone = vi.spyOn(api, 'deleteVm').mockResolvedValue({ ok: true })
+    vi.spyOn(api, 'usage').mockImplementation(async (_kind, id) => ({ uses: [], used_by: id === 'web-01' ? [{ kind: 'job', id: 'nightly', how: ['hosts'] }] : [] }) as never)
+    await render()
+    await tick('web-01'); await tick('web-02')
+    await press('Remove…'); await flush()
+    expect(dialog().textContent).toContain('Still used by: job nightly (hosts)')
+    expect(dialog().textContent).toContain('stay on Proxmox until a rollout of the infrastructure')
+    await press('Remove from the spec', dialog())
+    expect(gone.mock.calls.map((c) => c[0])).toEqual(['web-01', 'web-02'])
+    expect(window.location.hash).not.toBe('#/rollout')  // the list stays
+    expect(dialog().textContent).toContain('web-01, web-02 are no longer in the spec')
+    await press('Review rollout', dialog())
+    expect(window.location.hash).toBe('#/rollout')
+    expect(takeRemoval()).toBe(true)
   })
 
   it('does not promise an update check that the run would leave out', async () => {

@@ -67,9 +67,9 @@ class Change:
     note: str = ""
     destructive: bool = False
     vmid: int | None = None
-    # replace only: the disks of the VM as it is now, all of which go with it (lost_disks())
+    # replace and destroy: the disks of the VM as it is now, all of which go with it (lost_disks())
     loses: list[str] | None = None
-    # replace only, unless settings.replace_backup is "off": the newest backup of the VM (last_backup())
+    # replace and destroy, unless settings.replace_backup is "off": the newest backup of the VM (last_backup())
     backup: dict | None = None
     machine: str = "vm"  # vm | container
 
@@ -589,7 +589,26 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
             out.orphans.append(Change(str(r.get("name")), "destroy", vmid=int(r["vmid"]), destructive=True,
                                       current=r.get("node"), machine="container" if r.get("type") == "lxc" else "vm",
                                       note="tagged 'proxer' on Proxmox but no longer in the spec"))
+    # what a person confirms before a destroy: the disks that go and the newest backup, as for a replace.
+    # Each costs requests and every plan asks, so only the first ones: that many at once are rare
+    for c in out.orphans[:ORPHANS_DESCRIBED]:
+        _what_goes(client, s, c)
     return out
+
+
+ORPHANS_DESCRIBED = 10
+
+
+def _what_goes(client: ProxmoxClient, s: Settings, c: Change) -> None:
+    """The disks and the newest backup of a machine that is no longer in the spec. What cannot be read stays empty."""
+    node, kind = str(c.current or ""), "lxc" if c.machine == "container" else "qemu"
+    if not node or c.vmid is None:
+        return
+    try:
+        c.loses = lost_disks(client.get(f"/nodes/{node}/{kind}/{c.vmid}/config") or {})
+    except ProxmoxError as e:
+        log.debug("plan: config of %s %s not readable (%s)", kind, c.vmid, type(e).__name__)
+    c.backup = backup_of(client, s, node, c.vmid)
 
 
 def _source(client: ProxmoxClient, vm: VM, s: Settings, qemu: list[dict],

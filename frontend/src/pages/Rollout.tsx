@@ -11,8 +11,8 @@ import { baseId, moduleLabel } from '../modules'
 import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
 import { ago, runTitle, when } from './jobUtils'
-import { replaceConfirms, replaceLines } from './replaceConfirm'
-import { driftReach, rollLabel, skipHints } from './rolloutHints'
+import { destroyLines, replaceConfirms, replaceLines } from './replaceConfirm'
+import { driftReach, rollLabel, skipHints, takeRemoval } from './rolloutHints'
 
 /** A run of the past in the words of this page: "Roll out (software only)", or "job run" for the run of a job. */
 const runWord = (action: string) => (action === 'pipeline' ? 'job run' : runTitle({ action }))
@@ -132,7 +132,9 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [fresh, setFresh] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [pickedRoll, setRoll] = useState<JobAction>('deploy')
+  // after a machine was removed from the spec the page opens for exactly that: Proxmox only, the choice in view
+  const [afterRemoval] = useState(takeRemoval)
+  const [pickedRoll, setRoll] = useState<JobAction>(afterRemoval ? 'apply' : 'deploy')
   const [pickedCheck, setCheck] = useState<JobAction>('check')
   // which of the two buttons the lit stages are about: the one whose part of the card was used last
   const [side, setSide] = useState<'roll' | 'check'>('roll')
@@ -218,6 +220,10 @@ export default function RolloutPage({ vm }: { vm?: string }) {
       const lines = replaceLines(changes)
       if (!window.confirm(`Destroy and rebuild ${replaces.length === 1 ? 'this machine' : `these ${replaces.length} machines`}?\n\n${lines.join('\n')}\n\nThe machine is deleted with its disks and created again from the image. All data on its disks is lost. This cannot be undone.`)) return
     }
+    if (touchesPve && allowDestroy && hasDestroy) {
+      // the same second question as for a replace: what goes, disk by disk, and the newest backup
+      if (!window.confirm(`Destroy ${destroys.length === 1 ? 'this machine' : `these ${destroys.length} machines`}?\n\n${destroyLines(changes).join('\n')}\n\n${destroys.length === 1 ? 'It is' : 'They are'} no longer in the spec. The machine is deleted with its disks. This cannot be undone.`)) return
+    }
     if (touchesPve) {
       Object.assign(options, { allow_destroy: allowDestroy, allow_replace: allowReplace,
         destroy_vmids: changes.filter((c) => c.kind === 'destroy' && c.vmid).map((c) => c.vmid) })
@@ -294,7 +300,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
                 : <ReadOnlyNote role={role} what={limited && !vm ? 'open the rollout of one of your machines to run it' : 'you can read the plan but not run it'} />}
             </div>
             {rolls.length > 1 && (
-              <details className="advanced ro-more" onFocus={() => setSide('roll')}>
+              <details className="advanced ro-more" open={afterRemoval || undefined} onFocus={() => setSide('roll')}>
                 <summary>More options</summary>
                 <Choice label="What to roll out" name="ro-roll" options={rolls} disabled={!!starting} value={roll.action} onPick={(x) => { setRoll(x); setSide('roll') }} />
               </details>
@@ -403,7 +409,7 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
                 <Badge tone={k.tone}>{main ? k.word : plural(cs.length, 'change')}</Badge>
               </div>
               <ul className="ro-fields">
-                {cs.filter((c) => c !== main || c.field || c.note).map((c, i) => {
+                {cs.filter((c) => c !== main || c.field || c.note || c.loses?.length || c.backup).map((c, i) => {
                   const kk = kindOf(c.kind)
                   return (
                     <li key={i}>
@@ -411,8 +417,8 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
                       {c.field ? <><span className="ro-field">{c.spec_field ?? c.field}</span> <span className="ro-diff"><span className="muted">{show(c.current)}</span> → <strong>{show(c.desired)}</strong></span></>
                         : <span>{kk.word}</span>}
                       {c.note && <span className="muted small"> {c.note}</span>}
-                      {c.kind === 'replace' && !!c.loses?.length && <span className="muted small"> Deleted with it: <span className="mono">{c.loses.join(', ')}</span></span>}
-                      {c.kind === 'replace' && c.backup && <span className={`small ${c.backup.state === 'current' ? 'muted' : 'ro-backup-warn'}`}> Last backup: {c.backup.text}</span>}
+                      {(c.kind === 'replace' || c.kind === 'destroy') && !!c.loses?.length && <span className="muted small"> Deleted with it: <span className="mono">{c.loses.join(', ')}</span></span>}
+                      {(c.kind === 'replace' || c.kind === 'destroy') && c.backup && <span className={`small ${c.backup.state === 'current' ? 'muted' : 'ro-backup-warn'}`}> Last backup: {c.backup.text}</span>}
                     </li>
                   )
                 })}

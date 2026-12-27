@@ -36,3 +36,15 @@ export function replaceLines(changes: Change[]): string[] {
   }
   return out
 }
+
+/** One block per machine that is destroyed because the spec no longer has it: every disk that goes, and its newest backup. */
+export function destroyLines(changes: Change[]): string[] {
+  const out: string[] = []
+  for (const c of changes) {
+    if (c.kind !== 'destroy') continue
+    out.push(`• ${c.vm}${c.vmid ? ` (#${c.vmid})` : ''}`)
+    if (c.loses?.length) out.push(`   deleted with it: ${c.loses.join(', ')}`)
+    if (c.backup) out.push(`   last backup: ${c.backup.text}`)
+  }
+  return out
+}

@@ -1,4 +1,5 @@
 """VM reconciler against the fake Proxmox VE 9 API."""
+import time
 from urllib.parse import unquote
 
 import pytest
@@ -174,6 +175,16 @@ def test_orphans_destroyed_only_when_allowed(pve, client):
     ok, r, *_ = apply(client, Settings(), [], ApplyOptions(allow_destroy=True, destroy_vmids={130}))
     assert ok and 130 not in pve.vms and 131 in pve.vms and 9000 in pve.vms
     assert pve.data_for("DELETE", r"/qemu/130$")[0]["purge"] == "1"
+
+
+def test_plan_says_what_a_destroy_takes_and_the_last_backup(pve, client):
+    pve.add_vm(130, "old", tags="proxer", status="running")
+    c = plan(client, Settings(), [], KEY).orphans[0]
+    assert c.loses and c.loses[0].startswith("scsi0: ") and c.backup["state"] == "unknown"  # no backup storage
+    pve.add_backup(130, time.time() - 3600, "pbs")
+    c = plan(client, Settings(), [], KEY).orphans[0]
+    assert c.backup["state"] == "current" and c.backup["storage"] == "pbs"
+    assert plan(client, Settings(replace_backup="off"), [], KEY).orphans[0].backup is None
 
 
 def test_many_orphans_need_an_explicit_list(pve, client):

@@ -32,3 +32,9 @@ export const rollLabel = (vm?: string, kept?: string | null) => `Roll out${vm ? 
 
 /** How far a drift check goes: always every machine, also on the page of one. No number while the inventory is not known. */
 export const driftReach = (machines: number | null) => (machines != null && machines > 1 ? `all ${machines} machines` : 'all machines')
+
+// A machine was just taken out of the spec: the rollout page then starts with "Infrastructure only", which destroys
+// it and leaves the software of the other machines alone. Kept for the one page that opens next.
+let removal = false
+export const noteRemoval = () => { removal = true }
+export const takeRemoval = () => { const r = removal; removal = false; return r }
