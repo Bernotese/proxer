@@ -9,6 +9,7 @@ shown as it is written, between backticks (conditions), or by the inputs it read
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -17,10 +18,12 @@ from typing import TYPE_CHECKING, Any
 
 from jinja2 import Environment, TemplateError, nodes
 
-from .steps import STEP_SCHEMA
+from .steps import STEP_SCHEMA, _mode
 
 if TYPE_CHECKING:
     from .modules import Module
+
+log = logging.getLogger(__name__)
 
 MAX_NAME = 200
 MAX_SOURCE = 64 * 1024  # a longer template or file is not sent along with its step
@@ -28,17 +31,23 @@ MAX_LOOP = 20  # a literal loop with more entries is not listed one by one
 UNKNOWN = "‹set per machine›"
 BY_VALUES = "the values ask for it"  # an expression decides, and words for it would be a guess
 # Filters that change how a value is written, not which value it is
-PLAIN = {"quote", "trim", "string", "lower", "upper", "int", "list", "default", "d", "regex_escape", "sql", "sql_ident",
-         "lines", "words", "unique", "sort", "join", "replace", "safe"}
+PLAIN = {"quote", "string", "list", "regex_escape", "sql", "sql_ident", "unique", "sort", "safe"}
+# Filters behind which it is still the value of the input, but a word written in the module may become another one
+CHANGING = {"trim", "lower", "upper", "int", "default", "d", "lines", "words", "join", "replace"}
+# Filters that leave empty what is empty, and filled what is filled in
+SAME_TRUTH = ("trim", "lower", "upper", "lines", "words")
+LISTS = {"list", "lines", "words", "unique", "sort"}  # what comes out of these is a list
 FACTS = {"os_id": "system", "os_version": "system version", "codename": "release name of the system",
          "arch": "processor type", "hostname": "host name", "cpus": "number of CPUs", "memory_mb": "memory"}
 KINDS = {"vm": "a VM", "container": "a container", "host": "a physical host"}
 _ENV = Environment()
 _COMPOSE_UP = re.compile(r"\bdocker[ -]compose\b[^\n;&|]*\sup\b")
 _DOCKER_RUN = re.compile(r"\bdocker (?:container )?(?:run|create)\b")
+_WORD = r"""(?:"[^"]*"|'[^']*'|[^\s"'<>|&;()]+)"""
+_ONLY_FAILS = re.compile(rf"(?:\s*(?:echo|printf)(?:[ \t]+{_WORD})*[ \t]*(?:>&2)?[ \t]*(?:;|\n|&&))*"
+                         r"\s*exit [1-9]\d*\s*")
 _IMAGE = re.compile(r"^\s*(?:-\s+)?image:\s*[\"']?((?:\{\{.*?\}\}|[^\s\"'#{])+)", re.M)
 _SYSTEMCTL = re.compile(r"\bsystemctl\s+(?:--\S+\s+)*(restart|reload|try-restart|reload-or-restart)\s+([\w@.-]+)")
-_ALWAYS_FAILS = re.compile(r"(?:^|[;\n])[ \t]*exit [1-9]\d*\s*\Z")
 
 
 @lru_cache(maxsize=4096)
@@ -81,9 +90,18 @@ def _member(node: nodes.Node) -> tuple[str, str] | None:
 
 
 def _strip(node: nodes.Node, also: tuple[str, ...] = ()) -> nodes.Node:
-    while isinstance(node, nodes.Filter) and node.node is not None and (node.name in PLAIN or node.name in also):
+    while isinstance(node, nodes.Filter) and node.node is not None and (
+            node.name in PLAIN or node.name in also or _empty_default(node)):
         node = node.node
     return node
+
+
+def _empty_default(node: nodes.Filter) -> bool:
+    """``| default([])``: nothing instead of nothing."""
+    if node.name not in ("default", "d") or len(node.args) != 1:
+        return False
+    x = node.args[0]
+    return isinstance(x, nodes.Const) and not x.value or isinstance(x, nodes.List) and not x.items
 
 
 @dataclass
@@ -111,10 +129,17 @@ class Reader:
     def value(self, node: nodes.Node) -> str:
         """One value of an expression, as text."""
         node = _strip(node)
+        if isinstance(node, nodes.Filter) and node.name in CHANGING:
+            inner = _strip(node, tuple(CHANGING))
+            m = _member(inner)  # the words for an input stay true, a word of the module does not: 'curl' | replace(...)
+            return self.value(inner) if m and m[0] in ("inputs", "facts", "vm") else self.unknown(node)
         if isinstance(node, nodes.Const):
             return str(node.value)
         if isinstance(node, nodes.Concat):
             return "".join(self.value(x) for x in node.nodes)
+        if isinstance(node, nodes.Add) and any(isinstance(x, nodes.Const) and isinstance(x.value, str)
+                                               for x in (node.left, node.right)):
+            return self.value(node.left) + self.value(node.right)  # a text can only be added to a text
         if isinstance(node, nodes.CondExpr):
             a, b = self.value(node.expr1), self.value(node.expr2) if node.expr2 else ""
             return self.unknown(node) if "‹" in a + b else _mark(" or ".join(x for x in (a, b) if x))
@@ -128,7 +153,7 @@ class Reader:
         if m and m[0] == "vm":
             return _mark("login user of the machine" if m[1] == "user" else f"{m[1].replace('_', ' ')} of the machine")
         if m and m[0] == "item":
-            return _mark(f"{self.item}: {f'part {int(m[1]) + 1}' if m[1].isdigit() else m[1]}")
+            return _mark(f"{self.item}: {f'part {int(m[1]) + 1}' if m[1].isdecimal() else m[1]}")
         if isinstance(node, nodes.Call) and isinstance(node.node, nodes.Name):
             arg = self.value(node.args[0]) if node.args else ""
             if node.node.name == "nic":
@@ -166,8 +191,12 @@ class Reader:
         node = _strip(node)
         if isinstance(node, nodes.List | nodes.Tuple):
             return [n for x in node.items for n in self._items(x)]
-        if isinstance(node, nodes.Add):
-            return [*self._items(node.left), *self._items(node.right)]
+        if isinstance(node, nodes.Add) and self._is_list(node):
+            parts: list[nodes.Node] = []
+            while isinstance(node, nodes.Add):  # a + b + c is a tree that leans to the left
+                parts.insert(0, node.right)
+                node = node.left
+            return [n for x in [node, *parts] for n in self._items(x)]
         if isinstance(node, nodes.Or):  # `inputs.users or [vm.user]`: the second only when the first is empty
             return [*self._items(node.left), *self._with(self._items(node.right), self.cond(node.left, True))]
         if isinstance(node, nodes.CondExpr):
@@ -175,6 +204,21 @@ class Reader:
             return [*self._with(self._items(node.expr1), self.cond(node.test)),
                     *self._with(other, self.cond(node.test, True))]
         return [(self.value(node), "")]
+
+    def _is_list(self, node: nodes.Node) -> bool:
+        """Whether an expression is a list for sure. One list in a sum is enough: Python adds lists only to lists."""
+        todo = [node]
+        while todo:
+            x = todo.pop()
+            m = _member(x)
+            if isinstance(x, nodes.List | nodes.Tuple) or isinstance(x, nodes.Filter) and x.name in LISTS or \
+                    m and m[0] == "inputs" and m[1] in self.mod.inputs and self.mod.inputs[m[1]].type == "list":
+                return True
+            if isinstance(x, nodes.Add):
+                todo += [x.left, x.right]
+            elif isinstance(x, nodes.CondExpr):
+                todo.append(x.expr1)
+        return False
 
     @staticmethod
     def _with(items: list[tuple[str, str]], when: str | None) -> list[tuple[str, str]]:
@@ -223,7 +267,7 @@ class Reader:
     def _truth(self, node: nodes.Node, neg: bool) -> str | None:
         """``when: inputs.x``: on, filled in, not zero, by the type of the input."""
         length = isinstance(node, nodes.Filter) and node.name in ("length", "count")
-        m = _member(_strip(node, ("length", "count")))
+        m = _member(_strip(node, ("length", "count", *SAME_TRUTH)))
         if not m:
             return None
         if m[0] == "registered":
@@ -241,7 +285,7 @@ class Reader:
         return None
 
     def _subject(self, node: nodes.Node) -> str | None:
-        m = _member(_strip(node))
+        m = _member(_strip(node, ("trim", "int")))
         if isinstance(node, nodes.Name) and node.name == "item":
             return "the entry"
         if isinstance(node, nodes.Call) and isinstance(node.node, nodes.Name) and node.node.name == "nic" and node.args:
@@ -278,8 +322,13 @@ class Reader:
         if op == "eq" and _member(left) == ("vm", "kind") and const in KINDS:
             return f"the machine is {no}{KINDS[const]}"
         if op == "eq" and isinstance(right, nodes.Const):
-            if const in ("", None) or isinstance(const, bool):
+            m = _member(_strip(left, SAME_TRUTH))
+            kind = self.mod.inputs[m[1]].type if m and m[0] == "inputs" and m[1] in self.mod.inputs else ""
+            if const == "" and kind in ("string", "text", "secret", "choice") or \
+                    isinstance(const, bool) and kind == "bool":  # only here "is this" and "is there" are the same
                 return self._truth(left, neg != (not const))
+            if const in ("", None) or isinstance(const, bool):
+                return None
             subject = self._subject(left)
             return f"{subject} is {no}{const}" if subject else None
         a, b = self._subject(left), self._subject(right) or (str(const) if const is not None else None)
@@ -307,17 +356,23 @@ def inputs_read(value: Any, known: list[str]) -> list[str]:
             for x in v:
                 walk(x)
         elif isinstance(v, str) and "inputs" in v:
-            tree = _parse(v) if "{{" in v or "{%" in v else None
-            if tree is None:
-                if "{{" in v or "{%" in v:  # not readable for Jinja: the plain spelling still tells
-                    found.update(re.findall(r"\binputs\.([a-z_][a-z0-9_]*)", v))
+            if "{{" not in v and "{%" not in v:
                 return
             taken = set()
-            for node in tree.find_all((nodes.Getattr, nodes.Getitem)):
+            try:
+                tree = _parse(v)
+                members = list(tree.find_all((nodes.Getattr, nodes.Getitem))) if tree else []
+                names = list(tree.find_all(nodes.Name)) if tree else []
+            except RecursionError:  # an expression nested deeper than Python goes
+                tree = None
+            if tree is None:  # not readable for Jinja: the plain spelling still tells
+                found.update(re.findall(r"\binputs\.([a-z_][a-z0-9_]*)", v))
+                return
+            for node in members:
                 if (m := _member(node)) and m[0] == "inputs":
                     found.add(m[1])
                     taken.add(id(node.node))
-            if any(n.name == "inputs" and id(n) not in taken for n in tree.find_all(nodes.Name)):
+            if any(n.name == "inputs" and id(n) not in taken for n in names):
                 found.update(known)
 
     walk(value)
@@ -373,21 +428,21 @@ def _switch(states: list[tuple[str, str]], present: str, absent: str, unknown: s
 
 
 def _guard(r: Reader, body: dict) -> str:
-    if str(body.get("unless") or "").strip() == "false" or str(body.get("onlyif") or "").strip() == "true":
-        return "Nothing is asked first: it runs whenever this step applies."
+    """What is asked first. The first of the three that is set counts, as in ``Command.check``."""
+    always = "Nothing is asked first: it runs whenever this step applies."
     if body.get("creates"):
         return f"Skipped when {r.text(body['creates'])} exists."
     if body.get("unless"):
-        return "Skipped when the check below succeeds."
+        return always if str(body["unless"]).strip() == "false" else "Skipped when the check below succeeds."
     if body.get("onlyif"):
-        return "Runs only when the check below succeeds."
+        return always if str(body["onlyif"]).strip() == "true" else "Runs only when the check below succeeds."
     return "Nothing is asked first: it runs every time, and the drift check leaves it out."
 
 
 def _requirement(body: dict) -> bool:
-    """A command that can only fail: the step is a condition the machine has to meet."""
-    cmd = str(body.get("cmd") or "")
-    return bool(_ALWAYS_FAILS.search(cmd)) and "exit 0" not in cmd
+    """A command that says why and fails, and does nothing else: a condition the machine has to meet."""
+    cmd = re.sub(r"\{\{.*?\}\}", "x", str(body.get("cmd") or "")).replace("\\\n", " ")
+    return len(cmd) < 4000 and "$(" not in cmd and "`" not in cmd and bool(_ONLY_FAILS.fullmatch(cmd))
 
 
 def _describe(r: Reader, kind: str, body: dict, label: str, images: dict[str, list[str]]) -> StepText:
@@ -398,14 +453,19 @@ def _describe(r: Reader, kind: str, body: dict, label: str, images: dict[str, li
 
     def switched(kind_: str, name: str, states: list[tuple[str, str]], there: str) -> None:
         for s, w in states:
-            add(kind_, name, {"present": there, "absent": "removed"}.get(s, f"{there} or removed"), w)
+            add(kind_, name, {"present": there, "absent": "removed"}.get(s, f"{there} or removed"), w,
+                **({"switch": True} if len(states) == 2 else {}))
 
     if kind == "package":
         names, states = r.names(body.get("name")), _state(r, body.get("state"), "present")
+        node = _pure(str(body.get("name") or ""))
+        either = isinstance(node := _strip(node) if node else None, nodes.CondExpr) and len(names) == 2 and all(
+            n for n, _ in names)  # one or the other, so one of them is there in any case
         for n, w in names:
             for s, sw in states:
                 does = {"present": "installed", "absent": "removed"}.get(s, "installed or removed")
-                add("package", n, does, both(sw, w))
+                add("package", n, does, both(sw, w), **({"either": True} if either and len(states) == 1 else {}),
+                    **({"switch": True} if len(states) == 2 and not w else {}))
         one = len(names) == 1 and "‹" not in names[0][0]
         what = f"{'the package' if one else 'the packages'} {_listed(names)}"
         there = [s for s, _ in states] == ["present"]
@@ -433,7 +493,8 @@ def _describe(r: Reader, kind: str, body: dict, label: str, images: dict[str, li
         path, line = r.text(body.get("path") or ""), r.text(body.get("line") or "")
         states = _state(r, body.get("state"), "present")
         for s, w in states:
-            add("file", path, "a line is removed" if s == "absent" else "one line is set", w)
+            add("file", path, "a line is removed" if s == "absent" else "one line is set", w,
+                **({"switch": True} if len(states) == 2 else {}))
         rest = ", in place of every line that matches a pattern" if body.get("regexp") else ""
         if [s for s, _ in states] == ["absent"] and body.get("regexp"):
             return StepText(f"Removes lines from {path} that match a pattern.", "Skipped when no line matches.", eff)
@@ -451,7 +512,8 @@ def _describe(r: Reader, kind: str, body: dict, label: str, images: dict[str, li
         name = r.text(body.get("name") or "")
         states, boot = _state(r, body.get("state"), "started"), body.get("enabled")
         now = {"started": "runs", "stopped": "stopped", "restarted": "restarted", "reloaded": "reloaded"}
-        after = {True: ", starts at boot", False: ", does not start at boot"}.get(boot, "") if boot is not None else ""
+        after = {True: ", starts at boot", False: ", does not start at boot"}.get(boot, "") \
+            if isinstance(boot, bool) else ""
         for s, w in states:
             add("service", name, now.get(s, "state set") + after, w)
         verb = {"started": "Starts", "stopped": "Stops", "restarted": "Restarts", "reloaded": "Reloads"}
@@ -492,6 +554,17 @@ def _describe(r: Reader, kind: str, body: dict, label: str, images: dict[str, li
         return StepText("Runs a shell command." if lines <= 1 else f"Runs a shell script of {lines} lines.",
                         _guard(r, body), eff)
     return StepText("Proxer does not know this kind of step.", "")
+
+
+def _private(body: dict) -> bool:
+    """Whether the content is kept out of every report for sure (``File.sensitive``): not when a value decides."""
+    flag, mode = body.get("sensitive"), body.get("mode")
+    if flag and (flag is True or "{" not in str(flag)):
+        return True
+    try:
+        return mode is not None and not _mode(mode, "0644") & 0o077
+    except ValueError:  # an expression, or no mode at all
+        return False
 
 
 def _source(raw: dict, kind: str, body: dict, folder: Path | None) -> str | None:
@@ -536,25 +609,32 @@ class Explainer:
         self.reader = Reader(mod)
         self.images: dict[str, list[str]] = {}  # folder of a compose file -> the images in it
         for raw in mod.steps:
-            if not isinstance(raw, dict):
-                continue
-            if raw.get("register"):
-                self.reader.registered[str(raw["register"])] = describe_step(raw)
-            kind = step_kind(raw)
-            body = raw.get(kind) if kind in ("file", "template") else None
-            dest = self.reader.text(body.get("dest") or "") if isinstance(body, dict) else ""
-            if re.search(r"compose[^/]*\.ya?ml$", dest):
-                text = str(body.get("content") or _source(raw, kind, body, Path(mod.path) if mod.path else None) or "")
-                found = [self.reader.text(x) for x in dict.fromkeys(_IMAGE.findall(text))]
-                self.images[dest.rpartition("/")[0]] = [_mark(f"every service in {self.reader.text(text)}")] \
-                    if _pure(text) else found
+            if isinstance(raw, dict):
+                try:
+                    self._prepare(raw)
+                except Exception as e:
+                    log.debug("module %s: a step could not be read (%s)", mod.id, type(e).__name__)
+
+    def _prepare(self, raw: dict) -> None:
+        """What later steps need to know of this one: its label, the images of a compose file."""
+        mod = self.mod
+        if raw.get("register"):
+            self.reader.registered[str(raw["register"])] = self._label(raw)
+        kind = self._kind(raw)
+        body = raw.get(kind) if kind in ("file", "template") else None
+        dest = self.reader.text(body.get("dest") or "") if isinstance(body, dict) else ""
+        if re.search(r"compose[^/]*\.ya?ml$", dest):
+            text = str(body.get("content") or _source(raw, kind, body, Path(mod.path) if mod.path else None) or "")
+            found = [self.reader.text(x) for x in dict.fromkeys(_IMAGE.findall(text))]
+            self.images[dest.rpartition("/")[0]] = [_mark(f"every service in {self.reader.text(text)}")] \
+                if _pure(text) else found
 
     def _loop(self, raw: dict) -> tuple[list[str], str]:
         """What ``item`` stands for: every entry of a short literal list, else one name for all of them."""
         if "loop" not in raw:
             return [""], ""
         loop = raw["loop"]
-        if isinstance(loop, list) and 0 < len(loop) <= MAX_LOOP and all(isinstance(x, str | int) for x in loop):
+        if isinstance(loop, list) and len(loop) <= MAX_LOOP and all(isinstance(x, str | int) for x in loop):
             return [str(x) for x in loop], ", ".join(map(str, loop))
         for source, one in (("vm.data_disks", "data disk"), ("vm.filesystems", "partition")):
             if source in str(loop):
@@ -564,7 +644,21 @@ class Explainer:
         return [_mark(words or "entry")], f"every entry of {words}" if words else "every entry"
 
     def step(self, raw: dict) -> dict[str, Any]:
-        """The fields a step gets on top of ``step_info``."""
+        """The fields a step gets on top of ``step_info``. A step nobody could foresee stays without words: it must not
+        take the other modules of a list with it."""
+        try:
+            return self._step(raw)
+        except Exception as e:
+            log.debug("module %s: a step could not be explained (%s)", self.mod.id, type(e).__name__)
+            when = "`" + " ".join(str(raw["when"]).split()).replace("`", "'") + "`" if "when" in raw else ""
+            kind = self._kind(raw)
+            body = raw.get(kind) if kind else None
+            return {"text": "This step could not be put into words.", "check": "", "when_text": when,
+                    "when_clear": False, "each": "", "effects": [], "source": None, "inputs": [], "sensitive": False,
+                    "params": [{"key": str(k), "value": str(v), "default": False} for k, v in body.items()]
+                    if isinstance(body, dict) else []}
+
+    def _step(self, raw: dict) -> dict[str, Any]:
         kind = self._kind(raw)
         body = raw.get(kind) if kind else None
         body = body if isinstance(body, dict) else {}
@@ -575,20 +669,25 @@ class Explainer:
             self.reader.item = it or "‹entry›"
             told = _describe(self.reader, kind, body, label, self.images)
             effects += told.effects
-        if len(items) > 1:  # the sentence speaks of all of them
+        if len(items) != 1:  # the sentence speaks of all of them
             self.reader.item = "‹entry›"
             told = _describe(self.reader, kind, body, label, self.images)
-        if len(effects) == 2 and "when" not in raw and effects[0]["name"] == effects[1]["name"] and effects[1]["when"]:
-            here, gone = sorted(effects, key=lambda e: e["does"] == "removed")  # one expression picks the state
+        if not items:
+            told = StepText("Does nothing: the list it goes through is empty.", told.check)
+        # one expression picks the state: the two effects are the two sides of it
+        switch = [e.pop("switch", False) for e in effects]
+        if switch == [True, True] and "when" not in raw and effects[0]["name"] == effects[1]["name"]:
+            here, gone = sorted(effects, key=lambda e: e["does"] in ("removed", "a line is removed"))
             effects = [{**here, "otherwise": gone["does"]}]
         for e in effects:
             e["when"] = both(when, e["when"])
+            if when:
+                e.pop("either", None)
         source = _source(raw, kind, body, self.folder)
         reads = inputs_read([body, _expr(raw.get("when", "")), raw.get("loop"), source or ""], self.known)
         return {"text": told.text, "check": told.check, "when_text": when, "when_clear": clear,
                 "each": each, "effects": effects, "params": _params(kind, body), "source": source, "inputs": reads,
-                "sensitive": kind in ("file", "template") and (
-                    bool(body.get("sensitive")) or bool(re.fullmatch(r"0?[0-7]00", str(body.get("mode") or ""))))}
+                "sensitive": kind in ("file", "template") and _private(body)}
 
     def handler(self, raw: dict) -> dict[str, Any]:
         """A handler in words: it waits for a step that names it."""
@@ -624,6 +723,13 @@ class Explainer:
 
     def _after(self, raw: dict) -> list[tuple[str, str]]:
         """The services a handler restarts or reloads."""
+        try:
+            return self._restarts(raw)
+        except Exception as e:
+            log.debug("module %s: a handler could not be read (%s)", self.mod.id, type(e).__name__)
+            return []
+
+    def _restarts(self, raw: dict) -> list[tuple[str, str]]:
         kind = self._kind(raw)
         body = raw.get(kind) if kind in ("service", "command") else None
         if not isinstance(body, dict):

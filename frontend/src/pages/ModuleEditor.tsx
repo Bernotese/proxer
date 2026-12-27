@@ -354,7 +354,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
               {check?.warnings.map((w) => <li key={w} className="warn-text"><Icon name="alert" size={13} /> {w}</li>)}
             </ul>
           </Card>
-          {check?.module && check.module.step_info.length > 0 && (
+          {check?.module && check.module.step_info.length + check.module.ports.length > 0 && (
             <Card title="What it does on the machine"><EffectList effects={check.module.effects ?? []} ports={check.module.ports} /></Card>
           )}
           {check?.module && check.module.step_info.length > 0 && (

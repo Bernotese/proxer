@@ -126,3 +126,78 @@ def test_every_fixture_module_has_words(mod):
         assert s["text"].endswith(".") and s["check"].endswith(".")
         assert "{{" not in s["text"] and "{%" not in s["text"]
     assert set(public["input_use"]) == set(mod.inputs)
+
+
+def one(step: dict, inputs: dict | None = None) -> dict:
+    mod = module([step], inputs)
+    return Explainer(mod).step(mod.steps[0])
+
+
+def test_a_word_a_filter_changes_is_not_given_as_the_name():
+    names = [e["name"] for e in one({"package": {"name": "{{ 'curl' | replace('curl', 'wget') }}"}})["effects"]]
+    assert names == ["‹set per machine›"]
+    assert one({"package": {"name": "{{ inputs.a | lower }}"}}, {"a": {"label": "A"}})["effects"][0]["name"] == "‹A›"
+
+
+def test_texts_are_added_to_one_name_and_lists_to_several():
+    inputs = {"v": {"label": "Version"}, "l": {"type": "list", "label": "More"}}
+    assert effects(module([{"package": {"name": "{{ 'python' + '3' }}"}}])) == [("package", "python3", "installed", "")]
+    assert effects(module([{"package": {"name": "{{ 'php' + inputs.v }}"}}], inputs))[0][1] == "php‹Version›"
+    assert [e[1] for e in effects(module([{"package": {"name": "{{ ['a'] + inputs.l }}"}}], inputs))] == ["a", "‹More›"]
+
+
+@pytest.mark.parametrize("step", [
+    {"package": {"name": "{{ " + " + ".join(["['curl']"] * 3000) + " }}"}},
+    {"command": {"cmd": "x {{ " + "(" * 400 + "inputs.on" + ")" * 400 + " }}", "creates": "/x"}},
+    {"service": {"name": "ssh", "enabled": []}},
+    {"file": {"dest": "/x/{{ item['²'] }}", "content": "a", "mode": [], "sensitive": {}}, "loop": ["a"]},
+])
+def test_one_odd_step_never_breaks_the_list_of_modules(step):
+    mod = module([step, {"package": {"name": "git"}}], {"on": {"type": "bool"}})
+    assert "git" in [e["name"] for e in mod.public()["effects"]]
+    assert all(s["text"] for s in mod.public(explain=True)["step_info"])
+
+
+@pytest.mark.parametrize("expr", ["inputs.url == none", "inputs.names == ''", "inputs.n == false",
+                                  "inputs.url | default('x')", "inputs.url | int"])
+def test_equal_is_not_the_same_as_empty(expr):
+    assert when(expr) == f"`{expr}`"
+
+
+@pytest.mark.parametrize("body,words", [
+    ({"creates": "/m", "unless": "false"}, "Skipped when /m exists."),
+    ({"unless": "test -e /m", "onlyif": "true"}, "Skipped when the check below succeeds."),
+    ({"unless": "false"}, "Nothing is asked first: it runs whenever this step applies."),
+])
+def test_the_first_guard_counts(body, words):
+    assert one({"command": {"cmd": "x", **body}})["check"] == words
+
+
+@pytest.mark.parametrize("cmd,kind", [
+    ('echo "no (really); see > there" \\\n  "x" >&2\nexit 1', "requirement"),
+    ("printf 'no\\n' >&2 && exit 2", "requirement"),
+    ("touch /marker; exit 1", "command"), ("echo x > /etc/y; exit 1", "command"), ("echo $(rm /x); exit 1", "command"),
+    ("echo a | tee /b; exit 1", "command"), ("echo a & rm /b; exit 1", "command"), ("echo a; exit 0", "command"),
+])
+def test_only_a_message_and_an_exit_change_nothing(cmd, kind):
+    assert [e["kind"] for e in one({"command": {"cmd": cmd, "unless": "x"}})["effects"]] == [kind]
+
+
+def test_a_loop_over_nothing_does_nothing():
+    out = one({"package": {"name": "{{ item }}"}, "loop": []})
+    assert out["effects"] == [] and out["text"].startswith("Does nothing")
+
+
+def test_two_conditions_are_not_the_two_sides_of_one():
+    inputs = {"a": {"type": "bool", "label": "A"}, "b": {"type": "bool", "label": "B"}}
+    out = one({"package": {"name": "{{ (['curl'] if inputs.a else []) + (['curl'] if inputs.b else []) }}"}}, inputs)
+    assert [(e["when"], e.get("otherwise")) for e in out["effects"]] == [("“A” is on", None), ("“B” is on", None)]
+    pick = one({"package": {"name": "{{ 'x' if inputs.a else 'y' }}"}}, inputs)["effects"]
+    assert [e.get("either") for e in pick] == [True, True] and "switch" not in pick[0]
+
+
+def test_private_only_when_it_is_for_sure():
+    def private(**more) -> bool:
+        return one({"file": {"dest": "/a", "content": "x", **more}}, {"p": {"type": "bool"}})["sensitive"]
+    assert private(sensitive=True) and private(mode="0600") and private(sensitive="{{ inputs.p }}", mode="0400")
+    assert not private(sensitive="{{ inputs.p }}", mode="0644") and not private(mode="{{ '0600' }}") and not private()

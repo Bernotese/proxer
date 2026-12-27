@@ -2,7 +2,8 @@ import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Effect, StepInfo } from '../types'
-import { EffectList, StepTimeline, Words, setsUp } from './ModuleWork'
+import { workspaceModule } from '../pages/hubFixtures'
+import { EffectList, StepTimeline, WhatItDoes, Words, setsUp } from './ModuleWork'
 
 let root: Root, box: HTMLElement
 const show = (x: ReactNode) => act(async () => root.render(x))
@@ -40,8 +41,19 @@ describe('the line on a card', () => {
     const proxy = effect('file', '/etc/a', 'written', '“Proxy” is filled in')
     expect(setsUp({ effects: [proxy] })).toBe('Depending on its values: 1 file')
     expect(setsUp({ effects: [proxy, effect('package', 'agent', 'installed', 'the machine is a VM', 2)] })).toBe('Installs agent')
-    expect(setsUp({ effects: [effect('package', 'grafana-enterprise', 'installed', '“Edition” is enterprise', 3), effect('package', 'grafana', 'installed', '“Edition” is not enterprise', 3)] })).toBe('Installs grafana-enterprise, grafana')
+    expect(setsUp({ effects: [effect('package', 'grafana-enterprise', 'installed', '“Edition” is enterprise', 3, { either: true }), effect('package', 'grafana', 'installed', '“Edition” is not enterprise', 3, { either: true })] })).toBe('Installs grafana-enterprise, grafana')
+    expect(setsUp({ effects: [effect('package', 'nginx', 'installed', '“Web” is on'), effect('package', 'nginx-common', 'installed', '“Web” is on')] })).toBe('Depending on its values: installs nginx, nginx-common')
+    expect(setsUp({ effects: [effect('package', 'nginx', 'installed', '`inputs.url | length > 3`')] })).toBe('Depending on its values: installs nginx')
     expect(setsUp({})).toBe('')
+  })
+})
+
+describe('the summary where a module is picked', () => {
+  it('is there for ports alone, and not for nothing', async () => {
+    await show(<WhatItDoes m={workspaceModule('a', 'A', undefined, { effects: [], ports: [{ port: 8080 }] })} />)
+    expect(box.textContent).toContain('8080/tcp')
+    await show(<WhatItDoes m={workspaceModule('a', 'A', undefined, { effects: [] })} />)
+    expect(box.textContent).toBe('')
   })
 })
 

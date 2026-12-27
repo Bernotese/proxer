@@ -210,7 +210,7 @@ export function HubModuleDialog({ id, version, versions = [], sources: given, on
   const kind = !p ? null : !inst ? 'install' : inst.state === 'own' ? 'own' : inst.version === p.version ? 'same' : 'update'
   const older = !!p && !!inst && cmpVersion(p.version, inst.version) < 0
   const changed = (p?.files ?? []).filter((f) => f.status !== 'same')
-  const shownTab: PreviewTab = tab ?? (kind === 'update' ? 'files' : 'does')
+  const shownTab: PreviewTab = tab ?? (kind === 'update' ? 'files' : p?.module.effects ? 'does' : 'steps')  // an answer without a summary: the steps speak
   const steps: StepInfo[] = p?.module.step_info ?? []
   const handlers = Object.entries(p?.module.handlers ?? {})
   const inputs = Object.keys(p?.module.inputs ?? {})
@@ -269,7 +269,7 @@ export function HubModuleDialog({ id, version, versions = [], sources: given, on
         <div className="hub-preview-body">
           {shownTab === 'does' && <>
             <p className="muted small">What the module changes on a machine that uses it, read from its steps. Installing it here changes no machine yet.</p>
-            <EffectList effects={p.module.effects ?? []} ports={p.module.ports} />
+            {p.module.effects ? <EffectList effects={p.module.effects} ports={p.module.ports} /> : <p className="muted small">There is no summary of this version. See its steps and commands.</p>}
           </>}
           {shownTab === 'steps' && <>
             <p className="muted small">In this order. Each step checks first and changes only what differs; click one for its check, its parameters and its code.</p>

@@ -13,7 +13,7 @@ export type StepInfo = {
 /** One thing a module changes on a machine. In the texts, ‹…› stands for what is set per machine and `…` for an expression. */
 export type Effect = {
   kind: 'package' | 'repository' | 'file' | 'folder' | 'service' | 'user' | 'container' | 'command' | 'requirement'
-  name: string; does: string; when: string; otherwise?: string; steps: number[]
+  name: string; does: string; when: string; otherwise?: string; either?: boolean; steps: number[]
 }
 /** Where an input goes: numbers of the steps, names of the handlers and service checks, and whether the removal reads it. */
 export type InputUse = { steps: number[]; handlers: string[]; checks: string[]; remove: boolean }

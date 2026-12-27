@@ -73,6 +73,9 @@ const bare = (s: string) => s.replace(/[‹›`]/g, '')
 // what is only there to fetch the software says nothing about a module
 const HELPERS = new Set(['ca-certificates', 'curl', 'apt-transport-https', 'gnupg'])
 
+// a condition that names an input, or one that nobody can say more about than that it depends
+const BY_VALUES = /[“`‹]|the values ask for it/
+
 /** One line for a card: what the module sets up, by name. What depends on its values comes in only when nothing else is there. */
 export function setsUp(m: Pick<Module, 'effects'>): string {
   const all = m.effects ?? []
@@ -90,15 +93,15 @@ export function setsUp(m: Pick<Module, 'effects'>): string {
     if (!parts.length && of('command').length) parts.push(`runs commands: ${some(of('command'))}`)
     return parts.join(' · ')
   }
-  // a condition without an input is about the machine; of two packages of one step it is one or the other
-  const always = line(all.filter((e) => !e.when.includes('“') || (e.kind === 'package' && all.some((x) => x !== e && x.kind === 'package' && x.steps[0] === e.steps[0]))))
+  // a condition without a value of the machine is about its kind; one of two packages is there in any case
+  const always = line(all.filter((e) => e.either || !BY_VALUES.test(e.when)))
   const text = always || line(all)
   return !text ? '' : always ? text[0].toUpperCase() + text.slice(1) : `Depending on its values: ${text}`
 }
 
 /** What a module does, closed until asked for: for the places where one picks a module. */
 export function WhatItDoes({ m }: { m: Module }) {
-  if (!m.effects?.length) return null
+  if (!m.effects || !(m.effects.length + m.ports.length)) return null
   return (
     <details className="what-it-does">
       <summary>What it does on the machine</summary>

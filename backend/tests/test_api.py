@@ -825,3 +825,15 @@ def test_a_module_is_explained(env):
         "spec": {"id": "draft", "name": "Draft", "steps": [{"template": {"src": "a.j2", "dest": "/a"}}]},
         "templates": {"a.j2": "hello"}}).json()
     assert draft["module"]["step_info"][0]["source"] == "hello"
+
+
+def test_a_draft_does_not_show_what_a_link_out_of_the_module_points_to(env, tmp_path):
+    from proxer import main
+    (tmp_path / "outside").write_text("top-secret")
+    spec = {"id": "linked", "name": "Linked", "steps": [{"file": {"src": "x", "dest": "/a"}}]}
+    folder = main.store.modules_dir / "linked"
+    (folder / "files").mkdir(parents=True)
+    (folder / "module.yaml").write_text(yaml.safe_dump(spec))
+    (folder / "files/x").symlink_to(tmp_path / "outside")
+    r = env.post("/api/modules/validate", json={"spec": spec})
+    assert r.status_code == 200 and r.json()["module"]["step_info"] and "top-secret" not in r.text

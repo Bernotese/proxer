@@ -1117,7 +1117,9 @@ def _check_module(body: ModuleIn, module_id: str | None = None) -> tuple[Module,
             if existing:  # files the editor cannot show (binary, large) are kept on save, so lint sees them too
                 src = Path(existing.path) / sub
                 for f in (src.iterdir() if src.is_dir() else []):
-                    if f.is_file() and not (folder / sub / f.name).exists() and \
+                    # a link that leads out of the module is not followed: what it points to is no part of it
+                    if f.is_file() and f.resolve().is_relative_to(Path(existing.path).resolve()) and \
+                            not (folder / sub / f.name).exists() and \
                             (given is None or editable_file(f) is None):
                         (folder / sub).mkdir(exist_ok=True)
                         (folder / sub / f.name).write_bytes(f.read_bytes())
