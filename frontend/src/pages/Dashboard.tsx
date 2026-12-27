@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import FirstSteps from '../components/FirstSteps'
 import { seen } from '../answers'
 import { api } from '../api'
 import { AppTable } from '../components/AppParts'
@@ -10,7 +11,6 @@ import RunButtons from '../components/RunButtons'
 import { History } from '../components/ServiceChecks'
 import { Badge, Card, Led, PageSkeleton } from '../components/ui'
 import { useRole } from '../me'
-import { go } from '../router'
 import type { AppOut, AppSetOut, BackupOverview, Job, NodesInfo, RestoreTestBrief, ScheduleRow, ServiceMachine, StatusReport } from '../types'
 import { ago, duration, runTitle, stateWord, tone as runTone } from './jobUtils'
 import { isGoing } from './runList'
@@ -93,7 +93,7 @@ export default function Dashboard() {
   const tests = usePolled(readTests, 'restore-tests', 5 * 60_000)
   const deletions = usePolled(readDeletions, 'deletions')
   const needed = usePolled(readNeeds, 'needs', 5 * 60_000)
-  const { canWrite, limited } = useRole()
+  const { limited } = useRole()
   const settled = useSettled([vms, hosts, jobs, apps, updates, drift, nodes, certs, services, schedules, backups].every((p) => p.data || p.error) && !!live)
   const now = useNow()
 
@@ -146,11 +146,7 @@ export default function Dashboard() {
           <div className="empty">
             <h2>Create the first machine</h2>
             <p className="muted">Build an OS image, then create the first machine. A server that already runs is added as hardware. <a href="#/requirements">Requirements</a> shows what each function needs and what is not set up yet.</p>
-            <div className="row gap wrap">
-              {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>}
-              <button onClick={() => go('/images')}>Go to images</button>
-              {canWrite && <button onClick={() => go('/hosts/new')}>Add hardware</button>}
-            </div>
+            <FirstSteps hardware />
           </div>
         </section>
       )}

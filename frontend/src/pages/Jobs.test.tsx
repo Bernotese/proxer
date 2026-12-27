@@ -77,6 +77,19 @@ describe('the state of a run that was just started', () => {
     expect(openChanges).toHaveBeenCalledTimes(1)  // what it rolled out leaves the bar at once
   })
 
+  it('says that a cancelled run stops after its current step, as soon as Cancel is clicked', async () => {
+    job.mockResolvedValue(run('running'))
+    await act(async () => root.render(<Jobs route={['j1']} />))
+    expect(host.textContent).not.toContain('Stops after the machine')
+    cancelJob.mockResolvedValue({ ok: true })
+    await act(async () => { button('Cancel')!.click() })
+    expect(cancelJob).toHaveBeenCalledWith('j1', false)
+    expect(button('Cancelling…')!.disabled).toBe(true)
+    expect(host.textContent).toContain('Stops after the machine or step in work.')
+    await act(async () => { Stream.last.dispatchEvent(new MessageEvent('done', { data: 'cancelled' })) })
+    expect(host.textContent).not.toContain('Stops after the machine')
+  })
+
   it('says what a waiting run waits for, asks again after a failed question, and takes the run back', async () => {
     const waits = (position: number, over = {}) => ({ ...run('queued'), waiting: true, position, waits_for: { id: 'a1', action: 'deploy', target: 'web01' }, waits_why: 'both work on web01', ...over }) as JobFull
     job.mockResolvedValueOnce(waits(2)).mockRejectedValueOnce(new Error('no network')).mockResolvedValue(waits(1, { waits_for: null, waits_why: null }))

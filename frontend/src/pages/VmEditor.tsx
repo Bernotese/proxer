@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import NeedsModule from '../components/NeedsModule'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, Led, ListInput, ReadOnlyNote, type Tone } from '../components/ui'
 import FitWarnings from '../components/FitWarnings'
 import PlanTable, { show } from '../components/PlanTable'
@@ -28,6 +28,8 @@ import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type ImageOu
 import { emptyContainer, gb, isContainer, NAME_OK, isAppliance, nounOf, sizeOf, sizesFor, STEPS, stepsFor, withImage, type Step } from './machineSteps'
 
 const CIDR = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/
+/** What the API said when it refused the draft itself (422), else nothing: any other failure leaves the plan unknown. */
+const refused = (e: unknown) => (e instanceof ApiError && e.status === 422 ? e.message : undefined)
 
 /** The draft of a copy. A card in a known subnet gets the next free address there; without one the field stays open. */
 async function copyOf(from: string): Promise<{ vm: VM; notes: string[] }> {
@@ -63,6 +65,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
   const [reached, setReached] = useState(0)  // a new machine: the furthest step opened so far
   const [blueprint, setBlueprint] = useState(false)
   const [customSize, setCustomSize] = useState(false)
+  const [savedBoot, setSavedBoot] = useState(0)  // the boot disk as saved: a size card never goes below it
   // the data disk sizes of the machine as it was saved: those disks only grow
   const [savedDisks, setSavedDisks] = useState<number[]>([])
   const [savedVolumes, setSavedVolumes] = useState<Record<string, number>>({})  // the same for a container, per mount point
@@ -88,6 +91,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
   const leave = useDirtyGuard(dirty && canWrite)
 
   const keepSizes = (v: VM) => {
+    setSavedBoot(v.disk.size_gb)
     setSavedDisks((v.disks ?? []).map((d) => d.size_gb))
     setSavedVolumes(Object.fromEntries((v.container?.volumes ?? []).map((x) => [x.mount, x.size_gb])))
   }
@@ -175,21 +179,22 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
   // step shows no plan instead of the one of an older draft. A failed question leaves the effect unknown, not harmless.
   const impactTimer = useRef<number | undefined>(undefined)
   const impactSeq = useRef(0)
-  const [checked, setChecked] = useState<{ key: string; ok: boolean } | null>(null)  // the question last answered
+  const [checked, setChecked] = useState<{ key: string; ok: boolean; invalid?: string } | null>(null)  // the question last answered
   const [image, storage, node, vmid, imported] = [vm?.image, vm?.disk.storage, vm?.node, vm?.vmid, vm?.imported]
   const disksKey = JSON.stringify([vm?.type, vm?.disks ?? [], vm?.container ?? null, vm?.disk.size_gb])
   // an address that is still being typed is no question yet
   const sizeKey = JSON.stringify([vm?.name, vm?.appliance, vm?.cores, vm?.memory_mb, vm?.started, vm?.networks.map((n) => (n.mode === 'static' && CIDR.test((n.address ?? '').trim()) ? n.address : null))])
   const planNow = !!name || NAME_OK.test(vm?.name ?? '')
   const planKey = JSON.stringify([image, storage, node, vmid, imported, disksKey, sizeKey, step === 'review' ? vm : null, impactTick])
-  const impactState = checked?.key !== planKey ? 'checking' : checked.ok ? 'known' : 'unknown'
+  // `invalid`: the API refused the draft itself (a field is wrong). Proxmox was not asked, so nothing is unknown about it.
+  const impactState = checked?.key !== planKey ? 'checking' : checked.ok ? 'known' : checked.invalid ? 'invalid' : 'unknown'
   useEffect(() => {
     if (!planNow || !vm) return
     const seq = ++impactSeq.current
     impactTimer.current = window.setTimeout(() => {
       api.planPreview(vm)
         .then((p) => { if (seq === impactSeq.current) { setImpact(p); setChecked({ key: planKey, ok: true }) } })
-        .catch(() => { if (seq === impactSeq.current) { setImpact(null); setChecked({ key: planKey, ok: false }) } })
+        .catch((e) => { if (seq === impactSeq.current) { setImpact(null); setChecked({ key: planKey, ok: false, invalid: refused(e) }) } })
     }, 400)
     return () => window.clearTimeout(impactTimer.current)
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- planKey holds every field that changes what is shown
@@ -218,8 +223,11 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
         // Ask Proxmox with exactly what is saved: a change of image, storage or node replaces an existing VM.
         const seq = ++impactSeq.current
         window.clearTimeout(impactTimer.current)
-        const now = await api.planPreview(vm).catch(() => null)
-        if (seq === impactSeq.current) { setImpact(now); setChecked({ key: planKey, ok: !!now }) }
+        let invalid: string | undefined
+        const now = await api.planPreview(vm).catch((e) => { invalid = refused(e); return null })
+        if (seq === impactSeq.current) { setImpact(now); setChecked({ key: planKey, ok: !!now, invalid }) }
+        // A field the API refuses: the save would be refused with the same words, so they are said now.
+        if (invalid) throw new Error(invalid)
         // No answer: nobody knows whether this save means a replace. That is said, and the person decides.
         if (!now && !window.confirm(`Proxer could not ask Proxmox what this change does to ${vm.name}, so whether it replaces the ${noun} is unknown.\n\nThe save itself changes nothing on Proxmox. If the change does mean a replace, the next rollout with “Allow replacing” ticked destroys the ${noun} and builds it again from the ${source}: all data on its disks is lost. The rollout page shows the plan before anything is applied.\n\nSave without the check?`)) return
         if (now?.replace.length && !window.confirm(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next rollout with “Allow replacing” ticked destroys ${noun} ${now.vmid ?? ''} and builds it again from the ${source}: all data on its disks is lost. Without that tick, “Roll out” and “Infrastructure only” fail for this machine; “Software only” still runs.\n\nSave anyway?`)) return
@@ -231,7 +239,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
       setWarnings(r.module_warnings ?? [])
       if (edits.current === sent) { setVm(r.vm); setSaved(true); setDirty(false) }
       if (isNew) { leave(); go(then === 'rollout' ? `/rollout/${encodeURIComponent(r.vm.name)}` : `/vms/${r.vm.name}`) }
-    } catch (e) { setError((e as Error).message) } finally { busy.current = false; setSaving(false) }
+    } catch (e) { setError((e as Error).message); window.scrollTo({ top: 0 }) } finally { busy.current = false; setSaving(false) }
   }
   const remove = async () => {
     if (!name || !confirm(`Remove ${name} from the spec? The ${noun} stays on Proxmox until a rollout with “Allow destroying” ticked.${await usageQuestion('machine', name)}`)) return
@@ -282,8 +290,11 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
     if (!appliance) beforeAppliance.current = vm
     set(withImage(vm, id, images, settings, isNew, beforeAppliance.current))
   }
-  const forward = () => { if (!canWrite) return; if (isNew && !review) next(); else if (!saving) save() }
-  const size = customSize ? undefined : sizeOf(vm)
+  const forward = () => { if (!canWrite) return; if (isNew && !review) next(); else if (!saving) save(isNew ? 'rollout' : undefined) }
+  // A disk only grows. On a machine that exists a size card therefore sets cores and memory and keeps a larger disk.
+  const diskOf = (z: { disk_gb: number }) => (exists ? Math.max(savedBoot, z.disk_gb) : z.disk_gb)
+  const size = customSize ? undefined : sizeOf(vm) ?? sizesFor(vm).find((z) => z.cores === vm.cores && z.memory_mb === vm.memory_mb && diskOf(z) === vm.disk.size_gb)
+  const planErrors = impactState === 'known' ? (impact?.changes ?? []).filter((c) => c.kind === 'error') : []
   const imageName = ct ? vm.image : images.find((i) => i.id === vm.image)?.name ?? settings.templates[vm.image]?.label ?? (vm.image || 'no image yet')
   const baselineOn = !appliance && !!baseline?.enabled && baseline.modules.length > 0 && vm.baseline !== false && !baseline.exclude.includes(vm.name)
   const moduleName = (m: ModuleSelection) => moduleLabel(moduleKey(m), catalog.find((x) => x.id === m.id)?.name)
@@ -332,6 +343,15 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
             {dirty ? ' saving this change' : ' the saved spec'} replaces the {noun}. Nothing is ruled out until the check works.
           </span>
           <span>{checkAgain}</span>
+        </div>
+      )}
+      {!isNew && planErrors.length > 0 && (
+        <div className="error" role="alert">
+          <Icon name="alert" />
+          <span>
+            <strong>{dirty ? 'Saving this change puts an error into the plan' : 'The plan for this machine has an error'}: {planErrors.map((c) => `${c.spec_field ?? c.field ?? ''} ${c.note ?? ''}`.trim()).join('; ')}.</strong>{' '}
+            While it is there, no rollout to Proxmox starts, for this machine or for all of them. {dirty ? 'Set the value back before saving.' : 'Set the value back and save.'}
+          </span>
         </div>
       )}
       {replaces.length > 0 && (
@@ -418,7 +438,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
                 </Field>
               ) : <Field label="Image" hint={vm.imported ? 'Not used: this VM was imported from Proxmox, not built from an image.' : exists
                 ? 'Changing the image of an existing VM replaces it: the VM is destroyed and built again from the new image (only with “Allow replacing”), and the data on its disk is lost.'
-                : noImage ? 'There is no image yet. Add and build one under Images first.'
+                : noImage ? <>There is no image yet. Add and build one under <a href="#/images">Images</a> first.</>
                   : 'New machines are cloned from the newest template of this image. Build images under Images.'}>
                 <select value={vm.image} disabled={!!vm.imported} onChange={(e) => pickImage(e.target.value)}>
                   {images.map((i) => (
@@ -441,9 +461,9 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
                 <div className="size-grid" role="radiogroup" aria-labelledby="size-label">
                   {sizesFor(vm).map((z) => (
                     <button key={z.id} type="button" role="radio" aria-checked={size?.id === z.id} className={size?.id === z.id ? 'size-card active' : 'size-card'}
-                      onClick={() => { setCustomSize(false); set({ cores: z.cores, memory_mb: z.memory_mb, disk: { ...vm.disk, size_gb: z.disk_gb } }) }}>
+                      onClick={() => { setCustomSize(false); set({ cores: z.cores, memory_mb: z.memory_mb, disk: { ...vm.disk, size_gb: diskOf(z) } }) }}>
                       <strong>{z.label}</strong>
-                      <span className="muted small">{z.cores} vCPU · {gb(z.memory_mb)} · {z.disk_gb} GB disk</span>
+                      <span className="muted small">{z.cores} vCPU · {gb(z.memory_mb)} · {diskOf(z) > z.disk_gb ? `keeps its ${diskOf(z)} GB disk` : `${z.disk_gb} GB disk`}</span>
                     </button>
                   ))}
                   <button type="button" role="radio" aria-checked={!size} className={!size ? 'size-card active' : 'size-card'} onClick={() => setCustomSize(true)}>
@@ -451,7 +471,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
                     <span className="muted small">{size ? 'Set cores, memory and disk yourself' : `${vm.cores} vCPU · ${gb(vm.memory_mb)} · ${vm.disk.size_gb} GB disk`}</span>
                   </button>
                 </div>
-                {exists && <span className="field-hint">A disk only grows: a smaller size is not applied to an existing {noun}.</span>}
+                {exists && <span className="field-hint">A disk only grows. A size with a smaller disk changes cores and memory and keeps the disk; a disk set below {savedBoot} GB by hand is an error in the plan.</span>}
               </div>
               {!size && (
                 <>
@@ -547,7 +567,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
 
           {review && (
             <div className="form">
-              {!isNew && !dirty ? <SavedState name={vm.name} state={impactState} impact={impact} /> : <>
+              {!isNew && !dirty ? <SavedState name={vm.name} state={impactState === 'invalid' ? 'unknown' : impactState} impact={impact} /> : <>
               <div>
                 <h2>What happens on Proxmox</h2>
                 <p className="muted small review-note">
@@ -555,6 +575,7 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
                     : 'The plan for the machine as edited here, with what is saved and not rolled out yet. Save first: the rollout works from the saved spec.'}
                 </p>
                 {nameError && isNew ? <p className="warn-text">{nameError}</p>
+                  : impactState === 'invalid' ? <p className="bad-text" role="alert">Fix this first, then the plan is read: {checked?.invalid}</p>
                   : impactState === 'unknown' ? <p className="warn-text">The plan could not be read from Proxmox: what happens there is unknown. {checkAgain}</p>
                     : impact && impactState === 'known' ? <PlanTable changes={changes} empty="Proxmox already matches this spec." />
                       : <p className="muted">Reading the plan from Proxmox…</p>}
@@ -580,8 +601,8 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
               <span className="grow" />
               {review ? (
                 <>
-                  <button disabled={saving || !!nameError} title="Save and commit the spec, then open the rollout page for this machine" onClick={() => save('rollout')}>Save &amp; review rollout</button>
-                  <button className="primary" disabled={saving || !!nameError} onClick={() => save()}>{saving ? 'Saving…' : 'Save & commit'} <kbd>Ctrl ↵</kbd></button>
+                  <button disabled={saving || !!nameError} title="Save and commit the spec. Nothing happens on Proxmox until a rollout" onClick={() => save()}>Save only</button>
+                  <button className="primary" disabled={saving || !!nameError} title="Save and commit the spec, then open the rollout page for this machine" onClick={() => save('rollout')}>{saving ? 'Saving…' : 'Save & review rollout'} <kbd>Ctrl ↵</kbd></button>
                 </>
               ) : (
                 <button className="primary" disabled={!!nameError} title={nameError ?? undefined} onClick={next}>Next: {steps[at + 1][1]} <kbd>Ctrl ↵</kbd></button>
@@ -610,7 +631,8 @@ export default function VmEditor({ name, from }: { name?: string; from?: string 
               <dd>{appliance ? 'none, it is an appliance' : vm.modules.length ? vm.modules.map(moduleName).join(', ') : 'none of its own'}{baselineOn ? ' + baseline' : ''}</dd>
               <dt>State</dt><dd>{vm.started ? 'running' : 'stopped'}{vm.on_boot ? ', starts with the host' : ''}</dd>
             </dl>
-            {planNow && (impactState === 'unknown' ? isNew && <p className="muted small" role="status">Proxmox did not answer: whether the machine fits is unknown.</p>
+            {planNow && (impactState === 'invalid' ? <p className="bad-text small" role="status">Not checked yet: {checked?.invalid}</p>
+              : impactState === 'unknown' ? isNew && <p className="muted small" role="status">Proxmox did not answer: whether the machine fits is unknown.</p>
               : impactState === 'known' ? <FitWarnings warnings={impact?.warnings} />
                 : !!impact?.warnings?.length && <p className="muted small" role="status">Checking whether it fits…</p>)}
             {!review && (

@@ -499,7 +499,8 @@ Proxer again (a development server, a changed systemd unit); the page says why.
 | API endpoint | `https://<host>:8006/`. The installer fills in the host's IP. |
 | Skip certificate verification | `proxmox_insecure`, off by default. Only used while no CA is pinned; shown in red when on. See [Security notes](#15-security-notes). |
 
-**Test connection** uses the *saved* settings and shows the Proxmox version.
+**Test connection** uses the *saved* settings and shows the Proxmox version. While the address or the
+certificate switch differs from what is saved, the button waits: save first, then test.
 
 **The token is bound to its endpoint.** `secrets.env` also holds `PROXMOX_VE_ENDPOINT`, and
 Proxer sends the token to no other address, whatever `proxer.yaml` says. The endpoint field is
@@ -817,8 +818,12 @@ the filter is too narrow; an empty inventory shows "Create the first machine" in
 can be opened again from the row of steps. The card **Your machine** on the right sums up what you
 have chosen. **Show blueprint** there (key `B`) opens the live preview of what saving would mean:
 the YAML file, the Proxmox settings, and the module steps in run order. The last step shows the
-blueprint together with the plan: what a rollout would do on Proxmox. **Save & commit** (or
-`Ctrl+Enter`) writes the file, **Save & review rollout** also opens the Rollout page for the machine.
+blueprint together with the plan: what a rollout would do on Proxmox. For a new machine
+**Save & review rollout** (or `Ctrl+Enter`) writes the file and opens the Rollout page for the machine,
+**Save only** writes the file and stays out of Proxmox. For a machine that exists the button is
+**Save & commit**. A field the API refuses (an address without its prefix, for example) is named in
+the preview and on top of the page; nothing is saved until it is fixed. A size card never shrinks the
+disk of a machine that exists: it says "keeps its N GB disk" and changes cores and memory only.
 
 An existing machine shows the same four areas as tabs, in any order. There **Preview** shows the plan only while you have
 edits that are not saved: what they would do on Proxmox, together with what is saved and not rolled out yet. Once the
@@ -1390,7 +1395,8 @@ listed as skipped with the reason. The result is kept in `.proxer/updates.json` 
 This starts an `upgrade` run, which checks the machine again at the end. To update on a
 schedule, create a job with an `upgrade` step and a cron schedule (see
 [section 9](#9-jobs-pipelines-runs-and-history)); the Schedules page only lists schedules. An
-automatic update check is off by default: switch it on under **Activity > [Checks](#10-checks-and-schedules)**
+automatic update check runs once a day on a new installation (an instance that exists keeps
+what it had, which is off unless it was switched on; the Updates page says so). Change it under **Activity > [Checks](#10-checks-and-schedules)**
 (see [below](#known-vulnerabilities)) or schedule a job with an `updates` step.
 
 #### Take over a newer image version
@@ -1489,7 +1495,8 @@ the kernel in its own collapsed card per machine, so its long advisory list does
 other findings; `summary.kernel` in the API is the number of kernel findings.
 
 **Automatic checks and alerts.** *Activity › Checks* sets how often Proxer runs the
-update and vulnerability check by itself (`updates_interval_hours`, off by default; it shows up
+update and vulnerability check by itself (`updates_interval_hours`; the installer sets 24 for a new
+installation, an older instance keeps its value, off unless it was changed; it shows up
 under Schedules), *Settings › Notifications › New vulnerabilities* from which severity on new findings are
 told (`alerts.min_severity`). After a check, one
 message to every [channel](#notifications) with the event **New vulnerabilities** lists per machine the findings at the chosen severity or worse that the last scan of that
@@ -2581,7 +2588,7 @@ last ran, what it found, and which notification channels are told. A change ther
 | Check | Switched by | At first |
 |---|---|---|
 | Drift | The interval (`drift_interval_min`) | every 15 minutes |
-| Updates and vulnerabilities | The interval (`updates_interval_hours`) | off |
+| Updates and vulnerabilities | The interval (`updates_interval_hours`) | every 24 hours on a new installation; an instance that exists keeps its value (off unless changed) |
 | Service checks | The interval (`service_check_interval_min`) | every 5 minutes |
 | Proxer itself | The interval (`release_check_hours`): is there a [new release](#new-releases)? | every day |
 | Disk space | A job with the step *Space check*. **Switch on** creates `disk-space` | off |

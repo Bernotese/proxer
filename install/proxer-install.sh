@@ -714,6 +714,7 @@ seed_workspace() {
     [[ -n "${PROXER_SEED_NODE:-}" ]] && echo "default_node: '${PROXER_SEED_NODE}'"
     [[ -n "${PROXER_SEED_STORAGE:-}" ]] && echo "default_storage: '${PROXER_SEED_STORAGE}'"
     [[ -n "${PROXER_SEED_BRIDGE:-}" ]] && echo "default_bridge: '${PROXER_SEED_BRIDGE}'"
+    echo "updates_interval_hours: 24"  # a new installation looks for updates once a day (Checks switches it off)
     echo "default_ssh_keys:"
     echo "- '${pub}'"
   } | as_proxer tee "$WORKSPACE/proxer.yaml" >/dev/null

@@ -26,6 +26,7 @@ const rows = () => [...box.querySelectorAll('.over-machines tbody tr')]
 function emptyApi() {
   vi.spyOn(api, 'status').mockResolvedValue({ configured: true, ok: true, error: null, checked: NOW, vms: {} })
   vi.spyOn(api, 'vms').mockResolvedValue([])
+  vi.spyOn(api, 'images').mockResolvedValue({ error: null, images: [] })
   vi.spyOn(api, 'hosts').mockResolvedValue({ hosts: [], broken: {}, support: { os: [], arch: [] } })
   vi.spyOn(api, 'jobs').mockResolvedValue([])
   vi.spyOn(api, 'updates').mockResolvedValue({ vms: {} })
@@ -49,6 +50,18 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()) })
 
 describe('Dashboard', () => {
+  it('leads to the images first while none is built, and to the new machine once one is', async () => {
+    const main = () => box.querySelector('.empty button.primary')?.textContent
+    vi.spyOn(api, 'images').mockResolvedValue({ error: null, images: [{ id: 'debian-13', versions: [] }] } as never)
+    await render(admin)
+    expect(main()).toBe('Build an image first')
+    await act(async () => root.unmount())
+    root = createRoot(box)
+    vi.spyOn(api, 'images').mockResolvedValue({ error: null, images: [{ id: 'debian-13', versions: [{ vmid: 9000 }] }] } as never)
+    await render(admin)
+    expect(main()).toBe('Create a machine')
+  })
+
   it('shows the first steps on an empty instance, the create button only to who may write', async () => {
     await render(viewer)
     expect(title()).toBe('Nothing here yet')

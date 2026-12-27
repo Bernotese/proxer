@@ -9,9 +9,17 @@ import VmEditor from './VmEditor'
 
 // Every call of the editor and of the components inside it. One that a test did not set never answers.
 const calls = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => Promise<unknown>>)
-vi.mock('../api', () => ({
-  api: new Proxy({}, { get: (_, method: string) => (...args: unknown[]) => (calls[method] ? calls[method](...args) : new Promise(() => {})) }),
-}))
+vi.mock('../api', () => {
+  class ApiError extends Error {
+    status: number
+    constructor(message: string, status: number) { super(message); this.status = status }
+  }
+  return {
+    api: new Proxy({}, { get: (_, method: string) => (...args: unknown[]) => (calls[method] ? calls[method](...args) : new Promise(() => {})) }),
+    ApiError,
+  }
+})
+const { ApiError } = await import('../api')
 
 const SETTINGS = {
   default_node: 'pve', default_storage: 'local-lvm', default_bridge: 'vmbr0', ssh_user: 'proxer', default_ssh_keys: [],
@@ -196,12 +204,50 @@ describe('creating a machine', () => {
 
     await act(async () => answer.resolve(out({ ...emptyVM(), name: 'web02' })))
     await flush()
-    expect(window.location.hash).toBe('#/vms/web02')
+    // Ctrl+Enter on the last step is the main button: save, then the rollout of this machine
+    expect(window.location.hash).toBe('#/rollout/web02')
     expect(hasUnsavedChanges()).toBe(false)
+  })
+
+  it('offers the rollout as the main button of the last step, and saving alone beside it', async () => {
+    await render()
+    await type(field('Name'), 'web02')
+    for (let i = 0; i < 3; i++) await ctrlEnter()
+    expect(button('Save & review rollout').className).toBe('primary')
+    expect(button('Save only').className).toBe('')
   })
 })
 
 describe('the plan of the machine as edited', () => {
+  it('says what the API refused about the draft, and does not blame Proxmox for it', async () => {
+    await render('web01')
+    await settle()
+    calls.planPreview = async () => { throw new ApiError('nics.0.ip: an address needs its prefix, like 10.0.0.5/24', 422) }
+    await type(field('Node'), 'pve2')
+    await settle()
+    expect(box.textContent).toContain('nics.0.ip: an address needs its prefix')
+    expect(box.textContent).not.toContain('could not be read from Proxmox')
+  })
+
+  it('keeps the disk of an existing machine when a size with a smaller one is picked', async () => {
+    const big = { ...web01(), cores: 8, memory_mb: 16384, disk: { ...web01().disk, size_gb: 128 } }
+    calls.vm = async () => out(big)
+    calls.vmStatus = async () => ({ configured: true, ok: true, error: null, checked: 1, vms: { web01: {
+      found: true, vmid: 100, node: 'pve', status: 'running', uptime: 60, cpu: 0, cpus: 8, mem: 1, maxmem: 2, maxdisk: 0, netin: 0, netout: 0, lock: null, ipv4: [] } } })
+    const saveVm = vi.fn(async (vm: VM) => out(vm))
+    calls.saveVm = saveVm as never
+    calls.planPreview = async () => NO_CHANGE
+    await render('web01')
+    await settle()
+    const small = [...box.querySelectorAll<HTMLElement>('.size-card')].find((b) => b.textContent!.startsWith('Small'))!
+    expect(small.textContent).toContain('keeps its 128 GB disk')
+    await click(small)
+    await settle()
+    await click(button('Save & commit'))
+    await settle()
+    expect(saveVm.mock.calls[0][0]).toMatchObject({ cores: 2, memory_mb: 2048, disk: { size_gb: 128 } })
+  })
+
   it('shows only the answer to the latest question, whatever order the answers come in', async () => {
     await render('web01')
     await settle()
@@ -534,7 +580,7 @@ describe('a container', () => {
     await type(box.querySelector<HTMLInputElement>('[aria-label="Mount point of volume 1"]')!, '/srv')
     expect(box.textContent).not.toContain('needs a mount point')
     await click([...box.querySelectorAll<HTMLElement>('.step')].at(-1)!)
-    await click(button('Save & commit'))
+    await click(button('Save only'))
     await flush()
     expect(createVm.mock.calls[0][0]).toMatchObject({
       name: 'ct01', type: 'container', image: 'debian-13-standard', cores: 1, memory_mb: 512, disk: { size_gb: 8 }, disks: [],
@@ -590,7 +636,7 @@ describe('an appliance (Home Assistant OS)', () => {
     expect(box.textContent).not.toContain('SSH public keys')
     expect(button('Static IP')).toBeUndefined()
     await click(button('Next: Preview'))
-    await click(button('Save & commit'))
+    await click(button('Save only'))
     expect(createVm.mock.calls[0][0]).toMatchObject({ image: 'haos', memory_mb: 4096, disk: { size_gb: 32 }, disks: [], modules: [] })
   })
 
@@ -665,7 +711,7 @@ describe('a copy', () => {
     calls.createVm = create
     await act(async () => root.render(<VmEditor from="ct01" />)); await flush(); await flush()
     await click([...box.querySelectorAll<HTMLButtonElement>('.step')].at(-1)!)
-    await click(button('Save & commit') ?? button('Create'))
+    await click(button('Save only') ?? button('Create'))
     expect((create.mock.calls[0][0] as VM).image).toBe('debian-12-standard')
   })
 
@@ -682,7 +728,7 @@ describe('a copy', () => {
     const create = vi.fn(async (v: unknown) => out(v as VM))
     calls.createVm = create
     await click([...box.querySelectorAll<HTMLButtonElement>('.step')].at(-1)!)
-    await click(button('Save & commit') ?? button('Create'))
+    await click(button('Save only') ?? button('Create'))
     expect(create).toHaveBeenCalledTimes(1)
     const sent = create.mock.calls[0][0] as VM
     expect(sent).toMatchObject({ name: 'web02', cores: 6, disk: { size_gb: 32 } })

@@ -57,6 +57,22 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('whether anything looks for updates by itself', () => {
+  const again = async (on: boolean) => {
+    calls.checks = async () => ({ checks: [{ id: 'updates', on }] })
+    await act(async () => root.render(<Updates key={String(on)} />))
+    await wait(0)
+  }
+  it('is said on the page when the check is switched off, with the way to Checks', async () => {
+    expect(box.textContent).not.toContain('Nothing looks for updates by itself')
+    await again(false)
+    expect(box.textContent).toContain('Nothing looks for updates by itself')
+    expect(box.querySelector('.page-head a[href="#/checks"]')).not.toBeNull()
+    await again(true)
+    expect(box.textContent).not.toContain('Nothing looks for updates by itself')
+  })
+})
+
 describe('update check on the Updates page', () => {
   it('keeps the run and its link through a lost connection and reloads when the run has ended', async () => {
     answers = [async () => run('running'), offline, offline, async () => run('running'), async () => run('succeeded')]

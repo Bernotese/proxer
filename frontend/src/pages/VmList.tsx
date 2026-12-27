@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import FirstSteps from '../components/FirstSteps'
 import { seen } from '../answers'
 import { api } from '../api'
 import GoodToKnow from '../components/GoodToKnow'
@@ -191,10 +192,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
             <h2>Create the first machine</h2>
             <p className="muted">Build an OS image under Images, then create a machine: size it, pick an image and the modules to install.</p>
             <Readiness />
-            <div className="row gap">
-              {canWrite && <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>}
-              <button onClick={() => go('/images')}>Go to images</button>
-            </div>
+            <FirstSteps />
           </div>
         </section>
       )}
@@ -367,10 +365,13 @@ function Readiness() {
   if (!checks) return null
   const open = checks.filter((c) => !c.ok)
   const where = (c: Check) => (c.id === 'images' ? ['#/images', 'Images'] : ['#/settings', 'Settings'])
+  const failing = open.filter((c) => !c.warn_only).length
   if (open.length === 0) return <p className="small"><Led tone="ok" /> All {checks.length} readiness checks pass. Proxer can create machines.</p>
   return (
     <div className="readiness">
-      <div className="small"><strong>{open.filter((c) => !c.warn_only).length} of {checks.length} readiness checks fail</strong> <span className="muted">(all checks: <a href="#/settings">Settings</a>)</span></div>
+      <div className="small">{failing > 0
+        ? <strong>{failing} of {checks.length} readiness checks fail</strong>
+        : <><Led tone="ok" /> <strong>No readiness check fails.</strong> {open.length} {open.length === 1 ? 'warning' : 'warnings'} to look at</>} <span className="muted">(all checks: <a href="#/settings">Settings</a>)</span></div>
       <ul>
         {open.map((c) => {
           const [href, label] = where(c)
