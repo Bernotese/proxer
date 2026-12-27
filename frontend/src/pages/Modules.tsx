@@ -429,7 +429,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
 
 // --- one module ---------------------------------------------------------------------------------
 function ModulePage({ id, all }: { id: string; all: Module[] }) {
-  const { canWrite, limited } = useRole()
+  const { canWrite, writes, limited } = useRole()
   const sources = useHubSources(limited)
   const [m, setM] = useState<ModuleDetail | null>(null)
   const [vars, setVars] = useState<Variables | null>(null)
@@ -484,8 +484,9 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
           <button onClick={() => go(`/modules/${encodeURIComponent(m.id)}/edit`)} title="Change the files of the module. One from the hub then counts as modified">
             <Icon name="edit" size={14} /> Edit source
           </button>
-          {!m.helper_for?.length && <button className="primary" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Add to a machine…</button>}
           </>}
+          {/* one machine is enough for this: an account with some machines picks among its own */}
+          {writes && !m.helper_for?.length && <button className="primary" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Add to a machine…</button>}
         </div>
       </header>
       <ErrorBox error={error} />
@@ -561,8 +562,8 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
 
           <section id="mod-values" className="card">
             <header className="card-head"><h2>Values on machines</h2><a className="muted small" href="#/variables/module">All variables</a></header>
-            {!m.used_by.length && <p className="muted small">No machine uses this module yet. {canWrite && !m.helper_for?.length
-              ? <><button className="link" onClick={() => setAdding(true)}>Add it to a machine</button>{m.in_baseline ? '' : <>, or put it in the <a href="#/modules/~baseline">baseline</a></>}.</>
+            {!m.used_by.length && <p className="muted small">No machine uses this module yet. {writes && !m.helper_for?.length
+              ? <><button className="link" onClick={() => setAdding(true)}>Add it to a machine</button>{m.in_baseline || !canWrite ? '' : <>, or put it in the <a href="#/modules/~baseline">baseline</a></>}.</>
               : <>It is added under Machines → a machine → Modules.</>}</p>}
             {usage && inputs.length > 0 && <>
               <ModuleValuesTable meta={usage.meta} cols={usage.cols} />

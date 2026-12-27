@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useRole } from '../me'
 import { addModulePath } from '../machines'
+import { baseId } from '../modules'
 import { go } from '../router'
 import { ErrorBox, Modal } from './ui'
 
@@ -20,15 +21,15 @@ export default function AddToMachine({ module, onClose }: { module: { id: string
   useEffect(() => {
     Promise.all([api.vms(), api.hosts()]).then(([vms, { hosts }]) => setRows([
       ...vms.map(({ vm, modules_effective: m }) => ({
-        name: vm.name, kind: 'vm' as const, has: !!m?.some((x) => x.id === module.id),
+        name: vm.name, kind: 'vm' as const, has: !!m?.some((x) => baseId(x.id) === module.id),
         why: vm.appliance ? 'an appliance: Proxer installs nothing on it' : null,
       })),
-      ...hosts.map(({ host, modules_effective: m }) => ({ name: host.name, kind: 'host' as const, has: !!m?.some((x) => x.id === module.id), why: null })),
+      ...hosts.map(({ host, modules_effective: m }) => ({ name: host.name, kind: 'host' as const, has: !!m?.some((x) => baseId(x.id) === module.id), why: null })),
     ])).catch((e) => setError(e.message))
   }, [module.id])
   const mine = (rows ?? []).filter((r) => can(r.name))
   const shown = mine.filter((r) => r.name.includes(filter.trim().toLowerCase()))
-  const target = mine.find((r) => r.name === picked)
+  const target = shown.find((r) => r.name === picked)
   const open = () => { if (target) { onClose(); go(addModulePath(target.kind, target.name, module.id)) } }
   return (
     <Modal title={`Add ${module.name} to a machine`} onClose={onClose}>

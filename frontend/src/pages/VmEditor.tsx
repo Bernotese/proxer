@@ -9,7 +9,8 @@ import RunButtons from '../components/RunButtons'
 import RenameMachine from '../components/RenameMachine'
 import ModuleSelector from './ModuleSelector'
 import { moduleKey, moduleLabel } from '../modules'
-import { go, setFlash, useDirtyGuard } from '../router'
+import { addModuleDraft } from '../machines'
+import { go, replaceAddress, setFlash, useDirtyGuard } from '../router'
 import { dialogOpen } from '../shortcuts'
 import { useRole } from '../me'
 import { machineText, useOpenChanges } from '../openChanges'
@@ -24,7 +25,7 @@ import { DataDisksEditor } from '../components/DiskLayout'
 import SubnetPick from '../components/SubnetPick'
 import { VolumesEditor } from '../components/VolumesEditor'
 import { describeDisk, describeVolume } from '../diskLayout'
-import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type ImageOut, type Module, type ModuleSelection, type Network, type NodesInfo, type PlanPreview, type Settings, type VM } from '../types'
+import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type ImageOut, type Module, type ModuleSelection, type Network, type NodesInfo, type PlanPreview, type Settings, type VM, type VMOut } from '../types'
 import { emptyContainer, gb, isContainer, NAME_OK, isAppliance, nounOf, sizeOf, sizesFor, STEPS, stepsFor, withImage, type Step } from './machineSteps'
 
 const CIDR = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/
@@ -55,9 +56,11 @@ export default function VmEditor({ name, from, addModule }: { name?: string; fro
   const [renaming, setRenaming] = useState(false)
   const [address, setAddress] = useState<string | null>(null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
+  const [effective, setEffective] = useState<VMOut['modules_effective']>([])
   const [warnings, setWarnings] = useState<string[]>([])  // about its modules, as it was saved
   const [settings, setSettings] = useState<Settings | null>(null)
   const [catalog, setCatalog] = useState<Module[]>([])
+  const [catalogRead, setCatalogRead] = useState(false)  // an empty catalog is an answer too
   const [images, setImages] = useState<ImageOut[]>([])
   const [nodes, setNodes] = useState<NodesInfo | null>(null)
   const [baseline, setBaseline] = useState<Baseline | null>(null)
@@ -107,7 +110,7 @@ export default function VmEditor({ name, from, addModule }: { name?: string; fro
       } : v))
       return st
     }).catch(fail)
-    api.modules().then(setCatalog).catch((e) => setError(e.message))
+    api.modules().then((c) => { setCatalog(c); setCatalogRead(true) }).catch((e) => setError(e.message))
     const listed = api.images().then(async (r) => {
       setImages(r.images)
       const st = await loaded
@@ -132,7 +135,7 @@ export default function VmEditor({ name, from, addModule }: { name?: string; fro
     }).catch(fail)
     api.nodes().then(setNodes).catch(() => {})
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
-    if (name) api.vm(name).then((r) => { setVm(r.vm); setAddress(r.address); keepSizes(r.vm); setSecretsSet(r.secrets_set); setWarnings(r.module_warnings ?? []) }).catch(fail)
+    if (name) api.vm(name).then((r) => { setVm(r.vm); setAddress(r.address); keepSizes(r.vm); setSecretsSet(r.secrets_set); setEffective(r.modules_effective ?? []); setWarnings(r.module_warnings ?? []) }).catch(fail)
   }, [name, from])
 
   // the images may arrive after the step was opened, and an appliance has no modules
@@ -202,21 +205,24 @@ export default function VmEditor({ name, from, addModule }: { name?: string; fro
 
   const set = (patch: Partial<VM>) => { edits.current += 1; setSaved(false); setDirty(true); setVm((v) => (v ? { ...v, ...patch } : v)) }
   // Came from a module ("Add to a machine…"): its box is ticked in the draft and the modules are shown. Saving is the person's.
-  const ticked = useRef(false)
-  const [tickedNote, setTickedNote] = useState<string | null>(null)
+  // `ticked`: the module this was done for, so another one asked for on the open page is ticked too. The note about a
+  // ticked module goes with the tick: unticked or saved, it has nothing to say any more.
+  const ticked = useRef<string | null>(null)
+  const [tickedNote, setTickedNote] = useState<{ text: string; module?: string } | null>(null)
   useEffect(() => {
-    if (!addModule || ticked.current || !vm || isNew || !catalog.length) return
-    ticked.current = true
-    const label = catalog.find((m) => m.id === addModule)?.name
+    if (!addModule || ticked.current === addModule || !vm || isNew || !catalogRead) return
+    ticked.current = addModule
     // the address is the machine's own again: a reload does not tick a second time
-    window.history.replaceState(null, '', `#/vms/${encodeURIComponent(vm.name)}`)
-    if (!label) { setTickedNote(`There is no module “${addModule}” in the workspace: nothing was ticked.`); return }
-    if (vm.appliance) { setTickedNote(`${vm.name} is an appliance: Proxer installs no modules on it.`); return }
-    setStep('modules')
-    if (vm.modules.some((m) => m.id === addModule)) { setTickedNote(`${label} is on this machine already.`); return }
+    replaceAddress(`/vms/${encodeURIComponent(vm.name)}`)
+    if (vm.appliance) { setTickedNote({ text: `${vm.name} is an appliance: Proxer installs no modules on it.` }); return }
+    const draft = addModuleDraft(addModule, catalog, vm.modules, effective)
+    if (draft.show) setStep('modules')
+    if (!draft.tick) { setTickedNote({ text: draft.note }); return }
     set({ modules: [...vm.modules, { id: addModule, inputs: {} }] })
-    setTickedNote(`${label} is ticked below. Fill in its values, then save; the next rollout installs it.`)
-  }, [vm, addModule, catalog])
+    const label = catalog.find((m) => m.id === addModule)?.name
+    setTickedNote({ text: `${label} is ticked below. Fill in its values, then save; the next rollout installs it.`, module: addModule })
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `effective` arrives with `vm`
+  }, [vm, addModule, catalog, catalogRead])
 
   // Only the first load gets here: later answers replace `vm` and `settings`, nothing empties them again.
   if (!vm || !settings) return <EditorLoading name={name} error={error} failed={loadFailed} />
@@ -249,11 +255,12 @@ export default function VmEditor({ name, from, addModule }: { name?: string; fro
         if (now?.replace.length && !window.confirm(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next rollout with “Allow replacing” ticked destroys ${noun} ${now.vmid ?? ''} and builds it again from the ${source}: all data on its disks is lost. Without that tick, “Roll out” and “Infrastructure only” fail for this machine; “Software only” still runs.\n\nSave anyway?`)) return
       }
       const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
-      keepSizes(r.vm); setSecretsSet(r.secrets_set); setImpactTick((n) => n + 1)
+      keepSizes(r.vm); setSecretsSet(r.secrets_set); setEffective(r.modules_effective ?? []); setImpactTick((n) => n + 1)
       // Edited while the request was on its way: the draft is newer than what was saved. It stays as typed and
       // stays unsaved, so the button and the question before leaving the page still stand for it.
       setWarnings(r.module_warnings ?? [])
       if (edits.current === sent) { setVm(r.vm); setSaved(true); setDirty(false) }
+      setTickedNote((n) => (n?.module ? null : n))
       if (isNew) { leave(); go(then === 'rollout' ? `/rollout/${encodeURIComponent(r.vm.name)}` : `/vms/${r.vm.name}`) }
     } catch (e) { setError((e as Error).message); window.scrollTo({ top: 0 }) } finally { busy.current = false; setSaving(false) }
   }
@@ -348,7 +355,7 @@ export default function VmEditor({ name, from, addModule }: { name?: string; fro
       </header>
       <EditorKeys onForward={forward} onBlueprint={review ? undefined : () => setBlueprint((b) => !b)} />
       <ErrorBox error={error} />
-      {tickedNote && <p className="status-line" role="status"><Led tone="busy" />{tickedNote}</p>}
+      {tickedNote && (!tickedNote.module || vm.modules.some((m) => m.id === tickedNote.module)) && <p className="status-line" role="status"><Led tone="busy" />{tickedNote.text}</p>}
       {renaming && <RenameMachine name={vm.name} kind={ct ? 'container' : 'vm'} onClose={() => setRenaming(false)} />}
       {notes.length > 0 && <div className="stack-gap"><Card title="Before you save the copy"><ul className="plain-list">{notes.map((n) => <li key={n}>{n}</li>)}</ul></Card></div>}
       {warnings.map((w) => <div key={w} className="warn small" style={{ marginBottom: 14 }}>{w}</div>)}
