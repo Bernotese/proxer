@@ -156,8 +156,9 @@ arch() {
 install_packages() {
   msg_info "Installing system packages"
   quiet apt-get update
+  # libatomic1: the official builds of Node.js 26, which builds the web UI, need it
   quiet apt-get install -y --no-install-recommends \
-    ca-certificates curl git gnupg jq nftables openssh-client openssl python3 python3-venv rsync \
+    ca-certificates curl git gnupg jq libatomic1 nftables openssh-client openssl python3 python3-venv rsync \
     sudo tar unzip xz-utils
   msg_ok "Installed system packages"
 }
