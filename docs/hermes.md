@@ -41,7 +41,7 @@ terminal on the same installation could read the Proxer token.
 | Step | Token | What the agent can do |
 |---|---|---|
 | 1. Start here | `read` | Look at everything, preview, explain. It cannot start a run, not even a check |
-| 2. Daily work | `write` | Also create and change machines, apps, modules and jobs, and start every run. The question before it deletes comes from Hermes, and [from the next version on from Proxer](#let-proxer-ask-from-the-version-after-0200) |
+| 2. Daily work | `write` | Also create and change machines, apps, modules and jobs, and start every run. The question before it deletes comes from Hermes, and [since 0.21.0 also from Proxer](#let-proxer-ask-since-0210) |
 | Never | `admin` | Also settings, the system log and taking over existing Proxmox VMs. Do these yourself |
 
 - **Give each agent its own token with an expiry date**, so you can revoke it alone.
@@ -76,10 +76,10 @@ these lines to the rules of step 4:
     "mcp__proxer__run_job_def": ask
 ```
 
-### Let Proxer ask (from the version after 0.20.0)
+### Let Proxer ask (since 0.21.0)
 
 > [!NOTE]
-> Up to Proxer 0.20.0 this does not exist, and the rules of [step 4](#4-connection-and-rules) are what asks you. Your version
+> Proxer before 0.21.0 does not have this, and the rules of [step 4](#4-connection-and-rules) are what asks you. Your version
 > has it when **Activity > Deletions** is there.
 
 Proxer can hold back deletions itself: a token whose
@@ -88,7 +88,7 @@ in Proxer until you approve it there. This is stronger than a rule in Hermes: th
 machine, it covers jobs with deleting steps, you see what is lost, and the request can wait 24 hours, also one from a
 scheduled task. A shell command in a module or job step still gets past both.
 
-A token created with this version has it on. For one you already use:
+A token created with 0.21.0 or newer has it on, unless its scope is `read`. For an older one:
 
 ```bash
 pct exec <CTID> -- proxer token set homelab --deletes ask
@@ -284,7 +284,7 @@ hermes -p reports cron create "0 7 * * *" --name homelab-report \
   "Look at Proxer and report in at most ten lines: failed runs since yesterday, services that do not answer, overdue backups, full disks, security updates."
 ```
 
-The report shows the *last* checks. Let Proxer run them: turn on the automatic update check under **Settings > Notifications**,
+The report shows the *last* checks. Let Proxer run them: turn on the automatic update check under **Activity > Checks**,
 and make a job with `service-check` and `space-check`.
 
 ## Working with it
@@ -397,7 +397,7 @@ With Hermes Agent 1.1.1, a scripted stand-in for the model and a simulated Proxm
 - **The rules of step 4 in a running Hermes:** creating a VM and deploying it run without a question. Destroying a machine and
   `delete_vm` ask in the chat, with the tool and its input, and *Allow once* carries out exactly that call. Where nobody can
   answer (`hermes chat -q`) they are blocked. `reveal_secret` is refused, and there is no terminal.
-- **[Let Proxer ask](#let-proxer-ask-from-the-version-after-0200)**, with the `ask` lines removed: creating and deploying run,
+- **[Let Proxer ask](#let-proxer-ask-since-0210)**, with the `ask` lines removed: creating and deploying run,
   destroying and `delete_vm` wait in Proxer, and the token cannot approve them itself. Approving starts the run, rejecting changes nothing,
   and a request is dropped when the machine got another disk in the meantime.
 - **Every other tool and option** went through the rule check of Hermes, its own code.

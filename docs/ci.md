@@ -12,7 +12,7 @@ The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub'
 | audit | `deps:python` | `pip-audit` on `backend/requirements.lock`: known vulnerabilities in the locked Python dependencies |
 | audit | `deps:npm` | `npm audit` on `frontend/package-lock.json`: known high or critical vulnerabilities in the locked npm dependencies |
 | test | `backend:test` | `pytest` against a mocked Proxmox API and a local SSH stand-in, one worker per CPU (JUnit report as artifact `backend-test-report`) |
-| test | `frontend:test` | `vitest` on the UI's logic: session expiry and retry in `api.ts`, router, run and job helpers, formatting (JUnit report as artifact `frontend-test-report`) |
+| test | `frontend:test` | `vitest` on the UI's logic (session expiry and retry in `api.ts`, router, run and job helpers, formatting) and on its pages and components (JUnit report as artifact `frontend-test-report`) |
 | test | `install:test` | A complete fresh install from the checkout in a Debian 13 container with systemd (`.github/scripts/install-test.sh`): HTTPS on port 443, the redirect on port 80, the service runs as its own user and answers |
 | test | `update:test` | The update from the web UI in such a container (`.github/scripts/update-test.sh`), with signed test releases on a stand-in for github.com: refused requests, a power loss in the middle, an update that works, one that fails and is rolled back |
 | test | `modules:lint` | Loads every module of the test fixtures (`backend/tests/hub012/`) and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |

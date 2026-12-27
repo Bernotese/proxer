@@ -5,9 +5,9 @@ whose published index Proxer reads, in the way Ansible Galaxy or the Terraform r
 official hub is [github.com/Bernotese/proxer-hub](https://github.com/Bernotese/proxer-hub).
 
 This page is the contract between the hub repository, the backend, the UI and the migration of
-existing workspaces. Status: the hub repository, the backend (`backend/proxer/hub.py`, the
-routes, the CLI and the MCP tools of section 5, the snapshot of section 6) and the migration of
-section 7 exist; the UI is built against what is written here. A requirement counts as met only by a
+existing workspaces. All of it exists: the hub repository, the backend (`backend/proxer/hub.py`, the
+routes, the CLI and the MCP tools of section 5, the snapshot of section 6), the migration of
+section 7 and the UI (`frontend/src/pages/Hub.tsx`). A requirement counts as met only by a
 module of the workspace, and a module that is in use cannot be removed.
 
 ## 1. The hub repository
@@ -329,7 +329,7 @@ apply) and answers
 ```json
 {"id": "docker", "version": "1.1.0", "source": "https://…/index.json",
  "module": {"…": "Module.public(): inputs, steps, step_info, handlers, ports, …"},
- "commands": ["every shell line of the module's command steps, as written"],
+ "commands": ["every shell line of its steps, handlers, `remove` steps and checks, as written"],
  "files": [{"path": "module.yaml", "status": "changed", "diff": "unified diff"},
            {"path": "templates/site.conf.j2", "status": "added", "diff": "…"}],
  "requires_missing": ["docker"],
@@ -373,8 +373,8 @@ belong to the same commit.
 
 **Remove** is for modules that came from a hub (state `hub` or `modified`); one written here is
 deleted with `DELETE /api/modules/{id}`. It is refused while a machine, a physical host, the
-baseline, a job definition or an image's `vm_defaults` names the module; `used_by` lists them as
-strings: `vm:<name>`, `host:<name>`, `baseline`, `job:<id>`, `image:<id>`.
+baseline, a job definition, an image's `vm_defaults` or the set of an app names the module; `used_by` lists them as
+strings: `vm:<name>`, `host:<name>`, `baseline`, `job:<id>`, `image:<id>`, `app:<id>`.
 `DELETE /api/modules/{id}` keeps working and drops the lock entry too.
 
 **Other routes:** every item of `GET /api/modules` and `GET /api/modules/{id}` gains

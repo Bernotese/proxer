@@ -12,14 +12,14 @@ roles, the API, the environment variables and the CLI. Step by step for a first 
   containers come from Proxmox's system templates, unprivileged, with volumes.
 - **Images.** Ubuntu 26.04/24.04/22.04 and Debian 13/12 cloud images become templates, one per image,
   with the guest agent baked in, customised (packages, files, commands) and rebuilt on a schedule
-  if you like.
+  if you like. Home Assistant OS comes as an appliance: a VM Proxer builds but never logs in to.
 - **Modules.** Installed from the [hub](hub.md): the base setup (`disks`, `qemu-guest-agent`, `timezone`, `apt`, `unattended-upgrades`,
   `ssh-hardening`, `journald`), `logrotate`, `remove-snap`, `sudo`, `users`, `ssh`, `firewall`, `motd`, `zsh`, `docker`,
   `compose-app`, `container`, `nginx`, `apache`, `caddy`, `chrony`, `postgresql`, `mariadb`, `mysql`,
   `mysql-database`, `postgresql-database`,
   `database-dumps`, `restic-backup`, `nfs`, `ssl`, `proxmox-backup-server`, the router modules (`router`, `dhcp-server`, `dns-forwarder`,
   `router-firewall`, `port-forward`), `node-exporter`, `postgres-exporter`, `mysql-exporter`, `cadvisor`,
-  `prometheus`, `grafana`, the coding agents (`claude-code`, `codex`, `docker-sandboxes`, `hermes-agent`), `gitlab-ce`, `gitlab-runner`, and your own in a
+  `prometheus`, `grafana`, the coding agents (`claude-code`, `codex`, `docker-sandboxes`, `hermes-agent`) and `ai-projects`, `gitlab-ce`, `gitlab-runner`, and your own in a
   few lines of YAML ([modules.md](modules.md)).
 - **Rollout page.** One place that shows what a change does, stage by stage (spec, Proxmox,
   guests, drift check), before you run it.
@@ -258,9 +258,10 @@ Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFI
 `admin.hash`, `session.key` in `$PROXER_CONFIG_DIR`), `PROXER_GIT_SYNC_DIR` (default: `git-sync/` in
 `$PROXER_CONFIG_DIR`; key pair and known hosts of the workspace's git remote), `PROXER_STATIC` (directory of the built
 UI), `PROXER_GIT_NAME` and `PROXER_GIT_EMAIL` (author of the workspace commits), `PROXER_ACME_DIR`
-(Certbot's data, default `acme/` next to the workspace), `PROXER_CERTBOT` (another certbot executable). For the CLI's
+(Certbot's data, default `acme/` next to the workspace), `PROXER_CERTBOT` (another certbot executable), `PROXER_HUB_INDEX` (another index for `make hub-snapshot`). For the CLI's
 job commands: `PROXER_URL` (default: the local service) and `PROXER_TOKEN` (an API token; by
-default the CLI keeps its own in `$PROXER_CONFIG_DIR/cli.token`).
+default the CLI keeps its own in `$PROXER_CONFIG_DIR/cli.token`). The access to Proxmox is in `secrets.env`:
+`PROXMOX_VE_API_TOKEN`, `PROXMOX_VE_ENDPOINT` and `PROXMOX_VE_CA` (the pinned certificate, default `pve-ca.pem` next to it).
 
 ### Change the ports
 

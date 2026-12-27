@@ -35,7 +35,8 @@ notifications:              # empty = nothing is sent; only admins can change th
     topic: proxer           # or topic_secret: <vault entry that holds the topic>, never both
     secret: ntfy/token      # vault entry with an access token; optional
     events: [run_failed, image_failed, certificate_failed, backup_failed, restore_failed, schedule_missed, git_failed,
-             login_locked, service, drift, vulns]   # = the default; also: updates, machine_changed,
+             login_locked, service, drift, vulns, deletion_waiting, space_low, proxer_release]
+                                           # = the default; also: updates, machine_changed,
                                            #   certificate_issued, run_succeeded; [] = only jobs that name it
   - type: smtp
     name: mail

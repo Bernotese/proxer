@@ -1,6 +1,6 @@
 # Decision: an agent on the guests?
 
-Status: **proposed**, December 2026. Owner decides.
+Status: **in effect**. Written in December 2026 as a proposal; Proxer works as option A describes.
 
 ## Question
 
@@ -11,8 +11,8 @@ status, instead of (or next to) the current agentless approach?
 
 | Channel | Used for | Needs on the guest |
 |---|---|---|
-| Proxmox API + `qemu-guest-agent` | IP addresses, power state, live status | `qemu-guest-agent` (installed by every image build and the `qemu-guest-agent` module) |
-| SSH from the container (`engine/ssh.py`) | Module runs (`configure`, `check`), guest drift, update status and upgrades | `sshd`, the `proxer` user with Proxer's public key and passwordless sudo (cloud-init) |
+| Proxmox API + `qemu-guest-agent` | IP addresses, power state, live status | `qemu-guest-agent` (a default package of an image, also the module `qemu-guest-agent`) |
+| SSH from the container (`engine/ssh.py`) | Module runs (`configure`, `check`), guest drift, update status and upgrades | `sshd`, the `proxer` user with Proxer's public key and passwordless sudo (cloud-init; a container gets it at its first start, a physical host from the bootstrap package) |
 
 Everything is **push**: the container connects out when a job runs (by hand, on a schedule, or
 every `drift_interval_min` minutes). Guests hold no credentials for Proxer and expose nothing
@@ -23,9 +23,8 @@ is one TCP connection.
 
 ### A. Stay agentless (SSH push), extend scheduled checks — **recommended**
 
-Keep the current model. Make the missing pieces scheduled jobs that run over SSH:
-guest drift (`check`), update status (`updates`) and upgrades (`upgrade`), each with a cron
-schedule and results in `.proxer/`.
+Keep the current model. Guest drift (`check`), update status (`updates`) and upgrades (`upgrade`)
+are actions of jobs that run over SSH, each with a cron schedule and results in `.proxer/`.
 
 - **+** Nothing to install, version or secure on the guests; works on any Debian/Ubuntu VM with
   SSH, including VMs adopted later.
@@ -38,7 +37,7 @@ schedule and results in `.proxer/`.
 - **−** Proxer must reach each guest on port 22. Fine in a homelab LAN; not for guests behind
   NAT or on other sites.
 - **−** Cost grows linearly with the number of guests. At homelab scale (tens of VMs) a full
-  check takes seconds to a few minutes and runs one job at a time.
+  check takes seconds to a few minutes; it works on several machines at once (`parallel_machines`).
 
 ### B. Small custom pull agent (systemd timer on each guest)
 
@@ -48,8 +47,8 @@ the Proxer API, checks/applies locally and posts results back (the Puppet/Salt-m
 - **+** Works through NAT, scales to many guests, drift can be checked every minute cheaply.
 - **−** Every guest needs a credential for the Proxer API (a per-VM token). A compromised guest
   can then read at least its own spec and secrets, and the API becomes reachable from all guests.
-  That turns the API, which today only the admin's browser talks to, into a fleet-facing service
-  (TLS becomes mandatory, rate limits, per-token scopes).
+  That turns the API, which today only browsers, scripts and AI agents with a token talk to, into a
+  fleet-facing service (rate limits, a token per guest).
 - **−** Two places run module code (container and guest), so the guest needs Python/Jinja or
   Proxer must ship pre-rendered steps. Agent upgrades, version skew and bootstrap become new
   problems.
@@ -75,8 +74,8 @@ Proxmox can run commands in the guest through the guest agent (`/agent/exec`).
 ### E. Existing agents (Prometheus node exporter, Netdata, osquery, Wazuh)
 
 Good at metrics and inventory, not at desired state. Monitoring is a separate concern: the
-`node-exporter` module of the hub already installs one, and a future monitoring module can install
-others. They do not replace module checks.
+`node-exporter` module of the hub installs one, and `cadvisor`, `prometheus` and `grafana` are there
+too. They do not replace module checks.
 
 ## Recommendation
 
@@ -84,7 +83,7 @@ others. They do not replace module checks.
 
 1. Keep SSH push as the only configuration channel. It already does apply, check and drift with
    one code path.
-2. Make guest work schedulable and visible: scheduled `check` (guest drift), `updates`
+2. Guest work is schedulable and visible: scheduled `check` (guest drift), `updates`
    (status) and `upgrade` jobs; results per VM in the UI. This covers "monitor drift" and
    "update status" without anything new on the guests.
 3. Keep `qemu-guest-agent` for addresses and status only. Consider guest-agent exec later as an
@@ -96,7 +95,7 @@ others. They do not replace module checks.
 
 ## How this serves the other work
 
-- **Modules tab and baseline module:** modules stay the single definition of guest state; the
+- **Modules and the baseline:** modules stay the single definition of guest state; the
   baseline applies over the same SSH run, so no agent version has to understand new step types.
 - **Application updates:** apt and Docker update status are read over SSH by a scheduled job;
   upgrades are a normal job with a log. Nothing extra runs on the guests between jobs.
