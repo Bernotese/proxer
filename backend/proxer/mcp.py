@@ -224,7 +224,7 @@ def _modules_brief(data: Any, args: dict) -> Any:
     """The module list without what only the editor needs: with it a workspace of 30 modules is too long."""
     if not isinstance(data, list):
         return data
-    drop = ("notes", "icon", "homepage", "steps", "step_info", "handlers", "checks", "order", "overrides")
+    drop = ("notes", "icon", "homepage", "steps", "step_info", "effects", "handlers", "checks", "order", "overrides")
     return [{k: v for k, v in m.items() if k not in drop} | {
         "inputs": {name: {k: i.get(k) for k in ("type", "default", "required", "label") if i.get(k) not in (None, "")}
                    for name, i in (m.get("inputs") or {}).items() if isinstance(i, dict)}}

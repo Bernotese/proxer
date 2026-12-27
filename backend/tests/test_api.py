@@ -813,3 +813,27 @@ def test_two_spec_files_for_one_vm_block_apply_and_destroy(env):
     assert c.pve.vms[100]["config"]["cores"] != "8"
     (c.ws / "vms" / "copy.yaml").unlink()
     assert run(c, "apply")["status"] == "succeeded"
+
+
+def test_a_module_is_explained(env):
+    c = env
+    listed = next(m for m in c.get("/api/modules").json() if m["id"] == "docker")
+    assert any(e["name"] == "docker-ce" for e in listed["effects"]) and "text" not in listed["step_info"][0]
+    one = c.get("/api/modules/docker").json()
+    assert one["effects"] == listed["effects"] and one["step_info"][0]["text"].startswith("Installs")
+    draft = c.post("/api/modules/validate", json={
+        "spec": {"id": "draft", "name": "Draft", "steps": [{"template": {"src": "a.j2", "dest": "/a"}}]},
+        "templates": {"a.j2": "hello"}}).json()
+    assert draft["module"]["step_info"][0]["source"] == "hello"
+
+
+def test_a_draft_does_not_show_what_a_link_out_of_the_module_points_to(env, tmp_path):
+    from proxer import main
+    (tmp_path / "outside").write_text("top-secret")
+    spec = {"id": "linked", "name": "Linked", "steps": [{"file": {"src": "x", "dest": "/a"}}]}
+    folder = main.store.modules_dir / "linked"
+    (folder / "files").mkdir(parents=True)
+    (folder / "module.yaml").write_text(yaml.safe_dump(spec))
+    (folder / "files/x").symlink_to(tmp_path / "outside")
+    r = env.post("/api/modules/validate", json={"spec": spec})
+    assert r.status_code == 200 and r.json()["module"]["step_info"] and "top-secret" not in r.text

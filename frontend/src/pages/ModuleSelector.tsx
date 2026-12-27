@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { api } from '../api'
 import { hubOf } from '../hub'
 import { InputField } from '../components/ModuleInputs'
+import { WhatItDoes } from '../components/ModuleWork'
 import { Icon } from '../components/icons'
 import { AddCopy, inputOf, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go } from '../router'
@@ -80,8 +81,9 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
                     ))}
                     {sel && clash.map((r) => <div key={r} className="bad-text small">Conflicts with {r} on the same machine.</div>)}
                   </div>
-                  <a className="muted small" href={`#/modules/${mod.id}`} onClick={(e) => e.stopPropagation()}>details</a>
+                  <a className="muted small" href={`#/modules/${mod.id}`} onClick={(e) => e.stopPropagation()}>module page</a>
                 </label>
+                <WhatItDoes m={mod} />
                 {sels.map((s) => {
                   const removable = !!mod.remove?.length && !!saved?.some((x) => moduleKey(x) === moduleKey(s))
                   return (inputs.length > 0 || s.instance || sels.length > 1 || removable) && (

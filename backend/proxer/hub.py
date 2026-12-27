@@ -837,7 +837,7 @@ class Hub:
                         if isinstance(raw, dict) and isinstance(body := raw.get("command"), dict)
                         for k in ("cmd", "unless", "onlyif") if body.get(k)]
             commands += [str(c["command"]) for c in mod.checks if isinstance(c, dict) and c.get("command")]
-            public = mod.public()
+            public = mod.public(explain=True)
             public["path"] = ""
         return {"id": module_id, "version": entry["version"], "source": src.name, "module": public,
                 "commands": commands, "files": files,

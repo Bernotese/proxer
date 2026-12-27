@@ -119,6 +119,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     hosts.py             Physical hosts: bootstrap package (bootstrap.sh) and connection check
     analyze.py           What runs on a physical host, and its import (only when a person asks)
     modules.py           Load + lint modules, ordering (requires/order), check/fix, handlers, facts
+    explain.py           What a module does, in words, read from its steps (GET /api/modules): effects, a sentence per step, which
+                         input goes where. Nothing is rendered or guessed; a new step type or parameter = a case there
     steps.py             The ten step types: package, apt_repo, file, template, directory, line,
                          download, service, user, command
     appsets.py           App sets: format, lint, from an app to its modules (Store.selections), what a compose file starts
@@ -180,7 +182,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
                          Integrations (= Connections) + IntegrationEditor, Variables, CodeBrowser,
                          HistoryPage (the switch over History and Audit), Logs, Users, Account, Settings + Notifications (one file, settingsDraft.ts), Login
   src/components/        Shared UI (ui.tsx, icons.tsx, ModuleInputs, PlanTable, RunButtons, LiveStatus,
-                         SecretRef, CommandPalette, SessionExpired; looks.tsx: the one map of things to icon, hue and logo)
+                         SecretRef, CommandPalette, SessionExpired; looks.tsx: the one map of things to icon, hue and logo;
+                         ModuleWork.tsx: what a module does, and its steps)
 install/                 Bash installers in the style of the Proxmox community scripts
   proxer.sh              Runs on the PVE host: storage, LXC, PVE user/role/token, then calls the next one.
                          Run again, it updates the existing container (snapshot, then `proxer-update`).
