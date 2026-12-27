@@ -203,12 +203,25 @@ class Module(BaseModel):
         Not unique across modules; the vault stores inputs per module id and key."""
         return f"{self.role}_{key}"
 
-    def public(self) -> dict:
+    def public(self, explain: bool = False) -> dict:
+        """The module for the UI. ``effects``: what it changes on a machine, read from its steps (explain.py).
+        ``explain``: every step also in words, with its parameters, its template and the inputs it reads."""
+        from .explain import Explainer, input_use
+
         d = self.model_dump(exclude={"steps", "handlers", "remove", "path"})
         d["steps"] = [describe_step(s) for s in self.steps]
         d["step_info"] = [step_info(s) for s in self.steps if isinstance(s, dict)]
         d["remove"] = [describe_step(s) for s in self.remove if isinstance(s, dict)]
         d["handlers"] = {k: step_info(v) for k, v in self.handlers.items() if isinstance(v, dict)}
+        words = Explainer(self, Path(self.path) if explain and self.path else None)
+        d["effects"] = words.sum()
+        if explain:
+            told = [words.step(s) for s in self.steps if isinstance(s, dict)]
+            for info, more in zip(d["step_info"], told, strict=True):
+                info.update(more)
+            for name, info in d["handlers"].items():
+                info.update(words.handler(self.handlers[name]))
+            d["input_use"] = input_use(self, d["step_info"], d["handlers"])
         return d
 
     def spec(self) -> dict:
@@ -292,7 +305,8 @@ def describe_step(raw: dict) -> str:
     kind = step_kind(raw)
     if raw.get("name"):
         return str(raw["name"])
-    body = raw.get(kind) or {}
+    body = raw.get(kind)
+    body = body if isinstance(body, dict) else {}  # lint names the mistake; the page still has to show the module
     main = next((body.get(k) for k in ("name", "dest", "path", "cmd", "url") if body.get(k)), "")
     return f"{kind} {main}".strip()
 

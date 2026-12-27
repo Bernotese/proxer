@@ -66,10 +66,13 @@ Modules, images and sets come from the hub ([hub.md](hub.md)). The word in the U
 | a newer version in the hub | amber lamp **update x.y.z** | `<HubUpdateBadge version=… />` |
 | a unified diff | code block, added lines green, removed lines red | `<DiffView diff=… />` |
 
-- Nothing from the hub is written without a preview: `<HubModuleDialog>` (`pages/Hub.tsx`) shows the
-  steps, the commands on guests and the files or the diff, and holds the one primary button
+- Nothing from the hub is written without a preview: `<HubModuleDialog>` (`pages/Hub.tsx`) shows what
+  the module changes on a machine, its steps, the commands on guests and the files or the diff, and holds the one primary button
   (Install, Update). An update of a modified module asks *Take the new version* or *Keep mine* in a
   `.hub-choice` fieldset; the button stays disabled until one is picked.
+- What a module does is `<EffectList>`, its steps are `<StepTimeline>`, one line of it is `setsUp()`
+  (`components/ModuleWork.tsx`). The words come from the backend (`engine/explain.py`). Their text is put on the page through
+  `<Words>`, which marks what is set per machine with a dashed line; it is never HTML.
 - A removal that is refused shows where the module is used (`<RemoveModuleDialog>`), with links,
   instead of an error alone.
 - A page with two views of the same things (Modules: *In the workspace* / *Hub*) uses `.tabs` of

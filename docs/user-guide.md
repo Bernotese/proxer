@@ -1491,8 +1491,8 @@ with the number of updates. *In the workspace* gives an overview first:
 - Three views:
   - **Catalog**: compact cards grouped by category. Each card shows the icon, name and id, a
     one-line description, how many machines use it, where it comes from (**hub**, **modified** or **own
-    module**), **update x.y.z** when the hub has a newer version, baseline, invalid or drift badges, the number of steps and inputs, its ports, and what it needs or
-    conflicts with.
+    module**), **update x.y.z** when the hub has a newer version, baseline, invalid or drift badges, its ports, and what it needs or
+    conflicts with. One line says what it sets up: the software it installs, the services it runs, how many files it writes.
   - **Machines × modules**: a row per machine, a column per module in use. **B** = the module
     comes from the baseline, a dot = the machine lists it itself (blue when that replaces the
     baseline's values), the small number = values set (not defaults), an amber ring = drift,
@@ -1502,17 +1502,30 @@ with the number of updates. *In the workspace* gives an overview first:
 
 Click a module for its page. A bar at the top jumps to its sections:
 
-- **About**: description, notes, homepage.
+- **What it does**: the description, then everything the module changes on a machine: packages, containers, services, users,
+  files, folders, package sources, commands and ports, each by name. *Only if …* names the input a thing depends on, and a
+  name with a dashed line under it is set per machine. The list is read from the steps, so it is never out of date. What a
+  command does cannot be read that way: it is listed by its name, with a link to its step. Below are the notes and the homepage.
+- **Steps**: every step in its order as a sentence, with its condition. Click one to see what is checked before anything is
+  changed, its parameters, the command, the template or the content of the file (as written in the module; values are not
+  filled in, secrets are never shown), the inputs it reads and the handler it calls. Commands that run every time are marked.
+  *At the end* lists the handlers.
 - **Inputs**: a table with label and key, type, default and the rules (required, options,
-  min/max, pattern). The copy button next to a key copies `{{ inputs.<key> }}` for templates.
+  min/max, pattern), and the steps and service checks that read it. The copy button next to a key copies `{{ inputs.<key> }}` for templates.
 - **Values on machines**: every input in rows, the default, the baseline and each machine that
   runs the module in columns, coloured by where the value comes from. A column header leads to
   the machine or the baseline, where you change it.
-- **How it runs**: every step in order with its type, main parameter, conditions, loops and the
-  handlers it notifies; unguarded commands are flagged. Handlers below.
 - **Files**: `module.yaml`, templates and files (folded in).
 - On the side: category, systems, run order, version, source, ports, dependencies, and the
   machines that use it (shield = from the baseline, amber = drift).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/module-page-dark.png">
+  <img src="screenshots/module-page-light.png" alt="The page of a module: what it does on the machine, and its steps with one opened">
+</picture>
+
+The same list is behind **What it does on the machine** wherever you pick a module: on the *Modules* tab of a machine and in
+the baseline editor.
 
 `#/modules/~baseline` opens the baseline editor directly (the Variables page links there).
 
@@ -1542,10 +1555,11 @@ The hub is the public catalog Proxer installs modules, images and sets from
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/hub-install-dark.png">
-  <img src="screenshots/hub-install-light.png" alt="The preview of a hub module: its steps">
+  <img src="screenshots/hub-install-light.png" alt="The preview of a hub module: what it does on a machine">
 </picture>
 
-- **Steps**: what the module does on a machine, in order, with its handlers.
+- **What it does**: what the module would change on a machine, as on [its page](#7-modules).
+- **Steps**: the steps in order; click one for its check, its parameters and its code.
 - **Commands on guests**: every shell line of its command steps, as written. They run as root
   on the machines that use the module.
 - **Files**: the files it writes to `modules/<id>/`.
@@ -1623,7 +1637,7 @@ a module from the hub changes your copy in the workspace: it becomes *modified*.
 | YAML | The `module.yaml` the form produces. *Edit as YAML* lets you write it by hand; *Apply to form* reads it back, or save it as written (comments are kept). |
 
 The right side shows a live preview, the checks (the same lint as `modules:lint`: unknown step
-types and parameters, missing templates, unknown handlers, bad patterns) and the run order.
+types and parameters, missing templates, unknown handlers, bad patterns), what the module does on a machine and the run order.
 **Save & commit** is only enabled when the module is valid; it writes `modules/<id>/` in the
 workspace and commits it. A module that is still used cannot be removed.
 

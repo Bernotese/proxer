@@ -5,14 +5,15 @@ import { api } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal } from '../components/ui'
 import { HubStateBadge, HubUpdateBadge } from '../components/HubBits'
 import { hubOf, plural, sourceLabel, useHubSources } from '../hub'
-import { Icon, categoryLook, stepLook } from '../components/icons'
+import { Icon, categoryLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
+import { EffectList, StepLink, StepTimeline, WhatItDoes, setsUp } from '../components/ModuleWork'
 import UsageCard from '../components/UsageCard'
 import { machineHref } from '../machines'
 import { baseId, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go } from '../router'
 import { useRole } from '../me'
-import type { Baseline, Module, ModuleDetail, ModuleSelection, StepInfo, Variables } from '../types'
+import type { Baseline, InputUse, Module, ModuleDetail, ModuleSelection, Variables } from '../types'
 import { HubModuleDialog, HubView, RemoveModuleDialog } from './Hub'
 import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns, varMachineHref } from './Variables'
 
@@ -171,7 +172,7 @@ function SourceBadges({ m }: { m: Module }) {
 
 /** A compact catalog entry: what it is, where it comes from, who uses it. */
 function ModuleCard({ m }: { m: Module }) {
-  const inputs = Object.keys(m.inputs).length
+  const does = setsUp(m)
   const used = m.used_by.length
   return (
     <a className={m.errors.length ? 'mod-card compact invalid' : 'mod-card compact'} href={`#/modules/${encodeURIComponent(m.id)}`}>
@@ -185,11 +186,10 @@ function ModuleCard({ m }: { m: Module }) {
           <Icon name="server" size={12} /> {used}
         </span>
       </div>
+      {does && <div className="mod-does" title={does}>{does}</div>}
       <div className="mod-meta">
         <SourceBadges m={m} />
         <span className="grow" />
-        <span title={m.step_info.map((s, i) => `${i + 1}. ${s.label}`).join('\n')}><Icon name="list" size={12} />{m.step_info.length}</span>
-        <span title="Inputs">{inputs} in</span>
         {m.ports.length > 0 && <span title="Ports"><Icon name="plug" size={12} />{m.ports.map((p) => p.port).join(', ')}</span>}
       </div>
       {(m.requires.length > 0 || m.conflicts.length > 0) && (
@@ -434,6 +434,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
                   </div>
                   {sel && inputs.length > 0 && <button className="link small" onClick={() => setOpen(open === m.id ? null : m.id)}>{open === m.id ? 'Hide values' : `Values (${inputs.length})`}</button>}
                 </div>
+                <WhatItDoes m={m} />
                 {sel && open === m.id && inputs.length > 0 && (
                   <div className="app-vars">
                     {inputs.map(([key, spec]) => (
@@ -490,8 +491,15 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
   const files: Record<string, string> = { 'module.yaml': m.yaml, ...Object.fromEntries(Object.entries(m.templates).map(([k, v]) => [`templates/${k}`, v])),
     ...Object.fromEntries(Object.entries(m.static_files).map(([k, v]) => [`files/${k}`, v])) }
   const hub = hubOf(m)
-  const sections: [string, string][] = [['about', 'About'], ['inputs', `Inputs (${inputs.length})`], ['values', `Values on machines (${m.used_by.length})`],
-    ['steps', `Steps (${m.step_info.length})`], ...(m.checks?.length ? [['checks', `Service checks (${m.checks.length})`] as [string, string]] : []), ...(m.remove?.length ? [['remove', 'Removal'] as [string, string]] : []), ['files', 'Files']]
+  const openStep = (n: number) => {
+    const el = document.getElementById(`mod-step-${n}`) as HTMLDetailsElement | null
+    if (!el) return
+    el.open = true
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el.querySelector('summary')?.focus({ preventScroll: true })
+  }
+  const sections: [string, string][] = [['about', 'What it does'], ['steps', `Steps (${m.step_info.length})`],
+    ['inputs', `Inputs (${inputs.length})`], ['values', `Values on machines (${m.used_by.length})`], ...(m.checks?.length ? [['checks', `Service checks (${m.checks.length})`] as [string, string]] : []), ...(m.remove?.length ? [['remove', 'Removal'] as [string, string]] : []), ['files', 'Files']]
   return (
     <>
       <header className="page-head">
@@ -505,7 +513,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
             </div>
           </div>
         </div>
-        <div className="row gap">
+        <div className="row gap wrap">
           {canWrite && <>
           <button onClick={() => go(`/modules/new/${encodeURIComponent(m.id)}`)} title="A new module that starts as a copy of this one"><Icon name="copy" size={14} /> Duplicate</button>
           <button className="danger" onClick={() => setRemoving(true)}><Icon name="trash" size={14} /> Remove</button>
@@ -532,7 +540,10 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
         <div className="stack">
           <section id="mod-about" className="card">
             <p className="lead">{m.description}</p>
-            {m.notes && m.notes.split(/\n\s*\n/).map((para, i) => <p key={i} className="muted">{para}</p>)}
+            <h2>What it does on the machine</h2>
+            <EffectList effects={m.effects ?? []} ports={m.ports} onStep={openStep} />
+            {(m.effects ?? []).some((e) => e.kind === 'command' || e.kind === 'container') && <p className="muted small">Read from the steps. A command can change more than its name says; the step shows it in full.</p>}
+            {m.notes && <><h2>Notes</h2>{m.notes.split(/\n\s*\n/).map((para, i) => <p key={i} className="muted">{para}</p>)}</>}
             {m.helper && <p className="muted">Databases for apps: when an app uses this server, Proxer creates a database and a user of its own for it. Removing the app keeps its data. Proxer does this with the module {all.some((x) => x.id === m.helper) ? <a className="accent" href={`#/modules/${m.helper}`}>{m.helper}</a> : m.helper}, which it adds by itself.</p>}
             {!!m.helper_for?.length && <p className="muted">The lists of modules leave it out, because nobody has to pick it. It belongs to {m.helper_for.map((id, i) => <Fragment key={id}>{i > 0 && ', '}{all.some((x) => x.id === id) ? <a className="accent" href={`#/modules/${id}`}>{id}</a> : id}</Fragment>)}.</p>}
             {m.homepage && <p className="small"><Icon name="link" size={13} /> <a className="accent" href={m.homepage} target="_blank" rel="noreferrer">{m.homepage}</a></p>}
@@ -541,12 +552,21 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
                 : <>A module of your own: it lives only in <code>modules/{m.id}/</code> of this workspace.</>}</p>
           </section>
 
+          <section id="mod-steps" className="card">
+            <header className="card-head"><h2>How it runs</h2><span className="muted small">in this order; click a step for its check, its parameters and its code</span></header>
+            <StepTimeline steps={m.step_info} inputs={m.inputs} anchor="mod-step" />
+            {handlers.length > 0 && <>
+              <h3 className="muted">At the end <span className="small">(once, and only if a step that names it changed something)</span></h3>
+              <StepTimeline steps={handlers.map(([k, s]) => ({ ...s, label: k }))} inputs={m.inputs} handler />
+            </>}
+          </section>
+
           <section id="mod-inputs" className="card">
             <header className="card-head"><h2>Inputs</h2><span className="muted small">set per machine or in the baseline; <Icon name="copy" size={11} /> copies <code>{'{{ inputs.<key> }}'}</code></span></header>
             {inputs.length === 0 ? <p className="muted small">No inputs: the module always does the same.</p> : (
               <div className="var-scroll">
                 <table className="table var-table">
-                  <thead><tr><th>Input</th><th>Type</th><th>Default</th><th>Rules</th></tr></thead>
+                  <thead><tr><th>Input</th><th>Type</th><th>Default</th><th>Rules</th><th>Used by</th></tr></thead>
                   <tbody>
                     {inputs.map(([k, v]) => {
                       const expr = `{{ inputs.${k} }}`
@@ -563,6 +583,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
                             {v.pattern && <div>matches <code className="rule-code">{v.pattern}</code></div>}
                             {!v.required && !v.options.length && v.min == null && v.max == null && !v.pattern && <span className="muted">—</span>}
                           </td>
+                          <td className="small">{m.input_use && <UsedBy use={m.input_use[k]} onStep={openStep} />}</td>
                         </tr>
                       )
                     })}
@@ -581,15 +602,6 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
               <div className="var-legend muted small"><SourceTag source="default" /><SourceTag source="baseline" /><SourceTag source="machine" /><span>Column headers lead to the machine or the baseline, where you change a value.</span></div>
             </>}
             {usage && !inputs.length && <p className="muted small">The module has no inputs; it does the same on every machine.</p>}
-          </section>
-
-          <section id="mod-steps" className="card">
-            <header className="card-head"><h2>How it runs</h2><span className="muted small">{m.step_info.length} steps, in this order; each checks first and changes only what differs</span></header>
-            <StepTimeline steps={m.step_info} />
-            {handlers.length > 0 && <>
-              <h3 className="muted">Handlers <span className="small">(run once at the end, only when a step that notifies them changed something)</span></h3>
-              <StepTimeline steps={handlers.map(([k, s]) => ({ ...s, label: `${k}: ${s.label}` }))} handler />
-            </>}
           </section>
 
           {!!m.checks?.length && (
@@ -671,28 +683,15 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
   )
 }
 
-export function StepTimeline({ steps, handler }: { steps: StepInfo[]; handler?: boolean }) {
+/** Where a value goes: the steps, handlers and service checks that read this input. */
+function UsedBy({ use, onStep }: { use?: InputUse; onStep: (n: number) => void }) {
+  if (!use || !(use.steps.length || use.handlers.length || use.checks.length || use.remove)) return <span className="muted">no step reads it</span>
   return (
-    <ol className={handler ? 'timeline handlers' : 'timeline'}>
-      {steps.map((s, i) => {
-        const [icon, color] = stepLook(s.kind)
-        return (
-          <li key={i}>
-            <span className={`tl-icon c-${color}`}><Icon name={icon} size={14} /></span>
-            <div className="tl-body">
-              <div className="row gap center wrap">
-                <strong>{s.label}</strong>
-                <span className="type-tag">{s.kind || '?'}</span>
-                {s.when && <span className="flag" title="Runs only when this is true"><Icon name="filter" size={11} /> when {s.when}</span>}
-                {s.loop && <span className="flag"><Icon name="loop" size={11} /> loop</span>}
-                {s.notify.map((n) => <span key={n} className="flag"><Icon name="bell" size={11} /> {n}</span>)}
-                {!s.guarded && <span className="flag warn-flag" title="A command without creates/unless/onlyif runs every time and is not checked for drift"><Icon name="alert" size={11} /> runs every time</span>}
-              </div>
-              {s.main && s.main !== s.label && <code className="tl-main">{s.main}</code>}
-            </div>
-          </li>
-        )
-      })}
-    </ol>
+    <>
+      {use.steps.map((n) => <div key={n}><StepLink n={n} onStep={onStep} /></div>)}
+      {use.handlers.map((h) => <div key={h} className="muted">at the end: {h}</div>)}
+      {use.checks.length > 0 && <div className="muted" title={use.checks.join('\n')}>{plural(use.checks.length, 'service check')}</div>}
+      {use.remove && !use.steps.length && <div className="muted">removal</div>}
+    </>
   )
 }

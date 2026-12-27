@@ -9,7 +9,7 @@ import { useRole } from '../me'
 import type { HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, MachineRef, Module, StepInfo, UsageRef } from '../types'
 import { usageHref, usageLabel } from '../usage'
 import { ModIcon } from '../components/looks'
-import { StepTimeline } from './Modules'
+import { EffectList, StepTimeline } from '../components/ModuleWork'
 
 /** Which sources the catalog comes from, and whether they could be reached. */
 export function HubSources({ hub }: { hub: HubCatalog }) {
@@ -177,11 +177,11 @@ function HubCard({ m, onOpen }: { m: HubModule; onOpen: () => void }) {
 }
 
 // --- preview of one version: install or update -------------------------------------------------
-type PreviewTab = 'steps' | 'commands' | 'files'
+type PreviewTab = 'does' | 'steps' | 'commands' | 'files'
 const FILE_TONE: Record<HubFile['status'], 'ok' | 'drift' | 'bad' | 'neutral'> = { added: 'ok', changed: 'drift', removed: 'bad', same: 'neutral' }
 
 /**
- * What a version of a hub module would do, before it is installed: its steps, every shell line it runs on a
+ * What a version of a hub module would do, before it is installed: what it changes, its steps, every shell line it runs on a
  * guest and its files (as a diff against the module in the workspace). The one button installs or updates.
  */
 export function HubModuleDialog({ id, version, versions = [], sources: given, onClose, onDone }: {
@@ -210,7 +210,7 @@ export function HubModuleDialog({ id, version, versions = [], sources: given, on
   const kind = !p ? null : !inst ? 'install' : inst.state === 'own' ? 'own' : inst.version === p.version ? 'same' : 'update'
   const older = !!p && !!inst && cmpVersion(p.version, inst.version) < 0
   const changed = (p?.files ?? []).filter((f) => f.status !== 'same')
-  const shownTab: PreviewTab = tab ?? (kind === 'update' ? 'files' : 'steps')
+  const shownTab: PreviewTab = tab ?? (kind === 'update' ? 'files' : p?.module.effects ? 'does' : 'steps')  // an answer without a summary: the steps speak
   const steps: StepInfo[] = p?.module.step_info ?? []
   const handlers = Object.entries(p?.module.handlers ?? {})
   const inputs = Object.keys(p?.module.inputs ?? {})
@@ -261,17 +261,22 @@ export function HubModuleDialog({ id, version, versions = [], sources: given, on
         </div>
 
         <div className="tabs" role="tablist">
+          <button role="tab" aria-selected={shownTab === 'does'} className={shownTab === 'does' ? 'tab active' : 'tab'} onClick={() => setTab('does')}>What it does</button>
           <button role="tab" aria-selected={shownTab === 'steps'} className={shownTab === 'steps' ? 'tab active' : 'tab'} onClick={() => setTab('steps')}>Steps <span className="tab-count">{steps.length}</span></button>
           <button role="tab" aria-selected={shownTab === 'commands'} className={shownTab === 'commands' ? 'tab active' : 'tab'} onClick={() => setTab('commands')}>Commands on guests <span className="tab-count">{p.commands.length}</span></button>
           <button role="tab" aria-selected={shownTab === 'files'} className={shownTab === 'files' ? 'tab active' : 'tab'} onClick={() => setTab('files')}>{inst ? 'Changes' : 'Files'} <span className="tab-count">{inst ? changed.length : p.files.length}</span></button>
         </div>
         <div className="hub-preview-body">
+          {shownTab === 'does' && <>
+            <p className="muted small">What the module changes on a machine that uses it, read from its steps. Installing it here changes no machine yet.</p>
+            {p.module.effects ? <EffectList effects={p.module.effects} ports={p.module.ports} /> : <p className="muted small">There is no summary of this version. See its steps and commands.</p>}
+          </>}
           {shownTab === 'steps' && <>
-            <p className="muted small">What the module does on a machine, in this order. Each step checks first and changes only what differs.</p>
-            <StepTimeline steps={steps} />
+            <p className="muted small">In this order. Each step checks first and changes only what differs; click one for its check, its parameters and its code.</p>
+            <StepTimeline steps={steps} inputs={p.module.inputs} />
             {handlers.length > 0 && <>
-              <h3 className="muted">Handlers <span className="small">(run once at the end, only when a step that notifies them changed something)</span></h3>
-              <StepTimeline steps={handlers.map(([k, s]) => ({ ...s, label: `${k}: ${s.label}` }))} handler />
+              <h3 className="muted">At the end <span className="small">(once, and only if a step that names it changed something)</span></h3>
+              <StepTimeline steps={handlers.map(([k, s]) => ({ ...s, label: k }))} inputs={p.module.inputs} handler />
             </>}
           </>}
           {shownTab === 'commands' && (p.commands.length === 0
