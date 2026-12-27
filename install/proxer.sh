@@ -1482,8 +1482,8 @@ finish() {
   printf '   API token:  pct exec %s -- proxer token create my-laptop\n' "$CTID"
   echo
   pct exec "$CTID" -- /usr/local/bin/proxer doctor 2>/dev/null | sed 's/^/  /' || true
-  printf '\n   Next: open the web UI, check Settings > "Ready to deploy?", build the ubuntu-24.04\n'
-  printf '   image under Images, then click together your first VM (Plan, then Deploy).\n\n'
+  printf '\n   Next: open the web UI, check Settings > "Ready to roll out?", build the ubuntu-24.04\n'
+  printf '   image under Images, then click together your first VM and roll it out.\n\n'
 }
 
 # A host that was just installed has no package lists yet. Without a subscription `apt-get update` fails for the

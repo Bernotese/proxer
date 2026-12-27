@@ -330,7 +330,7 @@ export function PowerDialog({ vm, action, onClose, onSpecChange }: { vm: VM; act
             <p className="warn small">
               <Icon name="alert" size={13} />
               <span>The spec says <code>started: {String(vm.started)}</code>, so the machine will show as “should be {vm.started ? 'running' : 'stopped'}”, count as drift,
-                and the next rollout will {vm.started ? 'start it again' : 'stop it again'}.</span>
+                and the next “Roll out” or “Infrastructure only” will {vm.started ? 'start it again' : 'stop it again'}.</span>
             </p>
             <label className="check">
               <input type="checkbox" checked={alsoSpec} onChange={(e) => setAlsoSpec(e.target.checked)} />
