@@ -140,7 +140,8 @@ def _bootstrap(data: Any, args: dict) -> Any:
 ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it does)
     "plan": ("-", "Read Proxmox and list what an apply would change. Changes nothing."),
     "apply": ("a VM, or none for all", "Create and change VMs on Proxmox until they match the spec. Destroys with "
-              "allow_destroy + destroy_vmids, replaces with allow_replace + replace_vms only."),
+              "allow_destroy + destroy_vmids (+ destroy_vms = [{vmid, loses}] from the plan), replaces with "
+              "allow_replace + replace_vms only."),
     "configure": ("a machine, or none for all", "Run the modules on the guests over SSH: check, then fix."),
     "check": ("a machine, or none for all", "Run the modules read-only: what a configure would change."),
     "deploy": ("a VM, or none for all", "apply, then configure."),
@@ -258,8 +259,10 @@ TOOLS: list[Tool] = [
          {"kind": {"type": "string", "enum": ["vm", "host", "image", "module", "settings", "baseline", "job",
                                               "certificate", "integration", "subnet", "app", "app-set"]}},
          ["kind"], sample="/api/schema/vm"),
-    Tool("history", "The last commits of the workspace (every spec change is one).", "GET",
-         lambda a: "/api/history", sample="/api/history"),
+    Tool("history", "The last commits of the workspace (every spec change is one). path keeps it to the commits "
+                    "that changed one file (e.g. vms/web01.yaml).", "GET",
+         lambda a: "/api/history", {"path": {"type": "string"}},
+         query=lambda a: {"path": a["path"]} if a.get("path") else {}, sample="/api/history"),
     # --- machines ----------------------------------------------------------------------------
     Tool("list_vms", "Every VM and container (type) in the spec with its settings, modules, VM ID and "
                      "last known address.",

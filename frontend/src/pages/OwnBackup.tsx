@@ -58,7 +58,8 @@ export default function OwnBackupCard({ refresh = 0 }: { refresh?: number }) {
               <div className={last && !last.ok ? 'bad-text small' : 'muted small'}>{!last ? 'No copy yet.' : last.ok ? <>{last.copies === null ? 'Copied' : <>{last.copies} {last.copies === 1 ? 'copy' : 'copies'}, the newest</>} <span title={when(last.checked)}>{ago(last.checked)}</span>{target.keep ? `; the newest ${target.keep} stay` : '; all of them stay'}{last.error && <span className="warn-text"> ({last.error})</span>}</> : <>{ago(last.checked)}: {last.error}</>}</div></>}</span>
             {admin && !form && (target.nfs
               ? <span className="row gap"><button className="small" disabled={!!busy} onClick={() => setForm(true)}>Change…</button><button className="small" disabled={!!busy} onClick={stop}>Stop</button></span>
-              : data.encrypted && <button className="small primary" disabled={!!busy} onClick={() => setForm(true)}>Copy to the NAS…</button>)}</li>
+              : <button className="small primary" disabled={!!busy || !data.encrypted} title={data.encrypted ? undefined : 'Only encrypted backups leave the container: set a passphrase first (see above)'} onClick={() => setForm(true)}>Copy to the NAS…</button>)}</li>
+          <li><Led tone="none" /><span className="muted small">The workspace alone (the spec, without secrets and runs) can also go to a private git repository with every commit: <a href="#/settings/git">Settings › Git remote</a>.</span></li>
         </ul>
         {form && <TargetForm keep={target.keep} nfs={target.nfs} managed={data.managed} busy={busy} onCancel={() => setForm(false)} onSave={setUp} />}
       </div>

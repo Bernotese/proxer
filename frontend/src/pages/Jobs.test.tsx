@@ -157,6 +157,12 @@ describe('the state of a run that was just started', () => {
     expect(shown).not.toContain('✔ web01: backed up')
   })
 
+  it('says what comes after an image that was built', async () => {
+    job.mockResolvedValue({ ...run('succeeded'), action: 'image-build' } as unknown as JobFull)
+    await act(async () => root.render(<Jobs route={['j1']} />))
+    expect(host.textContent).toContain('The template is on Proxmox')
+  })
+
   it('has no such card on a run that succeeded', async () => {
     job.mockResolvedValue({ ...run('succeeded'), events: [{ type: 'vm-backup', vm: 'db01', status: 'failed', error: 'x', t: 2 }] } as unknown as JobFull)
     await act(async () => root.render(<Jobs route={['j1']} />))

@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import { plural } from '../hub'
 import GoodToKnow from '../components/GoodToKnow'
 import { copyText } from '../copy'
 import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
@@ -80,6 +81,19 @@ export default function Backups() {
   const placeFor = (m: BackupMachine) => [place, ...plain].find((s) => s && (!m.node || s.nodes.includes(m.node)))?.name
   const backUp = (m: BackupMachine) => run('vm-backup', m.name, connected || limited ? undefined : { storage: placeFor(m) })
   const backUpAll = () => run('vm-backup', null, connected || !place ? undefined : { storage: place.name })
+  // every job that backs up a machine, once
+  const backupJobs = [...new Map((data?.machines ?? []).flatMap((m) => m.jobs).map((j) => [j.id, j])).values()]
+  const nightly = async (storage: string) => {
+    setError(null)
+    try {
+      await api.saveJobDef({
+        id: 'nightly-backup', name: 'Nightly backup', description: `Backs up every machine to ${storage}.`, enabled: true,
+        stages: [{ name: 'Backup', steps: [{ name: 'All machines', action: 'vm-backup', hosts: { all: true, names: [], tags: [], exclude: [] }, modules: null, target: null, options: { storage }, continue_on_error: false }] }],
+        triggers: { schedules: ['0 1 * * *'], api: false }, notify: { channels: [] }, params: {},
+      }, true)
+      await load(true)
+    } catch (e) { setError((e as Error).message) }
+  }
   const machines = [...(data?.machines ?? [])].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.name.localeCompare(b.name))
   const plans = plansOf(machines)
   const count = (s: BackupState) => machines.filter((m) => m.state === s).length
@@ -109,7 +123,9 @@ export default function Backups() {
             </Card>
           ))}
         {data && !data.error && setup && !connected && !form && (
-          <PlainStorages storages={plain} place={place} all={!!place && forAll(place)} commands={setup.storage_commands ?? {}} onPlace={setChosen} onRun={canWrite && machines.some((m) => m.vmid) ? backUpAll : undefined} />
+          <PlainStorages storages={plain} place={place} all={!!place && forAll(place)} commands={setup.storage_commands ?? {}} onPlace={setChosen} onRun={canWrite && machines.some((m) => m.vmid) ? backUpAll : undefined}
+            jobs={backupJobs} unscheduled={machines.filter((m) => m.vmid && !m.jobs.length).length}
+            onNightly={canWrite && !limited && place && !backupJobs.some((j) => j.id === 'nightly-backup') ? () => nightly(place.name) : undefined} />
         )}
     </>
   )
@@ -192,8 +208,12 @@ function usableStorages(data: BackupOverview): PlainStorage[] {
 }
 
 /** The way without a backup server: Proxmox writes whole archives to one of its storages. */
-function PlainStorages({ storages, place, all, commands, onPlace, onRun }: {
+function PlainStorages({ storages, place, all, commands, jobs, unscheduled, onPlace, onRun, onNightly }: {
   storages: PlainStorage[]; place?: PlainStorage; all: boolean; commands: Record<string, string>; onPlace: (s: string) => void; onRun?: () => void
+  /** the jobs that back machines up already; `onNightly` creates one for every night, undefined for who may not */
+  jobs: { id: string; name: string }[]; onNightly?: () => void
+  /** how many machines no job backs up: the offer stays while there are some */
+  unscheduled: number
 }) {
   const command = place && commands[place.name]
   return (
@@ -205,10 +225,17 @@ function PlainStorages({ storages, place, all, commands, onPlace, onRun }: {
             ? <Field label="Storage" hint="Where “Back up all now” and “Back up now” on this page write to"><select value={place.name} onChange={(e) => onPlace(e.target.value)}>{storages.map((s) => <option key={s.name}>{s.name}</option>)}</select></Field>
             : <p>The storage <strong>{place.name}</strong> may hold backups. The backups started on this page go there.</p>}
           {!all && <p className="warn small"><Icon name="alert" size={13} /><span>Only {place.nodes.join(', ')} can use {place.name}, and some machines run on other nodes. They cannot be backed up there, so this page offers no backup of all machines at once.</span></p>}
+          {jobs.length > 0 && <p><Led tone={unscheduled ? 'warn' : 'ok'} /> On a schedule: {jobs.map((j, i) => <span key={j.id}>{i > 0 && ', '}<a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.name}</a></span>)}{unscheduled > 0 && `, but not for ${plural(unscheduled, 'machine')} (the column Schedule below says which)`}.</p>}
+          {(jobs.length === 0 || unscheduled > 0) && all && onNightly && (
+              <div className="row gap center wrap">
+                <button onClick={onNightly}><Icon name="clock" />Back up every night to {place.name}</button>
+                <span className="muted small">Creates the job “Nightly backup” for all machines, at 01:00. It can be changed like every other job.</span>
+              </div>
+            )}
           {command && <details><summary>Proxmox refuses the backup?</summary><GrantCommand storage={place.name} command={command} /></details>}
           <details><summary>Another storage?</summary><StorageSteps /></details>
-          <details><summary>On a schedule, and old backups</summary><ul className="plain-list">
-            <li><strong>On a schedule:</strong> <a href="#/jobs/new">create a job</a> with the step “Machine backup”, <strong>{place.name}</strong> as its storage in Proxmox, and a time.</li>
+          <details><summary>Another schedule, and old backups</summary><ul className="plain-list">
+            <li><strong>Another time or only some machines:</strong> <a href="#/jobs/new">create a job</a> with the step “Machine backup”, <strong>{place.name}</strong> as its storage in Proxmox, and a time.</li>
             <li><strong>Old backups:</strong> Proxer deletes none, and a full storage stops the next backup. Thin them out in Proxmox, for example with <code>pvesm prune-backups {place.name} --keep-last 7</code> as a cron job of root on the Proxmox host. It covers every backup on this storage, also those of machines Proxer does not manage.</li>
           </ul></details>
         </> : <NoStorage />}

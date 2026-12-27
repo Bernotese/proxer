@@ -3,6 +3,7 @@ import { api } from '../api'
 import { Card, CodeBlock, ErrorBox } from '../components/ui'
 import { Icon } from '../components/icons'
 import { go } from '../router'
+import { editorOf, fileHistoryHref } from '../workspacePaths'
 
 export default function CodeBrowser({ initial }: { initial: string }) {
   const [files, setFiles] = useState<string[]>([])
@@ -11,6 +12,7 @@ export default function CodeBrowser({ initial }: { initial: string }) {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)  // the list of files on a narrow screen, where it is above the file
   const selected = initial || 'proxer.yaml'
+  const editor = editorOf(selected)
 
   useEffect(() => { api.files().then(setFiles).catch((e) => setError(e.message)) }, [])
   useEffect(() => {
@@ -31,7 +33,7 @@ export default function CodeBrowser({ initial }: { initial: string }) {
       <header className="page-head">
         <div>
           <h1>Code</h1>
-          <p>The workspace as files: a git repository of plain YAML, for you or an AI to edit.</p>
+          <p>The workspace as files: a git repository of plain YAML. Read-only here; the pages of Proxer, you or an AI in the repository change it.</p>
         </div>
       </header>
       <ErrorBox error={error} />
@@ -54,7 +56,11 @@ export default function CodeBrowser({ initial }: { initial: string }) {
           </div>
         </Card>
         <Card title={<span className="file-head"><Icon name="file" size={15} />{selected.includes('/') && <span className="crumb">{selected.slice(0, selected.lastIndexOf('/') + 1)}</span>}{selected.split('/').pop()}</span>}
-          actions={<span className="muted small mono">{content ? `${content.replace(/\n$/, '').split('\n').length} lines` : ''}</span>}>
+          actions={<span className="row gap center small">
+            {editor && <a href={editor.href}>Open {editor.label}</a>}
+            <a href={fileHistoryHref(selected)}>History of this file</a>
+            <span className="muted mono">{content ? `${content.replace(/\n$/, '').split('\n').length} lines` : ''}</span>
+          </span>}>
           <CodeBlock code={content} />
         </Card>
       </div>

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Module, ModuleSelection } from '../types'
 import { workspaceModule } from './hubFixtures'
 import { pickable } from '../modules'
-import ModuleSelector from './ModuleSelector'
+import ModuleSelector, { byApp } from './ModuleSelector'
 
 const calls = vi.hoisted(() => ({ startJob: vi.fn() }))
 vi.mock('../api', () => ({ api: calls }))
@@ -92,5 +92,24 @@ describe('removing a module from the machine', () => {
   it('waits until changes are saved', async () => {
     await show(true)
     expect((button('Remove from the machine') as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('the modules an app brings', () => {
+  const EFFECTIVE = [{ id: 'chrony', source: 'baseline' }, { id: 'nginx', source: 'vm' }, { id: 'docker', source: 'app:wiki' }, { id: 'compose@wiki', source: 'app:wiki' }]
+
+  it('are grouped by app', () => {
+    expect(byApp(EFFECTIVE)).toEqual([['wiki', ['docker', 'compose@wiki']]])
+    expect(byApp()).toEqual([])
+  })
+
+  it('are shown with the way to the app, and nothing without an app', async () => {
+    const render = (fromApps: typeof EFFECTIVE) => act(async () => root.render(
+      <ModuleSelector name="web01" modules={[]} getsBaseline baseline={null} catalog={[]} secretsSet={[]} fromApps={fromApps} onChange={() => {}} />))
+    await render(EFFECTIVE)
+    expect(box.textContent).toContain('From apps')
+    expect([...box.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['#/apps/wiki', '#/modules/docker', '#/modules/compose'])
+    await render(EFFECTIVE.slice(0, 2))
+    expect(box.textContent).not.toContain('From apps')
   })
 })

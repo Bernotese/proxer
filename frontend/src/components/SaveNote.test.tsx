@@ -30,7 +30,7 @@ it('shows nothing before the first save and after one that changed nothing', asy
 it('shows the commit as a link to the history after a committed save', async () => {
   await save('abc1234', false)
   expect(box.textContent).toBe('Commit abc1234')
-  expect(box.querySelector('a')!.getAttribute('href')).toBe('#/history')
+  expect(box.querySelector('a')!.getAttribute('href')).toBe('#/history/abc1234')
 })
 
 it('says "saved locally, commit pending" without a commit, until a later save is committed', async () => {

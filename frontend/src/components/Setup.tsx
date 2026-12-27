@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { useRole } from '../me'
 import { go } from '../router'
-import type { HubCatalog } from '../types'
+import type { HubCatalog, HubImage } from '../types'
 import { plural } from '../hub'
 import { Icon } from './icons'
 import { ErrorBox, Led, Modal } from './ui'
@@ -17,6 +17,9 @@ const remember = () => { try { localStorage.setItem(SETUP_SEEN, '1') } catch { /
  * The first step in a new workspace: it has no modules and no images, so the first login offers the hub's set
  * "base" and one image. One button does both; each is one hub call and one commit.
  */
+/** An image new machines can start from by default: not an appliance, which is one finished system with a purpose of its own. */
+const startable = (i: HubImage) => i.compatible && !i.image.appliance
+
 export default function Setup() {
   const { canWrite } = useRole()
   const [hub, setHub] = useState<HubCatalog | null>(null)
@@ -30,7 +33,7 @@ export default function Setup() {
     let stale = false
     Promise.all([api.modules(), api.images(), api.hub()]).then(([mods, imgs, h]) => {
       if (stale || mods.length > 0 || imgs.images.length > 0) return
-      const usable = h.images.filter((i) => i.compatible)
+      const usable = h.images.filter(startable)
       if (!h.sets.some((s) => s.id === BASE) && !usable.length) return
       // the suggestion: the newest Ubuntu, else the first image
       const ubuntu = usable.filter((i) => i.os === 'ubuntu').sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }))
@@ -42,7 +45,7 @@ export default function Setup() {
 
   if (!hub) return null
   const base = hub.sets.find((s) => s.id === BASE)
-  const images = hub.images.filter((i) => i.compatible)
+  const images = hub.images.filter(startable)
   const names = new Map(hub.modules.map((m) => [m.id, m.name]))
   const close = () => { remember(); setHub(null) }
   const run = async () => {

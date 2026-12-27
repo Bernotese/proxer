@@ -2564,8 +2564,11 @@ def file_content(path: str) -> dict:
 
 
 @app.get("/api/history")
-def history() -> list[dict]:
-    return store.history()
+def history(path: str | None = None) -> list[dict]:
+    """The last commits of the workspace; ``path`` keeps it to those that changed one file."""
+    if path is not None and (not visible_path(path) or path.startswith(("/", "-")) or ".." in path.split("/")):
+        raise HTTPException(404, "file not found")
+    return store.history(path=path)
 
 
 @app.get("/api/history/pending")
@@ -2637,7 +2640,8 @@ def start_job(body: JobIn, request: Request) -> dict:
     (set an app up on its machine, or take it off again; target = app id), vm-rename (bring the name of a renamed
     machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it).
     configure, check, power and updates take several machines as options.machines = [names] instead of a target.
-    apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
+    apply options: allow_destroy (+ destroy_vmids, destroy_vms: the disks the plan showed), allow_replace
+    (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine).
     Runs go at the same time when they cannot get in each other's way: those that only read, and changes to different
     machines, up to ``parallel_runs`` of the settings. A run that cannot start now is answered with 409, or with

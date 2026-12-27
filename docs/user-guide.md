@@ -254,7 +254,13 @@ opens *Set up this workspace*: it offers the hub's set **Base setup** (the modul
 should have) and one image (the newest Ubuntu is preselected). **Install the set and add the image** does both, each as one commit:
 the set's modules also go into the baseline, and the image becomes the default image when none is
 set, so a first machine can be created right away. **Not now** closes it for this browser. Everything it offers stays available under Modules → Hub
-and Images → From the hub. It never shows in a workspace that already has a module or an image.
+and Images → From the hub. It never shows in a workspace that already has a module or an image. An appliance (a
+finished system such as Home Assistant OS) is not offered as the image new machines start from, here or as the
+default image in the settings.
+
+Until the first machine exists, the overview keeps the way as a list that is ticked off: **Add an OS image**,
+**Build it once**, **Create the first machine**, with the next step as a link. The page of an image build that
+succeeded also leads on to the new machine.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/setup-dark.png">
@@ -317,6 +323,14 @@ Each part loads on its own, so the page also works without a Proxmox token or wh
 fails; it then says what is missing. The live state is read every 5 seconds, the runs every 10, most of the
 rest every 30, and what is slow to read, such as backups and disk space, every 5 minutes. The
 list of all machines is the **Machines** page (`#/machines`).
+
+### The search
+
+**Search** at the top of the side bar (`Ctrl K`, on a Mac `⌘ K`, or `/`) jumps to a page, to a place inside one
+(a card of the settings such as *This Proxer* for the log level, the hub, the baseline, the API tokens), to a
+machine, an app, an image, a module, a job, a connection or a secret, and it starts *New machine*, *New job* and the
+like. Pages are found by other words too: `subnet` finds *Addresses*, `vault` finds *Secrets*. Several words narrow
+the list. When nothing in the workspace matches, **Search the hub for it** opens the hub with the same words.
 
 ### What needs what
 
@@ -817,7 +831,7 @@ account that sees only some machines does not get the bar.
 
 The **three dots** at the end of a row hold what you can do with it: edit, review the rollout (while it has open
 changes), check or apply its software, start, reboot or shut down, and for hardware check the connection. For a VM or
-container there is also **Duplicate…**, and for every machine [**Rename…**](#rename-a-machine). An entry with "…" asks first.
+container there is also **Duplicate…** and [**Remove…**](#delete-a-machine), and for every machine [**Rename…**](#rename-a-machine). An entry with "…" asks first.
 
 **Open in Proxmox** and **Console** lead to the page and the console of the machine in the web interface of Proxmox, in
 a new tab. The page of the machine has the same links under *On Proxmox*. They use the address of the
@@ -1172,7 +1186,7 @@ Destructive changes need an explicit tick on the rollout page:
 
 | Plan line | Cause | Needed |
 |---|---|---|
-| `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers. This only works with an apply for *all* VMs, not for one. |
+| `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers, then a second confirmation that lists each VM, every disk that is deleted with it and its newest backup (as for a replace; a missing backup does not stop a destroy). This only works with an apply for *all* VMs, not for one. |
 | `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM, the reason and every disk that is deleted with it. The run is bound to exactly that: when the plan it makes at its start replaces anything else, it fails before it changes anything |
 | `error` | E.g. the disk would shrink, there is no template for the image, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
 | `unmanaged` | An [imported](#import-vms-that-already-exist-on-proxmox) VM that does not carry the `proxer` tag yet. Not an error: runs skip it. | Nothing, or hand it over on its machine page |
@@ -1206,10 +1220,12 @@ Tick the boxes in front of the machines, or **Select all**. A bar then offers:
 | **Check for updates…** | Reads the pending updates. Installs nothing. |
 | **Roll out software…** | Runs the modules of each machine. |
 | **Tags…** | Adds and removes tags on all of them, in one commit. |
+| **Remove…** | Takes the VMs and containers among them [out of the spec](#delete-a-machine), one commit each. Nothing is destroyed by that. |
 
 Each one asks first. It names the machines it will work on, and those it leaves out with the reason: a stopped machine
-cannot be shut down, a physical host cannot be started. All of them are one run. A machine that fails does not hold
-back the others, but the run then counts as failed.
+cannot be shut down, a physical host cannot be started. The actions that start something are one run. A machine that fails does not hold
+back the others, but the run then counts as failed. **Remove…** is no run: it deletes one spec file after the
+other and stops at the first that fails, and says which were removed until then.
 
 Only machines in sight count: when a filter hides a ticked one, the action leaves it alone. An account that is
 [limited to some machines](#machine-groups) can tick those it may start runs on, and cannot change tags.
@@ -1364,11 +1380,14 @@ account may not see are left out. When you remove a machine or a module, the que
 
 ### Delete a machine
 
-1. In the editor, click **Remove**. This only removes the file from the spec, and the VM keeps
-   running on Proxmox. It is no longer on the Machines page.
-2. Proxer takes you to the **Rollout** page and says that the VM still exists. Stage 2 now shows
-   `destroy <name>`. Tick **Allow destroying…** and click **Roll out**
-   (or keep it to **Infrastructure only** under **More options**). Proxer stops the VM and deletes it including its disks.
+1. Take it out of the spec: **Remove…** in the menu of its row on the Machines page, **Remove…** in the bar for
+   several ticked machines, or **Remove** in its editor. The question names what still uses the machine. This only
+   removes the file from the spec, and the VM keeps running on Proxmox. It is no longer on the Machines page.
+2. Open the **Rollout** page (**Review rollout** in the dialog; the editor takes you there). It says that the VM
+   still exists, stage 2 shows `destroy <name>` with its disks and its newest backup, and **Infrastructure only** is
+   chosen under **More options**, so the run destroys the machine and runs no software on the others.
+   Tick **Allow destroying…**, click **Roll out: infrastructure only** and confirm the list of what is deleted.
+   Proxer stops the VM and deletes it including its disks.
 
 To keep the VM but stop managing it, remove the `proxer` tag in Proxmox before step 2.
 
@@ -1737,6 +1756,11 @@ offers the module set *Base setup* for it, one module per concern: **Disks and f
 tick modules, set their values, switch the baseline off, or exclude machines. A machine can also
 opt out in its editor (Modules tab, *This machine gets the baseline*). When a machine lists a
 baseline module itself, the machine's values win, for that module only.
+
+The modules an [app](#apps-finished-applications) brings run on its machine too. The Modules tab of the machine lists them under
+**From apps**, by app, with a link to the app: their values are set there, not on the machine. A module that is
+ticked on the machine as well runs with the machine's values when it is the same copy (the same module and the
+same name of the copy); another copy of the module runs beside it.
 
 Configure, check and guest drift all include the baseline, so a machine without any modules of
 its own still gets its base configuration. Nothing configures a guest outside of modules: what a
@@ -2583,7 +2607,10 @@ Proxer does itself (start, schedules).
 Click a commit's hash to see its files (added, modified, deleted) and what changed in each. When
 something breaks after a run, this is where you see which fields changed before it: every run
 remembers the commit it started from, its page links to that commit ("from commit …"), and the
-commit names the runs that started from it. The view is read-only; to put an old value back, save
+commit names the runs that started from it. Each file of a commit has links: to the page that edits it (the
+machine, the job, the module…), to **the file as it is now** on the page Code, and to the **history of this file**
+(`#/history/file/<path>`: only the commits that changed it; `GET /api/history?path=…`). The commit named after a
+save links to that commit. The view is read-only; to put an old value back, save
 it again or use git in the workspace. What it shows is bounded and cleaned:
 
 - values that look like credentials (passwords, tokens, private keys) and every value that is in
@@ -2718,7 +2745,8 @@ AGENTS.md          guide for people and AI agents (rewritten on every start)
                    the encrypted secret store, SSH known hosts
 ```
 
-The **Code** page shows every file except `.proxer/` and `secrets.yml`. It is read-only. **Find a file** narrows the list by a part of the path; on a narrow
+The **Code** page shows every file except `.proxer/` and `secrets.yml`. It is read-only; above a file are the links
+to the page that edits it and to the history of this file. **Find a file** narrows the list by a part of the path; on a narrow
 screen the list opens with **Other files**.
 
 You can edit the files by hand, because the UI reads them on every request. Afterwards, commit
@@ -3037,7 +3065,9 @@ the VM ID alone. Without `replace_vms` a replace needs a target machine (`"targe
 over everything with only `allow_replace` replaces nothing and fails. Starting the same run again
 keeps its list, so it can only replace what was confirmed for it.
 
-With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does).
+With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does). Add
+`destroy_vms`, one entry `{"vmid": 130, "loses": [...]}` per machine with the `loses` of its `destroy` change:
+a machine that has another disk by the time the run gets to it is kept, and the run fails.
 Nothing is destroyed while a file under `vms/` does not load: fix the file first (the plan lists it
 as an error).
 The same holds while two files under `vms/` describe the same VM (the same `vmid` or the same
@@ -3120,7 +3150,8 @@ store, and the folder is re-created by the next renewal ([Certificates](#certifi
 ### Copies on the NAS
 
 The archives are on the disk of the container: when it is lost, so are they. Proxer can put every backup on an **NFS share**
-as well. **Backups > Proxer itself > Copy to the NAS…** offers two ways:
+as well. **Backups > Proxer itself > Copy to the NAS…** offers two ways (the button is locked, with the reason, while
+the backups are not encrypted):
 
 - **On a connected TrueNAS** ([section 20](#20-integrations-truenas)): name a dataset (`tank/proxer`). Proxer creates it and
   a share that only Proxer's own address may mount, and makes the first copy.
@@ -4274,7 +4305,10 @@ a folder on a disk, an NFS or an SMB share. While no backup server is connected,
    When no pool is set under **Settings**, it covers every machine on Proxmox, and the card says so.
 3. **Back up all now**, or **Back up now** in the menu of a machine. With several storages you choose one on the card. In a
    cluster a machine can only go to a storage that its node has.
-4. **On a schedule:** create a job with the step **Machine backup** and enter the storage there (option `storage`).
+4. **On a schedule:** **Back up every night to `<storage>`** on the card creates the job *Nightly backup* (all
+   machines, 01:00) in one step; change it like every other job. For another time or only some machines, create a
+   job with the step **Machine backup** and enter the storage there (option `storage`). Once a job backs machines
+   up, the card names it in place of the button.
 
 What is different from a backup server:
 

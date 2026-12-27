@@ -837,3 +837,18 @@ def test_a_draft_does_not_show_what_a_link_out_of_the_module_points_to(env, tmp_
     (folder / "files/x").symlink_to(tmp_path / "outside")
     r = env.post("/api/modules/validate", json={"spec": spec})
     assert r.status_code == 200 and r.json()["module"]["step_info"] and "top-secret" not in r.text
+
+
+def test_history_of_one_file(env):
+    c = env
+    vm = {"name": "web01", "networks": [{"mode": "static", "address": "10.0.0.5/24", "gateway": "10.0.0.1"}]}
+    assert c.post("/api/vms", json=vm).status_code == 201
+    other = {"name": "web02", "networks": [{"mode": "static", "address": "10.0.0.6/24", "gateway": "10.0.0.1"}]}
+    assert c.post("/api/vms", json=other).status_code == 201
+    assert c.put("/api/vms/web01", json={**vm, "cores": 4}).status_code == 200
+    subjects = [h["subject"] for h in c.get("/api/history", params={"path": "vms/web01.yaml"}).json()]
+    assert subjects == ["proxer: update vm web01", "proxer: add vm web01"]
+    assert len(c.get("/api/history").json()) > 2
+    assert c.get("/api/history", params={"path": "vms/none.yaml"}).json() == []
+    for hidden in (".proxer/audit.jsonl", "../outside", "/etc/passwd", "--all"):
+        assert c.get("/api/history", params={"path": hidden}).status_code == 404

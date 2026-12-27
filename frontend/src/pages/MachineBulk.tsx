@@ -34,7 +34,11 @@ function unfit(m: MachineItem, action: BulkAction): string | null {
 }
 
 /** What can be done with the ticked machines. The run goes over all of them; `tags`: the account may change tags. */
-export function BulkBar({ picked, tags, onClear, onTagged }: { picked: MachineItem[]; tags: boolean; onClear: () => void; onTagged: () => void }) {
+export function BulkBar({ picked, tags, onClear, onTagged, onRemove }: {
+  picked: MachineItem[]; tags: boolean; onClear: () => void; onTagged: () => void
+  /** opens the question before the ticked machines leave the spec; undefined when none of them can */
+  onRemove?: () => void
+}) {
   const [open, setOpen] = useState<BulkAction | 'tags' | null>(null)
   return (
     <div className="bulk-bar" role="region" aria-label="Actions for the selected machines">
@@ -44,6 +48,7 @@ export function BulkBar({ picked, tags, onClear, onTagged }: { picked: MachineIt
         return <button key={a} className="small" disabled={!fits} title={fits ? ACTION[a].text : 'Fits none of the selected machines'} onClick={() => setOpen(a)}><Icon name={ACTION[a].icon} />{ACTION[a].label}…</button>
       })}
       {tags && <button className="small" onClick={() => setOpen('tags')}><Icon name="edit" />Tags…</button>}
+      {onRemove && <button className="small" title="Take them out of the spec. They stay on Proxmox until a rollout destroys them." onClick={onRemove}><Icon name="trash" />Remove…</button>}
       <button className="small" onClick={onClear}><Icon name="x" />Clear selection</button>
       {open === 'tags' ? <TagsDialog picked={picked} onClose={() => setOpen(null)} onDone={() => { setOpen(null); onTagged() }} />
         : open && <RunDialog action={open} picked={picked} onClose={() => setOpen(null)} />}
