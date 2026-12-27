@@ -91,6 +91,8 @@ export default function Updates() {
     ['warn', sum((r) => r.summary!.images_outdated), 'container image', 'outdated'],
     ['warn', sum((r) => r.summary!.images_newer ?? 0), 'newer image version', ''],
   ] as const).filter(([, n]) => n > 0)
+  // a check that could not read everything does not say that nothing is pending
+  const partly = all.filter((r) => r.apt_error || r.docker_error || r.summary!.images_unknown > 0).length
 
   return (
     <>
@@ -101,7 +103,8 @@ export default function Updates() {
             {vms.length > 0 && <span className="page-facts">
               <span className="fact"><strong>{all.length} of {vms.length}</strong> machines checked</span>
               {facts.map(([tone, n, what, word]) => <span key={what} className="fact"><Led tone={tone} /><strong>{n}</strong> {plural(n, what).replace(/^\d+ /, '')}{word && ` ${word}`}</span>)}
-              {all.length > 0 && !facts.length && <span className="fact"><Led tone="ok" />nothing pending</span>}
+              {partly > 0 && <span className="fact" title="Something could not be read on these machines, such as the package list or the registry of an image. The rows below say what."><Led tone="warn" /><strong>{partly}</strong> checked only in part</span>}
+              {all.length > 0 && !facts.length && !partly && <span className="fact"><Led tone="ok" />nothing pending</span>}
             </span>}
           </div>
           <p className="muted">What is newer in the hub, and what waits on each machine. Nothing is installed until you update.</p>
@@ -119,7 +122,7 @@ export default function Updates() {
       {!limited && <NasUpdatesCard />}
       <Card>
         {vms.length === 0 ? <p className="muted">No machines yet.</p> : (
-          <div className="table-wrap"><table className="table fold upd-table">
+          <table className="table fold upd-table">
             <thead><tr><th><span className="sr-only">Select or open</span></th><th>Machine</th><th>Packages</th><th>Containers</th><th>Reboot</th><th>Checked</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {vms.map((vm) => {
@@ -163,7 +166,7 @@ export default function Updates() {
                 )
               })}
             </tbody>
-          </table></div>
+          </table>
         )}
       </Card>
       <div className="stack vul-wrap"><Vulnerabilities reports={vulns} busy={!!checking} onStarted={load} /></div>
@@ -233,7 +236,7 @@ function HubUpdatesCard() {
       {note && <p className="status-line ok-text" role="status">{note}</p>}
       {u && n === 0 && <p className="muted small">Every module and image from the hub is at its newest version.</p>}
       {u && n > 0 && (
-        <div className="table-wrap"><table className="table fold upd-table">
+        <table className="table fold upd-table">
           <thead><tr><th>From the hub</th><th>In the workspace</th><th>In the hub</th><th>State</th><th><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {u.modules.map((m) => (
@@ -255,7 +258,7 @@ function HubUpdatesCard() {
               </tr>
             ))}
           </tbody>
-        </table></div>
+        </table>
       )}
       {open && <HubModuleDialog id={open} version={u?.modules.find((m) => m.id === open)?.latest} onClose={() => setOpen(null)}
         onDone={(msg) => { setOpen(null); setNote(msg); load() }} />}

@@ -1331,7 +1331,8 @@ newer version in the hub: the version here, the version there and the state (hub
   [Take over a newer image version](#take-over-a-newer-image-version).
 
 Beside the title are the sums over all machines: how many were checked, and what is pending of packages, security updates,
-reboots, outdated container images and newer image versions. What is zero is left out. Click a row for the details. The rows of the
+reboots, outdated container images and newer image versions. A pending sum of zero is left out. A machine whose package list,
+Docker or image registry could not be read counts as *checked only in part*. Click a row for the details. The rows of the
 Machines page show the same data as a small badge (`↑ 12 updates`, red when security updates are
 among them, and `reboot`).
 

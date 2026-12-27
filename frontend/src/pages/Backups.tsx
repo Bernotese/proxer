@@ -93,7 +93,10 @@ export default function Backups() {
   const nothing = !!setup && setup.setups.length === 0
 
   // while no machine has a backup the way to one comes first, after that the machines do
-  const covered = count('ok') > 0 && !form
+  // decided once per visit: a refresh must not move the card, or what was typed in it is lost
+  const [backedUp, setBackedUp] = useState<boolean | null>(null)
+  if (backedUp === null && data && !data.error) setBackedUp(count('ok') > 0)
+  const covered = !!backedUp && !form
   const start = (
     <>
         {nothing && setup && (form

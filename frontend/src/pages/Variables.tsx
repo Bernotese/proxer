@@ -155,6 +155,10 @@ export default function Variables({ view: initial }: { view?: string }) {
               <button className={secretsOnly ? 'pill active' : 'pill'} onClick={() => setSecretsOnly(!secretsOnly)}><Icon name="shield" size={12} /> secrets <span className="muted">{counts.secret}</span></button>
               <label className="check small"><input type="checkbox" checked={onlyOverrides} onChange={(e) => setOnlyOverrides(e.target.checked)} /> Only values set somewhere</label>
             </div>
+            <details className="var-sources small muted">
+              <summary>What the sources mean</summary>
+              <ul className="plain-list">{SOURCES.map((s) => <li key={s}><strong>{SOURCE_LABEL[s]}:</strong> {SOURCE_HELP[s]}</li>)}</ul>
+            </details>
           </>}
         </div>
         {counts.missing > 0 && view !== 'context' && (

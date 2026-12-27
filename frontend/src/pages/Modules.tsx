@@ -104,7 +104,7 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
         </Card>
       )}
 
-      {mods && <BaselineCard mods={list} onSaved={reload} startEditing={editBaseline} />}
+      <BaselineCard mods={list} ready={!!mods} onSaved={reload} startEditing={editBaseline} />
 
       {list.length > 0 && (
         <CatalogFilter query={query} onQuery={setQuery} label="Search the modules" placeholder="Search name, description, input…"
@@ -316,14 +316,14 @@ function DependencyMap({ mods }: { mods: Module[] }) {
 }
 
 // --- baseline -------------------------------------------------------------------------------
-function BaselineCard({ mods, onSaved, startEditing }: { mods: Module[]; onSaved: () => void; startEditing?: boolean }) {
+function BaselineCard({ mods, ready, onSaved, startEditing }: { mods: Module[]; ready: boolean; onSaved: () => void; startEditing?: boolean }) {
   const { canWrite } = useRole()
   const [b, setB] = useState<Baseline | null>(null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
   const [editing, setEditing] = useState(!!startEditing)
   const load = () => api.baseline().then((r) => { setB(r.baseline); setSecretsSet(r.secrets_set) }).catch(() => {})
   useEffect(() => { load() }, [])
-  if (!b || (!mods.length && !b.modules.length && !editing)) return null
+  if (!b || !ready || (!mods.length && !b.modules.length && !editing)) return null
   const byId = new Map(mods.map((m) => [m.id, m]))
   const ordered = [...b.modules].sort((x, y) => (byId.get(x.id)?.order ?? 50) - (byId.get(y.id)?.order ?? 50))
   return (
@@ -338,6 +338,7 @@ function BaselineCard({ mods, onSaved, startEditing }: { mods: Module[]; onSaved
             return (
               <a key={moduleKey(sel)} className="chip" href={`#/modules/${encodeURIComponent(sel.id)}`} title={set ? `${plural(set, 'value')} set in the baseline` : undefined}>
                 {m ? <ModIcon m={m} size={12} /> : <Icon name="alert" size={12} />} {moduleLabel(moduleKey(sel), m?.name)}
+                {!m && <span className="warn-text">unknown module</span>}
               </a>
             )
           })}

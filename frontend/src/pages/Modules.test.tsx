@@ -51,6 +51,18 @@ describe('modules overview', () => {
     expect(options.some((o) => /\(0\)/.test(o ?? ''))).toBe(false)
   })
 
+  it('asks for the baseline together with the modules, and names a module of it that is missing', async () => {
+    calls.baseline.mockResolvedValue({ baseline: { enabled: true, modules: [{ id: 'gone', inputs: {} }], exclude: [] }, secrets_set: [] })
+    let answer = (_: Module[]) => {}
+    calls.modules.mockReturnValue(new Promise<Module[]>((r) => { answer = r }))
+    calls.baseline.mockClear()
+    await show()
+    expect(calls.baseline).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('.card.baseline')).toBeNull()
+    await act(async () => answer([mod('ufw', { category: 'Security' })]))
+    expect(document.querySelector('.card.baseline a.chip')!.textContent).toContain('unknown module')
+  })
+
   it('has the baseline in one line, with the machines it leaves out', async () => {
     await show()
     const line = document.querySelector('.card.baseline')!

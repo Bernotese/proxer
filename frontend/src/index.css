@@ -270,27 +270,28 @@ select.narrow { width: 100px; flex: none; }
 .table-wrap { overflow-x: auto; position: relative; }
 @media (max-width: 720px) { .table-wrap .table { min-width: 620px; } }
 /* .fold: a list whose cells wrap, so it needs no scrolling and its row menus are not cut off. On a phone each row stacks its
-   cells, with the menu at the top right. Long names and addresses in it carry .token */
+   cells, with the menu at the top right. Long names and addresses in it carry .token. Only its own rows: a table inside a cell
+   stays a table */
 .token { overflow-wrap: anywhere; }
-.table.fold td { vertical-align: top; }
-.table.fold td .status-line { margin: 0; }
-.table.fold td.fold-menu, .table.fold td.fold-end { text-align: right; white-space: nowrap; }
-.table.fold td.fold-menu { width: 60px; padding-top: 4px; padding-bottom: 4px; white-space: normal; }
-.table.fold td.fold-wide { min-width: 190px; } .table.fold td.fold-mid { min-width: 130px; }
+.table.fold > :where(tbody) > :where(tr) > td { vertical-align: top; }
+.table.fold > :where(tbody) > :where(tr) > td .status-line { margin: 0; }
+.table.fold > :where(tbody) > :where(tr) > td.fold-menu, .table.fold > :where(tbody) > :where(tr) > td.fold-end { text-align: right; white-space: nowrap; }
+.table.fold > :where(tbody) > :where(tr) > td.fold-menu { width: 60px; padding-top: 4px; padding-bottom: 4px; white-space: normal; }
+.table.fold > :where(tbody) > :where(tr) > td.fold-wide { min-width: 190px; } .table.fold > :where(tbody) > :where(tr) > td.fold-mid { min-width: 130px; }
 .table.fold .row-menu { display: inline-block; }
-.table.fold td.fold-end .vm-actions { justify-content: flex-end; }
+.table.fold > :where(tbody) > :where(tr) > td.fold-end .vm-actions { justify-content: flex-end; }
 @media (min-width: 721px) { .table.fold .fold-word { display: none; } }
 @media (max-width: 720px) {
-  .table.fold thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .table.fold, .table.fold tbody { display: block; }
-  .table.fold tr { display: block; position: relative; padding: 12px 52px 12px 0; border-bottom: 1px solid var(--rule); }
-  .table.fold tr:last-child { border-bottom: none; }
-  .table.fold td { display: block; padding: 2px 0; border: none; }
-  .table.fold td:empty { display: none; }
-  .table.fold tbody tr:hover td { background: none; }
-  .table.fold td.fold-menu { position: absolute; top: 4px; right: 0; width: auto; padding: 0; }
-  .table.fold td.fold-end { text-align: left; }
-  .table.fold td.fold-end .vm-actions { justify-content: flex-start; }
+  .table.fold > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .table.fold, .table.fold > tbody { display: block; }
+  .table.fold > :where(tbody) > tr { display: block; position: relative; padding: 12px 52px 12px 0; border-bottom: 1px solid var(--rule); }
+  .table.fold > :where(tbody) > tr:last-child { border-bottom: none; }
+  .table.fold > :where(tbody) > :where(tr) > td { display: block; padding: 2px 0; border: none; }
+  .table.fold > :where(tbody) > :where(tr) > td:empty { display: none; }
+  .table.fold > tbody > tr:hover > td { background: none; }
+  .table.fold > :where(tbody) > :where(tr) > td.fold-menu { position: absolute; top: 4px; right: 0; width: auto; padding: 0; }
+  .table.fold > :where(tbody) > :where(tr) > td.fold-end { text-align: left; }
+  .table.fold > :where(tbody) > :where(tr) > td.fold-end .vm-actions { justify-content: flex-start; }
 }
 .list-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--rule); }
 .list-row:last-of-type { border-bottom: none; }
@@ -639,7 +640,8 @@ button.commit-hash:hover { text-decoration: underline; }
 .upd-table td { vertical-align: top; }
 .upd-row { cursor: pointer; }
 .upd-caret { width: 18px; padding-right: 0; }
-@media (max-width: 720px) { .table.fold td.upd-caret { position: absolute; top: 8px; right: 0; width: auto; } }
+@media (max-width: 720px) { .table.fold > tbody > tr > td.upd-caret { position: absolute; top: 8px; right: 0; width: auto; } 
+  .table.fold > tbody > tr.upd-detail { padding-right: 0; } }
 .upd-detail > td { background: var(--panel-2); }
 .upd-details { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
 .upd-details h3:first-child { margin-top: 4px; }
@@ -663,6 +665,7 @@ button.commit-hash:hover { text-decoration: underline; }
 @media (max-width: 1200px) { .upd-details { grid-template-columns: minmax(0, 1fr); } }
 .upd-card-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .upd-sub code, .upd-sub .mono { white-space: nowrap; }
+@media (max-width: 720px) { .upd-sub td, .upd-sub th { padding-left: 4px; padding-right: 4px; } .upd-sub code, .upd-sub .mono { white-space: normal; overflow-wrap: anywhere; } }
 .upd-cts code, .upd-cts .mono { white-space: normal; overflow-wrap: anywhere; }
 .upd-cts td:first-child { width: 55%; }
 
@@ -847,7 +850,7 @@ pre.vault-plain { white-space: pre-wrap; max-height: 260px; margin: 0; }
 .card-fold[open] > summary { margin-bottom: 12px; }
 .card-fold > summary::before { content: '▸'; color: var(--muted); }
 .card-fold[open] > summary::before { content: '▾'; }
-.var-toolbar .chips { flex: 1 1 100%; order: 1; }
+.var-toolbar .chips { flex: 1 1 100%; order: 1; } .var-sources { flex: 1 1 100%; order: 2; }
 .mod-group { margin-bottom: 18px; }
 .mod-group-head { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--muted); }
 .mod-grid.compact { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; }
