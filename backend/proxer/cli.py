@@ -217,21 +217,23 @@ def main(argv: list[str] | None = None) -> int:
 
     import uvicorn
 
-    from . import logs
+    from . import logs, restart, webcert
 
     logs.setup()
     host = getattr(args, "host", os.environ.get("PROXER_HOST", "0.0.0.0"))
     port = getattr(args, "port", int(os.environ.get("PROXER_PORT", "8080")))
     cert, key = os.environ.get("PROXER_TLS_CERT"), os.environ.get("PROXER_TLS_KEY")
+    if cert and key:
+        webcert.settle(cert, key)  # first: it can bring back a file that is gone
     tls = bool(cert and key and os.path.exists(cert) and os.path.exists(key))
     redirect = os.environ.get("PROXER_HTTP_REDIRECT_PORT")
     if tls and redirect and redirect.isdigit() and int(redirect) != port:
         _http_redirect(host, int(redirect), port)
-    uvicorn.run("proxer.main:app", host=host, port=port, proxy_headers=True,
-                forwarded_allow_ips=os.environ.get("PROXER_FORWARDED_ALLOW_IPS", "127.0.0.1"),
-                ssl_certfile=cert if tls else None, ssl_keyfile=key if tls else None,
-                log_config=None, access_log=False)  # logs.setup() owns logging; main.py logs the requests
-    return 0
+    return restart.serve(uvicorn.Config(
+        "proxer.main:app", host=host, port=port, proxy_headers=True,
+        forwarded_allow_ips=os.environ.get("PROXER_FORWARDED_ALLOW_IPS", "127.0.0.1"),
+        ssl_certfile=cert if tls else None, ssl_keyfile=key if tls else None,
+        log_config=None, access_log=False))  # logs.setup() owns logging; main.py logs the requests
 
 
 def _recorded(rc: int, area: str, what: str, target: str = "", detail: str = "") -> int:
@@ -467,12 +469,12 @@ def _tls_cert() -> str | None:
 def _http_client(url: str, token: str):  # tests replace this
     import httpx
 
-    # The local service's own (self-signed) certificate, which lists 127.0.0.1.
+    # The local service's own certificate, whatever names it has.
     verify: object = True
     if url.startswith("https://127.0.0.1") and _tls_cert():
-        from .proxmox import tls_context
+        from .webcert import local_trust
 
-        verify = tls_context(_tls_cert())  # type: ignore[arg-type]
+        verify = local_trust(_tls_cert())  # type: ignore[arg-type]
     return httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=30,
                         verify=verify)  # type: ignore[arg-type]
 

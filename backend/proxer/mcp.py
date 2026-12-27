@@ -1211,6 +1211,9 @@ NOT_TOOLS: dict[str, str] = {
         "POST /api/deletions/{deletion_id}/approve", "POST /api/deletions/{deletion_id}/reject")},
     **{r: "An update of Proxer itself is started and watched by a person in the web UI; proxer_update_check says "
           "whether there is one" for r in ("POST /api/update/start", "GET /api/update/run")},
+    **{r: "The configuration of Proxer itself is for a person in the web UI: it decides whom Proxer trusts" for r in (
+        "GET /api/own-config", "PUT /api/own-config", "POST /api/own-config/certificate/check",
+        "POST /api/own-config/certificate", "POST /api/own-config/restart")},
     "GET /api/notifications/status": "Notification channels are tested by a person in the UI (Settings)",
     "POST /api/notifications/test": "Notification channels are tested by a person in the UI (Settings)",
     "GET /api/health": "The liveness probe; proxer_info and doctor say more",

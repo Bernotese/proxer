@@ -89,6 +89,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/nasbackup.py    Copies of Proxer's own backups on an NFS share (`own_backup` in proxer.yaml): copy, compare, thin
                          out, fetch; nfs3.py: the small NFSv3 client (an unprivileged container cannot mount);
                          own_backup_api.py: its routes (/api/own-backup)
+  proxer/ownconfig.py    The configuration of the service itself (/etc/proxer/proxer.env): the entries the UI may write, each with
+                         its format (the file is sourced as shell); webcert.py: the web UI's certificate; restart.py: runs the web
+                         server and restarts it through systemd; ownconfig_api.py: their routes (/api/own-config)
   proxer/backups_api.py  Routes of the machine backups (/api/backups: overview, backup server, guided setup)
   proxer/restoretests.py  Reports of the restore tests, and the thread that deletes leftover copies; restore_api.py: its
                          routes (/api/restore-tests)
@@ -185,7 +188,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, VmList (`#/machines`: VMs, containers and hosts), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Drift, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= Connections) + IntegrationEditor, Variables, CodeBrowser,
-                         HistoryPage (the switch over History and Audit), Logs, Users, Account, Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login
+                         HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login
   src/components/        Shared UI (ui.tsx, icons.tsx, CatalogFilter, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired; looks.tsx: the one map of things to icon, hue and logo;
                          ModuleWork.tsx: what a module does, and its steps)

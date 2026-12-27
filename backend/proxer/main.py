@@ -49,6 +49,7 @@ from .checks import Checks
 from .config import (
     AUTH_DISABLED,
     BACKUP_PASSPHRASE_FILE,
+    CONFIG_DIR,
     GIT_SYNC_DIR,
     MACHINE_GROUPS_FILE,
     OIDC_FILE,
@@ -143,10 +144,14 @@ from .notify import (
 from .oidc import Oidc
 from .oidc_api import register as register_oidc
 from .own_backup_api import register as register_own_backup
+from .ownconfig import FILE_NAME as OWN_CONFIG
+from .ownconfig import OwnConfig
+from .ownconfig_api import register as register_own_config
 from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview, substitute
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .proxy_api import register as register_proxy
 from .proxy_api import store_certificates
+from .restart import Restarter
 from .restore_api import register as register_restore
 from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
@@ -183,6 +188,7 @@ from .vault import (
     generate_ssh_key,
     valid_name,
 )
+from .webcert import WebCert
 from .whatruns import WhatRuns
 
 log = logging.getLogger(__name__)
@@ -390,7 +396,7 @@ def _admin_only(method: str, path: str) -> bool:
     # .../manage puts a VM that Proxer did not build under its control (the `proxer` tag): from then on
     # it can be changed, stopped and destroyed through Proxer.
     return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/audit", "/api/notifications",
-                            "/api/machine-groups", "/api/oidc", "/api/update/")) or \
+                            "/api/machine-groups", "/api/oidc", "/api/own-config", "/api/update/")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith("/api/git-remote") and method not in SAFE_METHODS) or \
@@ -3432,7 +3438,6 @@ update_check = UpdateCheck(paths=UpdatePaths(data=WORKSPACE), installed=__versio
                            state=WORKSPACE / ".proxer" / "releases.json")
 self_update = SelfUpdate(update_check, runner)
 release_watch = ReleaseWatch(self_update, store, emit=lambda *a: notifier.emit(*a), audit=audit)
-runner.held = self_update.held
 scheduler.idle_hooks.append(release_watch.tick)
 
 
@@ -3479,6 +3484,25 @@ def update_run() -> dict:
     succeeded, failed, refused, interrupted), ``from``, ``to``, ``step``, ``error``, ``rollback`` (none, done, failed),
     ``installed`` (the version that answers) and the end of its ``log``."""
     return self_update.report()
+
+
+# --- the configuration of the service itself, its certificate and its restart (proxer/ownconfig.py) ---
+own_config = OwnConfig(CONFIG_DIR / OWN_CONFIG)
+restarter = Restarter(runner)  # its `holds`: what else a restart has to wait for
+restarter.holds.append(self_update.held)
+# no run, no update and no restart while an update or a restart is under way
+runner.held = lambda: self_update.held() or restarter.held()
+
+
+def _by_proxy(request: Request) -> bool:
+    """Whether the browser reached Proxer by another name than the request says: only a reverse proxy does that."""
+    origin = request.headers.get("origin")
+    return origin is not None and origin.split("://", 1)[-1].rstrip("/") != request.headers.get("host", "")
+
+
+register_own_config(app, own=own_config, restarter=restarter, runner=runner, update=update_check, actor=_actor,
+                    by_proxy=_by_proxy,
+                    cert=WebCert(os.environ.get("PROXER_TLS_CERT"), os.environ.get("PROXER_TLS_KEY"), CONFIG_DIR))
 
 
 # --- MCP server (proxer/mcp.py) -----------------------------------------------------------------

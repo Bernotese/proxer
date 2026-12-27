@@ -389,6 +389,25 @@ def start(c, **kw):
     return c.post("/api/update/start", json={"version": "0.13.0", "seen": st["changes"]["breaking"]["mark"], **kw})
 
 
+def test_an_update_and_a_restart_exclude_each_other(web, monkeypatch):
+    from proxer import restart
+    stops = []
+    monkeypatch.setattr(restart, "_stop", lambda: stops.append(1))
+    monkeypatch.setattr(restart, "supervised", lambda: None)
+    assert start(web).status_code == 200
+    assert "being updated" in web.get("/api/own-config").json()["restart"]["problem"]
+    r = web.post("/api/own-config/restart")
+    assert r.status_code == 409 and "being updated" in r.json()["detail"] and not stops
+    web.box.request.unlink()                                  # over: the restart is free again
+    assert web.post("/api/own-config/restart").json() == {"restarting": True} and stops == [1]
+    try:
+        r = start(web)
+        assert r.status_code == 409 and "about to restart" in r.json()["detail"]
+        assert not web.box.request.exists()
+    finally:
+        web.main.restarter._going = False
+
+
 def test_the_whole_way(web):
     assert web.get("/api/update?lookup=true").json()["start"] == {"possible": True, "blockers": []}
     r = start(web)

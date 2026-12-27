@@ -245,8 +245,7 @@ The installer installs the latest release. `PROXER_VERSION=X.Y.Z` picks another 
 
 Open `https://<container-ip>:8443` (`http://…:8080` redirects there) and sign in as `admin` with
 the password from the installer output. The certificate is self-signed, so the browser warns once;
-to use your own, replace `/etc/proxer/tls/proxer.crt` and `proxer.key` in the container and
-restart Proxer. The installer shows the password once and does not keep it; set a new one with
+to use your own, open **Settings > Proxer service** ([below](#proxer-service)). The installer shows the password once and does not keep it; set a new one with
 `pct exec <CTID> -- proxer passwd`.
 
 **A new workspace** has no modules and no images. The first login of an admin or operator therefore
@@ -455,12 +454,42 @@ The settings area has these pages:
 | Page | What is there |
 |---|---|
 | Settings | The readiness checks, the Proxmox connection, defaults of new machines, the engine, the git remote, static templates. `#/settings/engine` opens a section directly |
+| Proxer service (admins) | How the service in the container runs, the certificate of the web UI, and the button to restart Proxer: [below](#proxer-service) |
 | Connections | The other systems Proxer talks to: DNS servers, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server |
 | Notifications | The channels, and the automatic check for updates and vulnerabilities with its alerts |
 | Users (admins) | Accounts, API tokens, the login provider, machine groups |
 | Your account | Your own password. An account limited to some machines finds only this page here |
 | Proxer update | A newer release, what changes with it, and the update ([section 14](#14-updating-proxer)) |
 | System log (admins) | What Proxer itself did |
+
+### Proxer service
+
+**Settings** is about what Proxer does with your machines. It is in `proxer.yaml`, in git. **Proxer service** is about the
+service in this container: `/etc/proxer/proxer.env` and the web UI's certificate. That is not in git and not part of
+the workspace. Only admins see the page, and no API token can use it.
+
+| What you can change | Meaning |
+|---|---|
+| Trusted reverse proxies | The addresses or networks of the reverse proxies in front of Proxer (`PROXER_FORWARDED_ALLOW_IPS`). Only they may say who is calling. `*` and networks that hold every address are refused. While you use Proxer through such a proxy, the entry cannot be emptied |
+| Log format | Text, or one JSON object per line (`PROXER_LOG_FORMAT`). How much is logged is the *Log level* under Settings > Engine |
+| Author of Proxer's own commits | Name and e-mail of workspace commits that no account made (`PROXER_GIT_NAME`, `PROXER_GIT_EMAIL`). Counts at once |
+| Certificate of the web UI | **Replace…** takes a certificate (PEM, with its intermediate certificates) and its private key |
+
+A saved value that is not in use yet says so, with the value that is. To go back to a default, type the default. The
+values survive an update of Proxer. Below, the page shows what is only set elsewhere, and how: version, ports, HTTPS,
+paths, the login switch `PROXER_AUTH`, and which secrets are set (never what they are).
+
+**The certificate.** Proxer checks it before it saves anything: the key belongs to it and has no password, it is valid now,
+made for a web server and names an address. RSA keys from 2048 bits and the curves P-256 and P-384 work in browsers. Then
+it shows the names, the expiry and what to think about, for example when it is not valid for the address you are using.
+The certificate before it is kept beside it (`proxer.crt.previous`). When Proxer finds at a start that certificate and key
+cannot be used, or one of them is gone, it takes that one again, keeps the bad files as `*.refused` and says so in the log. Proxer does not renew
+this certificate. Browsers remember that an address had a trusted certificate: after that, they accept no untrusted one
+for the same name (HSTS). Open Proxer by its IP address then.
+
+**Restart Proxer.** The service stops in an orderly way and systemd starts it again. The page waits and says when Proxer is
+back, after about five seconds. Logins stay valid. The button is refused while runs are going or waiting, while an [update](#update-in-the-web-ui) goes on, and where nothing would start
+Proxer again (a development server, a changed systemd unit); the page says why.
 
 ### Proxmox connection
 
@@ -3173,8 +3202,8 @@ What is different after a restore into a new container:
 - **Certificate of the web UI:** it is the old one, with the old name and IP address. For a new
   self-signed one, delete `/etc/proxer/tls/proxer.crt` and `proxer.key` and run
   `proxer-update`.
-- **`proxer.env`:** it is not in the backup. Add lines of your own (for example `PROXER_LOG_LEVEL`)
-  again.
+- **`proxer.env`:** it is not in the backup. Add what you had changed there (Settings > Proxer service,
+  or by hand) again.
 
 A restore that fails half-way puts the previous workspace and config files back. A backup refuses
 a workspace or config folder that holds symbolic links or special files and names them, because a
@@ -3368,7 +3397,7 @@ An existing install keeps its ports and its TLS setting on every update.
 Proxer is built for a trusted home network. Know these points:
 
 - **HTTPS with a self-signed certificate.** Replace it with your own, or put a reverse proxy
-  with a real certificate in front (then set `PROXER_FORWARDED_ALLOW_IPS` to the proxy's address).
+  with a real certificate in front and name its address, both under [Proxer service](#proxer-service).
   Do not expose the port to the internet.
 - **TLS to Proxmox** is verified against the pinned CA (`/etc/proxer/pve-ca.pem`). The doctor
   warns when verification is off, and the token only ever goes to the endpoint it is bound to.
@@ -3460,7 +3489,7 @@ Proxer writes one line per event, with a level:
 - **Level:** Settings > Engine > Log level (applies at once, no restart), or `PROXER_LOG_LEVEL` in
   `/etc/proxer/proxer.env` as the default. Use `debug` while you hunt a problem and go back to
   `info` afterwards: debug writes a line for every request of the UI.
-- `PROXER_LOG_FORMAT=json` writes one JSON object per line (for Loki, Vector, ...), and
+- **Settings > Proxer service > Log format** (`PROXER_LOG_FORMAT=json`) writes one JSON object per line (for Loki, Vector, ...), and
   `PROXER_LOG_FILE=/var/lib/proxer/proxer.log` writes to a file as well (rotated at 5 MB, 5 kept).
 
 Log lines never contain secrets: request bodies, query strings, SSH scripts and their output are not

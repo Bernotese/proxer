@@ -14,7 +14,7 @@ import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, 
   BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasFolder, NasOverview, NasShareOffers, NasUpdate, OwnBackup, RestoreLook, RestoreTest, RestoreTestList, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
   HubAppSetPreview, HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
-import type { Deletion, GitRemoteStatus, GitRemoteTest, OpenChanges } from './types'
+import type { Deletion, GitRemoteStatus, GitRemoteTest, OpenChanges, OwnConfig, WebCertInfo } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
 
@@ -353,6 +353,11 @@ export const api = {
   nasShares: (machine?: string) => req<NasShareOffers>('GET', `/api/nas-shares${machine ? `?machine=${encodeURIComponent(machine)}` : ''}`),
   shareWithMachines: (id: string, path: string, machines: string[]) => req<NasDetail>('POST', `/api/integrations/${encodeURIComponent(id)}/nas/share`, { path, machines }),
   nasUpdates: (fresh = false) => req<{ nas: NasUpdate[] }>('GET', `/api/nas-updates${fresh ? '?fresh=true' : ''}`),
+  ownConfig: () => req<OwnConfig>('GET', '/api/own-config'),
+  saveOwnConfig: (values: Record<string, string | null>) => req<OwnConfig>('PUT', '/api/own-config', { values }),
+  checkWebCertificate: (certificate: string, key: string) => req<{ info: WebCertInfo; warnings: string[] }>('POST', '/api/own-config/certificate/check', { certificate, key }),
+  saveWebCertificate: (certificate: string, key: string) => req<OwnConfig>('POST', '/api/own-config/certificate', { certificate, key }),
+  restartProxer: () => req<{ restarting: boolean }>('POST', '/api/own-config/restart'),
   ownBackup: () => req<OwnBackup>('GET', '/api/own-backup'),
   runOwnBackup: () => req<OwnBackup>('POST', '/api/own-backup/run'),
   setOwnBackupTarget: (body: { nas?: string; dataset?: string; nfs?: string; keep: number }) => req<OwnBackup & { apply: string | null }>('POST', '/api/own-backup/target', body),

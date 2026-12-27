@@ -120,7 +120,9 @@ KEEPS = {
     "POST /api/discord/webhooks", "POST /api/image-updates", "POST /api/backups/setup", "POST /api/own-backup/run",
     "POST /api/own-backup/target", "POST /api/restore-tests/{test_id}/notes",
     "POST /api/restore-tests/{test_id}/finish",
-    "POST /api/update/start",  # refuses every token itself
+    # these refuse every token themselves
+    "PUT /api/own-config", "POST /api/own-config/certificate", "POST /api/own-config/restart",
+    "POST /api/update/start",
 }
 
 # The actions of a run. With `delete: false` or without allow_destroy and allow_replace the ones in RUN_MAY_DELETE

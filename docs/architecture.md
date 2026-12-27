@@ -446,6 +446,16 @@ that fails is null and named in `notes`.
 the form of the module `nfs` builds its choices from it. `POST .../nas/share` only changes the job or the connection, a `nas-apply` run
 does the rest. `GET /api/nas-updates` keeps its answer in the connection's state for six hours.
 
+**The configuration of the service itself (`ownconfig.py`, `webcert.py`, `restart.py`, `ownconfig_api.py`).**
+`/etc/proxer/proxer.env` is read by systemd, sourced as shell by the `proxer` wrapper and written anew by the installer. So
+the API writes only the names in `ENTRIES`, each in its own narrow format, line by line, into a new file that replaces the old
+one; a link or a value over several lines is refused. What the installer resets (`INSTALLER`) can never be an entry, a test compares
+both with the script. A name waits for a restart when its value in the file differs from the one at the start. A certificate
+and its key are two files that cannot be replaced at one moment: the pair before stays beside them, and `settle()` puts it back before the
+web server starts when the pair in place does not load. The restart needs no right: uvicorn is told to stop and the process ends with exit
+code 75, which `Restart=on-failure` answers with a start (`systemctl show` says beforehand whether it will). From the yes to the end
+`JobRunner.held` keeps new runs away; `Restarter.holds` takes further reasons to refuse.
+
 **Copies of Proxer's own backup (`nasbackup.py`, `nfs3.py`, `own_backup_api.py`).** An unprivileged container cannot mount
 NFS, so `nfs3.py` is a small NFSv3 client: portmap, mountd and nfsd over TCP, `AUTH_SYS` as root, from a source port below
 1024 (servers demand one), which is why the services and the `proxer` command keep `CAP_NET_BIND_SERVICE`. A copy is written
@@ -803,6 +813,9 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/integrations/{id}/nas/to-job` | Move datasets and shares of the connection into that job. The NAS stays as it is; 409 when there is nothing to move |
 | GET | `/api/nas-updates[?fresh=true]` | Per NAS: installed version, available update, release notes. Asked at most every six hours; Proxer never installs one |
 | GET | `/api/own-backup` | Backups of Proxer itself: `local`, `encrypted`, `target`, how the `last` copy went |
+| GET, PUT | `/api/own-config` | Admins in the web UI, no API token: the configuration of the service itself. `entries` (value in effect, `saved`, `source`, `pending`), `facts` (only shown), `certificate`, `restart` (`problem`, `runs`). PUT `{values: {NAME: value or null}}` changes the entries of `ownconfig.ENTRIES` and nothing else |
+| POST | `/api/own-config/certificate/check`, `/api/own-config/certificate` | `{certificate, key}` (PEM): what it says and `warnings`, or 422 with the reason; the second one also puts it in place |
+| POST | `/api/own-config/restart` | Restart Proxer. 409 with the reason while runs are going or waiting and where nothing would start it again; `GET /api/health` then has another `instance` |
 | POST | `/api/own-backup/run` | Back up now and copy. 502 when only the copy failed |
 | POST | `/api/own-backup/target` | Admin: `{nas, dataset}` or `{nfs}`, and `keep`. With a NAS, the answer's `apply` is the connection to run `nas-apply` for |
 | GET | `/api/backups[?fresh=true]` | Machines with `state` (ok, overdue, failed, missing, unknown, none), newest backups and covering jobs; backup storages and connections. At most ten seconds old. Limited accounts see their machines only |

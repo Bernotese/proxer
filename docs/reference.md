@@ -237,6 +237,13 @@ the header you name.
 
 ## Environment variables
 
+They are in `/etc/proxer/proxer.env`, which systemd reads at every start of the service. Admins change four of them in the
+web UI, under [Settings > Proxer service](user-guide.md#proxer-service): `PROXER_FORWARDED_ALLOW_IPS`,
+`PROXER_LOG_FORMAT`, `PROXER_GIT_NAME` and `PROXER_GIT_EMAIL`. The page shows the others that matter. A line you add to the file by hand counts
+after a restart (`systemctl restart proxer`). An update writes the file anew: it resets the paths, the listen address
+(`PROXER_HOST`, back to `0.0.0.0`), the ports and the certificate files, keeps the variables the installer does not set
+itself, and drops comments.
+
 Environment variables: `PROXER_WORKSPACE` (default `./workspace`), `PROXER_CONFIG_DIR`
 (default `/etc/proxer`), `PROXER_SECRETS` (default `$PROXER_CONFIG_DIR/secrets.env`),
 `PROXER_SSH_KEY`, `PROXER_TOKENS_FILE`, `PROXER_AUTH` (`on`/`off`), `PROXER_HOST` (default
@@ -254,6 +261,20 @@ UI), `PROXER_GIT_NAME` and `PROXER_GIT_EMAIL` (author of the workspace commits),
 (Certbot's data, default `acme/` next to the workspace), `PROXER_CERTBOT` (another certbot executable). For the CLI's
 job commands: `PROXER_URL` (default: the local service) and `PROXER_TOKEN` (an API token; by
 default the CLI keeps its own in `$PROXER_CONFIG_DIR/cli.token`).
+
+### Change the ports
+
+The installer sets the ports and remembers them for every update, so they are changed by running it again as root in the
+container, with a copy, because it replaces its own source. It installs the version you name (without
+`PROXER_VERSION` the latest release) and saves a rollback point first, like an update:
+
+```bash
+install -m 700 /opt/proxer/src/install/proxer-install.sh /root/proxer-install.sh
+PROXER_HTTPS_PORT=443 PROXER_PORT=80 PROXER_VERSION=X.Y.Z bash /root/proxer-install.sh
+```
+
+If the service does not come up on the new port, the installer puts the state before it back. `PROXER_VERSION=X.Y.Z` also pins the install to
+that release; `PROXER_VERSION=latest` follows releases.
 
 ## CLI
 
