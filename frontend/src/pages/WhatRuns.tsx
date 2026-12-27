@@ -145,7 +145,7 @@ export default function WhatRuns() {
       <header className="page-head">
         <div>
           <h1>What runs where</h1>
-          <p>Every machine with what Proxer puts on it or points at it, and where each part is written down. This is what is wanted; whether it is so already is on the page of each part.</p>
+          <p>What is set for each machine, and where it is written down. Whether it is so already is on the page of each part.</p>
         </div>
       </header>
       <ErrorBox error={error} />

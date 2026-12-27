@@ -53,7 +53,7 @@ export default function Deletions() {
       <header className="page-head">
         <div>
           <h1>Deletions</h1>
-          <p>What an API token wants to delete and may not do alone. Approving sends exactly this request, once. When it would delete something else by then, nothing happens.</p>
+          <p>What an API token wants to delete. Approving sends exactly this request, once.</p>
         </div>
       </header>
       <ErrorBox error={error} />

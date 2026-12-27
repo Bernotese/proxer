@@ -144,7 +144,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
             <h1>Machines</h1>
             {total > 0 && <MachineCounters facts={items} shown={shown.length} noStatus={live?.ok === false} filter={filter} onFilter={setFilter} />}
           </div>
-          <p>Virtual machines and containers that Proxer runs on Proxmox, and hardware it reaches over SSH. Each one is a file in the workspace.</p>
+          <p>What runs on Proxmox, and hardware reached over SSH.</p>
         </div>
         {canWrite && (
           <div className="row gap wrap">

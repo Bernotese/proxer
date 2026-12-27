@@ -85,7 +85,7 @@ export default function Dns({ only }: { only?: string }) {
   return (
     <>
       <ConnectionPage title="DNS records" path="dns" only={only} data={data} kind="dns"
-        intro="The names of your machines and apps on your DNS servers, and further ones you add here. What you add becomes a step of a job; the server changes when the job or an apply runs."
+        intro="The names of your machines and apps on your DNS servers."
         empty={{ title: 'No DNS server connected', text: 'Connect Pi-hole, AdGuard Home, Technitium, UniFi or Cloudflare, and Proxer keeps a record for every machine up to date.' }}
         help={{ check: 'Compare the records on the server with what Proxer wants. Changes nothing.', apply: 'Create and update the records; remove Proxer’s own that are no longer wanted. Conflicts are left alone.' }}
         primary={<button className="primary" onClick={() => setEditing({ conn: first, index: -1, record: { name: '' } })}><Icon name="plus" />New record</button>}>

@@ -231,3 +231,25 @@ describe('updates of the NAS', () => {
     expect(attention({ ...base, nas: [nas] }, 0).map((i) => [i.key, i.href])).toEqual([['nas-update', '#/updates']])
   })
 })
+
+describe('the sums beside the title of the Updates page', () => {
+  const reload = async (report: object) => {
+    const summary = { packages: 0, security: 0, reboot: false, images_outdated: 0, images_unknown: 0 }
+    Object.assign(calls, { updates: async () => ({ vms: { web01: { vm: 'web01', checked: 1, summary, ...report } } }) })
+    await act(async () => root.render(<Updates key="again" />))
+    await wait(0)
+    return box.querySelector('.page-facts')!.textContent
+  }
+  it('says that nothing is pending after a complete check', async () => {
+    expect(await reload({})).toContain('nothing pending')
+  })
+  it.each([
+    ['the package list', { apt_error: 'apt-get update failed' }],
+    ['Docker', { docker: true, docker_error: 'permission denied' }],
+    ['a registry', { docker: true, summary: { packages: 0, security: 0, reboot: false, images_outdated: 0, images_unknown: 1 } }],
+  ])('does not say so when %s could not be read', async (_, report) => {
+    const facts = await reload(report)
+    expect(facts).toContain('1 checked only in part')
+    expect(facts).not.toContain('nothing pending')
+  })
+})

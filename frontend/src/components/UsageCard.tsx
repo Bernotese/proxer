@@ -5,8 +5,8 @@ import { usageHref, usageLabel } from '../usage'
 import { Card } from './ui'
 
 /** What refers to a machine, module or job, and what it refers to. `skip`: kinds the page shows elsewhere.
- * A changed `refresh` loads it again, for a page that stays open after a save. */
-export default function UsageCard({ kind, id, title = 'References', skip = [], refresh }: { kind: UsageKind; id: string; title?: string; skip?: UsageRef['kind'][]; refresh?: unknown }) {
+ * `quiet`: no card at all while there is nothing to show. A changed `refresh` loads it again, for a page that stays open after a save. */
+export default function UsageCard({ kind, id, title = 'References', skip = [], refresh, quiet }: { kind: UsageKind; id: string; title?: string; skip?: UsageRef['kind'][]; refresh?: unknown; quiet?: boolean }) {
   const [usage, setUsage] = useState<Usage | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -15,6 +15,7 @@ export default function UsageCard({ kind, id, title = 'References', skip = [], r
     return () => { current = false }
   }, [kind, id, refresh])
   const shown = (refs: UsageRef[]) => refs.filter((r) => !skip.includes(r.kind))
+  if (quiet && !error && (!usage || !(shown(usage.used_by).length + shown(usage.uses).length))) return null
   return (
     <Card title={title}>
       {error ? <p className="muted small">{error}</p> : !usage ? <span className="skel skel-label" /> : (

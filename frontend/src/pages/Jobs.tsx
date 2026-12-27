@@ -75,7 +75,7 @@ function JobsHome() {
       <header className="page-head">
         <div>
           <h1>Jobs</h1>
-          <p className="muted">Pipelines of stages and steps in <code>jobs/*.yaml</code>: run them by hand, on a schedule or from a webhook. What they did is under <a href="#/runs">Runs</a>.</p>
+          <p className="muted">Steps that run by hand, on a schedule or from a webhook. What they did is under <a href="#/runs">Runs</a>.</p>
         </div>
         {canWrite && <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button>}
       </header>

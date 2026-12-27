@@ -6,7 +6,7 @@ import { UpdateCard } from '../components/UpdateCard'
 import { LOGOS } from '../components/looks'
 import { GitRemoteCard } from '../components/GitRemoteCard'
 import { SettingsSave } from '../components/SettingsSave'
-import { useSection, useSettingsDraft } from '../settingsDraft'
+import { openSection, useSection, useSettingsDraft } from '../settingsDraft'
 import type { Check, Connection, ImageOut, Info, Settings } from '../types'
 
 const SECTIONS = [
@@ -52,7 +52,7 @@ export default function SettingsPage({ section }: { section?: string }) {
       <div className="settings-grid">
       <nav className="settings-toc" aria-label="Settings sections">
         {SECTIONS.map(([id, label]) => (
-          <a key={id} href={`#/settings/${id}`} onClick={(e) => { e.preventDefault(); document.getElementById(`s-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{label}</a>
+          <a key={id} href={`#/settings/${id}`} onClick={(e) => { e.preventDefault(); openSection(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{label}</a>
         ))}
       </nav>
       <div className="stack">
@@ -196,6 +196,7 @@ function ReadinessCard() {
   }
   useEffect(() => { api.doctor().then(setChecks).catch((e) => setError(e.message)) }, [])
   const failed = checks?.filter((c) => !c.ok && !c.warn_only).length ?? 0
+  const fine = checks?.filter((c) => c.ok) ?? []
   return (
     <Card id="s-ready" title="Ready to deploy?" actions={<button onClick={load} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button>}>
       <ErrorBox error={error} />
@@ -205,26 +206,31 @@ function ReadinessCard() {
             {failed ? `${failed} check${failed > 1 ? 's' : ''} failed. Fix these before the first deploy.` : 'Everything needed for a deploy is in place.'}
           </p>
           <ul className="checks">
-            {checks.map((c) => (
-              <li key={c.id} className={c.ok ? 'ok' : c.warn_only ? 'warn-item' : 'bad'}>
-                <span className="mark" aria-label={c.ok ? 'ok' : c.warn_only ? 'warning' : 'failed'}>{c.ok ? '✔' : c.warn_only ? '!' : '✘'}</span>
-                <div>
-                  <div>{c.label}{c.detail && <span className="muted">: {c.detail}</span>}</div>
-                  {!c.ok && c.hint && <div className="muted small">{c.hint}</div>}
-                </div>
-              </li>
-            ))}
+            {checks.filter((c) => !c.ok).map((c) => <CheckLine key={c.id} c={c} />)}
           </ul>
+          {fine.length > 0 && <details><summary className="muted small">{fine.length} {fine.length === 1 ? 'check' : 'checks'} passed</summary><ul className="checks">{fine.map((c) => <CheckLine key={c.id} c={c} />)}</ul></details>}
         </>
       )}
     </Card>
   )
 }
 
+function CheckLine({ c }: { c: Check }) {
+  return (
+    <li className={c.ok ? 'ok' : c.warn_only ? 'warn-item' : 'bad'}>
+      <span className="mark" aria-label={c.ok ? 'ok' : c.warn_only ? 'warning' : 'failed'}>{c.ok ? '✔' : c.warn_only ? '!' : '✘'}</span>
+      <div>
+        <div>{c.label}{c.detail && <span className="muted">: {c.detail}</span>}</div>
+        {!c.ok && c.hint && <div className="muted small">{c.hint}</div>}
+      </div>
+    </li>
+  )
+}
+
 /** Whose logos the pages show: their owners ask to be named. */
 function LogosCard() {
   return (
-    <Card id="s-logos" title="Logos">
+    <section id="s-logos" className="card"><details className="card-fold"><summary><h2>Logos</h2><span className="muted small">whose they are</span></summary>
       <p className="muted small">The logos of other projects only show which software is meant. Their owners have no part in Proxer and do not endorse it.</p>
       <ul className="logo-list">
         {Object.values(LOGOS).map((l) => (
@@ -232,6 +238,6 @@ function LogosCard() {
             <div><a href={l.home} target="_blank" rel="noreferrer">{l.name}</a><div className="muted small">{l.credit} {l.licence}.</div></div></li>
         ))}
       </ul>
-    </Card>
+    </details></section>
   )
 }

@@ -43,7 +43,7 @@ export default function Logs() {
       <header className="page-head">
         <div>
           <h1>System log</h1>
-          <p>What Proxer itself did and what went wrong: logins, API changes, jobs, schedules, Proxmox and SSH errors. The log of a single run is on its page under <a href="#/runs">Runs</a>.</p>
+          <p>What Proxer itself did and what went wrong. The log of a run is on its page under <a href="#/runs">Runs</a>.</p>
         </div>
       </header>
       <ErrorBox error={error} />

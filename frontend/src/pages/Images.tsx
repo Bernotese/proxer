@@ -103,7 +103,7 @@ export default function Images({ focus }: { focus?: string }) {
       <header className="page-head">
         <div>
           <h1>Images</h1>
-          <p>OS cloud images in <code>images/</code>, added from the hub or written here. A build downloads and verifies the image, boots it once with your customisation (packages, files, commands, timezone) and turns it into the image's template. There is one template per image, named like the image; a rebuild replaces it.</p>
+          <p>Operating systems for new machines. A build turns an image into its template on Proxmox and replaces the one before.</p>
         </div>
         {canWrite ? (
           <div className="row gap">

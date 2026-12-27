@@ -92,12 +92,34 @@ export default function Backups() {
   }
   const nothing = !!setup && setup.setups.length === 0
 
+  // while no machine has a backup the way to one comes first, after that the machines do
+  // decided once per visit: a refresh must not move the card, or what was typed in it is lost
+  const [backedUp, setBackedUp] = useState<boolean | null>(null)
+  if (backedUp === null && data && !data.error) setBackedUp(count('ok') > 0)
+  const covered = !!backedUp && !form
+  const start = (
+    <>
+        {nothing && setup && (form
+          ? <SetupForm nas={setup.nas} place={setup.place} onCancel={() => setForm(false)} onDone={(job, start) => { if (start) void runJob(job); else go(`/jobs/def/${encodeURIComponent(job)}`) }} />
+          : (
+            <Card>
+              <Empty title="No backup server yet" action={canWrite ? <button className="primary" onClick={() => setForm(true)}>Set up a backup server…</button> : <ReadOnlyNote role={role} />}>
+                Proxer can set up Proxmox Backup Server on a small virtual machine, with the backups on your NAS. Updates of apps need one. Runs already? <a href="#/integrations/new">Connect it</a> instead.
+              </Empty>
+            </Card>
+          ))}
+        {data && !data.error && setup && !connected && !form && (
+          <PlainStorages storages={plain} place={place} all={!!place && forAll(place)} commands={setup.storage_commands ?? {}} onPlace={setChosen} onRun={canWrite && machines.some((m) => m.vmid) ? backUpAll : undefined} />
+        )}
+    </>
+  )
+
   return (
     <>
       <header className="page-head">
         <div>
           <h1>Backups</h1>
-          <p>Backups of whole machines, made by Proxmox and best kept on a Proxmox Backup Server. The backup server stores equal blocks once, so many backups need little space, and thins out old ones itself. A plain storage works too.</p>
+          <p>Whole machines, backed up by Proxmox, best to a Proxmox Backup Server.</p>
         </div>
         <div className="row gap">
           <button disabled={loading} onClick={() => { setLoading(true); setAsked((n) => n + 1); void load(true) }}>{loading ? 'Reading…' : 'Refresh'}</button>
@@ -108,18 +130,7 @@ export default function Backups() {
       <GoodToKnow ids={['machine_backups', 'restore_tests', 'own_backup']} />
       {data?.error && <p className="status-line warn-text"><Led tone="warn" />Proxmox unavailable, the backups are unknown: {data.error}</p>}
       <div className="stack">
-        {nothing && setup && (form
-          ? <SetupForm nas={setup.nas} place={setup.place} onCancel={() => setForm(false)} onDone={(job, start) => { if (start) void runJob(job); else go(`/jobs/def/${encodeURIComponent(job)}`) }} />
-          : (
-            <Card>
-              <Empty title="No backup server yet" action={canWrite ? <button className="primary" onClick={() => setForm(true)}>Set up a backup server…</button> : <ReadOnlyNote role={role} />}>
-                Proxer creates a small virtual machine on Proxmox and installs Proxmox Backup Server on it. The backups themselves lie on your NAS. Updates of apps wait for this: they make a backup first. You see everything it will do before it starts. Runs already? <a href="#/integrations/new">Connect it</a> instead.
-              </Empty>
-            </Card>
-          ))}
-        {data && !data.error && setup && !connected && !form && (
-          <PlainStorages storages={plain} place={place} all={!!place && forAll(place)} commands={setup.storage_commands ?? {}} onPlace={setChosen} onRun={canWrite && machines.some((m) => m.vmid) ? backUpAll : undefined} />
-        )}
+        {!covered && start}
         {setup?.setups.filter((s) => !s.done).map((s) => <Guide key={s.id} guide={s} canWrite={canWrite} onRun={run} onJob={runJob} />)}
         {data && machines.length > 0 && (
           <Card title="Machines" actions={<span className="muted small">{bad ? `${bad} without a good backup` : count('ok') ? 'all backed up' : ''}</span>}>
@@ -149,6 +160,7 @@ export default function Backups() {
             </ul>
           </Card>
         )}
+        {covered && start}
         {tests && (tests.tests.length > 0 || machines.some((m) => m.count > 0)) && (
           <RestoreTestsCard data={tests} limited={limited} onTest={testable.length ? () => setTesting(true) : undefined} />
         )}
@@ -187,7 +199,7 @@ function PlainStorages({ storages, place, all, commands, onPlace, onRun }: {
   return (
     <Card title="Without a backup server" actions={onRun && place && all && <button title={`Back up every machine to ${place.name} now, one after the other`} onClick={onRun}><Icon name="play" />Back up all now</button>}>
       <div className="stack">
-        <p>Proxmox can also write backups to one of its own storages, such as a folder on a disk or an NFS share. Every backup is then a whole archive: it needs more space than on a backup server, nothing verifies it, and app updates still wait for a backup server.</p>
+        <p>Proxmox can also write whole archives to one of its storages. They need more space, and nothing verifies them.</p>
         {place ? <>
           {storages.length > 1
             ? <Field label="Storage" hint="Where “Back up all now” and “Back up now” on this page write to"><select value={place.name} onChange={(e) => onPlace(e.target.value)}>{storages.map((s) => <option key={s.name}>{s.name}</option>)}</select></Field>
@@ -195,10 +207,10 @@ function PlainStorages({ storages, place, all, commands, onPlace, onRun }: {
           {!all && <p className="warn small"><Icon name="alert" size={13} /><span>Only {place.nodes.join(', ')} can use {place.name}, and some machines run on other nodes. They cannot be backed up there, so this page offers no backup of all machines at once.</span></p>}
           {command && <details><summary>Proxmox refuses the backup?</summary><GrantCommand storage={place.name} command={command} /></details>}
           <details><summary>Another storage?</summary><StorageSteps /></details>
-          <ul className="plain-list">
+          <details><summary>On a schedule, and old backups</summary><ul className="plain-list">
             <li><strong>On a schedule:</strong> <a href="#/jobs/new">create a job</a> with the step “Machine backup”, <strong>{place.name}</strong> as its storage in Proxmox, and a time.</li>
             <li><strong>Old backups:</strong> Proxer deletes none, and a full storage stops the next backup. Thin them out in Proxmox, for example with <code>pvesm prune-backups {place.name} --keep-last 7</code> as a cron job of root on the Proxmox host. It covers every backup on this storage, also those of machines Proxer does not manage.</li>
-          </ul>
+          </ul></details>
         </> : <NoStorage />}
       </div>
     </Card>
