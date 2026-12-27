@@ -315,7 +315,7 @@ agent. No parameter is needed.
  "categories": [{"category": "Databases", "count": 2}, {"category": "Documents", "count": 1}]}
 ```
 
-Every hit has the same keys. `installed` and `update` are as in the catalog (an app set: its newest version in the
+Every hit has the keys of the example, whatever its kind. `installed` and `update` are as in the catalog (an app set: its newest version in the
 workspace; a set of modules: `null`). `requires` are the modules a module needs, or the modules of an app set or a set.
 A set of modules also has `images` and `missing`, a helper module `helper_for`. An image has no category. The best hits
 come first: the id itself, then what has every word in its id or name, then the rest. `total` and `kinds` count every
