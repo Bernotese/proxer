@@ -53,7 +53,7 @@ export function NotificationsCard({ channels, hooks, jobs, publicUrl, admin, onC
     <Card id="s-channels" title="Channels">
       <p className="muted small">Changes count after <strong>Save &amp; commit</strong>.</p>
       {channels.length === 0 && <Empty title="No channel yet">Nothing is sent. A Discord channel needs nothing but its webhook URL. A job can also name a channel for its own runs.</Empty>}
-      {channels.length > 0 && !publicUrl && <p className="warn-text small">Set the <a href="#/settings/engine">Public URL</a> to get links in the messages.</p>}
+      {channels.length > 0 && !publicUrl && <p className="warn-text small">Set the <a href="#/settings/proxer">Public URL</a> to get links in the messages.</p>}
       {channels.map((c, i) => {
         const t = tests[i], last = status[c.name]
         const by = jobs?.filter((j) => j.notify.channels.some((x) => x.channel === c.name)).map((j) => j.name || j.id)

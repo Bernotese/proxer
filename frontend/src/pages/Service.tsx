@@ -77,7 +77,7 @@ export default function Service() {
               </select>
             </Field>
             <EntryNote e={entry(FORMAT)} />
-            <p className="muted small own-note">How much is logged is a setting of the workspace: <a href="#/settings/engine">Log level</a>.</p>
+            <p className="muted small own-note">How much is logged is a setting of the workspace: <a href="#/settings/proxer">Log level</a>.</p>
             <div className="field">
               <span className="field-label">Author of Proxer's own commits</span>
               <span className="field-hint">For commits in the workspace that nobody in particular made. A change by an account carries the name of that account. Counts at once.</span>

@@ -17,11 +17,13 @@ const SETTINGS = {
 
 const saved = vi.hoisted(() => ({ bodies: [] as unknown[], elsewhere: {} as Record<string, unknown> }))
 const me = vi.hoisted(() => ({ limited: false }))
+const pve = vi.hoisted(() => ({ answer: null as unknown }))
 vi.mock('../api', () => {
   const known: Record<string, (...a: unknown[]) => Promise<unknown>> = {
     settings: () => Promise.resolve({ ...structuredClone(SETTINGS), ...saved.elsewhere }),
     saveSettings: (s) => { saved.bodies.push(s); return Promise.resolve(s) },
     images: () => Promise.resolve({ images: [], error: null }),
+    nodes: () => (pve.answer ? Promise.resolve(pve.answer) : new Promise(() => {})),
   }
   // everything else the page's cards ask for stays unanswered: this test is about the form
   return { api: new Proxy(known, { get: (t, k: string) => t[k] ?? (() => new Promise(() => {})) }) }
@@ -35,7 +37,7 @@ let root: Root
 let host: HTMLElement
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  saved.bodies = []; saved.elsewhere = {}; me.limited = false
+  saved.bodies = []; saved.elsewhere = {}; me.limited = false; pve.answer = null
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -76,6 +78,51 @@ describe('Settings: the connection test', () => {
     })
     expect(test().disabled).toBe(true)
     expect(host.textContent).toContain('Save the settings to test this address')
+  })
+})
+
+describe('Settings: the form', () => {
+  const NODES = { ok: true, nodes: [{ node: 'pve' }, { node: 'pve-02' }], bridges: ['vmbr0', 'vmbr1'],
+    storages: [{ storage: 'local-lvm', content: 'images,rootdir' }, { storage: 'local', content: 'iso,backup' }, { storage: 'tank', content: 'images' }] }
+  const select = (label: string) => [...document.querySelectorAll('.field-label')].find((x) => x.textContent === label)!.closest('.field')!.querySelector('select')
+  const button = (text: string) => Array.from(document.querySelectorAll('button')).find((b) => b.textContent === text)
+
+  it('offers node, storage and bridge as lists of what Proxmox has, and keeps a saved value Proxmox does not know', async () => {
+    pve.answer = NODES
+    saved.elsewhere = { default_bridge: 'vmbr7' }
+    await act(async () => root.render(<Settings />))
+    const options = (label: string) => [...select(label)!.options].map((o) => o.textContent)
+    expect(options('Node')).toEqual(['pve', 'pve-02'])
+    expect(options('Storage')).toEqual(['local-lvm', 'tank'])  // only storages that take disks
+    expect(options('Bridge')).toEqual(['vmbr7 (not on Proxmox)', 'vmbr0', 'vmbr1'])
+    expect(select('Bridge')!.value).toBe('vmbr7')
+    expect(document.querySelector('.save-bar')).toBeNull()  // looking at the page changes nothing
+  })
+
+  it('keeps the save in view while something is unsaved, and Discard reads the saved settings again', async () => {
+    pve.answer = NODES
+    await act(async () => root.render(<Settings />))
+    await act(async () => {
+      const node = select('Node')!
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(node, 'pve-02')
+      node.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(document.querySelector('.save-bar')!.textContent).toContain('Unsaved changes')
+    await act(async () => { button('Discard')!.click() })
+    expect(document.querySelector('.save-bar')).toBeNull()
+    expect(select('Node')!.value).toBe('pve')
+    expect(saved.bodies).toHaveLength(0)
+  })
+
+  it('has the cards by what they are about, the installer\'s values folded', async () => {
+    await act(async () => root.render(<Settings />))
+    expect([...document.querySelectorAll('.settings-toc a')].map((a) => a.textContent)).toEqual([
+      'Ready to roll out?', 'Proxmox connection', 'Defaults for new machines', 'Runs', 'This Proxer', 'Git remote', 'Proxmox resources', 'Logos'])
+    const labels = (id: string) => [...document.querySelectorAll(`#${id} .field-label`)].map((x) => x.textContent)
+    expect(labels('s-runs')).toEqual(['Machines checked at once', 'Runs at the same time', 'Backup before a VM is replaced', 'Current means at most (hours)'])
+    expect(labels('s-proxer')).toEqual(['Public URL', 'ACME account e-mail (optional)', 'Log level'])
+    expect(document.querySelector<HTMLDetailsElement>('#s-resources details')!.open).toBe(false)
+    expect(labels('s-resources')).toEqual(['Proxer storage', 'Mounted in the container at', 'Proxmox pool', 'Template VM IDs from', 'to', 'Static templates'])
   })
 })
 

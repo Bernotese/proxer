@@ -195,7 +195,7 @@ everything.
   Apply), a backup server on the page Backups. Each links to the other.
 - **Pages that edit `proxer.yaml`** (Settings, Notifications) share `useSettingsDraft()` and the button `<SettingsSave>`. A save
   puts the changed fields on top of what is stored then, so two pages do not overwrite each other. `useSection()` scrolls
-  to the card an address names (`#/settings/engine`, `#/users/tokens`): link to the card, not only to the page.
+  to the card an address names (`#/settings/runs`, `#/users/tokens`): link to the card, not only to the page.
 - A long list of blocks (Variables by machine) starts closed, with the numbers that matter in each header, and a filter
   opens what it finds. The switch is a button of its own with `aria-expanded`, never the whole header.
 - A list beside its content (`.code-split`) folds above it on a narrow screen, closed.

@@ -454,7 +454,7 @@ The settings area has these pages:
 
 | Page | What is there |
 |---|---|
-| Settings | The readiness checks, the Proxmox connection, defaults of new machines, the engine, the git remote, static templates. `#/settings/engine` opens a section directly |
+| Settings | The readiness checks, the Proxmox connection, defaults of new machines, the runs, Proxer's own address and log level, the git remote, the Proxmox resources with the static templates. `#/settings/runs` opens a section directly |
 | Proxer service (admins) | How the service in the container runs, the certificate of the web UI, and the button to restart Proxer: [below](#proxer-service) |
 | Connections | The other systems Proxer talks to: DNS servers, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server |
 | Notifications | The channels, and the automatic check for updates and vulnerabilities with its alerts |
@@ -472,7 +472,7 @@ the workspace. Only admins see the page, and no API token can use it.
 | What you can change | Meaning |
 |---|---|
 | Trusted reverse proxies | The addresses or networks of the reverse proxies in front of Proxer (`PROXER_FORWARDED_ALLOW_IPS`). Only they may say who is calling. `*` and networks that hold every address are refused. While you use Proxer through such a proxy, the entry cannot be emptied |
-| Log format | Text, or one JSON object per line (`PROXER_LOG_FORMAT`). How much is logged is the *Log level* under Settings > Engine |
+| Log format | Text, or one JSON object per line (`PROXER_LOG_FORMAT`). How much is logged is the *Log level* under Settings > This Proxer |
 | Author of Proxer's own commits | Name and e-mail of workspace commits that no account made (`PROXER_GIT_NAME`, `PROXER_GIT_EMAIL`). Counts at once |
 | Certificate of the web UI | **Replace…** takes a certificate (PEM, with its intermediate certificates) and its private key |
 
@@ -527,7 +527,10 @@ listed above). Then put it into that file, owned by `proxer` with
 mode 600. No restart is needed, because Proxer reads the file on every call. As long as the token is
 missing, the connection status in the side bar shows a warning.
 
-### Defaults
+### Defaults for new machines
+
+Node, storage and bridge are lists of what Proxmox has. A saved value that Proxmox does not know stays in
+the list, marked *not on Proxmox*; while Proxmox does not answer they are text fields.
 
 | Field | Used for |
 |---|---|
@@ -549,7 +552,28 @@ Proxer's own public key, shown on the Settings page, is **always** added to ever
 Proxer can configure the guest. Add your own key here too, so that you can log in with
 `ssh proxer@<vm-ip>`.
 
-### Engine
+### Runs
+
+| Field | Default | Meaning |
+|---|---|---|
+| Machines checked at once | 4 | On how many machines a run that only reads works at the same time (`parallel_machines`, 1 to 16), see [Runs](#several-machines-at-once); `1`: one after the other |
+| Runs at the same time | 2 | How many runs go at once when they cannot get in each other's way (`parallel_runs`, 1 to 8), see [Runs](#several-runs-at-once); `1`: one run at a time |
+| Backup before a VM is replaced | Show the last backup and warn | What Proxer does about backups before it replaces a VM (`replace_backup`: `warn`, `block`, `off`), see [the last backup before a replace](#the-last-backup-before-a-replace) |
+| Current means at most (hours) | 24 | How old the newest backup may be to count (`replace_backup_max_age_hours`) |
+
+### This Proxer
+
+| Field | Default | Meaning |
+|---|---|---|
+| Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in notifications |
+| ACME account e-mail | empty | Contact for the Let's Encrypt accounts of certificates that name none (`acme_email`) |
+| Log level | default (info) | How much Proxer writes to its own log: `debug`, `info`, `warning` or `error`. Applies when you save. See [Troubleshooting](#16-troubleshooting) |
+
+Port, certificate and restart of the service itself are on [Settings > Proxer service](#proxer-service).
+
+### Proxmox resources
+
+Folded, because the installer sets these and they rarely change.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -557,12 +581,12 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 | Mounted in the container at | `/mnt/proxer-storage` | Where that storage is mounted inside the LXC |
 | Proxmox pool | `proxer` (set by the installer) | The pool new VMs and templates are put in (`proxmox_pool`); Proxer's role is granted on it |
 | Template VM IDs from / to | 9000–9999 | Range for image build VMs and templates |
-| Machines checked at once | 4 | On how many machines a run that only reads works at the same time (`parallel_machines`, 1 to 16), see [Runs](#several-machines-at-once); `1`: one after the other |
-| Runs at the same time | 2 | How many runs go at once when they cannot get in each other's way (`parallel_runs`, 1 to 8), see [Runs](#several-runs-at-once); `1`: one run at a time |
-| Backup before a VM is replaced | Show the last backup and warn | What Proxer does about backups before it replaces a VM (`replace_backup`: `warn`, `block`, `off`), see [the last backup before a replace](#the-last-backup-before-a-replace) |
-| Current means at most (hours) | 24 | How old the newest backup may be to count (`replace_backup_max_age_hours`) |
-| Public URL | empty | How people reach Proxer (e.g. `https://proxer.lab:8443`); links in notifications |
-| Log level | default (info) | How much Proxer writes to its own log: `debug`, `info`, `warning` or `error`. Applies when you save. See [Troubleshooting](#16-troubleshooting) |
+| Static templates | none | Existing cloud-init templates on Proxmox that machines can be cloned from |
+
+### Saving
+
+The page is long, so while something is unsaved a bar stays at the lower edge: **Save & commit**, **Discard**
+(reads the saved settings again) and, when a save is refused, the reason.
 
 ### Git remote
 
@@ -2451,13 +2475,13 @@ records, proxy hosts and NAS shares, a rollout of all machines, and changes to a
 on (the one behind a connection, such as your DNS server). When Proxer is not sure, a run goes alone. A machine that is
 named in the settings of another one's software is not changed while that one is.
 
-*Settings › Engine › Runs at the same time* changes the number (1 to 8); `1` is one run after the other. Nobody jumps
+*Settings › Runs › Runs at the same time* changes the number (1 to 8); `1` is one run after the other. Nobody jumps
 the queue: a new run does not start before one that waits already and works on the same machines.
 
 #### Several machines at once
 
 A run that only reads works on up to four machines at the same time: check, drift check, update check (with the
-vulnerability scan), space check and service check, also as a step of a job. *Settings › Engine › Machines checked at
+vulnerability scan), space check and service check, also as a step of a job. *Settings › Runs › Machines checked at
 once* changes the number; `1` takes one after the other. Then the log of a machine appears in one piece when that
 machine is done, so the order is the one in which they finish. After **Cancel** no further machine starts, and those in
 work are finished. A run that changes something (configure, deploy, upgrade, backup, restore) always takes one machine
@@ -2844,7 +2868,7 @@ Such a token cannot change accounts, tokens, machine groups or the login provide
 itself a token without the property.
 
 **For scripts:** the answer is `202` with `status: waiting_for_approval`, an `id` and the `page`: a link when
-**Settings > Engine > Public URL** is set, otherwise just *Activity > Deletions*. Nothing has been deleted then.
+**Settings > This Proxer > Public URL** is set, otherwise just *Activity > Deletions*. Nothing has been deleted then.
 `GET /api/deletions/{id}` has the decision: `waiting`, `running`, `done` (with the `run` it started), `failed`, `rejected`,
 `expired` or `changed`. An apply that has nothing to delete answers `409`: send it with `delete: false`, or without
 `allow_destroy` and `allow_replace`. At most 20 requests of a token wait at a time.
@@ -3514,7 +3538,7 @@ Proxer writes one line per event, with a level:
   a text filter and "follow". `GET /api/logs?level=warning` gives the same to scripts.
 - **Journal:** the full log. `journalctl -u proxer -p warning` shows only warnings and errors,
   `journalctl -u proxer -f` follows.
-- **Level:** Settings > Engine > Log level (applies at once, no restart), or `PROXER_LOG_LEVEL` in
+- **Level:** Settings > This Proxer > Log level (applies at once, no restart), or `PROXER_LOG_LEVEL` in
   `/etc/proxer/proxer.env` as the default. Use `debug` while you hunt a problem and go back to
   `info` afterwards: debug writes a line for every request of the UI.
 - **Settings > Proxer service > Log format** (`PROXER_LOG_FORMAT=json`) writes one JSON object per line (for Loki, Vector, ...), and

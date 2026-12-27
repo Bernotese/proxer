@@ -32,18 +32,26 @@ export function useSettingsDraft() {
       setChanged({}); setSaved(true); setEpoch((n) => n + 1)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  return { s, set, save, dirty, changed, saved, busy, error, epoch, admin, role }
+  /** Back to what is saved. */
+  const discard = async () => {
+    setError(null); setBusy(true)
+    try { setS(await api.settings()); setChanged({}) } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  return { s, set, save, discard, dirty, changed, saved, busy, error, epoch, admin, role }
 }
 export type SettingsDraft = ReturnType<typeof useSettingsDraft>
 
-/** Scrolls to the card `s-<section>` an address names (#/settings/engine), once the page has it. */
+/** Scrolls to the card `s-<section>` an address names (#/settings/runs), once the page has it. */
 export function useSection(section: string | undefined, ready = true) {
   useEffect(() => { if (section && ready) openSection(section)?.scrollIntoView?.({ block: 'start' }) }, [section, ready])
 }
 
+/** Cards that were split up: an old link still finds its place. */
+const MOVED: Record<string, string> = { engine: 'runs', templates: 'resources' }
+
 /** The section to jump to, opened when it is folded. */
 export function openSection(id: string) {
-  const el = document.getElementById(`s-${id}`)
+  const el = document.getElementById(`s-${MOVED[id] ?? id}`)
   el?.querySelector<HTMLDetailsElement>(':scope > details.card-fold')?.setAttribute('open', '')
   return el
 }
