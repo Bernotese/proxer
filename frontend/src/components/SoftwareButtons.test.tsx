@@ -31,11 +31,11 @@ describe('SoftwareButtons', () => {
   it('names check and apply apart and starts the job that the label promises', async () => {
     const onRun = vi.fn()
     await render(<SoftwareButtons target="web01" onRun={onRun} />)
-    expect(buttons().map((b) => b.textContent)).toEqual(['Check software', 'Apply software'])
+    expect(buttons().map((b) => b.textContent)).toEqual(['Check software', 'Roll out software'])
 
     await click(button('Check software'))
     expect(onRun).toHaveBeenLastCalledWith('check')
-    await click(button('Apply software'))
+    await click(button('Roll out software'))
     expect(onRun).toHaveBeenLastCalledWith('configure')
   })
 
@@ -43,15 +43,15 @@ describe('SoftwareButtons', () => {
     await render(<SoftwareButtons target="web01" onRun={() => {}} />)
     expect(button('Check software').getAttribute('aria-label')).toBe('Check software on web01')
     expect(button('Check software').title).toBe('Check software on web01: report what the modules would change. Changes nothing.')
-    expect(button('Apply software').getAttribute('aria-label')).toBe('Apply software on web01')
-    expect(button('Apply software').title).toBe('Apply software on web01: run the modules and change what differs.')
+    expect(button('Roll out software').getAttribute('aria-label')).toBe('Roll out software on web01')
+    expect(button('Roll out software').title).toBe('Roll out software on web01: run the modules and change what differs.')
   })
 
   it('is disabled with the reason while it cannot run', async () => {
     const onRun = vi.fn()
     await render(<SoftwareButtons target="nas" onRun={onRun} blocked="No modules selected yet" />)
     expect(buttons().every((b) => b.disabled && b.title === 'No modules selected yet')).toBe(true)
-    await click(button('Apply software'))
+    await click(button('Roll out software'))
     expect(onRun).not.toHaveBeenCalled()
   })
 })

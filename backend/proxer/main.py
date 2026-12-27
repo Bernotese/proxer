@@ -1497,7 +1497,8 @@ def delete_vm(name: str, request: Request) -> dict:
         if not store.delete_vm(name, actor=_actor(request)):
             raise HTTPException(404, "VM not found")
     access.forget(machine=name)
-    note = f"VM {known} still exists on Proxmox until an apply with 'allow destroy'." if known else ""
+    note = (f"VM {known} still exists on Proxmox until a rollout that may destroy it "
+            "(“Allow destroying”, allow_destroy).") if known else ""
     return {"ok": True, "note": note}
 
 

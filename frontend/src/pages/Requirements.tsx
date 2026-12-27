@@ -32,7 +32,7 @@ export default function Requirements() {
       <header className="page-head">
         <div>
           <h1>Requirements</h1>
-          <p>What each function needs and what is still missing.{!limited && <> Proxer itself: <a href="#/settings/ready">Ready to deploy?</a></>}</p>
+          <p>What each function needs and what is still missing.{!limited && <> Proxer itself: <a href="#/settings/ready">Ready to roll out?</a></>}</p>
         </div>
         <button disabled={busy} onClick={again}>{busy ? 'Checking…' : 'Check again'}</button>
       </header>

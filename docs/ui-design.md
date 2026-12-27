@@ -175,7 +175,7 @@ everything.
   page, only while something is not rolled out). "Review rollout" stands on a machine's page, only while that machine
   has open changes.
 - Three labels keep reading and changing apart: "Check software" (run `check`, changes nothing) and
-  "Apply software" (run `configure`) on a machine or host, from `SoftwareButtons` or the menu of its row, and
+  "Roll out software" (run `configure`) on a machine or host, from `SoftwareButtons` or the menu of its row, and
   "Review rollout" (a page, starts nothing). Tooltip and accessible name carry the target and the effect.
 
 - **Actions of a row** are in a `<RowMenu>` (three dots) once there are more than two. Each entry has an icon and a

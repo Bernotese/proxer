@@ -106,7 +106,7 @@ export function LivePanel({ vm, report, web, address, proxmox }: { vm: VM; repor
       </div>
       {report && !report.ok && <p className="muted small">{report.error}</p>}
       {report?.ok && st && !st.found && (
-        <p className="muted small">No {vm.type === 'container' ? 'container' : 'VM'} {vm.vmid ? `with ID ${vm.vmid}` : `named ${vm.name}`} on Proxmox yet. Run Deploy to create it.</p>
+        <p className="muted small">No {vm.type === 'container' ? 'container' : 'VM'} {vm.vmid ? `with ID ${vm.vmid}` : `named ${vm.name}`} on Proxmox yet. Roll it out to create it.</p>
       )}
       {st?.found && (
         <>

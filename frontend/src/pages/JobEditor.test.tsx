@@ -48,7 +48,7 @@ const button = (t: string) => [...document.querySelectorAll('button')].find((b) 
 it('offers the actions in groups, each with a line', () => {
   const select = label('Action').querySelector('select')!
   expect([...select.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Machines', 'Software', 'Updates', 'Network', 'Storage and backups', 'Own steps'])
-  expect(select.selectedOptions[0].textContent).toBe('Configure: Run modules on the guests (check, then fix)')
+  expect(select.selectedOptions[0].textContent).toBe('Software only: Run the modules on the machines (check, then fix)')
 })
 
 it('starts from a template, which can be changed, and goes back to an empty job', async () => {

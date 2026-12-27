@@ -12,7 +12,7 @@ import JobEditor from './JobEditor'
 import { RunStages } from './Rollout'
 import { PipelineGraph, RunStrip, StatusPill } from './JobParts'
 import {
-  applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, neverStarted, runTitle, stagedUpdates, stateWord, tone, when,
+  applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, neverStarted, runTitle, stagedUpdates, startedBy, stateWord, tone, when,
   type Sel, type StagedState,
 } from './jobUtils'
 
@@ -256,7 +256,7 @@ function JobDetail({ id }: { id: string }) {
                     <td><StatusPill status={stateWord(r)} /></td>
                     <td><a href={`#/jobs/${r.id}`}><code>{r.id}</code></a>{r.rerun_of && <span className="muted small"> rerun</span>}</td>
                     <td><span className="run-strip">{r.stages.map((s, i) => <span key={i} className={`run-dot rt-${tone(s.status)}`} title={`${s.name}: ${s.status}`} />)}</span></td>
-                    <td className="small">{r.source}{r.actor && r.actor !== 'user' && r.actor !== r.source ? ` · ${r.actor}` : ''}</td>
+                    <td className="small">{startedBy(r, ' · ')}</td>
                     <td className="small">{when(r.started ?? r.created)}</td>
                     <td className="small">{neverStarted(r) ? '—' : duration(r.started ?? r.created, r.finished)}</td>
                     <td className="fold-end">{canOn(r.machines) && r.action !== 'vm-restore' && r.status !== 'running' && r.status !== 'queued' && <button className="small" onClick={(e) => { e.stopPropagation(); rerun(r.id) }}>↻ Rerun</button>}</td>
@@ -363,7 +363,7 @@ function RunView({ id }: { id: string }) {
           <h1>{title} {status && <StatusPill status={waiting ? 'waiting' : status} />} {conn !== 'live' && <Badge tone={conn === 'lost' ? 'bad' : 'busy'}>{conn === 'lost' ? 'connection lost, retrying…' : 'reconnected (polling)'}</Badge>}</h1>
           {job && (
             <p className="muted small">
-              {job.source}{job.actor ? ` · ${job.actor}` : ''} · {waiting || neverStarted(job) ? <>asked for {when(job.created)}, not started</> : <>started {when(job.started ?? job.created)} · {duration(job.started ?? job.created, running ? null : job.finished)}</>}
+              {startedBy(job, ' · ')} · {waiting || neverStarted(job) ? <>asked for {when(job.created)}, not started</> : <>started {when(job.started ?? job.created)} · {duration(job.started ?? job.created, running ? null : job.finished)}</>}
               {job.commit && <> · from commit <a href={`#/history/${job.commit}`} title="The workspace commit this run started from"><code>{job.commit.slice(0, 7)}</code></a></>}
               {job.rerun_of && <> · rerun of <a href={`#/jobs/${job.rerun_of}`}><code>{job.rerun_of}</code></a></>}
               {Object.keys(job.params ?? {}).length > 0 && <> · params <code>{JSON.stringify(job.params)}</code></>}

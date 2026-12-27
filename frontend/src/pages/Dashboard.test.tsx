@@ -73,7 +73,7 @@ describe('Dashboard', () => {
       checks: [{ module: 'nginx', source: 'module', name: 'Website', type: 'http', target: ':80', status: 'ok', reason: '', ms: 4, checked: NOW, since: NOW, history: [[Math.floor(NOW / 900) * 900, 3, 0, 0, 4]] }] }] })
     await render(admin)
     // the failed run is the one thing that is broken; db is stopped although the spec says started
-    expect(title()).toBe('Run failed: configure web')
+    expect(title()).toBe('Run failed: Roll out web (software only)')
     expect(text()).toContain('1 of 2 machines run')
     expect(text()).not.toContain('Nothing here yet')
     expect([...box.querySelectorAll('.over-needs a')].map((a) => a.getAttribute('href'))).toEqual(['#/jobs/abc123', '#/vms/db'])

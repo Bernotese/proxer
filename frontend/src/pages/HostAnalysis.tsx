@@ -107,7 +107,7 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
           <div className="host-import">
             {needsCompose
               ? <span className="warn-text small" id="import-locked">Stacks cannot be imported yet: the module <code>compose-app</code> is not in the workspace. Install it above, or untick the stacks.</span>
-              : <span className="muted small">An import only writes the spec. Nothing changes on the host until you configure it.</span>}
+              : <span className="muted small">An import only writes the spec. Nothing changes on the host until you roll out its software.</span>}
             <button className="primary" disabled={!count || dirty || needsCompose} aria-describedby={needsCompose ? 'import-locked' : undefined}
               title={needsCompose ? 'Install the module compose-app first: imported stacks run through it' : dirty ? 'Save your changes first: the import adds to the saved host' : undefined} onClick={() => setConfirm(true)}>
               {count ? `Import ${[mods.size && plural(mods.size, 'module'), stacks.size && plural(stacks.size, 'stack')].filter(Boolean).join(' and ')}…` : 'Import…'}</button>
@@ -181,9 +181,9 @@ function ImportDialog({ name, modules, stacks, onClose, onDone }: {
       <div className="stack">
         {modules.length > 0 && <div><div className="field-label">Modules added to the host</div><div className="chips">{modules.map((m) => <span key={m} className="chip">{m}</span>)}</div></div>}
         {stacks.length > 0 && <div><div className="field-label">Stacks turned into modules of your own</div><div className="chips">{stacks.map((s) => <span key={s.name} className="chip">{s.name} → {s.module}</span>)}</div>
-          <p className="muted small">{stacks.some((s) => s.env_file) && <>Each <code>.env</code> file goes to the secret store, not into git. </>}After a configure the stacks run from <code>/opt/stacks/&lt;name&gt;</code>; the old folders stay.</p></div>}
-        <p><strong>This only writes the spec.</strong> Nothing changes on {name} until you run configure.</p>
-        <div className="warn small" role="note">Run a check before the first configure. A module brings its own configuration and can replace the one that is on the machine now.</div>
+          <p className="muted small">{stacks.some((s) => s.env_file) && <>Each <code>.env</code> file goes to the secret store, not into git. </>}After the software is rolled out the stacks run from <code>/opt/stacks/&lt;name&gt;</code>; the old folders stay.</p></div>}
+        <p><strong>This only writes the spec.</strong> Nothing changes on {name} until you roll out its software.</p>
+        <div className="warn small" role="note">Run “Check software” before the first rollout. A module brings its own configuration and can replace the one that is on the machine now.</div>
       </div>
       <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
         <button onClick={onClose}>Cancel</button>

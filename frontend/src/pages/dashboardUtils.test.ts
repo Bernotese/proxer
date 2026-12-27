@@ -101,7 +101,7 @@ describe('attention', () => {
       ['drift', 'drift'],
     ])
     const by = Object.fromEntries(items.map((i) => [i.key, i]))
-    expect(by['run-9']).toMatchObject({ text: 'Run failed: configure web', href: '#/jobs/9' })
+    expect(by['run-9']).toMatchObject({ text: 'Run failed: Roll out web (software only)', href: '#/jobs/9' })
     expect(by['vm-a']).toMatchObject({ text: 'a is stopped', detail: 'should be running', href: '#/vms/a' })
     expect(by['host-nas']).toMatchObject({ detail: 'timed out', href: '#/hosts/nas' })
     expect(by.security).toMatchObject({ text: '2 security updates pending', detail: 'a', href: '#/updates' })

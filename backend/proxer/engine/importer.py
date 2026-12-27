@@ -94,7 +94,7 @@ def _user_tags(config: dict, notes: list[str]) -> list[str]:
             continue
         (tags if TAG_RE.match(t) else dropped).append(t)
     if dropped:
-        notes.append(f"tags the spec does not accept: {', '.join(dropped)} (an apply would remove them)")
+        notes.append(f"tags the spec does not accept: {', '.join(dropped)} (a rollout would remove them)")
     return tags
 
 
@@ -143,7 +143,7 @@ def map_container(row: dict, config: dict, s: Settings, name: str) -> tuple[dict
     blocking: list[str] = []
     state = container_state(config)
     if name != state["name"]:
-        notes.append(f"name: the container is called '{state['name']}' on Proxmox; once Proxer manages it, an apply "
+        notes.append(f"name: the container is called '{state['name']}' on Proxmox; once Proxer manages it, a rollout "
                      f"renames it to '{name}'")
     gb = size_gb(str(config.get("rootfs", "")))
     if gb < 1:
@@ -201,7 +201,7 @@ def map_vm(row: dict, config: dict, s: Settings, name: str) -> tuple[dict[str, A
     vmid = int(row["vmid"])
     pve_name = str(config.get("name") or row.get("name") or "")
     if name != pve_name:
-        notes.append(f"name: the VM is called '{pve_name}' on Proxmox; once Proxer manages it, an apply renames "
+        notes.append(f"name: the VM is called '{pve_name}' on Proxmox; once Proxer manages it, a rollout renames "
                      f"it to '{name}'")
 
     # disks
@@ -245,14 +245,14 @@ def map_vm(row: dict, config: dict, s: Settings, name: str) -> tuple[dict[str, A
     user = str(config.get("ciuser") or "")
     if not user:
         user = s.ssh_user
-        notes.append(f"no cloud-init user on the VM: the spec uses '{user}'; an apply sets it once Proxer manages "
+        notes.append(f"no cloud-init user on the VM: the spec uses '{user}'; a rollout sets it once Proxer manages "
                      f"the VM")
     elif not USER_RE.match(user):
         notes.append(f"cloud-init user '{user}' is not a name the spec accepts; the spec uses '{s.ssh_user}'")
         user = s.ssh_user
     keys = [k.strip() for k in unquote(str(config.get("sshkeys") or "")).splitlines() if k.strip()]
     notes.append("SSH: modules and update checks need Proxer's public key on the guest; once Proxer manages the "
-                 "VM, an apply adds it to the cloud-init keys" + ("" if cloudinit else " (no cloud-init drive: add "
+                 "VM, a rollout adds it to the cloud-init keys" + ("" if cloudinit else " (no cloud-init drive: add "
                                                                   "the key on the guest by hand)"))
 
     tags = _user_tags(config, notes)
@@ -340,7 +340,7 @@ def preview(client: ProxmoxClient, s: Settings, vms: list[VM], known_vmids: dict
                 conflicts.append(f"address {sorted(static)[0]} is already used by {other.name} in the spec")
         if entry["tagged"]:
             entry["unmapped"].insert(0, f"the VM already carries the '{MANAGED_TAG}' tag: Proxer manages it right "
-                                        f"after the import (review the plan before the next apply)")
+                                        f"after the import (review the plan before the next rollout)")
         entry["vm"] = vm.model_dump(mode="json", exclude_none=True)
     return out
 

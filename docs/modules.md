@@ -287,7 +287,7 @@ And these keys, all optional:
 - `http` uses curl. Without curl on the machine, plain HTTP still works, HTTPS cannot be asked.
 - After the run Proxer keeps the checks as they were rolled out and asks them again every few minutes
   ([user guide](user-guide.md#service-checks-does-it-really-answer)). A change to a module or an input takes effect with
-  the next **Apply software**.
+  the next **Roll out software**.
 - Check mode (job `check`) and the drift check do not run them.
 
 ### Several copies on one machine
@@ -393,7 +393,7 @@ services:
    missing parameter, missing template, unknown handler, bad pattern). `GET /api/schema/module`
    is the JSON Schema, `GET /api/step-types` lists every step type with its parameters.
 6. Add it to a VM and run **Check software** (job `check`, nothing is changed) to see what it would do,
-   then **Apply software** (job `configure`).
+   then **Roll out software** (job `configure`).
 
 A module that others could use belongs in the hub: its repository's
 [AGENTS.md](https://github.com/Bernotese/proxer-hub/blob/main/AGENTS.md) says what it needs on top (a version, notes,

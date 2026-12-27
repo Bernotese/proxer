@@ -45,9 +45,9 @@ match.
 |---|---|
 | **Spec** | The YAML files in the workspace: `vms/<name>.yaml`, `images/<id>.yaml`, `modules/<id>/`, `jobs/<id>.yaml`, `baseline.yaml`, `proxer.yaml`. Every save in the UI is a git commit. |
 | **Plan** | A read-only comparison of the spec with Proxmox. It lists changes such as `create`, `update`, `resize`, `start`, `stop`, `replace`, `destroy` and `unmanaged`. |
-| **Apply** | Carries out the plan on Proxmox: clones templates and sets CPU, memory, disk, network, cloud-init and power state. |
-| **Configure** | Runs the VM's modules over SSH inside the guest: installs packages, writes files, starts services. |
-| **Deploy** | Apply, then configure. This is the one you use most. |
+| **Roll out** | Brings the spec onto Proxmox and into the machines. The button on the Rollout page does both parts; this is the one you use most. The engine, the CLI and the YAML of a job call it `deploy`. |
+| **Infrastructure only** (`apply`) | The first part: carries out the plan on Proxmox. It clones templates and sets CPU, memory, disk, network, cloud-init and power state. |
+| **Software only** (`configure`) | The second part: runs the machine's modules over SSH inside the guest. They install packages, write files and start services. |
 | **Check** | Runs the modules in check mode. It reports what would change and changes nothing. |
 | **Drift** | Differences between the spec and reality, for example when someone changed a VM by hand in Proxmox. |
 | **Run** | One execution of an action (plan, apply, deploy, configure, check, drift, image build, power, updates, upgrade) or of a job definition, with a live log. Runs that [cannot get in each other's way](#several-runs-at-once) go at the same time. |
@@ -72,10 +72,11 @@ The UI, the API and this guide use these words in one meaning each.
 | **Job** (job definition) | A saved pipeline, `jobs/<id>.yaml`: stages of steps, with triggers. Listed under Activity > Jobs, in the card **Job definitions**. API: `/api/job-defs`. |
 | **Run** | One execution with a log and a status (`queued`, `running`, `succeeded`, `failed`, `cancelled`). Runs that cannot get in each other's way go at the same time; any other waits for its turn (**waiting**). Either a run of a job definition or an **ad-hoc run** of a single action started from a page, the CLI or the API. API: `/api/jobs` (the API calls a run a "job" for historical reasons). |
 | **Plan** | What an apply would change on Proxmox, computed without changing anything. Shown as stage 2 of the Rollout page; also `proxer plan` and `GET /api/plan`. There is no separate Plan button. |
-| **Apply** | Carry out the plan on Proxmox. Rollout page: **More options**, "Infrastructure only". |
-| **Configure** | Run the modules inside the guests (check each step, fix what differs). Rollout page: **More options**, "Software only". On a machine or host the button is **Apply software**. |
-| **Deploy** | Apply, then configure. Rollout page: the button **Roll out**. |
-| **Rollout** | Getting a change from the spec onto Proxmox and into the guests; the **Rollout page** shows it stage by stage and starts an apply, configure or deploy. **Review and roll out** in the [bar with open changes](#changes-not-rolled-out) opens that page; opening it changes nothing. |
+| **Roll out** | The word of the web UI for bringing the spec onto Proxmox and into the machines. The button **Roll out** does everything; **More options** limits it to **Infrastructure only** or **Software only**. Runs carry these words in their titles ("Roll out web01 (software only)"), and so do the steps of a job in the job editor. The CLI, the API and the YAML of a job keep the names of the engine: `deploy`, `apply`, `configure` (the next three rows). |
+| **Apply** (`apply`) | Carry out the plan on Proxmox; nothing runs inside the machines. In the web UI: **Infrastructure only**. |
+| **Configure** (`configure`) | Run the modules inside the guests (check each step, fix what differs); nothing changes on Proxmox. In the web UI: **Software only**; on a machine or host the button is **Roll out software**. |
+| **Deploy** (`deploy`) | Apply, then configure. In the web UI: the button **Roll out**. |
+| **Rollout** | Getting a change from the spec onto Proxmox and into the guests; the **Rollout page** shows it stage by stage and starts it. **Review and roll out** in the [bar with open changes](#changes-not-rolled-out) opens that page; opening it changes nothing. |
 | **Check** | A configure in check mode: logs in and reports what the modules would change, changes nothing. Rollout page: **Check without changing** with "Software on the machines"; on a machine or host the button is **Check software**. Not the same as the *update check* (Updates page) or the *readiness checks* (Settings, `proxer doctor`). |
 | **Drift** | A difference between the spec and reality, on Proxmox (infrastructure) or in a guest. |
 | **Drift check** | The read-only run that finds drift: a plan plus a check on the guests that opted in. "Check drift" starts one, and so does **Check without changing** with "Proxmox and software" on the Rollout page; stage 4 "Verify" of the Rollout page shows the last one. |
@@ -363,7 +364,7 @@ you rely on them. When something you use lacks a part that is set up on another 
 - An account limited to some machines sees the functions for its machines, without the names of storages and jobs.
 
 Over the API it is `GET /api/needs` (`?fresh=true` asks Proxmox again), for agents the tool `get_needs`. Whether Proxer itself
-is ready for the first machine is a different question: [Ready to deploy?](#ready-to-deploy).
+is ready for the first machine is a different question: [Ready to roll out?](#ready-to-roll-out).
 
 ### Users and roles
 
@@ -613,7 +614,7 @@ names one of them, only that one gets the message. A message has names, status, 
 a **Public URL**) a link, never log output. Sending happens in the background and is tried once: a
 failure shows up on the channel and in the system log, and never changes a run.
 
-### Ready to deploy?
+### Ready to roll out?
 
 This card runs the same checks as `proxer doctor`: SSH client and key, admin password, shared
 storage mounted and writable, API token present, Proxmox reachable, node, storage and bridge
@@ -715,7 +716,7 @@ To get Home Assistant:
    of free space for it.
 2. **Machines > New machine**: pick the image. It starts with 2 vCPU, 4 GB of memory and a 32 GB disk, UEFI without
    Secure Boot, machine type q35: what the Proxmox community script for Home Assistant uses as well.
-3. Save, then **Deploy** (or apply). When the VM has an address, its page shows the link **Web interface**
+3. Save, then **Roll out**. When the VM has an address, its page shows the link **Web interface**
    (`http://<address>:8123`). The first start takes some minutes, until then Home Assistant shows that it is preparing.
    Current versions send the browser on from there to port 80.
 
@@ -915,7 +916,7 @@ The editor and the API refuse a layout that cannot work: partitions that need mo
 has, a mount point used twice (on one disk or across disks), a mount point that belongs to the
 system, a partition "rest of the disk" that is not the last one.
 
-Two things make a layout real. **Apply** adds the disks on Proxmox (slots `scsi10`, `scsi11`, … in
+Two things make a layout real. A rollout (its part on Proxmox, `apply`) adds the disks on Proxmox (slots `scsi10`, `scsi11`, … in
 the order of the list, so a disk you attached by hand is never taken for one) and grows them. The
 module **`disks`** ("Disks and file systems", in the baseline by default) sets them up on the guest:
 GPT partition table, partitions, file systems, an `/etc/fstab` entry by UUID, mount. It has no
@@ -991,7 +992,7 @@ of user or SSH keys in the spec does not reach a container that exists; use the 
 - There is no hard **reset**; use reboot or stop and start.
 - An installation from before containers needs its storage prepared once. Running the
   [installer](#14-updating-proxer) again on the host does it as part of the update; `proxer.sh --fix-permissions <CTID>` does only that.
-  **Settings > Ready to deploy?** says when it is missing.
+  **Settings > Ready to roll out?** says when it is missing.
 
 ### Network cards
 
@@ -1073,7 +1074,7 @@ It shows how a change travels, in four stages:
 | Stage | What it is | Run by |
 |---|---|---|
 | **1 Spec** | The desired state in git. The page lists the commits since the last rollout. | (always the source) |
-| **2 Proxmox** | VMs, disks, networks, power: what would be created, changed, grown, recreated or destroyed, read live from Proxmox. | apply, deploy |
+| **2 Proxmox** | VMs, disks, networks, power: what would be created, changed, grown, replaced or destroyed, read live from Proxmox. | apply, deploy |
 | **3 Guests** | Software: per machine the modules that would run, in order, baseline first. Each step checks first and fixes only what differs. | configure, check, deploy |
 | **4 Verify** | The last drift check: does Proxmox and every guest still match the spec? | drift |
 
@@ -1164,7 +1165,7 @@ Tick the boxes in front of the machines, or **Select all**. A bar then offers:
 |---|---|
 | **Start…**, **Shut down…** | A power action on each, one after the other. |
 | **Check for updates…** | Reads the pending updates. Installs nothing. |
-| **Apply software…** | Runs the modules of each machine. |
+| **Roll out software…** | Runs the modules of each machine. |
 | **Tags…** | Adds and removes tags on all of them, in one commit. |
 
 Each one asks first. It names the machines it will work on, and those it leaves out with the reason: a stopped machine
@@ -1181,7 +1182,7 @@ The menu of a machine's row (three dots) has **Shut down…** and **Reboot…**,
 | Entry | Run | What it does |
 |---|---|---|
 | **Check software** | `check` | Reports what the modules would change on this machine. Changes nothing. |
-| **Apply software** | `configure` | Runs the modules on this machine and changes what differs. |
+| **Roll out software** | `configure` | Runs the modules on this machine and changes what differs. |
 
 Both start a run and open its log. Viewers see neither. The preview of everything that is not rolled out yet is behind
 **Review and roll out** in the [bar with open changes](#changes-not-rolled-out).
@@ -1808,7 +1809,7 @@ Example: your home network is 192.168.1.0/24 on `vmbr0`, the internal network is
    - Add network card → `net1`: bridge `vmbr1`, static `10.10.0.1/24`, **no gateway**.
    Modules: tick **Router (forwarding and NAT)**. Defaults: WAN = card 0, LAN = card 1, NAT on.
    Tick **DHCP server** and/or **DNS forwarder** if the LAN machines should get addresses and names
-   from the router (both use card 1 by default). Save, then Deploy.
+   from the router (both use card 1 by default). Save, then roll out.
 3. **LAN machines:** `net0` on `vmbr1`, static `10.10.0.20/24` with gateway `10.10.0.1`, or DHCP
    with the DHCP server module on the router (the router hands out itself as gateway, and as DNS
    server when it has the DNS forwarder module too).
@@ -2168,7 +2169,7 @@ event **Service does not answer** reports it to your [notification channels](#no
 *Not known* means that Proxer could not ask, for example because the machine does not answer over SSH.
 
 Proxer asks what was **rolled out last**. On a machine that was set up before its modules had checks, they start with
-the next **Apply software**; the card names these modules.
+the next **Roll out software**; the card names these modules.
 
 ### Your own modules
 
@@ -3124,7 +3125,7 @@ archive is then called `proxer-YYYYmmdd-HHMMSS.tar.gz.enc`; without the file it 
 - A **new install** creates the file with a random passphrase and shows it once at the end of the
   installation (`PROXER_BACKUP_ENCRYPT=no` skips this).
 - An **existing install** keeps writing plain archives after an update, and `proxer doctor` (and
-  Settings > "Ready to deploy?") warns that backups are unencrypted. Turn encryption on with:
+  Settings > "Ready to roll out?") warns that backups are unencrypted. Turn encryption on with:
 
   ```bash
   proxer backup --set-passphrase            # random passphrase, printed exactly once

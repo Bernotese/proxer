@@ -9,9 +9,12 @@ import { go, takeFlash } from '../router'
 import { baseId, moduleLabel } from '../modules'
 import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
-import { ago, when } from './jobUtils'
+import { ago, runTitle, when } from './jobUtils'
 import { replaceConfirms, replaceLines } from './replaceConfirm'
 import { driftReach, rollLabel, skipHints } from './rolloutHints'
+
+/** A run of the past in the words of this page: "Roll out (software only)", or "job run" for the run of a job. */
+const runWord = (action: string) => (action === 'pipeline' ? 'job run' : runTitle({ action }))
 
 /** The ways to roll out; the first is the usual one. Stages come from the API (`actions`). */
 const ROLLS: { action: JobAction; title: string; text: string }[] = [
@@ -40,7 +43,7 @@ const KIND: Record<string, { sym: string; tone: Tone; word: string }> = {
   resize: { sym: '⇲', tone: 'busy', word: 'grow disk' },
   start: { sym: '▶', tone: 'ok', word: 'start' },
   stop: { sym: '■', tone: 'warn', word: 'stop' },
-  replace: { sym: '↻', tone: 'bad', word: 'recreate' },
+  replace: { sym: '↻', tone: 'bad', word: 'replace' },
   destroy: { sym: '−', tone: 'bad', word: 'destroy' },
   error: { sym: '!', tone: 'bad', word: 'error' },
   unmanaged: { sym: '○', tone: 'neutral', word: 'not managed' },
@@ -358,8 +361,8 @@ function SpecStage({ r, on }: { r: Rollout; on: boolean }) {
     <StageCard id="spec" n={1} title="Spec: what you changed" on={on} actions={<a href="#/history" className="small">full history</a>}>
       <p className="muted small">
         {s.last_rollout
-          ? <>Last rollout: <a href={`#/jobs/${s.last_rollout.id}`}>{s.last_rollout.action === 'pipeline' ? 'job run' : s.last_rollout.action}</a> {ago(s.last_rollout.finished)} ({when(s.last_rollout.finished)}).</>
-          : <>No successful apply, deploy or configure is among the runs Proxer keeps (the last 200), so every commit counts as new.</>}
+          ? <>Last rollout: <a href={`#/jobs/${s.last_rollout.id}`}>{runWord(s.last_rollout.action)}</a> {ago(s.last_rollout.finished)} ({when(s.last_rollout.finished)}).</>
+          : <>No successful rollout is among the runs Proxer keeps (the last 200), so every commit counts as new.</>}
       </p>
       {Object.entries(s.broken).map(([f, e]) => <div key={f} className="error small"><code>{f}</code>: {e}</div>)}
       {s.since_last_rollout.length === 0 ? <p className="muted">No new commits since the last rollout.</p> : (
@@ -427,7 +430,7 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
     <StageCard id="guests" n={3} title="Guests: software" on={on}>
       <p className="muted small">
         The modules of each machine, in this order. A run {check ? 'only reports' : 'changes only'} what differs.
-        {g.last_configure && <> Last run: <a href={`#/jobs/${g.last_configure.id}`}>{g.last_configure.action}</a> {ago(g.last_configure.finished)}.</>}
+        {g.last_configure && <> Last run: <a href={`#/jobs/${g.last_configure.id}`}>{runWord(g.last_configure.action)}</a> {ago(g.last_configure.finished)}.</>}
       </p>
       {g.vms.length === 0 && <p className="muted">No machines in the spec.</p>}
       <div className="ro-guests">

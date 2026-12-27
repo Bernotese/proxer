@@ -270,7 +270,7 @@ function FixDialog({ vm, props, onClose, onStarted }: { vm: string; props: Propo
         ))}
         <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={reboot} onChange={(e) => setReboot(e.target.checked)} /> Reboot afterwards if the guest asks for it (kernel, libc)</label>
       </div>
-      <p className="muted small">Runs as one <code>upgrade</code> job: {packages.length > 0 && <><code>apt-get install --only-upgrade {packages.join(' ')}</code></>}
+      <p className="muted small">Runs as one <code>upgrade</code> run: {packages.length > 0 && <><code>apt-get install --only-upgrade {packages.join(' ')}</code></>}
         {packages.length > 0 && stacks.length > 0 && ', then '}{stacks.length > 0 && <>compose pull + up for {stacks.join(', ')}</>}. Afterwards the machine is checked and scanned again.</p>
       <div className="row gap" style={{ justifyContent: 'flex-end' }}>
         <button onClick={onClose}>Cancel</button>

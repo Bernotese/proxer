@@ -2,12 +2,12 @@ import { Icon } from './icons'
 
 /**
  * The two actions on a machine's software, named so that it is clear which one changes something:
- * "Check software" (job `check`, read-only) and "Apply software" (job `configure`, runs the modules).
+ * "Check software" (job `check`, read-only) and "Roll out software" (job `configure`, runs the modules).
  * The third word of the family is "Review rollout" (see RunButtons): a page, not a run.
  */
 const SOFTWARE = {
   check: { job: 'check', label: 'Check software', icon: 'eye', effect: 'report what the modules would change. Changes nothing.' },
-  apply: { job: 'configure', label: 'Apply software', icon: 'wrench', effect: 'run the modules and change what differs.' },
+  apply: { job: 'configure', label: 'Roll out software', icon: 'wrench', effect: 'run the modules and change what differs.' },
 } as const
 type SoftwareAction = keyof typeof SOFTWARE
 export type SoftwareJob = (typeof SOFTWARE)[SoftwareAction]['job']
