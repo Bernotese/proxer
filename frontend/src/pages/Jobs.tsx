@@ -349,7 +349,14 @@ function RunView({ id }: { id: string }) {
   const sections = useMemo(() => events.filter((e) => e.type === 'section') as unknown as Section[], [events])
   const running = status === 'running' || status === 'queued'
   const waiting = status === 'queued' && !!job?.waiting
-  const cancel = async () => { try { await api.cancelJob(id, waiting) } catch (e) { setError((e as Error).message) } }
+  // The run stops between two machines or steps, not in the middle of one: say so until its status changes.
+  const [cancelling, setCancelling] = useState(false)
+  useEffect(() => { if (!running) setCancelling(false) }, [running])
+  const cancel = async () => {
+    setCancelling(true)
+    try { await api.cancelJob(id, waiting) } catch (e) { setCancelling(false); setError((e as Error).message) }
+  }
+  const stopping = running && !waiting && (cancelling || !!job?.cancel_requested)
   const rerun = async () => { try { const r = await api.rerunJob(id); go(`/jobs/${r.id}`) } catch (e) { setError((e as Error).message) } }
   const title = job ? (job.job_def ? pipeline?.name || job.job_def : runTitle(job)) : `Run ${id}`
 
@@ -371,7 +378,8 @@ function RunView({ id }: { id: string }) {
           )}
         </div>
         {job && canOn(job.machines) && status && <div className="row gap">
-          {running && <button disabled={job?.cancel_requested} title={waiting ? 'It has not started: take it out of the queue' : undefined} onClick={cancel}>{waiting ? 'Take back' : '■ Cancel'}</button>}
+          {stopping && <span className="muted small" role="status">Stops after the machine or step in work.</span>}
+          {running && <button disabled={cancelling || job?.cancel_requested} title={waiting ? 'It has not started: take it out of the queue' : undefined} onClick={cancel}>{waiting ? 'Take back' : stopping ? 'Cancelling…' : '■ Cancel'}</button>}
           {!running && job.action !== 'vm-restore' && <button title="Start a new run with the same action, target and options" onClick={rerun}>↻ Rerun</button>}
         </div>}
       </header>

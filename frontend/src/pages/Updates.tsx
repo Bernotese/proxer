@@ -11,7 +11,7 @@ import { Icon } from '../components/icons'
 import { ImageVersionDialog } from '../components/ImageVersions'
 import { HubStateBadge } from '../components/HubBits'
 import { plural, when as hubWhen } from '../hub'
-import type { ContainerStatus, HubUpdates, MachineRef, NasUpdate, UpdateContainer, UpdateReport, VulnReport } from '../types'
+import type { CheckRow, ContainerStatus, HubUpdates, MachineRef, NasUpdate, UpdateContainer, UpdateReport, VulnReport } from '../types'
 import { HubModuleDialog } from './Hub'
 import { ImageUpdateDialog } from './Images'
 import Vulnerabilities from './Vulns'
@@ -55,6 +55,9 @@ export default function Updates() {
   const [dialog, setDialog] = useState<string | null>(null)
   const [staged, setStaged] = useState(false)
   const { canWrite, can, limited } = useRole()
+  // whether anything looks for updates by itself: the page Checks knows (closed to an account with machine groups)
+  const [auto, setAuto] = useState<boolean | null>(() => seen<{ checks: CheckRow[] }>('/api/checks')?.checks.find((c) => c.id === 'updates')?.on ?? null)
+  useEffect(() => { if (!limited) api.checks().then((r) => setAuto(r.checks.find((c) => c.id === 'updates')?.on ?? null)).catch(() => {}) }, [limited])
 
   const load = () => Promise.all([api.machines(), api.updates(), api.vulns()])
     .then(([v, u, x]) => { setVms(v); setReports(u.vms); setVulns(x.vms) }).catch((e) => setError(e.message))
@@ -108,6 +111,7 @@ export default function Updates() {
             </span>}
           </div>
           <p className="muted">What is newer in the hub, and what waits on each machine. Nothing is installed until you update.</p>
+          {auto === false && <p className="muted small">Nothing looks for updates by itself: the numbers are from the last check by hand. Switch it on under <a href="#/checks">Checks</a>.</p>}
         </div>
         <div className="row gap center">
           {checking && <span className="muted small">Checking{checking.target ? ` ${checking.target}` : ''}… <a href={`#/jobs/${checking.job}`}>log</a>

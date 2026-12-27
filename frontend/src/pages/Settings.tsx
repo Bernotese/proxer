@@ -16,7 +16,9 @@ const SECTIONS = [
 /** How Proxer itself works. The channels, the accounts and the connections have pages of their own beside it. */
 export default function SettingsPage({ section }: { section?: string }) {
   const draft = useSettingsDraft()
-  const { s, set, admin, error, epoch } = draft
+  const { s, set, admin, error, epoch, changed } = draft
+  // the test asks the server, and the server knows the saved address only
+  const unsavedConn = 'proxmox_endpoint' in changed || 'proxmox_insecure' in changed
   const [info, setInfo] = useState<Info | null>(null)
   const [newKey, setNewKey] = useState('')
   const [check, setCheck] = useState<string | null>(null)
@@ -56,7 +58,7 @@ export default function SettingsPage({ section }: { section?: string }) {
       </nav>
       <div className="stack">
         <ReadinessCard />
-        <Card id="s-proxmox" title="Proxmox connection" actions={<button onClick={testConnection} title="Uses the saved settings">Test connection</button>}>
+        <Card id="s-proxmox" title="Proxmox connection" actions={<button onClick={testConnection} disabled={unsavedConn} title={unsavedConn ? 'Save first: the test uses the saved address' : 'Uses the saved settings'}>Test connection</button>}>
           <FormArea readOnly={!admin}><div className="form">
             <Field label="API endpoint" hint={conn?.pinned_endpoint ? `The API token is bound to ${conn.pinned_endpoint}. To move to another Proxmox, run "proxer trust --endpoint URL" in the container.` : undefined}>
               <input value={s.proxmox_endpoint} readOnly={!!conn?.pinned_endpoint} onChange={(e) => set({ proxmox_endpoint: e.target.value })} />
@@ -72,7 +74,8 @@ export default function SettingsPage({ section }: { section?: string }) {
               <code>{info?.secrets_file ?? '/etc/proxer/secrets.env'}</code>{' '}
               {info && (info.secrets_present ? <span className="ok-text">(found)</span> : <span className="bad-text">(missing)</span>)}
             </p>
-            {check && <p className={check.startsWith('Connected') ? 'ok-text small' : check.startsWith('Failed') ? 'bad-text small' : 'muted small'}>{check}</p>}
+            {unsavedConn && <p className="muted small">Save the settings to test this address: the test uses what is saved.</p>}
+            {check && !unsavedConn && <p className={check.startsWith('Connected') ? 'ok-text small' : check.startsWith('Failed') ? 'bad-text small' : 'muted small'}>{check}</p>}
           </div></FormArea>
         </Card>
         <Card id="s-defaults" title="Defaults">
@@ -194,6 +197,7 @@ function ReadinessCard() {
   }
   useEffect(() => { api.doctor().then(setChecks).catch((e) => setError(e.message)) }, [])
   const failed = checks?.filter((c) => !c.ok && !c.warn_only).length ?? 0
+  const warned = checks?.filter((c) => !c.ok && c.warn_only).length ?? 0
   const fine = checks?.filter((c) => c.ok) ?? []
   return (
     <Card id="s-ready" title="Ready to roll out?" actions={<button onClick={load} disabled={busy}>{busy ? 'Checking…' : 'Check again'}</button>}>
@@ -201,7 +205,7 @@ function ReadinessCard() {
       {checks && (
         <>
           <p className={failed ? 'bad-text small' : 'ok-text small'}>
-            {failed ? `${failed} check${failed > 1 ? 's' : ''} failed. Fix these before the first rollout.` : 'Everything needed for a rollout is in place.'}
+            {failed ? `${failed} check${failed > 1 ? 's' : ''} failed. Fix these before the first rollout.` : `Everything needed for a rollout is in place.${warned ? ` ${warned} ${warned === 1 ? 'warning' : 'warnings'} to look at, none stops a rollout.` : ''}`}
           </p>
           <ul className="checks">
             {checks.filter((c) => !c.ok).map((c) => <CheckLine key={c.id} c={c} />)}

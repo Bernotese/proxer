@@ -32,7 +32,7 @@ export function useSettingsDraft() {
       setChanged({}); setSaved(true); setEpoch((n) => n + 1)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  return { s, set, save, dirty, saved, busy, error, epoch, admin, role }
+  return { s, set, save, dirty, changed, saved, busy, error, epoch, admin, role }
 }
 export type SettingsDraft = ReturnType<typeof useSettingsDraft>
 

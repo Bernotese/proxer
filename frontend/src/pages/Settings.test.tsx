@@ -64,6 +64,21 @@ describe('Settings: the hub sources', () => {
   })
 })
 
+describe('Settings: the connection test', () => {
+  it('waits for the save while the address differs from the saved one', async () => {
+    await act(async () => root.render(<Settings />))
+    const test = () => Array.from(document.querySelectorAll('button')).find((b) => b.textContent === 'Test connection')!
+    expect(test().disabled).toBe(false)
+    const endpoint = Array.from(document.querySelectorAll<HTMLInputElement>('input')).find((i) => i.value === SETTINGS.proxmox_endpoint)!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(endpoint, 'https://other.example:8006/')
+      endpoint.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(test().disabled).toBe(true)
+    expect(host.textContent).toContain('Save the settings to test this address')
+  })
+})
+
 describe('Notifications', () => {
   it('saves its own part of the settings on top of what is stored', async () => {
     await act(async () => root.render(<Notifications />))
