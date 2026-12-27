@@ -61,16 +61,18 @@ export default function HostEditor({ name, addModule }: { name?: string; addModu
   const ticked = useRef(false)
   const [tickedNote, setTickedNote] = useState<string | null>(null)
   useEffect(() => {
-    if (!addModule || ticked.current || !out || isNew) return
+    if (!addModule || ticked.current || !out || isNew || !catalog.length) return
     ticked.current = true
+    const label = catalog.find((m) => m.id === addModule)?.name
     // the address is the machine's own again: a reload does not tick a second time
     window.history.replaceState(null, '', `#/hosts/${encodeURIComponent(out.host.name)}`)
+    if (!label) { setTickedNote(`There is no module “${addModule}” in the workspace: nothing was ticked.`); return }
     setTab('modules')
-    if (out.host.modules.some((m) => m.id === addModule)) { setTickedNote(`${addModule} is on this machine already.`); return }
+    if (out.host.modules.some((m) => m.id === addModule)) { setTickedNote(`${label} is on this machine already.`); return }
     setSaved(false)
     setHost((h) => (h ? { ...h, modules: [...h.modules, { id: addModule, inputs: {} }] } : h))
-    setTickedNote(`${addModule} is ticked below. Fill in its values, then save; the next software rollout installs it.`)
-  }, [out, addModule])
+    setTickedNote(`${label} is ticked below. Fill in its values, then save; “Roll out software” installs it.`)
+  }, [out, addModule, catalog])
 
   if (!host) return <><ErrorBox error={error} />{!error && <p className="muted">Loading…</p>}</>
 

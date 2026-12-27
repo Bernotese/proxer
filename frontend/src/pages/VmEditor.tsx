@@ -205,16 +205,18 @@ export default function VmEditor({ name, from, addModule }: { name?: string; fro
   const ticked = useRef(false)
   const [tickedNote, setTickedNote] = useState<string | null>(null)
   useEffect(() => {
-    if (!addModule || ticked.current || !vm || isNew) return
+    if (!addModule || ticked.current || !vm || isNew || !catalog.length) return
     ticked.current = true
+    const label = catalog.find((m) => m.id === addModule)?.name
     // the address is the machine's own again: a reload does not tick a second time
     window.history.replaceState(null, '', `#/vms/${encodeURIComponent(vm.name)}`)
+    if (!label) { setTickedNote(`There is no module “${addModule}” in the workspace: nothing was ticked.`); return }
     if (vm.appliance) { setTickedNote(`${vm.name} is an appliance: Proxer installs no modules on it.`); return }
     setStep('modules')
-    if (vm.modules.some((m) => m.id === addModule)) { setTickedNote(`${addModule} is on this machine already.`); return }
+    if (vm.modules.some((m) => m.id === addModule)) { setTickedNote(`${label} is on this machine already.`); return }
     set({ modules: [...vm.modules, { id: addModule, inputs: {} }] })
-    setTickedNote(`${addModule} is ticked below. Fill in its values, then save; the next rollout installs it.`)
-  }, [vm, addModule])
+    setTickedNote(`${label} is ticked below. Fill in its values, then save; the next rollout installs it.`)
+  }, [vm, addModule, catalog])
 
   // Only the first load gets here: later answers replace `vm` and `settings`, nothing empties them again.
   if (!vm || !settings) return <EditorLoading name={name} error={error} failed={loadFailed} />
