@@ -156,9 +156,10 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     : route[0] === 'settings' && route[1] === 'update' ? ['proxer-update'] : route  // its address before it was a page of its own
   let page
   switch (at[0]) {
-    case 'vms': page = <P.VmEditor key={route[1] === 'new' ? `new/${route[2] ?? ''}` : route[1]} name={route[1] === 'new' ? undefined : route[1]} from={route[1] === 'new' ? route[2] : undefined} />; break
+    case 'vms': page = <P.VmEditor key={route[1] === 'new' ? `new/${route[2] ?? ''}` : route[1]} name={route[1] === 'new' ? undefined : route[1]} from={route[1] === 'new' ? route[2] : undefined}
+      addModule={route[1] !== 'new' && route[2] === 'add-module' ? route[3] : undefined} />; break
     case 'hosts':
-      page = route[1] ? <P.HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} /> : <P.VmList key="hosts" kind="host" />
+      page = route[1] ? <P.HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} addModule={route[1] !== 'new' && route[2] === 'add-module' ? route[3] : undefined} /> : <P.VmList key="hosts" kind="host" />
       break
     case 'apps':
       if (!route[1]) page = <P.Apps />

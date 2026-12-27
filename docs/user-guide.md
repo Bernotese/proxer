@@ -1604,6 +1604,11 @@ The hub is the public catalog Proxer installs modules, images and sets from
 - When the module needs others that are missing, the dialog names them; they are installed too.
 - With several versions in the hub, a select at the top switches between them.
 
+After the install the page offers the next step: **Add to a machine…** lists the machines (one that runs
+the module already and an appliance cannot be picked) and opens the editor of the one you choose on its
+modules, with the new module ticked. Fill in its values and save there; nothing is saved before that, and
+the next rollout installs it. The same button is the main action on the page of a module.
+
 **Install** writes the module and commits it. Nothing happens on a machine until a machine (or
 the baseline) lists the module and you roll out.
 
@@ -1662,7 +1667,7 @@ the reason beside the button, until `compose-app` is installed.
 
 ### Create and edit modules in the UI
 
-**New module** opens the editor; **Edit** and **Duplicate** open it for an existing one. Editing
+**New module** opens the editor; **Edit source** and **Duplicate** open it for an existing one. Editing
 a module from the hub changes your copy in the workspace: it becomes *modified*. Tabs:
 
 | Tab | What you set |
@@ -1680,7 +1685,7 @@ types and parameters, missing templates, unknown handlers, bad patterns), what t
 workspace and commits it. A module that is still used cannot be removed.
 
 A new module or a duplicate cannot take the id of an existing one; to change a module from the
-hub, open it and use **Edit**. While you edit the YAML by hand, the other tabs
+hub, open it and use **Edit source**. While you edit the YAML by hand, the other tabs
 are locked until you apply or discard it, and the checks and Save use exactly that YAML. Save
 stays disabled while the checks run and when an input or handler name is used twice. Files the
 editor cannot show (binary, larger than 256 KiB, in a subfolder) are listed under *Templates &

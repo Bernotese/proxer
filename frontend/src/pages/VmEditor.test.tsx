@@ -555,6 +555,36 @@ describe('the preview', () => {
   })
 })
 
+describe('coming from a module ("Add to a machine…")', () => {
+  const open = async (addModule: string) => { await act(async () => root.render(<VmEditor name="web01" addModule={addModule} />)); await flush() }
+  it('ticks the module in the draft, shows the modules and saves nothing by itself', async () => {
+    const saveVm = vi.fn(async (vm: VM) => out(vm))
+    calls.saveVm = saveVm as never
+    calls.planPreview = async () => NO_CHANGE
+    await open('nginx')
+    expect(tab('Modules').getAttribute('aria-selected')).toBe('true')
+    expect(box.textContent).toContain('nginx is ticked below')
+    expect(hasUnsavedChanges()).toBe(true)
+    expect(saveVm).not.toHaveBeenCalled()
+    await click(button('Save & commit'))
+    await settle()
+    expect(saveVm.mock.calls[0][0].modules).toEqual([{ id: 'nginx', inputs: {} }])
+  })
+
+  it('changes nothing when the machine has the module, or is an appliance', async () => {
+    calls.vm = async () => out({ ...web01(), modules: [{ id: 'nginx', inputs: { port: 8080 } }] })
+    await open('nginx')
+    expect(box.textContent).toContain('nginx is on this machine already.')
+    expect(hasUnsavedChanges()).toBe(false)
+    await act(async () => root.unmount())
+    root = createRoot(box)
+    calls.vm = async () => out({ ...web01(), appliance: true })
+    await open('nginx')
+    expect(box.textContent).toContain('is an appliance')
+    expect(hasUnsavedChanges()).toBe(false)
+  })
+})
+
 describe('a container', () => {
   const TEMPLATES = {
     ok: true, default: 'debian-13-standard',

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal, ReadOnlyNote } from '../components/ui'
 import { HubAppSets } from '../components/HubAppSets'
@@ -6,6 +6,7 @@ import { DiffView, HubStateBadge, HubUpdateBadge } from '../components/HubBits'
 import { cmpVersion, moduleUse, plural, sourceLabel, useHub, useHubSources, when } from '../hub'
 import { Icon, categoryLook } from '../components/icons'
 import { useRole } from '../me'
+import AddToMachine from '../components/AddToMachine'
 import type { HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, MachineRef, Module, StepInfo, UsageRef } from '../types'
 import { usageHref, usageLabel } from '../usage'
 import { CatalogFilter } from '../components/CatalogFilter'
@@ -53,7 +54,13 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
   const [openSet, setOpenSet] = useState<HubSet | null>(null)
   const [upload, setUpload] = useState(false)
   const [note, setNote] = useState<string | null>(null)
-  const done = (msg: string) => { setOpen(null); setOpenSet(null); setUpload(false); setNote(msg); load(); onChanged() }
+  // a module that was just installed: the next thing is a machine to put it on
+  const [added, setAdded] = useState<Installed | null>(null)
+  const [adding, setAdding] = useState(false)
+  // the install was started somewhere down the list: what it says, and the way on, come into view
+  const noteLine = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { if (added) noteLine.current?.scrollIntoView?.({ block: 'center' }) }, [added])
+  const done = (msg: string, installed?: Installed) => { setOpen(null); setOpenSet(null); setUpload(false); setNote(msg); setAdded(installed ?? null); load(); onChanged() }
 
   if (!hub) return <><ErrorBox error={error} />{!error && <p className="muted">Reading the hub…</p>}</>
   // what Proxer adds by itself is no choice: shown only when it has an update
@@ -76,7 +83,10 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
         <button onClick={refresh} disabled={refreshing} title="Read every hub index again now"><Icon name="loop" size={14} /> {refreshing ? 'Reading…' : 'Refresh'}</button>
         {canWrite && <button onClick={() => setUpload(true)} title="Add a module or an app set from an archive (.tar.gz) on this computer"><Icon name="up" size={14} /> Upload archive</button>}
       </div>
-      {note && <p className="status-line ok-text" role="status"><Led tone="ok" />{note}</p>}
+      {note && <p ref={noteLine} className="status-line ok-text" role="status"><Led tone="ok" /><span>{note}</span>
+        {added && canWrite && <button className="primary small" onClick={() => setAdding(true)}>Add to a machine…</button>}
+        {added && <a className="small" href={`#/modules/${encodeURIComponent(added.id)}`}>Open the module</a>}</p>}
+      {adding && added && <AddToMachine module={added} onClose={() => setAdding(false)} />}
 
       <CatalogFilter query={query} onQuery={setQuery} label="Search the hub" placeholder="Search the hub: name, description…"
         show={filter} onShow={(f) => setFilter(f as HubFilter)} options={HUB_FILTERS.map(([f, label, fn]) => [f, label, list.filter(fn).length])}
@@ -167,8 +177,13 @@ const FILE_TONE: Record<HubFile['status'], 'ok' | 'drift' | 'bad' | 'neutral'> =
  * What a version of a hub module would do, before it is installed: what it changes, its steps, every shell line it runs on a
  * guest and its files (as a diff against the module in the workspace). The one button installs or updates.
  */
+/** A module that an install just brought into the workspace. */
+type Installed = { id: string; name: string }
+
 export function HubModuleDialog({ id, version, versions = [], sources: given, onClose, onDone }: {
-  id: string; version?: string; versions?: string[]; sources?: HubSource[]; onClose: () => void; onDone: (message: string) => void
+  id: string; version?: string; versions?: string[]; sources?: HubSource[]; onClose: () => void
+  /** `installed`: the module is new in the workspace and can go on a machine (a helper of a database server cannot). */
+  onDone: (message: string, installed?: Installed) => void
 }) {
   const { canWrite, role } = useRole()
   const loaded = useHubSources(!!given)
@@ -208,7 +223,8 @@ export function HubModuleDialog({ id, version, versions = [], sources: given, on
       if (kind === 'install') {
         const r = await api.hubInstall(id, p.version)
         const also = r.installed.filter((x) => x.id !== id).map((x) => x.id)
-        onDone(`Installed ${p.module.name} ${p.version}${also.length ? `, and what it needs: ${also.join(', ')}` : ''}.`)
+        onDone(`Installed ${p.module.name} ${p.version}${also.length ? `, and what it needs: ${also.join(', ')}` : ''}.`,
+          p.module.helper_for?.length ? undefined : { id, name: p.module.name })
       } else if (canReset) {
         const r = await api.hubUpdate(id, { version: p.version, mode: 'replace' })
         onDone(`${p.module.name} is back as the hub delivered ${r.version}.`)

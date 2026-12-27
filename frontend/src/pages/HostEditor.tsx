@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
-import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote } from '../components/ui'
+import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote, Led } from '../components/ui'
 import { useRole } from '../me'
 import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
@@ -17,7 +17,7 @@ import ModuleSelector from './ModuleSelector'
 const BASELINE_NOTE = 'Off by default on a host, unlike on a VM: the machine was set up before Proxer knew it, and the baseline (SSH settings, automatic updates and so on) would change that. Switch it on when you want that, and run a check first.'
 
 /** #/hosts/new and #/hosts/<name>: the spec of a physical host, its connection, and the applications found on it. */
-export default function HostEditor({ name }: { name?: string }) {
+export default function HostEditor({ name, addModule }: { name?: string; addModule?: string }) {
   const isNew = !name
   const [host, setHost] = useState<Host | null>(isNew ? emptyHost() : null)
   const [out, setOut] = useState<HostOut | null>(null)
@@ -56,6 +56,21 @@ export default function HostEditor({ name }: { name?: string }) {
     }, 300)
     return () => window.clearTimeout(timer.current)
   }, [host])
+
+  // Came from a module ("Add to a machine…"): its box is ticked in the draft and the modules are shown. Saving is the person's.
+  const ticked = useRef(false)
+  const [tickedNote, setTickedNote] = useState<string | null>(null)
+  useEffect(() => {
+    if (!addModule || ticked.current || !out || isNew) return
+    ticked.current = true
+    // the address is the machine's own again: a reload does not tick a second time
+    window.history.replaceState(null, '', `#/hosts/${encodeURIComponent(out.host.name)}`)
+    setTab('modules')
+    if (out.host.modules.some((m) => m.id === addModule)) { setTickedNote(`${addModule} is on this machine already.`); return }
+    setSaved(false)
+    setHost((h) => (h ? { ...h, modules: [...h.modules, { id: addModule, inputs: {} }] } : h))
+    setTickedNote(`${addModule} is ticked below. Fill in its values, then save; the next software rollout installs it.`)
+  }, [out, addModule])
 
   if (!host) return <><ErrorBox error={error} />{!error && <p className="muted">Loading…</p>}</>
 
@@ -98,6 +113,7 @@ export default function HostEditor({ name }: { name?: string }) {
         </div>
       </header>
       <ErrorBox error={error} />
+      {tickedNote && <p className="status-line" role="status"><Led tone="busy" />{tickedNote}</p>}
       {renaming && name && <RenameMachine name={name} kind="host" onClose={() => setRenaming(false)} />}
       {limited && canWrite && <p className="muted small">You can change the description and the software. Address, login, DNS names and tags stay with somebody who has access to every machine.</p>}
       {moved && <div className="warn" role="status">Another address, port or user counts as another machine: after saving, runs leave {name} alone until a new connection check has worked.</div>}
