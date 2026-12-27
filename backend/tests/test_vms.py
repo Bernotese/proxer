@@ -177,6 +177,21 @@ def test_orphans_destroyed_only_when_allowed(pve, client):
     assert pve.data_for("DELETE", r"/qemu/130$")[0]["purge"] == "1"
 
 
+def test_a_destroy_holds_for_the_disks_that_were_confirmed(pve, client):
+    pve.add_vm(130, "old", tags="proxer", status="running")
+    seen = set(plan(client, Settings(), [], KEY).changes[0].loses)
+    assert seen
+    # a disk that was attached after the plan was looked at: the machine is kept, and the run says why
+    pve.vms[130]["config"]["scsi10"] = "local-lvm:vm-130-disk-9,size=50G"
+    opts = ApplyOptions(allow_destroy=True, destroy_vmids={130}, destroy_disks={130: seen})
+    ok, r, *_ = apply(client, Settings(), [], opts)
+    assert not ok and 130 in pve.vms and any("scsi10" in line and "not confirmed" in line for line in r.lines)
+    now = set(plan(client, Settings(), [], KEY).changes[0].loses)
+    opts = ApplyOptions(allow_destroy=True, destroy_vmids={130}, destroy_disks={130: now})
+    ok, *_ = apply(client, Settings(), [], opts)
+    assert ok and 130 not in pve.vms
+
+
 def test_plan_says_what_a_destroy_takes_and_the_last_backup(pve, client):
     pve.add_vm(130, "old", tags="proxer", status="running")
     c = plan(client, Settings(), [], KEY).orphans[0]

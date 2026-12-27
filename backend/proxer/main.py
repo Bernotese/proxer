@@ -2640,7 +2640,8 @@ def start_job(body: JobIn, request: Request) -> dict:
     (set an app up on its machine, or take it off again; target = app id), vm-rename (bring the name of a renamed
     machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it).
     configure, check, power and updates take several machines as options.machines = [names] instead of a target.
-    apply options: allow_destroy (+ destroy_vmids), allow_replace (+ replace_vms: the replacements of the
+    apply options: allow_destroy (+ destroy_vmids, destroy_vms: the disks the plan showed), allow_replace
+    (+ replace_vms: the replacements of the
     reviewed plan; without the list a replace needs a target machine).
     Runs go at the same time when they cannot get in each other's way: those that only read, and changes to different
     machines, up to ``parallel_runs`` of the settings. A run that cannot start now is answered with 409, or with

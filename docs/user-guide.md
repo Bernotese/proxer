@@ -1223,8 +1223,9 @@ Tick the boxes in front of the machines, or **Select all**. A bar then offers:
 | **Remove…** | Takes the VMs and containers among them [out of the spec](#delete-a-machine), one commit each. Nothing is destroyed by that. |
 
 Each one asks first. It names the machines it will work on, and those it leaves out with the reason: a stopped machine
-cannot be shut down, a physical host cannot be started. All of them are one run. A machine that fails does not hold
-back the others, but the run then counts as failed.
+cannot be shut down, a physical host cannot be started. The actions that start something are one run. A machine that fails does not hold
+back the others, but the run then counts as failed. **Remove…** is no run: it deletes one spec file after the
+other and stops at the first that fails, and says which were removed until then.
 
 Only machines in sight count: when a filter hides a ticked one, the action leaves it alone. An account that is
 [limited to some machines](#machine-groups) can tick those it may start runs on, and cannot change tags.
@@ -1756,9 +1757,10 @@ tick modules, set their values, switch the baseline off, or exclude machines. A 
 opt out in its editor (Modules tab, *This machine gets the baseline*). When a machine lists a
 baseline module itself, the machine's values win, for that module only.
 
-The modules an [app](#apps) brings run on its machine too. The Modules tab of the machine lists them under
+The modules an [app](#apps-finished-applications) brings run on its machine too. The Modules tab of the machine lists them under
 **From apps**, by app, with a link to the app: their values are set there, not on the machine. A module that is
-ticked on the machine as well runs with the machine's values.
+ticked on the machine as well runs with the machine's values when it is the same copy (the same module and the
+same name of the copy); another copy of the module runs beside it.
 
 Configure, check and guest drift all include the baseline, so a machine without any modules of
 its own still gets its base configuration. Nothing configures a guest outside of modules: what a
@@ -3063,7 +3065,9 @@ the VM ID alone. Without `replace_vms` a replace needs a target machine (`"targe
 over everything with only `allow_replace` replaces nothing and fails. Starting the same run again
 keeps its list, so it can only replace what was confirmed for it.
 
-With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does).
+With `allow_destroy`, pass the VM IDs you checked in the plan as `destroy_vmids` (the UI does). Add
+`destroy_vms`, one entry `{"vmid": 130, "loses": [...]}` per machine with the `loses` of its `destroy` change:
+a machine that has another disk by the time the run gets to it is kept, and the run fails.
 Nothing is destroyed while a file under `vms/` does not load: fix the file first (the plan lists it
 as an error).
 The same holds while two files under `vms/` describe the same VM (the same `vmid` or the same

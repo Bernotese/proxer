@@ -77,7 +77,7 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
               {keys.map((key) => <a key={key} className="chip" href={`#/modules/${baseId(key)}`}>{moduleLabel(key, catalog.find((x) => x.id === baseId(key))?.name)}</a>)}
             </div>
           ))}
-          <div className="muted small">These run on this machine because an app brings them. Their values are set on the app, not here; a module that is ticked below as well runs with the values below.</div>
+          <div className="muted small">These run on this machine because an app brings them. Their values are set on the app, not here; the same module ticked below as well runs with the values below (a copy only when it has the same name).</div>
         </div>
       )}
       {Object.entries(byCategory).map(([cat, mods]) => (

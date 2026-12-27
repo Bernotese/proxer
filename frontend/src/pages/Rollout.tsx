@@ -11,7 +11,7 @@ import { baseId, moduleLabel } from '../modules'
 import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
 import { ago, runTitle, when } from './jobUtils'
-import { destroyLines, replaceConfirms, replaceLines } from './replaceConfirm'
+import { destroyLines, replaceConfirms, replaceLines, destroyConfirms, NOT_READ } from './replaceConfirm'
 import { driftReach, rollLabel, skipHints, takeRemoval } from './rolloutHints'
 
 /** A run of the past in the words of this page: "Roll out (software only)", or "job run" for the run of a job. */
@@ -229,6 +229,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
         destroy_vmids: changes.filter((c) => c.kind === 'destroy' && c.vmid).map((c) => c.vmid) })
       // exactly the replacements on screen: the run plans again and stops when its plan replaces anything else
       if (allowReplace && hasReplace) options.replace_vms = replaceConfirms(changes)
+      // and the disks on screen of what is destroyed: a machine with another disk by then is kept
+      if (allowDestroy && hasDestroy) options.destroy_vms = destroyConfirms(changes)
     }
     await launch(roll.action, vm ?? null, options)
   }
@@ -418,6 +420,7 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
                         : <span>{kk.word}</span>}
                       {c.note && <span className="muted small"> {c.note}</span>}
                       {(c.kind === 'replace' || c.kind === 'destroy') && !!c.loses?.length && <span className="muted small"> Deleted with it: <span className="mono">{c.loses.join(', ')}</span></span>}
+                      {(c.kind === 'replace' || c.kind === 'destroy') && c.loses == null && <span className="small ro-backup-warn"> {NOT_READ[0].toUpperCase() + NOT_READ.slice(1)}.</span>}
                       {(c.kind === 'replace' || c.kind === 'destroy') && c.backup && <span className={`small ${c.backup.state === 'current' ? 'muted' : 'ro-backup-warn'}`}> Last backup: {c.backup.text}</span>}
                     </li>
                   )

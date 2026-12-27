@@ -109,7 +109,10 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
     const links = proxmoxLinks(proxmox, m.st, { type: m.kind === 'container' ? 'container' : 'vm', name: m.name })
     const inProxmox: MenuEntry[] = links ? [{ label: 'Open in Proxmox', icon: 'link', note: 'Its page in the web interface of Proxmox.', href: links.page, external: true },
       { label: 'Console', icon: 'terminal', note: 'The console in Proxmox, which asks for its own login.', href: links.console, external: true }] : []
-    if (!may) return [...out, ...inProxmox]
+    const vm = m.vm?.vm
+    // the right to delete stands by itself: an account may have it without the right to run
+    const remove: MenuEntry[] = vm && can(m.name, 'delete') ? [{ label: 'Remove…', icon: 'trash', note: 'Out of the spec. It stays on Proxmox until a rollout destroys it.', onPick: () => setRemoving([m]) }] : []
+    if (!may) return [...out, ...remove, ...inProxmox]
     const hasModules = m.modules.length + m.baseline.length > 0
     const reachable = m.host ? m.host.connection.connected && m.state === 'up' : !!m.st?.found
     if (reachable && hasModules) {
@@ -119,7 +122,6 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
     if (m.host && !reachable) {
       out.push({ label: checking === m.name ? 'Checking…' : 'Check connection', icon: 'plug', note: 'Logs in once and reads the system’s facts.', disabled: checking !== null, onPick: () => checkHost(m.name) })
     }
-    const vm = m.vm?.vm
     if (vm && m.st?.found) {
       if (m.st.status === 'running') {
         out.push({ label: 'Reboot…', icon: 'reboot', disabled: !fresh, onPick: () => setPower({ vm, action: 'reboot' }) },
@@ -130,8 +132,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
       if (vm) out.push({ label: 'Duplicate…', icon: 'copy', note: 'A new machine with the same settings, without its data.', href: `#/vms/new/${encodeURIComponent(m.name)}` })
       out.push({ label: 'Rename…', icon: 'edit', onPick: () => setRenaming(m) })
     }
-    if (vm && can(m.name, 'delete')) out.push({ label: 'Remove…', icon: 'trash', note: 'Out of the spec. It stays on Proxmox until a rollout destroys it.', onPick: () => setRemoving([m]) })
-    return [...out, ...inProxmox]
+    return [...out, ...remove, ...inProxmox]
   }
   const rows = (list: MachineItem[]) => (
     <div className="mlist-rows">

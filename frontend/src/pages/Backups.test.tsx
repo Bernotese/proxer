@@ -243,6 +243,14 @@ describe('without a backup server', () => {
     expect(text()).not.toContain('Back up every night')
   })
 
+  it('keeps the offer while a job backs up only some machines', async () => {
+    const some = [{ id: 'db-backup', name: 'DB backup', schedules: ['0 2 * * *'] }]
+    calls.backups = async () => overview([machine({ jobs: some }), machine({ name: 'web02', vmid: 102, jobs: [] })], { connections: [], storages: [dir('nas')] })
+    await show()
+    expect(text()).toContain('On a schedule: DB backup, but not for 1 machine')
+    expect(text()).toContain('Back up every night to nas')
+  })
+
   it('backs up each machine to a storage its node has', async () => {
     const of = (name: string, node: string) => machine({ name, node, state: 'missing', last: null, count: 0, backups: [], jobs: [] })
     calls.backups = async () => ({ ...none({ storages: [{ ...dir('one'), nodes: ['pve'] }, { ...dir('two'), node: 'pve2', nodes: ['pve2'] }] }), machines: [of('web01', 'pve'), of('web02', 'pve2')] })

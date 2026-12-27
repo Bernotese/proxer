@@ -75,8 +75,11 @@ export default function History({ open, file }: { open?: string; file?: string }
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState<PendingCommit[]>([])
   const [opened, setOpened] = useState<Set<string>>(new Set())
+  const [gone, setGone] = useState(false)
   useEffect(() => {
     api.history(file).then(setCommits).catch((e) => setError(e.message))
+    // a file that was deleted has a history and nothing to open
+    if (file) api.files().then((all) => setGone(!all.includes(file))).catch(() => {})
     if (!file) api.historyPending().then(setPending).catch(() => {})  // the log below still stands without it
   }, [file])
   const linked = (c: Commit) => !!open && open.startsWith(c.hash)
@@ -107,7 +110,7 @@ export default function History({ open, file }: { open?: string; file?: string }
       {file && (
         <p className="status-line">Only the commits that changed <code>{file}</code>, the last 30 of them. <a href="#/history">Show all changes</a></p>
       )}
-      {file && <FileLinks path={file} history={false} />}
+      {file && <FileLinks path={file} history={false} gone={gone} />}
       {older && open && <Card title={`Commit ${open.slice(0, 7)}`}><Detail hash={open} /></Card>}
       <Card>
         {commits && commits.length === 0 && (file ? <Empty title="No commit changed this file">It may be new and not saved yet, or its name is another one.</Empty>

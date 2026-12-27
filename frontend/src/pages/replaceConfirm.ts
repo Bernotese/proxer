@@ -30,7 +30,7 @@ export function replaceLines(changes: Change[]): string[] {
     if (c.kind !== 'replace') continue
     const who = `${c.vm}${c.vmid ? ` (#${c.vmid})` : ''}`
     out.push(`• ${who}: ${c.spec_field ?? c.field} ${text(c.current) ?? '–'} → ${text(c.desired) ?? '–'}`)
-    if (!seen.has(who) && c.loses?.length) out.push(`   deleted with it: ${c.loses.join(', ')}`)
+    if (!seen.has(who)) out.push(...lost(c))
     if (!seen.has(who) && c.backup) out.push(`   last backup: ${c.backup.text}`)
     seen.add(who)
   }
@@ -43,8 +43,16 @@ export function destroyLines(changes: Change[]): string[] {
   for (const c of changes) {
     if (c.kind !== 'destroy') continue
     out.push(`• ${c.vm}${c.vmid ? ` (#${c.vmid})` : ''}`)
-    if (c.loses?.length) out.push(`   deleted with it: ${c.loses.join(', ')}`)
+    out.push(...lost(c))
     if (c.backup) out.push(`   last backup: ${c.backup.text}`)
   }
   return out
 }
+
+/** The disks that go with a machine. Not read is not the same as none: then nobody knows what is deleted. */
+export const NOT_READ = 'its disks could not be read, so what is deleted with it is not known'
+const lost = (c: Change) => (c.loses == null ? [`   ${NOT_READ}`] : c.loses.length ? [`   deleted with it: ${c.loses.join(', ')}`] : [])
+
+/** options.destroy_vms: the disks on screen for each machine that is destroyed. The run keeps one that has another by then. */
+export const destroyConfirms = (changes: Change[]) =>
+  changes.filter((c) => c.kind === 'destroy' && c.vmid && c.loses != null).map((c) => ({ vmid: c.vmid as number, loses: c.loses as string[] }))

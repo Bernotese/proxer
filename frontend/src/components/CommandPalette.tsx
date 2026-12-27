@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { askHub } from '../hub'
+import { useRole } from '../me'
 import { go } from '../router'
 import { Icon } from './icons'
 import { useDialogFocus } from './ui'
@@ -19,6 +20,7 @@ const imageItem = (img: { id: string; name?: string | null }): PaletteItem => ({
  * A dialog like <Modal>: Tab stays in the search field, Escape closes it and the focus goes back to where it was.
  */
 export default function CommandPalette({ pages, onClose }: { pages: PaletteItem[]; onClose: () => void }) {
+  const { limited } = useRole()
   const [q, setQ] = useState('')
   const [sel, setSel] = useState(0)
   const [extra, setExtra] = useState<PaletteItem[]>([])
@@ -69,7 +71,7 @@ export default function CommandPalette({ pages, onClose }: { pages: PaletteItem[
           <kbd>Esc</kbd>
         </div>
         <ul className="cmdk-list" id="cmdk-list" role="listbox">
-          {results.length === 0 && <li className="cmdk-empty muted">Nothing here matches “{q}”. <button type="button" className="link" onClick={() => { askHub(q.trim()); go('/modules/~hub'); onClose() }}>Search the hub for it</button></li>}
+          {results.length === 0 && <li className="cmdk-empty muted">Nothing here matches “{q}”.{!limited && <> <button type="button" className="link" onClick={() => { askHub(q.trim()); go('/modules/~hub'); onClose() }}>Search the hub for it</button></>}</li>}
           {results.map((it, i) => (
             <li key={`${it.hint}-${it.path}-${it.label}`} id={`cmdk-${i}`} role="option" aria-selected={i === sel}
               className={i === sel ? 'active' : ''} onMouseEnter={() => setSel(i)} onClick={() => pick(it)}>

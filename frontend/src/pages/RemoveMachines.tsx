@@ -66,7 +66,7 @@ export default function RemoveMachines({ picked, may, onClose, onRemoved }: {
     )
   }
   return (
-    <Modal className="narrow" title={`Remove ${many ? `${fit.length} machines` : fit[0]?.name ?? 'machines'} from the spec`} onClose={onClose}>
+    <Modal className="narrow" title={`Remove ${many ? `${fit.length} machines` : fit[0]?.name ?? 'machines'} from the spec`} onClose={() => { if (!busy) onClose() }}>
       <div className="stack">
         <ErrorBox error={error} />
         <p>{many ? 'Their spec files are' : 'Its spec file is'} deleted, one commit each. {many ? 'They stay' : 'It stays'} on Proxmox until a rollout of the infrastructure with
@@ -82,7 +82,7 @@ export default function RemoveMachines({ picked, may, onClose, onRemoved }: {
         {left.length > 0 && <div className="small muted">Left out:<ul className="plain-list">{left.map((m) => <li key={m.name}>{m.name}: {notRemovable(m, may)}</li>)}</ul></div>}
       </div>
       <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
-        <button onClick={onClose}>Cancel</button>
+        <button disabled={busy} onClick={onClose}>Cancel</button>
         <button className="danger" disabled={busy || !fit.length} onClick={remove}>{busy ? 'Removing…' : 'Remove from the spec'}</button>
       </div>
     </Modal>

@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import { plural } from '../hub'
 import GoodToKnow from '../components/GoodToKnow'
 import { copyText } from '../copy'
 import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
@@ -123,7 +124,8 @@ export default function Backups() {
           ))}
         {data && !data.error && setup && !connected && !form && (
           <PlainStorages storages={plain} place={place} all={!!place && forAll(place)} commands={setup.storage_commands ?? {}} onPlace={setChosen} onRun={canWrite && machines.some((m) => m.vmid) ? backUpAll : undefined}
-            jobs={backupJobs} onNightly={canWrite && !limited && place ? () => nightly(place.name) : undefined} />
+            jobs={backupJobs} unscheduled={machines.filter((m) => m.vmid && !m.jobs.length).length}
+            onNightly={canWrite && !limited && place && !backupJobs.some((j) => j.id === 'nightly-backup') ? () => nightly(place.name) : undefined} />
         )}
     </>
   )
@@ -206,10 +208,12 @@ function usableStorages(data: BackupOverview): PlainStorage[] {
 }
 
 /** The way without a backup server: Proxmox writes whole archives to one of its storages. */
-function PlainStorages({ storages, place, all, commands, jobs, onPlace, onRun, onNightly }: {
+function PlainStorages({ storages, place, all, commands, jobs, unscheduled, onPlace, onRun, onNightly }: {
   storages: PlainStorage[]; place?: PlainStorage; all: boolean; commands: Record<string, string>; onPlace: (s: string) => void; onRun?: () => void
   /** the jobs that back machines up already; `onNightly` creates one for every night, undefined for who may not */
   jobs: { id: string; name: string }[]; onNightly?: () => void
+  /** how many machines no job backs up: the offer stays while there are some */
+  unscheduled: number
 }) {
   const command = place && commands[place.name]
   return (
@@ -221,9 +225,8 @@ function PlainStorages({ storages, place, all, commands, jobs, onPlace, onRun, o
             ? <Field label="Storage" hint="Where “Back up all now” and “Back up now” on this page write to"><select value={place.name} onChange={(e) => onPlace(e.target.value)}>{storages.map((s) => <option key={s.name}>{s.name}</option>)}</select></Field>
             : <p>The storage <strong>{place.name}</strong> may hold backups. The backups started on this page go there.</p>}
           {!all && <p className="warn small"><Icon name="alert" size={13} /><span>Only {place.nodes.join(', ')} can use {place.name}, and some machines run on other nodes. They cannot be backed up there, so this page offers no backup of all machines at once.</span></p>}
-          {jobs.length > 0
-            ? <p><Led tone="ok" /> On a schedule: {jobs.map((j, i) => <span key={j.id}>{i > 0 && ', '}<a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.name}</a></span>)}.</p>
-            : all && onNightly && (
+          {jobs.length > 0 && <p><Led tone={unscheduled ? 'warn' : 'ok'} /> On a schedule: {jobs.map((j, i) => <span key={j.id}>{i > 0 && ', '}<a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.name}</a></span>)}{unscheduled > 0 && `, but not for ${plural(unscheduled, 'machine')} (the column Schedule below says which)`}.</p>}
+          {(jobs.length === 0 || unscheduled > 0) && all && onNightly && (
               <div className="row gap center wrap">
                 <button onClick={onNightly}><Icon name="clock" />Back up every night to {place.name}</button>
                 <span className="muted small">Creates the job “Nightly backup” for all machines, at 01:00. It can be changed like every other job.</span>

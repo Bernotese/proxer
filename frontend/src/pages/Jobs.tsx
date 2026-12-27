@@ -393,7 +393,7 @@ function RunView({ id }: { id: string }) {
         </span></p>
       )}
       <div className="stack">
-        {status === 'success' && job?.action === 'image-build' && (
+        {status === 'succeeded' && job?.action === 'image-build' && (
           <p className="status-line ok-text"><Led tone="ok" /><span>The template is on Proxmox. Next: <a href="#/vms/new">create a machine</a> from this image.</span></p>
         )}
         {status === 'failed' && <WhatFailed events={events} lines={lines} pipeline={pipeline} onOpen={(at) => { setSel(at); setFilter(''); document.getElementById('run-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />}

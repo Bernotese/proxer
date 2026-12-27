@@ -160,7 +160,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  const pages = useMemo<PaletteItem[]>(() => searchPages(navFor(access), !!me?.admin), [access, me])
+  const pages = useMemo<PaletteItem[]>(() => searchPages(navFor(access), !!me?.admin, access.limited), [access, me])
   const tokenSet = info ? (info.token_present ?? info.secrets_present) : true
   const connTone = away ? 'warn' : !tokenSet ? 'warn' : !conn ? 'none' : conn.ok ? 'ok' : conn.configured ? 'bad' : 'warn'
   const connNode = Object.values(conn?.vms ?? {}).find((v) => v.node)?.node ?? node

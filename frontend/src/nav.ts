@@ -119,13 +119,14 @@ const INSIDE: { label: string; hint: string; icon: string; path: string; page: s
 ]
 
 /** The pages as entries of the search (Ctrl K), then what is inside them. The audit log is found by its name too, by those who may read it. */
-export function searchPages({ home, areas, settings }: ReturnType<typeof navFor>, admin: boolean) {
+export function searchPages({ home, areas, settings }: ReturnType<typeof navFor>, admin: boolean, limited = false) {
   const all: { label: string; hint: string; icon: string; path: string; also?: string }[] = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => (
     { label: p.label, hint: a.pages.length > 1 ? a.label : 'Page', icon: p.icon, path: `/${p.path}`, also: ALSO[p.path] })))
   const at = all.findIndex((p) => p.path === '/history')
   if (admin && at >= 0) all.splice(at + 1, 0, { label: 'Audit log', hint: all[at].hint, icon: 'list', path: '/audit', also: 'who changed started' })
   const open = new Set(all.map((p) => p.path.slice(1)))
-  return [...all, ...INSIDE.filter((x) => open.has(x.page)).map(({ label, hint, icon, path, also }) => ({ label, hint, icon, path, also }))]
+  // the hub is about every machine: an account with some machines has the page Modules without it
+  return [...all, ...INSIDE.filter((x) => open.has(x.page) && !(limited && x.path.startsWith('/modules/~hub'))).map(({ label, hint, icon, path, also }) => ({ label, hint, icon, path, also }))]
 }
 
 /** Pages whose sub-pages stand alone, with their own way back: there the tabs of the area make room. */

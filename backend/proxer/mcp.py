@@ -140,7 +140,8 @@ def _bootstrap(data: Any, args: dict) -> Any:
 ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it does)
     "plan": ("-", "Read Proxmox and list what an apply would change. Changes nothing."),
     "apply": ("a VM, or none for all", "Create and change VMs on Proxmox until they match the spec. Destroys with "
-              "allow_destroy + destroy_vmids, replaces with allow_replace + replace_vms only."),
+              "allow_destroy + destroy_vmids (+ destroy_vms = [{vmid, loses}] from the plan), replaces with "
+              "allow_replace + replace_vms only."),
     "configure": ("a machine, or none for all", "Run the modules on the guests over SSH: check, then fix."),
     "check": ("a machine, or none for all", "Run the modules read-only: what a configure would change."),
     "deploy": ("a VM, or none for all", "apply, then configure."),

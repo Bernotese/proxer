@@ -111,7 +111,8 @@ describe('destroying a machine that left the spec', () => {
     expect(startJob).not.toHaveBeenCalled()
     answer = true
     await click(button('Roll out'))
-    expect(startJob).toHaveBeenCalledExactlyOnceWith('deploy', null, { allow_destroy: true, allow_replace: false, destroy_vmids: [101] })
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('deploy', null, { allow_destroy: true, allow_replace: false, destroy_vmids: [101],
+      destroy_vms: [{ vmid: 101, loses: ['scsi0: 20 GB on local-lvm'] }] })
   })
 
   it('opens on “Infrastructure only” right after a removal', async () => {

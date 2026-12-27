@@ -425,6 +425,7 @@ def test_a_job_never_destroys_or_replaces(env):  # noqa: F811
     from proxer.models import PipelineStep
 
     for opts in ({"allow_destroy": True}, {"destroy_vmids": [100]}, {"allow_destroy": True, "destroy_vmids": [100]},
+                 {"destroy_vms": [{"vmid": 100, "loses": []}]},
                  {"allow_replace": True}, {"allow_replace": False}, {"allow_replace": "${rebuild}"}):
         with pytest.raises(ValidationError, match="a job never"):
             PipelineStep(name="x", action="apply", options=opts)

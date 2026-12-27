@@ -4,10 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Commit, CommitDetail, PendingCommit } from '../types'
 import History from './History'
 
-const data = vi.hoisted(() => ({ commits: [] as unknown[], pending: [] as unknown[], details: {} as Record<string, unknown>, asked: [] as string[], paths: [] as string[] }))
+const data = vi.hoisted(() => ({ commits: [] as unknown[], pending: [] as unknown[], details: {} as Record<string, unknown>, asked: [] as string[], paths: [] as string[], files: undefined as string[] | undefined }))
 vi.mock('../api', () => ({
   api: {
     history: async (path?: string) => { data.paths.push(path ?? ''); return data.commits }, historyPending: async () => data.pending,
+    files: async () => data.files ?? ['vms/db01.yaml'],
     commit: async (hash: string) => { data.asked.push(hash); if (!data.details[hash]) throw new Error('no such commit in the workspace'); return data.details[hash] },
   },
 }))
@@ -127,4 +128,13 @@ it('shows the commits of one file only, and says so', async () => {
   expect(box.textContent).toContain('Only the commits that changed vms/db01.yaml')
   expect(box.querySelector('.pending-commit')).toBeNull()
   expect(box.querySelector('.commit-log')!.textContent).toContain('proxer: add vm db01')
+  expect(box.querySelector('.commit-file-links')!.textContent).toContain('The file as it is now')
+})
+
+it('offers nothing to open for a file that is gone', async () => {
+  Object.assign(data, { commits: [COMMIT], pending: [], files: [] })
+  await act(async () => root.render(<History file="vms/db01.yaml" />))
+  await flush()
+  expect(box.querySelector('.commit-file-links')!.textContent).toBe('')
+  data.files = undefined
 })
