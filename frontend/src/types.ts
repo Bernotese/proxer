@@ -6,7 +6,17 @@ export type ModuleInput = {
 export type Port = { port: number; proto?: 'tcp' | 'udp'; label?: string }
 export type StepInfo = {
   kind: string; label: string; main: string; when: string; loop: boolean; notify: string[]; register: string; guarded: boolean
+  /** In words, only where one module is asked for (engine/explain.py): the sentence, what is checked first, the condition. */
+  text?: string; check?: string; when_text?: string; when_clear?: boolean; each?: string; effects?: Effect[]
+  params?: { key: string; value: string; default: boolean }[]; source?: string | null; inputs?: string[]; sensitive?: boolean
 }
+/** One thing a module changes on a machine. In the texts, ‹…› stands for what is set per machine and `…` for an expression. */
+export type Effect = {
+  kind: 'package' | 'repository' | 'file' | 'folder' | 'service' | 'user' | 'container' | 'command' | 'requirement'
+  name: string; does: string; when: string; otherwise?: string; steps: number[]
+}
+/** Where an input goes: numbers of the steps, names of the handlers and service checks, and whether the removal reads it. */
+export type InputUse = { steps: number[]; handlers: string[]; checks: string[]; remove: boolean }
 /** A step as written in module.yaml: one step type key plus the common keys. */
 export type RawStep = Record<string, unknown>
 export type ModuleSpec = {
@@ -20,6 +30,8 @@ export type Module = {
   id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string
   version: number | string; min_proxer?: string; os: string[]; requires: string[]; conflicts: string[]; order: number; ports: Port[]
   inputs: Record<string, ModuleInput>; steps: string[]; step_info: StepInfo[]; handlers: Record<string, StepInfo>
+  /** what it changes on a machine, read from its steps */
+  effects?: Effect[]
   /** the service checks as written in module.yaml: http, tcp, service or command plus options */
   checks?: RawStep[]
   /** the input that tells several copies on one machine apart ('' = one copy only) */
@@ -39,6 +51,7 @@ export type HubState = 'hub' | 'modified' | 'own'
 export type ModuleHub = { state: HubState; version: string | null; source: string | null; update: string | null }
 export type ModuleDetail = Module & {
   yaml: string; files: string[]; spec: ModuleSpec; templates: Record<string, string>; static_files: Record<string, string>
+  input_use?: Record<string, InputUse>
   /** Files the editor cannot edit (binary, larger than 256 KiB, nested); saving keeps them. */
   kept_files: string[]
 }

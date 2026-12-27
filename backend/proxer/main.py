@@ -1013,10 +1013,11 @@ def _usage(sees: Callable[[str | None], bool]) -> tuple[dict[str, list[str]], se
 NOT_FROM_HUB = {"state": "own", "version": None, "source": None, "update": None}
 
 
-def _module_out(m: Module, used: dict, base_ids: set, drift: dict, from_hub: dict[str, dict] | None = None) -> dict:
+def _module_out(m: Module, used: dict, base_ids: set, drift: dict, from_hub: dict[str, dict] | None = None,
+                explain: bool = False) -> dict:
     if from_hub is None:
         from_hub = hub.modules_info()
-    return {**m.public(), **helper_info(m.id), "used_by": used.get(m.id, []), "in_baseline": m.id in base_ids,
+    return {**m.public(explain), **helper_info(m.id), "used_by": used.get(m.id, []), "in_baseline": m.id in base_ids,
             "drift_on": drift.get(m.id, []),
             "overrides": False,  # up to 0.12: a workspace copy of a module that shipped inside Proxer
             "hub": from_hub.get(m.id) or NOT_FROM_HUB}  # where the module came from (docs/hub.md)
@@ -1054,8 +1055,9 @@ def get_module(module_id: str, request: Request) -> dict:
     used, base_ids, drift = _usage(_sees(request))
     templates, static = _read_folder(folder, "templates"), _read_folder(folder, "files")
     editable = {f"templates/{k}" for k in templates} | {f"files/{k}" for k in static} | {"module.yaml"}
-    return {**_module_out(m, used, base_ids, drift), "yaml": (folder / "module.yaml").read_text(), "files": files,
-            "spec": m.spec(), "templates": templates, "static_files": static,
+    return {**_module_out(m, used, base_ids, drift, explain=True),
+            "yaml": (folder / "module.yaml").read_text(), "files": files, "spec": m.spec(),
+            "templates": templates, "static_files": static,
             "kept_files": [f for f in files if f not in editable]}
 
 
@@ -1073,8 +1075,9 @@ class ModuleIn(BaseModel):
     files: dict[str, str] | None = None
 
 
-def _check_module(body: ModuleIn, module_id: str | None = None) -> tuple[Module, str, list[str]]:
-    """Lint a module without saving it: written to a scratch folder and loaded like any other."""
+def _check_module(body: ModuleIn, module_id: str | None = None) -> tuple[Module, str, list[str], dict]:
+    """Lint a module without saving it: written to a scratch folder and loaded like any other. Also gives it as the UI
+    shows it, read while its templates are still there."""
     import tempfile
     from pathlib import Path
 
@@ -1119,15 +1122,16 @@ def _check_module(body: ModuleIn, module_id: str | None = None) -> tuple[Module,
                         (folder / sub).mkdir(exist_ok=True)
                         (folder / sub / f.name).write_bytes(f.read_bytes())
         mod = load_module(folder, "workspace")
+        public = mod.public(explain=True)
     mods = store.modules()
     warnings = [f"requires unknown module '{r}'" for r in mod.requires if r not in mods and r != mid]
-    return mod, text, warnings
+    return mod, text, warnings, public
 
 
 @app.post("/api/modules/validate")
 def validate_module(body: ModuleIn) -> dict:
     """Lint a module draft: errors, warnings, the normalized spec and YAML, and the steps as the UI shows them."""
-    mod, text, warnings = _check_module(body)
+    mod, text, warnings, public = _check_module(body)
     data = body.spec if body.spec is not None else (yaml.safe_load(text) or {})
     try:
         Module(**{**data, "id": mod.id, "name": data.get("name") or mod.id})
@@ -1135,7 +1139,7 @@ def validate_module(body: ModuleIn) -> dict:
     except (ValidationError, TypeError):
         parsed = False  # the file does not even fit the format: the editor keeps its own draft
     return {"ok": not mod.errors, "parsed": parsed, "errors": mod.errors, "warnings": warnings, "yaml": text,
-            "spec": mod.spec() if parsed else (body.spec or {}), "module": mod.public()}
+            "spec": mod.spec() if parsed else (body.spec or {}), "module": public}
 
 
 @app.put("/api/modules/{module_id}")
@@ -1144,7 +1148,7 @@ def put_module(module_id: str, body: ModuleIn, request: Request, create: bool = 
     ``?create=true`` (new module, duplicate): 409 when a module with this id exists."""
     if create and module_id in store.modules():
         raise HTTPException(409, f"a module with the id '{module_id}' already exists; pick another id")
-    mod, text, _ = _check_module(body, module_id)
+    mod, text, *_ = _check_module(body, module_id)
     if mod.errors:
         raise HTTPException(422, "; ".join(mod.errors))
     existed = (store.modules_dir / module_id / "module.yaml").exists()

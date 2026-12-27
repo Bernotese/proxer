@@ -141,6 +141,8 @@ describe('hub view', () => {
     await show(<HubView onChanged={changed} />)
     await click(button('Preview & install'))
     expect(calls.hubModule).toHaveBeenCalledWith('compose-app', undefined)
+    expect(text()).toContain('/opt/stacks/Stack name')
+    await click(button(/^Steps/))
     expect(text()).toContain('Start the stack')
     expect(text()).toContain('Needs docker, not in the workspace yet')
     await click(button(/^Commands on guests/))

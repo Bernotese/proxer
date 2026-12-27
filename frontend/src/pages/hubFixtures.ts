@@ -118,6 +118,7 @@ export const composePreview: HubPreview = {
   ...dockerPreview, id: 'compose-app', version: '1.0.0',
   module: { ...dockerPreview.module, id: 'compose-app', name: 'Compose app', description: 'One docker compose stack from a compose file, with its environment.', version: '1.0.0',
     requires: ['docker'], inputs: {}, handlers: {},
+    effects: [{ kind: 'folder', name: '/opt/stacks/‹Stack name›', does: 'created', when: '', steps: [1] }, { kind: 'container', name: 'Start the stack', does: 'runs with Docker Compose', when: '', steps: [2] }],
     step_info: [step('Stack folder', 'directory', '/opt/stacks/{{ inputs.name }}'), step('Start the stack', 'command', 'docker compose up -d')] },
   commands: ['docker compose up -d'],
   files: [{ path: 'module.yaml', status: 'added', diff: '--- /dev/null\n+++ compose-app 1.0.0/module.yaml\n@@ -0,0 +1,2 @@\n+id: compose-app\n+version: 1.0.0\n' }],

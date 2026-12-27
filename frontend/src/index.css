@@ -1560,3 +1560,31 @@ button.starting .icon { animation: led-pulse 1.4s ease-in-out infinite; }
 .deletion-lines { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
 .deletion-lines .in { padding-left: 16px; }
 .deletion-foot { justify-content: space-between; margin-top: 14px; }
+
+/* what a module does (components/ModuleWork.tsx) */
+.filled-in { border-bottom: 1px dashed var(--field-edge); color: var(--accent-ink); font-family: var(--sans); }
+.effects { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 18px 24px; margin: 12px 0 16px; font-size: var(--fs-sm); }
+.effect-group { min-width: 0; }
+.effect-group dt { display: flex; gap: 8px; align-items: center; font-weight: 600; margin-bottom: 6px; }
+.effect-group dd { margin: 0 0 6px 36px; overflow-wrap: anywhere; }
+.effect-group dd .mono { font-size: var(--fs-xs); }
+.effect-names { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.what-it-does { margin: 4px 0 0 26px; font-size: var(--fs-sm); }
+.what-it-does > summary { cursor: pointer; width: fit-content; color: var(--muted); font-size: var(--fs-xs); }
+.what-it-does > summary:hover { color: var(--text); }
+.mod-does { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+#mod-about h2 { margin: 18px 0 8px; }
+.tl-body { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+details.tl-body { display: block; }
+details.tl-body > summary { cursor: pointer; list-style: none; display: flex; gap: 10px; align-items: flex-start; border-radius: var(--r-1); }
+details.tl-body > summary::-webkit-details-marker { display: none; }
+.tl-head { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tl-open { flex: none; margin-top: 3px; color: var(--muted); transition: transform .15s; }
+details.tl-body[open] > summary .tl-open { transform: rotate(90deg); }
+details.tl-body > summary:hover .tl-open { color: var(--text); }
+.step-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 10px 0 8px; }
+.step-details p, .step-details figure { margin: 0; }
+.step-details figcaption { margin-bottom: 4px; }
+.step-details .code { max-height: 340px; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.step-params { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0; }
+.step-params dt { color: var(--muted); } .step-params dd { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }

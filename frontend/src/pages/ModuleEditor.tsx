@@ -6,7 +6,7 @@ import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import type { InputType, Module, ModuleCheck, ModuleInput, ModuleSpec, Port, RawStep, StepParam, StepTypes } from '../types'
 import { ModIcon } from '../components/looks'
-import { StepTimeline } from './Modules'
+import { EffectList, StepTimeline } from '../components/ModuleWork'
 
 type Draft = {
   id: string; name: string; description: string; notes: string; category: string; icon: string; homepage: string
@@ -355,7 +355,10 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
             </ul>
           </Card>
           {check?.module && check.module.step_info.length > 0 && (
-            <Card title="Run order"><StepTimeline steps={check.module.step_info} /></Card>
+            <Card title="What it does on the machine"><EffectList effects={check.module.effects ?? []} ports={check.module.ports} /></Card>
+          )}
+          {check?.module && check.module.step_info.length > 0 && (
+            <Card title="Run order"><StepTimeline steps={check.module.step_info} inputs={check.module.inputs} /></Card>
           )}
         </div>
       </div>

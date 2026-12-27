@@ -218,6 +218,23 @@ A certificate entry is distributed by the module `ssl` (install it from the hub)
 changed. It is also the pattern for your own modules that ship secret files: `file` steps with
 `sensitive: true`, content from secret inputs, one handler (user guide, "Certificates").
 
+### How the UI explains your steps
+
+The page of a module, the hub's preview, the module editor and the module list of a machine say what a module does. That
+text is read from the steps; there is nothing to write for it, but a few habits make it better:
+
+- **Give every step a `name`** that says what is true afterwards ("Allow SSH"). For a `command` it is the only thing the
+  summary can say; the command itself is one click away.
+- **Give inputs a `label`.** Conditions and paths are shown with it: `when: inputs.listen_all` becomes *Only if "Listen on
+  all interfaces" is on*, `/opt/{{ inputs.name }}/` becomes `/opt/` and a marked *Stack name*. A note in brackets at the end of
+  the label is left out there.
+- **Prefer the specific step types** to a `command`: the packages, files, services and users of a script are not listed.
+  Known from a command are only containers (`docker compose up`, `docker run`), the images of a `compose.yaml` the module
+  writes, and the services a handler restarts or reloads.
+- A command that can only end with `exit 1` is shown as a **condition**: without it the module stops.
+- A condition the UI has no words for is shown as you wrote it. Nothing is guessed, no value of a machine is filled in, and a
+  secret is only ever named.
+
 ### Handlers
 
 ```yaml
