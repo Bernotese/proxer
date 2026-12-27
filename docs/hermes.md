@@ -292,7 +292,7 @@ and make a job with `service-check` and `space-check`.
 | Task | Example | What happens |
 |---|---|---|
 | New machine | "Create a Debian VM `web01` with 2 cores and 4 GB, fixed address, Docker. Show me the preview first." | `list_images`, `list_subnets`, `list_modules`, `preview_vm`, `save_vm`, `rollout_preview`, `start_job` (`deploy`), `get_job`, `get_service_checks` |
-| Install an app | "Install Paperless-ngx on a machine that fits, reachable as docs.example.com." | `hub_app_set_preview`, `hub_install_app_set`, `make_survey`, `app_offers`, `preview_app`, `save_app`, `start_job` (`app-install`), `get_app` |
+| Install an app | "Install Paperless-ngx on a machine that fits, reachable as docs.example.com." | `hub_search`, `hub_app_set_preview`, `hub_install_app_set`, `make_survey`, `app_offers`, `preview_app`, `save_app`, `start_job` (`app-install`), `get_app` |
 | Updates | "What needs updating? Start with web01, then stop." | `start_job` (`updates`), `get_updates`, `get_vulnerabilities`, `start_job` (`upgrade`), `get_service_checks` |
 | Back up first | "Back up web01 before you change it." | `start_job` (`vm-backup`), `list_backups` |
 | Clean up | "What is on web01 that nothing needs any more?" | `get_what_runs`, `get_usage`, `start_job` (`module-remove` or `app-remove`), `delete_vm` |

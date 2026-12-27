@@ -884,6 +884,148 @@ def test_api_rights(api):
     assert c.put("/api/settings", json={**s, "hub": {"sources": ["ftp://x"]}}).status_code == 422
 
 
+# --- search ---------------------------------------------------------------------------------------------
+@pytest.fixture
+def full(lab):
+    """The test hub with all four kinds, and a second category."""
+    lab.fake.publish_app_set("notes")
+    lab.fake.publish("from-the-future", description="Needs a Proxer that does not exist yet. Made for Tiny Linux.")
+    lab.fake.publish("hello-web", "1.1.0", category="Web", description="A page that greets. Needs the module hello.")
+    lab.refresh()
+    return lab
+
+
+def ids(found: dict) -> list[str]:
+    return [f"{h['kind']}/{h['id']}" for h in found["hits"]]
+
+
+def test_search_without_anything_lists_the_hub_in_short(full):
+    found = full.search()
+    assert ids(found) == ["modules/from-the-future", "modules/hello", "modules/hello-web", "images/tiny",
+                          "sets/starter", "app_sets/notes"]
+    assert (found["total"], found["offset"]) == (6, 0)
+    assert found["kinds"] == {"modules": 3, "images": 1, "sets": 1, "app_sets": 1}
+    assert found["categories"] == [{"category": "Documents", "count": 1}, {"category": "Test", "count": 2},
+                                   {"category": "Web", "count": 1}]
+    keys = {"id", "kind", "name", "description", "category", "latest", "installed", "update", "compatible", "requires"}
+    assert all(set(h) - {"images", "missing", "helper_for"} == keys for h in found["hits"])
+    by = {h["id"]: h for h in found["hits"]}
+    assert by["hello-web"] == {
+        "id": "hello-web", "kind": "modules", "name": "Hello web", "category": "Web", "latest": "1.1.0",
+        "description": "A page that greets. Needs the module hello.", "installed": None, "update": None,
+        "compatible": True, "requires": ["hello"]}
+    assert by["from-the-future"]["compatible"] is False
+    assert (by["tiny"]["latest"], by["tiny"]["category"], by["tiny"]["requires"]) == ("1.0.0", "", [])
+    assert by["starter"]["requires"] == ["hello-web", "hello"] and by["starter"]["images"] == ["tiny"]
+    assert by["starter"]["missing"] == ["hello-web", "hello", "tiny"] and by["starter"]["installed"] is None
+    assert (by["notes"]["category"], by["notes"]["latest"], by["notes"]["installed"]) == ("Documents", "1.0.0", None)
+
+
+def test_search_of_the_real_hub_is_a_fraction_of_the_catalog(tmp_path):
+    """With the bundled snapshot: a question costs an agent a twentieth of the catalog, a page of it a third."""
+    store = Store(tmp_path / "ws")
+    store.vault.key_file = tmp_path / "vault.key"
+    store.init()
+
+    def down(url, limit):
+        raise OSError("no network in a test")
+
+    hub = Hub(store, fetch=down)
+    whole = len(json.dumps(hub.catalog()))
+    found = hub.search("postgres")
+    assert [h["id"] for h in found["hits"]][:3] == ["postgres-exporter", "postgresql", "postgresql-database"]
+    assert len(json.dumps(found)) < whole / 15
+    page = hub.search()
+    assert len(page["hits"]) == 25 and page["total"] > 50 and len(json.dumps(page)) < whole / 3
+    assert {"Databases", "Monitoring", "System"} <= {c["category"] for c in page["categories"]}
+    assert ids(hub.search(category="media")) == ["app_sets/immich"]
+
+
+def test_search_words_all_have_to_match_whatever_their_case(full):
+    assert ids(full.search("hello")) == ["modules/hello", "modules/hello-web"]  # the id itself comes first
+    assert ids(full.search("HELLO  Web")) == ["modules/hello-web"]
+    assert ids(full.search("greets module")) == ["modules/hello-web"]  # words of the description, in any order
+    assert ids(full.search("greeting")) == ["modules/hello", "sets/starter"]  # only in the descriptions: by kind
+    # what has the words in its name comes before what only mentions them
+    assert ids(full.search("tiny linux")) == ["images/tiny", "modules/from-the-future"]
+    assert ids(full.search("documents")) == ["app_sets/notes"]  # the category counts too
+    assert ids(full.search("web")) == ["modules/hello-web"]
+    nothing = full.search("hello nothing-like-this")
+    assert nothing == {"total": 0, "offset": 0, "hits": [], "kinds": {}, "categories": []}
+
+
+def test_search_filters(full):
+    assert ids(full.search(kind="images")) == ["images/tiny"]
+    assert ids(full.search("hello", kind="sets")) == []
+    assert ids(full.search(category="test")) == ["modules/from-the-future", "modules/hello"]
+    # the other categories stay in view, so the caller can go on from here
+    assert [c["category"] for c in full.search(category="Web")["categories"]] == ["Documents", "Test", "Web"]
+    assert full.search(category="Web")["kinds"] == {"modules": 1}
+    assert full.search(installed=True)["hits"] == []
+    full.install("hello-web")  # brings hello
+    full.add_image("tiny")
+    full.install_app_set("notes")
+    assert ids(full.search(installed=True)) == ["modules/hello", "modules/hello-web", "images/tiny", "sets/starter",
+                                                "app_sets/notes"]
+    assert ids(full.search(installed=False)) == ["modules/from-the-future"]
+    by = {h["id"]: h for h in full.search(installed=True)["hits"]}
+    assert by["hello"]["installed"] == {"version": "1.0.0", "state": "hub"} and by["starter"]["missing"] == []
+    assert by["notes"]["installed"] == {"version": "1.0.0", "state": "hub"}
+    full.fake.publish("hello", "1.1.0")
+    full.refresh()
+    assert [(h["id"], h["update"]) for h in full.search("hello", installed=True)["hits"]] == [
+        ("hello", "1.1.0"), ("hello-web", None)]
+
+
+def test_search_limit_and_offset(full):
+    first, rest = full.search(limit=2), full.search(limit=2, offset=4)
+    assert ids(first) == ["modules/from-the-future", "modules/hello"] and first["total"] == 6
+    assert ids(rest) == ["sets/starter", "app_sets/notes"] and (rest["total"], rest["offset"]) == (6, 4)
+    assert first["kinds"] == rest["kinds"] == full.search()["kinds"]  # they count every match
+    assert full.search(offset=10)["hits"] == []
+
+
+def test_api_search(api):
+    c = api
+    c.fake.publish_app_set("notes")
+    c.post("/api/hub/refresh")
+    found = c.get("/api/hub/search").json()
+    assert set(found) == {"total", "offset", "hits", "kinds", "categories"} and found["total"] == 6
+    r = c.get("/api/hub/search", params={"q": "Hello WEB", "kind": "modules", "installed": "false", "limit": 5})
+    assert r.status_code == 200 and [h["id"] for h in r.json()["hits"]] == ["hello-web"]
+    assert c.get("/api/hub/search", params={"category": "documents"}).json()["hits"][0]["id"] == "notes"
+    assert c.post("/api/hub/modules/hello/install").status_code == 200
+    assert [h["id"] for h in c.get("/api/hub/search", params={"installed": "true"}).json()["hits"]] == ["hello"]
+    for bad in ({"kind": "module"}, {"limit": 0}, {"limit": 101}, {"offset": -1}, {"installed": "maybe"},
+                {"q": "x" * 201}):
+        assert c.get("/api/hub/search", params=bad).status_code == 422, bad
+    # reading: a read token is enough, no login is not; the search fetches nothing
+    ro = token(c, "reader", "read")
+    before = len(c.fake.fetched)
+    with TestClient(c.main.app) as anon:
+        assert anon.get("/api/hub/search").status_code == 401
+        assert anon.get("/api/hub/search?q=hello", headers=ro).json()["total"] == 2
+    assert len(c.fake.fetched) == before
+
+
+def test_mcp_search(api):
+    c = api
+    ro = token(c, "reader", "read")
+    found = call(c, ro, "hub_search", q="hello", kind="modules", installed=False, limit=1)
+    assert not found["isError"]
+    found = found["structuredContent"]
+    assert [h["id"] for h in found["hits"]] == ["hello"] and found["total"] == 2
+    assert call(c, ro, "hub_search")["structuredContent"]["categories"] == [{"category": "Test", "count": 3}]
+    assert call(c, ro, "hub_search", offset=2)["structuredContent"]["hits"][0]["id"] == "hello-web"
+    from test_mcp import rpc
+
+    refused = rpc(c, ro, "tools/call", {"name": "hub_search", "arguments": {"kind": "nothing"}})
+    assert "error" in refused or refused["result"]["isError"]
+    tool = next(t for t in rpc(c, ro, "tools/list")["result"]["tools"] if t["name"] == "hub_search")
+    assert tool["annotations"]["readOnlyHint"] and "hub_search" in next(
+        t for t in rpc(c, ro, "tools/list")["result"]["tools"] if t["name"] == "hub_list")["description"]
+
+
 def test_scheduler_refreshes_the_index(api):
     c = api
     assert any("refresh_if_due" in getattr(h, "__code__", None).co_names for h in c.main.scheduler.idle_hooks

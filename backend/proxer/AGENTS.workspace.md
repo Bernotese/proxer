@@ -622,7 +622,8 @@ curl -s -H "$H" -H "$J" -X PUT $P/api/vms/web01 -d @web01.json   # update (JSON 
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"deploy","target":"web01"}'
 curl -s -H "$H" $P/api/jobs/<id>                             # log + structured events
 curl -s -H "$H" $P/api/drift                                 # last drift report
-curl -s -H "$H" $P/api/hub                                   # modules, images and sets of the hub, what is installed, updates
+curl -s -H "$H" "$P/api/hub/search?q=postgres&kind=modules"  # find something in the hub: short hits, and the categories counted; also category=, installed=true|false, limit=, offset=
+curl -s -H "$H" $P/api/hub                                   # the whole hub at once: modules, images and sets, what is installed, updates
 curl -s -H "$H" $P/api/hub/modules/docker                    # preview: inputs, shell lines, diff against the workspace
 curl -s -H "$H" -X POST $P/api/hub/modules/docker/install    # into modules/docker/ (with its requirements), one commit
 curl -s -H "$H" -H "$J" -X POST $P/api/hub/modules/docker/update -d '{"mode":"keep"}'   # mode only for a module changed here: keep | replace

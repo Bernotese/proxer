@@ -46,8 +46,8 @@ function needs, and what is not set up yet.
 With an admin token get_logs reads Proxer's own log when something fails outside a run, and get_audit_log says
 who changed or started what.
 
-More: guide(topic) with machines, addresses, software, images, runs, updates, import, connections, backups,
-restore-tests, jobs, secrets, safety, files, limits.
+More: guide(topic) with machines, addresses, software, apps, contribute, images, runs, updates, import, connections,
+backups, restore-tests, jobs, secrets, safety, files, limits.
 """
 
 MACHINES = """\
@@ -144,7 +144,9 @@ A machine's `modules` list is `[{id, inputs}]`. The baseline's modules run first
 
 Find a module
 - list_modules: what is in the workspace, with inputs and where it is used. get_module(id) for one.
-- hub_list: what the hub offers (modules, images, sets) and what has updates. hub_refresh fetches the index.
+- hub_search(q): what the hub offers for a word (modules, images, sets of modules, app sets), in a short form.
+  Without q, `categories` shows what there is; kind, category and installed narrow it down. Start here.
+  hub_list is the whole hub with every detail in one long answer. hub_refresh fetches the index.
 - hub_preview(id) shows a hub module before installing: inputs, steps, every shell line.
 - hub_install(id) puts it into the workspace (one commit); hub_install_set(id) installs a whole set, with
   baseline=true it also enters the baseline.
@@ -189,6 +191,7 @@ Write your own module
 3. save_module(id, ..., create=true). A module runs as root on the guests: every `command` step needs
    `creates`, `unless` or `onlyif`, and shell values are quoted with `| quote`.
 4. Put it on one test machine and start_job('check', name) before 'configure'.
+For everybody, not only this workspace: guide('contribute') has the way into the hub.
 delete_module / hub_remove are refused while something uses the module; get_usage('module', id) lists what.
 
 Updates of hub modules: hub_updates, hub_preview(id, version) for the diff, hub_update(id). A module changed
@@ -201,8 +204,8 @@ IMAGES = """\
 An image definition (images/<id>.yaml) names a cloud image and how to customise it; a build downloads it,
 verifies the checksum and makes a Proxmox template. There is one template per image.
 
-1. list_images: definitions, built versions, which template is current. image_catalog / hub_list: images the
-   hub offers.
+1. list_images: definitions, built versions, which template is current. hub_search(kind='images'): the images the
+   hub offers; image_catalog has their full definitions.
 2. Add one from the hub: hub_image_preview(id), hub_add_image(id, default=true makes it the default image when
    the settings name none). Or write your own: get_schema('image'), preview_image(image) shows the cloud-init
    data a build would use, save_image(image).
@@ -556,7 +559,7 @@ it up and their files, usually a compose file. An app (apps/<id>.yaml) is one in
 modules come from the set and the answers on every run; do not add them to the machine yourself.
 
 Install
-1. list_app_sets shows the sets here, hub_list (`app_sets`) those of the hub: hub_app_set_preview(id), then
+1. list_app_sets shows the sets here, hub_search(q, kind='app_sets') those of the hub: hub_app_set_preview(id), then
    hub_install_app_set(id). get_app_set(id): `set.ask` holds the questions with type, default and required.
 2. make_survey, then app_offers(set): machines, database servers and places for data that are there, the suggestion
    first. Offer the user the choice; `ok: false` has the reason in `notes`. No machine fits: create one first,
@@ -605,15 +608,66 @@ a question: call it again with ask=[...]), write description, notes and category
 Give a set to others
 share_app_set(id) shows what would be public. Show the user every file, `changes` and `check`; `problems` have to be
 solved in the set first. Only when the user says yes: submit_app_set(id, digest, token_secret). It opens a public pull
-request under the user's GitHub name and needs an admin token.
+request under the user's GitHub name and needs an admin token. guide('contribute') has what the hub expects.
+"""
+
+CONTRIBUTE = """\
+# Into the hub: a module or an app set for everybody
+
+The hub is a git repository (the official one: github.com/Bernotese/proxer-hub). What is merged there is published
+at once, and a published version never changes: a later change is a higher version. So only what was tried goes in.
+
+First hub_search(q): is it there already, or something close that a small change would do for?
+
+A module
+1. Write it here: guide('software'), "Write your own module" (list_step_types, get_schema('module'),
+   validate_module, save_module(id, ..., create=true)).
+2. Try it on a test machine the user named for this:
+   - get_vm, add {id, inputs} to its modules, preview_vm, save_vm.
+   - start_job('check', name): read what it would change.
+   - start_job('configure', name), get_job(id, wait=50): no step failed, the service checks at the end succeed.
+   - start_job('configure', name) once more: every step of the module is ok, none changed. A step that changes
+     every time has no proper check or guard.
+   - get_service_checks: the checks of the module are ok.
+   - With `remove` steps: ask the user, then start_job('module-remove', name, {module: id}). Afterwards the data it
+     made is still there, and one more configure with the module brings it back.
+3. What the hub asks on top of a module that works here:
+   - version 1.0.0 (MAJOR.MINOR.PATCH) and min_proxer: the Proxer version you tried it with (proxer_info).
+   - description: one sentence. category: one the hub has (hub_search without q lists them). label on every input.
+   - notes: what it changes on the machine, a service a change restarts, what stays after removing it.
+   - checks: what must answer afterwards. remove: where it makes sense, never the user's data.
+   - Every command has creates, unless or onlyif, and every value in a shell line `| quote`.
+   - No secret and nothing of this network in any file: no address, host name, domain, user name. get_module(id)
+     and read once more what you wrote.
+   - In the hub repository: a README generated from the module, and a test.
+4. There is no tool that submits a module. It goes in as a pull request to the hub repository:
+   - You can work in a checkout of it (git, python): read its AGENTS.md first and follow it. `python tools/hub.py
+     new <id>` writes a module, README and test to start from; put the files of get_module(id) in, then its checks
+     (readme, validate, check, pytest, ruff). Say in the pull request what you tried on a real machine and what not.
+   - You cannot: give the user the files of get_module(id) and say what step 3 still lacks.
+   The pull request is public and the user's decision: show them what goes in before you open it.
+5. After the merge: hub_refresh, then hub_search(q) shows it. The module in this workspace stays `own` and does not
+   follow the hub. To change over: take it off the machines, delete_module(id) (ask the user), hub_install(id).
+
+An app set
+1. Write and try it here: guide('apps'), "Write a set" (check_app_set, save_app_set), then preview_app, save_app,
+   start_job('app-install', id) twice (the second run changes nothing), get_app, and start_job('app-remove', id) after
+   asking: the data is still there.
+2. share_app_set(id) shows the files as they would be public, `changes`, `check` and `problems`; show the user all of
+   it. Only when they say yes: submit_app_set(id, digest, token_secret) opens the pull request. Or by hand in a
+   checkout of the hub, as for a module (`python tools/hub.py new <id> --app-set`).
+
+A change to something that is in the hub already: the same way, with a higher version (PATCH: a fix, MINOR: new inputs
+or behaviour and machines keep working, MAJOR: an input renamed or removed, or a machine needs attention).
 """
 
 TOPICS: dict[str, tuple[str, str]] = {
     "start": ("Concepts, the change-preview-run cycle, first calls", START),
     "machines": ("Create, change, power, remove and replace VMs; drift", MACHINES),
     "addresses": ("Subnets, free addresses for machines, reservations", ADDRESSES),
-    "software": ("Modules, baseline, hub, writing a module", SOFTWARE),
+    "software": ("Modules, baseline, searching the hub, writing a module", SOFTWARE),
     "apps": ("App sets and apps: install, change, remove, write a set", APPS),
+    "contribute": ("Bring a module or an app set you wrote into the hub", CONTRIBUTE),
     "images": ("OS images: add, build, update", IMAGES),
     "runs": ("Start a run, wait for it, read its result", RUNS),
     "updates": ("Update checks, vulnerabilities, staged upgrades", UPDATES),

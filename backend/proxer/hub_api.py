@@ -9,7 +9,7 @@ from email.parser import BytesParser
 from email.policy import HTTP
 from typing import Literal
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
@@ -75,6 +75,16 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None],
         """Everything the hub sources offer (modules, images, sets of modules, app sets), with what is installed
         here, its state (hub, modified, own) and the available updates. Reads the cached indexes: no network."""
         return hub.catalog()
+
+    @app.get("/api/hub/search")
+    def hub_search(q: str = Query("", max_length=200),
+                   kind: Literal["modules", "images", "sets", "app_sets"] | None = None,
+                   category: str | None = Query(None, max_length=60), installed: bool | None = None,
+                   limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0)) -> dict:
+        """The catalog narrowed down and in a short form, for a caller that cannot take all of it at once. ``q``: words
+        that must all be in the id, name, description or category. ``categories`` counts what matches per category,
+        so the hub can be browsed without loading it. Reads the cached indexes: no network."""
+        return hub.search(q, kind, category, installed, limit, offset)
 
     @app.post("/api/hub/refresh")
     def hub_refresh() -> dict:

@@ -2798,7 +2798,7 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 A complete setup with Hermes Agent, its permissions and how to look for errors with it: [hermes.md](hermes.md).
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 191 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 192 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
@@ -2810,7 +2810,7 @@ route of the API that is not on the short list below.
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
 | Modules and baseline | `list_modules`, `get_module`, `list_step_types`, `validate_module`, `save_module`, `delete_module`, `get_baseline`, `save_baseline`, `get_variables`, `get_usage` |
 | Apps | `list_apps`, `get_app`, `get_survey`, `make_survey`, `app_offers`, `preview_app`, `save_app`, `forget_app`, `list_app_sets`, `get_app_set`, `check_app_set`, `save_app_set`, `delete_app_set`, `list_running_apps`, `draft_app_set`, `share_app_set`, `submit_app_set` |
-| Hub | `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
+| Hub | `hub_search`, `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Deletions that wait for a person | `list_deletions`, `get_deletion` |
@@ -2830,7 +2830,8 @@ route of the API that is not on the short list below.
 - The server's `instructions` (sent at `initialize`) describe the cycle every change follows: read, change
   the spec, preview, run, verify.
 - `guide` explains the concepts and has one topic per kind of work, each a step list that names the tools in
-  order: `start`, `machines`, `addresses`, `software`, `apps`, `images`, `runs`, `updates`, `import`, `connections`, `backups`, `jobs`,
+  order: `start`, `machines`, `addresses`, `software`, `apps`, `contribute` (a module or app set of your own into the
+  hub), `images`, `runs`, `updates`, `import`, `connections`, `backups`, `restore-tests`, `jobs`,
   `secrets`, `safety`, `files` (every workspace file format) and `limits`. The same texts are MCP
   resources (`proxer://guide/<topic>`).
 - `get_schema` gives the JSON Schema of every workspace file, `list_actions` every action of a run with
