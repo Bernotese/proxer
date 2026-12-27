@@ -158,7 +158,9 @@ def test_nothing_to_do(box: Box):
 
 # --- root's program: what it says afterwards --------------------------------------------------------------
 def test_a_failed_update_that_was_rolled_back(box: Box):
-    box.wrapper("echo ' … Installing'; echo ' ✘ Proxer did not come up on https port 443. The state of proxer.service and its log:' >&2; echo ' ✘ line 9' >&2\n"
+    box.wrapper("echo ' … Installing'\n"
+                "echo ' ✘ Proxer did not come up on https port 443. The state of proxer.service and its log:' >&2\n"
+                "echo ' ✘ line 9' >&2\n"
                 "echo ' ! The update failed: going back to the rollback point x'\nexit 1")
     box.request.write_text("0.13.0\n")
     assert box.root.main() == 1
