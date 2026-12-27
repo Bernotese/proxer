@@ -1,4 +1,5 @@
 import { OsLogo } from '../components/looks'
+import { ask } from '../components/Confirm'
 import { useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
@@ -88,7 +89,7 @@ export default function Images({ focus }: { focus?: string }) {
   const remove = async (id: string) => {
     const users = usedBy(id)
     if (users.length) { setError(`Image ${id} is used by ${users.join(', ')}. Move those machines to another image first.`); return }
-    if (!confirm(`Remove image ${id} from the spec? Templates already built stay on Proxmox.`)) return
+    if (!await ask(`Remove image ${id} from the spec? Templates already built stay on Proxmox.`, { action: 'Remove', danger: true })) return
     try { await api.deleteImage(id); load() } catch (e) { setError((e as Error).message) }
   }
   const startNew = (from?: Image, suffix = '') => {

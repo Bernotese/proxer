@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { fmtBytes } from '../components/LiveStatus'
 import { Card, ErrorBox, Field, Led } from '../components/ui'
@@ -34,7 +35,7 @@ export default function OwnBackupCard({ refresh = 0 }: { refresh?: number }) {
     await run()
   }
   const stop = async () => {
-    if (!window.confirm('Stop copying the backups to the NAS? The copies that are there stay.')) return
+    if (!await ask('Stop copying the backups to the NAS? The copies that are there stay.', { action: 'Stop copying' })) return
     setBusy('Saving…'); setError(null)
     try {
       const s = await api.settings()

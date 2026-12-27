@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { CopyCode } from '../components/CopyCode'
 import { Icon } from '../components/icons'
@@ -34,8 +35,8 @@ export default function HostConnectionPanel({ out, dirty, support, onChange }: {
   }
   const check = () => act('check', async () => onChange(await api.checkHost(host!.name)))
   const run = (action: JobAction) => act('run', async () => { const j = await api.startJob(action, host!.name); go(`/jobs/${j.id}`) })
-  const forget = () => {
-    if (!window.confirm(`Forget the host key of ${host!.name}?\n\nDo this after the machine was reinstalled. The next login trusts whatever key answers at ${host!.address}, so compare the fingerprint with the one the machine itself shows.\n\nThe host counts as not connected until the next successful check.`)) return
+  const forget = async () => {
+    if (!await ask(`Forget the host key of ${host!.name}?\n\nDo this after the machine was reinstalled. The next login trusts whatever key answers at ${host!.address}, so compare the fingerprint with the one the machine itself shows.\n\nThe host counts as not connected until the next successful check.`, { action: 'Forget the key', danger: true })) return
     void act('forget', async () => onChange(await api.forgetHostKey(host!.name)))
   }
   const download = () => act('bootstrap', async () => {

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { ask } from './Confirm'
 import { Led } from './ui'
 
 /**
@@ -12,7 +13,7 @@ export function MoveToJob({ count, what, job, where, disabled, move }: {
   const [done, setDone] = useState<ReactNode>(null)
   const [error, setError] = useState<string | null>(null)
   const start = async () => {
-    if (!window.confirm(`Move the ${what[1]} of this connection into the job ${job}? What is wanted stays the same, so nothing changes on ${where}.`)) return
+    if (!await ask(`Move the ${what[1]} of this connection into the job ${job}? What is wanted stays the same, so nothing changes on ${where}.`, { action: 'Move' })) return
     setBusy(true); setError(null)
     try {
       const n = await move()

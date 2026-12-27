@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ask } from '../components/Confirm'
 import NeedsModule from '../components/NeedsModule'
 import { api, ApiError } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, Led, ListInput, ReadOnlyNote, type Tone } from '../components/ui'
@@ -256,8 +257,8 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
         // A field the API refuses: the save would be refused with the same words, so they are said now.
         if (invalid) throw new Error(invalid)
         // No answer: nobody knows whether this save means a replace. That is said, and the person decides.
-        if (!now && !window.confirm(`Proxer could not ask Proxmox what this change does to ${vm.name}, so whether it replaces the ${noun} is unknown.\n\nThe save itself changes nothing on Proxmox. If the change does mean a replace, the next rollout with “Allow replacing” ticked destroys the ${noun} and builds it again from the ${source}: all data on its disks is lost. The rollout page shows the plan before anything is applied.\n\nSave without the check?`)) return
-        if (now?.replace.length && !window.confirm(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next rollout with “Allow replacing” ticked destroys ${noun} ${now.vmid ?? ''} and builds it again from the ${source}: all data on its disks is lost. Without that tick, “Roll out” and “Infrastructure only” fail for this machine; “Software only” still runs.\n\nSave anyway?`)) return
+        if (!now && !await ask(`Proxer could not ask Proxmox what this change does to ${vm.name}, so whether it replaces the ${noun} is unknown.\n\nThe save itself changes nothing on Proxmox. If the change does mean a replace, the next rollout with “Allow replacing” ticked destroys the ${noun} and builds it again from the ${source}: all data on its disks is lost. The rollout page shows the plan before anything is applied.\n\nSave without the check?`, { action: 'Save anyway' })) return
+        if (now?.replace.length && !await ask(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next rollout with “Allow replacing” ticked destroys ${noun} ${now.vmid ?? ''} and builds it again from the ${source}: all data on its disks is lost. Without that tick, “Roll out” and “Infrastructure only” fail for this machine; “Software only” still runs.\n\nSave anyway?`, { action: 'Save anyway' })) return
       }
       const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
       keepSizes(r.vm); setSecretsSet(r.secrets_set); setEffective(r.modules_effective ?? []); setImpactTick((n) => n + 1)
@@ -270,7 +271,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
     } catch (e) { setError((e as Error).message); window.scrollTo({ top: 0 }) } finally { busy.current = false; setSaving(false) }
   }
   const remove = async () => {
-    if (!name || !confirm(`Remove ${name} from the spec? The ${noun} stays on Proxmox until a rollout with “Allow destroying” ticked.${await usageQuestion('machine', name)}`)) return
+    if (!name || !await ask(`Remove ${name} from the spec? The ${noun} stays on Proxmox until a rollout with “Allow destroying” ticked.${await usageQuestion('machine', name)}`, { action: 'Remove', danger: true })) return
     try {
       const r = await api.deleteVm(name)
       // the VM is still on Proxmox: the rollout page shows it as "destroy" and is where it gets removed
@@ -280,7 +281,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
     } catch (e) { setError((e as Error).message) }
   }
   const manage = async () => {
-    if (!vm.vmid || !window.confirm(`Let Proxer manage ${noun} ${vm.vmid} (${vm.name})?\n\nThis adds the ${ct ? 'tags “proxer” and “proxer-ct”' : 'tag “proxer”'} to the ${noun} on Proxmox, nothing else. From then on “Roll out” and “Infrastructure only” change the ${noun} to match this spec (review the plan on the rollout page first), modules and updates can run on the guest, and the ${noun} can be stopped or destroyed from Proxer.\n\nTo take it back, remove the tag in Proxmox.`)) return
+    if (!vm.vmid || !await ask(`Let Proxer manage ${noun} ${vm.vmid} (${vm.name})?\n\nThis adds the ${ct ? 'tags “proxer” and “proxer-ct”' : 'tag “proxer”'} to the ${noun} on Proxmox, nothing else. From then on “Roll out” and “Infrastructure only” change the ${noun} to match this spec (review the plan on the rollout page first), modules and updates can run on the guest, and the ${noun} can be stopped or destroyed from Proxer.\n\nTo take it back, remove the tag in Proxmox.`, { action: 'Let Proxer manage' })) return
     setError(null)
     try { await api.manageVm(vm.name, vm.vmid); setImpactTick((n) => n + 1) } catch (e) { setError((e as Error).message) }
   }

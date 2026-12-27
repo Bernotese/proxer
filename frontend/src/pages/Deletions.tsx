@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ask } from '../components/Confirm'
 import { seen } from '../answers'
 import { api } from '../api'
 import { Icon } from '../components/icons'
@@ -35,6 +36,8 @@ export default function Deletions() {
   }, [load])
 
   const decide = async (what: 'approve' | 'reject', d: Deletion) => {
+    // the same second look a person gets for their own deletion: what goes, line by line
+    if (what === 'approve' && !await ask(`${d.title}?\n\nAsked for by the token ${d.token}. It is deleted now and cannot be taken back:\n${d.lines.map((x) => (x.startsWith("  ") ? `   ${x.trim()}` : `- ${x}`)).join('\n')}`, { action: 'Approve and delete', danger: true })) return
     setBusy(d.id); setError(null); asked.current++
     let failed: string | null = null
     try {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ask } from '../components/Confirm'
 import { api } from '../api'
 import FitWarnings from '../components/FitWarnings'
 import { Icon } from '../components/icons'
@@ -210,6 +211,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
   const label = rollLabel(vm, roll === rolls[0] ? null : roll.title)
   const hints = skipHints(roll.action, destroys, replaces, { destroy: allowDestroy, replace: allowReplace })
 
+  // what is typed before machines are destroyed: the name of the one, or how many they are
+  const typedFor = (names: string[]) => (names.length === 1 ? names[0].replace(/ \(#\d+\)$/, '') : `${names.length} machines`)
   const rollOut = async () => {
     // Never change Proxmox from a plan that is being read again or whose refresh failed.
     if (launching.current || (touchesPve && !freshPlan.current)) return
@@ -218,11 +221,11 @@ export default function RolloutPage({ vm }: { vm?: string }) {
     if (touchesPve && allowReplace && hasReplace) {
       // the tick alone is easy to set in passing: say once more what is lost, machine by machine
       const lines = replaceLines(changes)
-      if (!window.confirm(`Destroy and rebuild ${replaces.length === 1 ? 'this machine' : `these ${replaces.length} machines`}?\n\n${lines.join('\n')}\n\nThe machine is deleted with its disks and created again from the image. All data on its disks is lost. This cannot be undone.`)) return
+      if (!await ask(`Destroy and rebuild ${replaces.length === 1 ? 'this machine' : `these ${replaces.length} machines`}?\n\n${lines.join('\n')}\n\nThe machine is deleted with its disks and created again from the image. All data on its disks is lost. This cannot be undone.`, { action: 'Destroy and rebuild', danger: true, typed: typedFor(replaces) })) return
     }
     if (touchesPve && allowDestroy && hasDestroy) {
       // the same second question as for a replace: what goes, disk by disk, and the newest backup
-      if (!window.confirm(`Destroy ${destroys.length === 1 ? 'this machine' : `these ${destroys.length} machines`}?\n\n${destroyLines(changes).join('\n')}\n\n${destroys.length === 1 ? 'It is' : 'They are'} no longer in the spec. The machine is deleted with its disks. This cannot be undone.`)) return
+      if (!await ask(`Destroy ${destroys.length === 1 ? 'this machine' : `these ${destroys.length} machines`}?\n\n${destroyLines(changes).join('\n')}\n\n${destroys.length === 1 ? 'It is' : 'They are'} no longer in the spec. The machine is deleted with its disks. This cannot be undone.`, { action: 'Destroy', danger: true, typed: typedFor(destroys) })) return
     }
     if (touchesPve) {
       Object.assign(options, { allow_destroy: allowDestroy, allow_replace: allowReplace,

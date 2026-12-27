@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Field, Led, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -47,7 +48,7 @@ export default function Dns({ only }: { only?: string }) {
   const { list, replace, setError } = data
   const saveRecords = async (d: IntegrationDetail, records: DnsRecordSpec[]) => replace(await api.saveIntegration({ ...connOf(d), config: { ...d.config, records } }))
   const remove = async (d: IntegrationDetail, row: DnsRow) => {
-    if (!confirm(`Remove ${row.name} from the wanted records? The record on the server stays until the next apply, which removes it if it is Proxer’s.`)) return
+    if (!await ask(`Remove ${row.name} from the wanted records? The record on the server stays until the next apply, which removes it if it is Proxer’s.`, { action: 'Remove', danger: true })) return
     setError(null)
     try {
       if (row.job) { await changeStep(row.job, isStep(d, row.name, row.type), null); replace(await api.integration(d.id)) }
@@ -77,7 +78,7 @@ export default function Dns({ only }: { only?: string }) {
   }
   const adopt = async (d: IntegrationDetail, row: DnsRow) => {
     const it = row.item
-    if (!it?.have || !confirm(`Take over ${it.name} (${it.have_type ?? it.type} ${it.have})? Proxer may change this record from then on: the next apply sets it to ${it.want}. Nothing changes right now.`)) return
+    if (!it?.have || !await ask(`Take over ${it.name} (${it.have_type ?? it.type} ${it.have})? Proxer may change this record from then on: the next apply sets it to ${it.want}. Nothing changes right now.`, { action: 'Take over' })) return
     setError(null)
     try { replace(await api.adoptDnsRecord(d.id, { name: it.name, type: it.have_type ?? it.type, expected: it.have })) } catch (e) { setError((e as Error).message) }
   }

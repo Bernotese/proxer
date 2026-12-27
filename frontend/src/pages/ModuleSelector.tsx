@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { hubOf } from '../hub'
 import { InputField } from '../components/ModuleInputs'
@@ -44,7 +45,7 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
     onChange({ modules: modules.map((a) => (a === sel ? { ...a, inputs: { ...a.inputs, [key]: value } } : a)) })
   const takeOff = async (mod: Module, sel: ModuleSelection) => {
     const label = moduleLabel(moduleKey(sel), mod.name)
-    if (!window.confirm(`Remove ${label} from ${name}?\n\nA run does this on the machine now:\n${mod.remove!.map((s) => `- ${s}`).join('\n')}\n\nThen it leaves the spec, with its stored secrets. The module's notes say what stays on the machine.`)) return
+    if (!await ask(`Remove ${label} from ${name}?\n\nA run does this on the machine now:\n${mod.remove!.map((s) => `- ${s}`).join('\n')}\n\nThen it leaves the spec, with its stored secrets. The module's notes say what stays on the machine.`, { action: 'Remove from the machine', danger: true })) return
     try { go(`/jobs/${(await api.startJob('module-remove', name, { module: moduleKey(sel) })).id}`) } catch (e) { onError?.((e as Error).message) }
   }
   // What runs on this machine as edited (not yet saved): the baseline unless opted out or excluded, then its own.

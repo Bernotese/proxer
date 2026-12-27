@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote, Led } from '../components/ui'
 import { useRole } from '../me'
@@ -91,7 +92,7 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
-    if (!name || !window.confirm(`Remove ${name} from the inventory?\n\nIts spec file, stored module secrets and check results are deleted. The machine itself is not touched: software stays installed, and Proxer’s login stays there until you run “sudo bash bootstrap.sh --remove” on it. Download the bootstrap package first if you no longer have it.${await usageQuestion('machine', name)}`)) return
+    if (!name || !await ask(`Remove ${name} from the inventory?\n\nIts spec file, stored module secrets and check results are deleted. The machine itself is not touched: software stays installed, and Proxer’s login stays there until you run “sudo bash bootstrap.sh --remove” on it. Download the bootstrap package first if you no longer have it.${await usageQuestion('machine', name)}`, { action: 'Remove', danger: true })) return
     try {
       const r = await api.deleteHost(name)
       setFlash(`${name} was removed. ${r.note ?? ''}`)

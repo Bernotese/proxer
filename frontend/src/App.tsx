@@ -14,6 +14,8 @@ import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import Login from './pages/Login'
 import * as P from './lazyPages'
 import SessionExpired from './components/SessionExpired'
+import { ConfirmHost } from './components/Confirm'
+import { SavedHost } from './components/Saved'
 import { PendingCommitBar } from './components/SaveNote'
 import OpenChangesBar from './components/OpenChangesBar'
 import { useOpenChangesWatch } from './openChanges'
@@ -273,6 +275,8 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       <div id="overlays" />
       {me && <Setup />}
       {palette && <CommandPalette pages={pages} onClose={() => setPalette(false)} />}
+      <ConfirmHost />
+      <SavedHost />
       {help && (
         <Modal className="narrow" title="Proxer" onClose={() => setHelp(false)}>
           <div className="about-line">

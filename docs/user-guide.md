@@ -1186,8 +1186,8 @@ Destructive changes need an explicit tick on the rollout page:
 
 | Plan line | Cause | Needed |
 |---|---|---|
-| `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers, then a second confirmation that lists each VM, every disk that is deleted with it and its newest backup (as for a replace; a missing backup does not stop a destroy). This only works with an apply for *all* VMs, not for one. |
-| `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM, the reason and every disk that is deleted with it. The run is bound to exactly that: when the plan it makes at its start replaces anything else, it fails before it changes anything |
+| `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers, then a second confirmation that lists each VM, every disk that is deleted with it and its newest backup, and has the name typed (as for a replace; a missing backup does not stop a destroy). This only works with an apply for *all* VMs, not for one. |
+| `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM, the reason and every disk that is deleted with it; the name of the machine (or "2 machines") has to be typed before it goes on. The run is bound to exactly that: when the plan it makes at its start replaces anything else, it fails before it changes anything |
 | `error` | E.g. the disk would shrink, there is no template for the image, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
 | `unmanaged` | An [imported](#import-vms-that-already-exist-on-proxmox) VM that does not carry the `proxer` tag yet. Not an error: runs skip it. | Nothing, or hand it over on its machine page |
 
@@ -2899,7 +2899,7 @@ Logging out ends the session on the server too: a copied session cookie stops wo
 A token can have the property **Deletions need approval**. It then creates and changes on its own, but what deletes is
 kept until a person approves it. That is meant for AI agents.
 
-**Where you decide:** **Activity > Deletions** (`#/deletions`). The tab is there from the first request on; before
+**Where you decide:** **Activity > Deletions** (`#/deletions`). **Approve and delete** asks once more with the list of what goes. The tab is there from the first request on; before
 that the search and the link on the token card lead to the page. A waiting request is also shown under *What needs you* on the
 overview, and a [notification channel](#notifications) can tell you (*Deletion waits for approval*). The page
 shows what goes, which disks or data are lost, which token asked and when the request ends.
