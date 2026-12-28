@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import ClientDisconnect
 
-from . import __version__, auditlog, logs
+from . import __version__, auditlog, connectionchecks, logs
 from .access import Access, AccessDenied, Machines, changed_fields, check_request, check_run, need, run_machines
 from .access_api import register as register_access
 from .apps_api import AppIn
@@ -63,6 +63,7 @@ from .config import (
     WORKSPACE,
     proxer_public_key,
 )
+from .connectionchecks import ConnectionMonitor
 from .deletions import FILE_NAME as DELETIONS_FILE
 from .deletions import Approved, Deletions, Judge, approved
 from .deletions_api import register as register_deletions
@@ -252,6 +253,8 @@ engine.on_new_findings = notifier.new_findings
 engine.on_services = notifier.services_changed
 monitor = ServiceMonitor(store, engine, runner)
 monitor.on_changes = notifier.services_changed
+connection_monitor = ConnectionMonitor(store, engine, runner)
+connection_monitor.on_changes = notifier.connections_changed
 scheduler.on_missed = notifier.schedule_missed
 gitsync.on_failure = notifier.git_failed
 
@@ -345,6 +348,7 @@ async def lifespan(_: FastAPI):
             deploy_again(store, job)
     scheduler.start()
     monitor.start()
+    connection_monitor.start()
     engine.restores.start()
     gitsync.start()
     for job in runner.interrupted:  # failed while nobody was there to say so
@@ -358,6 +362,7 @@ async def lifespan(_: FastAPI):
     yield
     scheduler.stop()
     monitor.stop()
+    connection_monitor.stop()
     engine.restores.stop()
     gitsync.stop()
     notifier.flush(5)
@@ -3064,12 +3069,18 @@ def _integration_out(integ: Integration, state: dict | None = None) -> dict:
     proxy = st.get("proxy") or {}
     nas = st.get("nas") or {}
     pbs = st.get("pbs") or {}
+
+    def compared(report: dict) -> dict | None:  # one that ended before anything was read counts nothing
+        return None if report.get("error") and not report.get("items") else report.get("counts")
+
     return {**integ.model_dump(mode="json"), "label": cls.label if cls else integ.type,
             "capabilities": sorted(cls.capabilities) if cls else [], "status": st.get("status"),
-            "dns_counts": dns.get("counts"), "dns_checked": dns.get("checked"),
-            "proxy_counts": proxy.get("counts"), "proxy_checked": proxy.get("checked"),
-            "nas_counts": nas.get("counts"), "nas_checked": nas.get("checked"),
-            "pbs_counts": pbs.get("counts"), "pbs_checked": pbs.get("checked")}
+            "health": connectionchecks.view(store, integ, st, store.load_settings().connection_check_interval_min),
+            "alerts": connectionchecks.serious(st),
+            "dns_counts": compared(dns), "dns_checked": dns.get("checked"),
+            "proxy_counts": compared(proxy), "proxy_checked": proxy.get("checked"),
+            "nas_counts": compared(nas), "nas_checked": nas.get("checked"),
+            "pbs_counts": compared(pbs), "pbs_checked": pbs.get("checked")}
 
 
 def _get_integration(integration_id: str) -> Integration:
@@ -3090,8 +3101,10 @@ def _integration_error(e: IntegrationError) -> HTTPException:
 
 @app.get("/api/integrations")
 def list_integrations() -> dict:
-    """Connections to external applications, each with its provider's label and capabilities, the last
-    connection status and the counts of the last check."""
+    """Connections to external applications, each with its provider's label and capabilities, whether it answers
+    (``health``: state ok | failing = one failure so far | down | unknown, kind, message, checked, since, last_ok,
+    ``stale`` = not asked for too long, next), the alerts of a NAS (``alerts``), and the counts of the last comparison.
+    ``status``: how the last run or connection test ended."""
     state = store.load_integration_state()
     return {"integrations": [_integration_out(i, state.get(i.id) or {}) for i in store.list_integrations()],
             "broken": store.broken_integrations()}
@@ -3256,10 +3269,10 @@ def test_integration(integration_id: str, request: Request, draft: Integration |
     Answers ``{ok, message}``; a failed test is ``ok: false`` with the reason, not an HTTP error."""
     from .integrations import check_integration, instantiate, open_provider
 
-    provider = None
+    provider = saved = failure = None
     try:
         if draft is None:
-            _get_integration(integration_id)
+            saved = _get_integration(integration_id)
             provider = open_provider(store, vault, integration_id, _actor(request))
         else:
             draft = check_integration(draft)
@@ -3270,7 +3283,7 @@ def test_integration(integration_id: str, request: Request, draft: Integration |
             provider = instantiate(draft, secret)
         result = {"ok": True, "message": provider.test(), "kind": None}
     except IntegrationError as e:
-        result = {"ok": False, "message": str(e), "kind": e.kind}
+        result, failure = {"ok": False, "message": str(e), "kind": e.kind}, e
     finally:
         if provider is not None:
             provider.close()
@@ -3278,6 +3291,8 @@ def test_integration(integration_id: str, request: Request, draft: Integration |
     if draft is None:
         store.update_integration_state(integration_id, status={"ok": result["ok"], "message": result["message"],
                                                                "checked": result["checked"]})
+        if saved is not None and saved.enabled:
+            connectionchecks.heard(store, saved, failure, result["message"])
     log.info("connection test %s by %s: %s", integration_id, _actor(request), "ok" if result["ok"] else "failed")
     return result
 

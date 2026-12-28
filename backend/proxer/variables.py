@@ -30,6 +30,7 @@ SETTINGS_HELP: dict[str, str] = {
     "template_vmid_min": "Lowest VM ID for built templates",
     "template_vmid_max": "Highest VM ID for built templates",
     "drift_interval_min": "Minutes between drift checks (0 = off)",
+    "connection_check_interval_min": "Minutes between checks of the connections (0 = off)",
     "parallel_machines": "Machines a run that only reads works on at once (1 = one after the other)",
     "parallel_runs": "Runs that may go at the same time when they cannot meet (1 = one at a time)",
     "default_image": "Image of a machine that names none (new machines start with it)",

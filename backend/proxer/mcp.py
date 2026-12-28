@@ -677,8 +677,10 @@ TOOLS: list[Tool] = [
          sample="/api/job-defs/x/run", read_only=False),
     # --- integrations ------------------------------------------------------------------------
     Tool("list_integrations", "Connections to external applications (DNS servers: Pi-hole, AdGuard Home, Technitium, "
-                              "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS) with capabilities, last status "
-                              "and the counts of the last check.", "GET",
+                              "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS; Proxmox Backup Server) with "
+                              "capabilities, health (does it answer, asked every few minutes: state ok, failing = "
+                              "one failure, down; message, checked, stale), the alerts of a NAS and the counts of the "
+                              "last comparison (every hour, or by a check).", "GET",
          lambda a: "/api/integrations", sample="/api/integrations"),
     Tool("list_integration_types", "The providers a connection can use: type, capabilities, supported products and "
                                    "versions, what the credentials must be and the JSON Schema of `config`.", "GET",

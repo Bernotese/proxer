@@ -9,8 +9,8 @@ import type {
   DnsConfig, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, MachineRef, JobDefOut } from '../types'
 import { KeepFields } from './Backups'
 import { connOf } from './connections'
-import { connectionState } from './Integrations'
-import { when } from './jobUtils'
+import { connectionState } from './connections'
+import { ago, when } from './jobUtils'
 
 const ID_RE = /^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$/
 const ALL: HostScope = { all: true, names: [], tags: [], exclude: [] }
@@ -103,9 +103,10 @@ export default function IntegrationEditor({ id }: { id?: string }) {
           {state && detail && (
             <p className="muted row gap center wrap">
               <Led tone={state.tone} label={state.text} /> {detail.label} · <span className="mono small">{detail.endpoint}</span>
-              {detail.status && <span className={detail.status.ok ? '' : 'bad-text'}>· {detail.status.message} <span className="muted small">({when(detail.status.checked)})</span></span>}
+              · <span className={state.tone === 'bad' || state.tone === 'warn' ? `${state.tone}-text` : undefined}>{state.text}</span>{detail.enabled && detail.health && <span className="small" title={when(detail.health.checked)}>(asked {ago(detail.health.checked)})</span>}
             </p>
           )}
+          {state && detail?.enabled && detail.health && <p className="muted small">{state.why ?? detail.health.message}</p>}
         </div>
       </header>
       <ErrorBox error={error} />

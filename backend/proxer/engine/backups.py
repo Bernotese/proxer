@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from ..connectionchecks import heard_by_run
 from ..integrations import IntegrationError, open_provider, parse_config, provider_class
 from ..integrations.pbs import KEEP, PbsConfig, ProxmoxBackupServer, Settings
 from ..models import Host, Integration, JobDef, Machine
@@ -188,7 +189,7 @@ WORDS = {"datastore": "datastore", "prune": "retention job", "verify": "verify j
 class PbsRunner:
     """Check or apply the settings of backup connections. One broken connection does not stop the others."""
 
-    def __init__(self, engine: Engine, actor: str):
+    def __init__(self, engine: Engine, actor: str | None):
         self.engine, self.store, self.actor = engine, engine.store, actor
 
     def run(self, r: Reporter, ids: list[str] | None, apply: bool) -> bool:
@@ -241,10 +242,11 @@ class PbsRunner:
         r.log(f"  + certificate of {cfg.machine} pinned in the connection ({fingerprint(pem)})")
         return new
 
-    def one(self, r: Reporter, integ: Integration, apply: bool) -> dict:
-        """Check (and apply) one connection; the report is saved and returned."""
+    def one(self, r: Reporter, integ: Integration, apply: bool, save: bool = True) -> dict:
+        """Check (and apply) one connection; the report is returned and, with ``save``, kept."""
         report: dict[str, Any] = {"checked": time.time(), "mode": "apply" if apply else "check", "ok": False,
                                   "error": None, "items": [], "counts": dict.fromkeys(STATUSES, 0), "changed": 0}
+        failure: Exception | None = None
         r.log(f"── Backup server {integ.id}")
         p: ProxmoxBackupServer | None = None
         try:
@@ -273,14 +275,17 @@ class PbsRunner:
             r.log(f"  = {c['ok']} as wanted" + (f", {open_} to change" if open_ else ""))
             report.update(items=items, ok=not (apply and open_))
         except (IntegrationError, ProxmoxError, EngineError) as e:
-            report["error"] = str(e)
+            report["error"], failure = str(e), e
             r.log(f"  ✘ {e}")
         finally:
             if p is not None:
                 p.close()
         msg = report["error"] or f"{report['counts']['ok']} as wanted"
-        self.store.update_integration_state(integ.id, pbs=report, status={
-            "ok": report["ok"], "checked": report["checked"], "message": msg})
+        if save:
+            self.store.update_integration_state(integ.id, pbs=report, status={
+                "ok": report["ok"], "checked": report["checked"], "message": msg})
+            if failure is None or isinstance(failure, IntegrationError):
+                heard_by_run(self.store, integ, failure)
         r.event("pbs", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
                 counts=report["counts"])
         return report

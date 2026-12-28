@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import yamlcache
-from .models import Host, JobDef, Machine
+from .models import Host, Integration, JobDef, Machine
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -161,14 +161,19 @@ def _addresses(store: Store, m: Machine) -> set[str]:
 
 def _relied_on(store: Store, machines: list[Machine]) -> set[str]:
     """The machines behind the connections: name servers, the proxy, the NAS, the backup server."""
-    ends: set[str] = set()
-    out: set[str] = set()
-    for i in store.list_integrations():
-        host = (urlsplit(i.endpoint).hostname or "").lower()
-        ends |= {host, host.split(".")[0]}
-        if name := i.config.get("machine"):
-            out.add(str(name))
-    return out | {m.name for m in machines if _addresses(store, m) & ends}
+    addresses = {m.name: _addresses(store, m) for m in machines}
+    return {n for i in store.list_integrations() for n in _behind(i, addresses)}
+
+
+def _behind(i: Integration, addresses: dict[str, set[str]]) -> set[str]:
+    host = (urlsplit(i.endpoint).hostname or "").lower()
+    out = {n for n, known in addresses.items() if known & {host, host.split(".")[0]}}
+    return out | ({str(name)} if (name := i.config.get("machine")) else set())
+
+
+def behind(store: Store, i: Integration, machines: list[Machine]) -> set[str]:
+    """The machines of the workspace a connection leads to: usually one, none for a service outside of it."""
+    return _behind(i, {m.name: _addresses(store, m) for m in machines})
 
 
 def _near(store: Store, names: frozenset[str], known: dict[str, Machine], text: str) -> frozenset[str]:

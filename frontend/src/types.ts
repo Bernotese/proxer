@@ -237,6 +237,7 @@ export type Settings = {
   drift_interval_min: number
   /** how often the service checks of the modules are asked; 0 = only in runs */
   service_check_interval_min: number
+  connection_check_interval_min: number
   /** on how many machines a run that only reads works at once, 1 to 16; 1 = one after the other */
   parallel_machines: number
   /** How many runs go at once when they cannot meet; 1 = one at a time. */
@@ -783,7 +784,14 @@ export type Integration = {
   enabled: boolean
   config: Record<string, unknown>
 }
+/** How the last run or connection test ended. Whether the service answers is its health. */
 export type IntegrationStatus = { ok: boolean; message: string; checked: number }
+/** Whether an external service answers. failing: one failure so far; stale: not asked for too long, so it says nothing about now. */
+export type IntegrationHealth = {
+  state: 'ok' | 'failing' | 'down' | 'unknown'; kind: string | null; message: string
+  checked: number; since: number; last_ok: number | null; stale: boolean; next: number | null
+}
+export type NasAlert = { id?: string | null; level: string; text: string; since: number | null }
 export type DnsStatus = 'ok' | 'create' | 'update' | 'conflict' | 'delete' | 'foreign'
 export type DnsCounts = Record<DnsStatus, number>
 export type DnsItem = {
@@ -798,6 +806,7 @@ export type DnsReport = {
 }
 export type IntegrationOut = Integration & {
   label: string; capabilities: IntegrationCapability[]; status: IntegrationStatus | null
+  health: IntegrationHealth | null; alerts: NasAlert[]
   dns_counts: DnsCounts | null; dns_checked: number | null
   proxy_counts: ProxyCounts | null; proxy_checked: number | null
   nas_counts: NasCounts | null; nas_checked: number | null

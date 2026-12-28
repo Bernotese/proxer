@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { CertificateOut, Drift, HostOut, Job, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut, VMStatus } from '../types'
+import type { CertificateOut, Drift, HostOut, IntegrationOut, Job, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut, VMStatus } from '../types'
 import { emptyHost, emptyVM } from '../types'
+import { connectionState } from './connections'
 import { attention, failedRuns, headline, mergedHistory, nextSchedules, nodeUsage, pendingUpdates, todaysRuns, until, type DashboardData } from './dashboardUtils'
 
 const NOW = 1_800_000_000
@@ -22,6 +23,38 @@ const host = (name: string, ok: boolean | null, enabled = true): HostOut => ({
 })
 const data = (over: Partial<DashboardData> = {}): DashboardData =>
   ({ live: live({}), vms: [], hosts: [], jobs: [], updates: {}, drift: null, services: [], certificates: [], schedules: [], broken: {}, ...over })
+
+const service = (over: Partial<IntegrationOut> = {}): IntegrationOut => ({
+  id: 'home', name: 'AdGuard', type: 'adguard', endpoint: 'http://dns', credentials: {}, tls: { verify: true }, enabled: true, config: {}, label: 'AdGuard Home', capabilities: ['dns'], status: null, alerts: [],
+  health: { state: 'ok', kind: null, message: 'fine', checked: NOW, since: NOW, last_ok: NOW, stale: false, next: NOW + 300 },
+  dns_counts: null, dns_checked: null, proxy_counts: null, proxy_checked: null, nas_counts: null, nas_checked: null, pbs_counts: null, pbs_checked: null, ...over,
+})
+
+describe('external services', () => {
+  const health = (state: 'ok' | 'failing' | 'down', over = {}) => ({ state, kind: 'connect', message: 'refused the connection', checked: NOW, since: NOW, last_ok: null, stale: false, next: null, ...over })
+  it('names what does not answer, conflicts, differences and alerts, each with its page', () => {
+    const counts = { ok: 1, create: 1, update: 1, conflict: 2, delete: 0, foreign: 5 }
+    const items = attention(data({ connections: [service({ health: health('down'), dns_counts: counts }),
+      service({ id: 'nas', name: 'NAS', capabilities: ['nas'], alerts: [{ level: 'critical', text: 'Pool degraded', since: NOW }] })] }), NOW)
+    expect(items.map((i) => [i.tone, i.text, i.href])).toEqual([
+      ['bad', 'AdGuard does not answer', '#/integrations/home'], ['bad', 'NAS has an alert', '#/storage/nas'],
+      ['warn', '2 conflicts on AdGuard', '#/dns/home'], ['drift', 'AdGuard: 2 things not as wanted', '#/dns/home']])
+  })
+  it('does not tell a failed check of a service that is down twice', () => {
+    const jobs = [job('c1', 'failed', { action: 'dns-check', target: 'home', finished: NOW - 60 }), job('c2', 'failed', { action: 'dns-check', target: 'other', finished: NOW - 60 })]
+    expect(attention(data({ jobs, connections: [service({ health: health('down') })] }), NOW).map((i) => i.key)).toEqual(['run-c2', 'conn-home'])
+  })
+  it('is silent about one failure, a service that is switched off and one that is fine', () => {
+    expect(attention(data({ connections: [service({ health: health('failing') }), service({ enabled: false, health: health('down') }), service()] }), NOW)).toEqual([])
+  })
+  it('never calls an old answer reachable', () => {
+    expect(connectionState(service())).toEqual({ tone: 'ok', text: 'reachable' })
+    expect(connectionState(service({ health: { ...service().health!, checked: Date.now() / 1000 - 7300, stale: true } }))).toEqual({ tone: 'none', text: 'not known, last asked 2 h ago' })
+    expect(connectionState(service({ health: health('failing') }))).toEqual({ tone: 'warn', text: 'does not answer, is asked again', why: 'refused the connection' })
+    expect(connectionState(service({ health: health('down', { kind: 'auth', stale: true }) })).text).toBe('refuses the credentials')
+    expect(connectionState(service({ health: null })).tone).toBe('none')
+  })
+})
 
 describe('pendingUpdates', () => {
   it('adds packages and container images, and is 0 for a failed or missing report', () => {

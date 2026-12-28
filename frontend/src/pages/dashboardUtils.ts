@@ -1,7 +1,8 @@
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
 import { appHref, appState, waitingVersion } from '../apps'
-import type { AppOut, BackupOverview, CertificateOut, Deletion, Drift, HostOut, Job, NasUpdate, ScheduleRow, ServiceMachine, SpaceReport, StatusReport, UpdateReport, VMOut } from '../types'
+import type { AppOut, BackupOverview, CertificateOut, Deletion, Drift, HostOut, IntegrationOut, Job, NasUpdate, ScheduleRow, ServiceMachine, SpaceReport, StatusReport, UpdateReport, VMOut } from '../types'
+import { problemWord } from './connections'
 import { runTitle } from './jobUtils'
 
 /** Pending package and container image updates of one machine. */
@@ -89,6 +90,8 @@ export type DashboardData = {
   apps?: AppOut[]
   /** what tokens want to delete */
   deletions?: Deletion[]
+  /** the external services: whether they answer, what is on them that should not be, the alerts of a NAS */
+  connections?: IntegrationOut[]
   /** what the last space check found */
   space?: SpaceReport | null
   /** workspace files Proxer cannot read: kind → file → error */
@@ -97,6 +100,9 @@ export type DashboardData = {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const names = (list: string[], max = 3) => (list.length > max ? `${list.slice(0, max).join(', ')} and ${list.length - max} more` : list.join(', '))
+/** Levels of a NAS alert that mean something is broken (connectionchecks.BAD_LEVELS). */
+const BAD_ALERTS = new Set(['error', 'critical', 'alert', 'emergency'])
+const CONNECTION_CHECKS = new Set(['dns-check', 'proxy-check', 'nas-check', 'pbs-check'])
 const ORDER: Record<AttentionTone, number> = { bad: 0, warn: 1, drift: 2 }
 
 /** Everything that needs a person, worst first. Each item links to the page where it is dealt with. */
@@ -120,6 +126,7 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
   const unread = [...(d.space?.machines ?? []), d.space?.storages].some((x) => x?.error)
   for (const j of failedRuns(d.jobs, now)) {
     if (j.action === 'space-check' && full.length && !unread) continue  // told with the disks
+    if (CONNECTION_CHECKS.has(j.action) && d.connections?.some((c) => c.id === j.target && c.enabled && c.health?.state === 'down')) continue  // told by the service
     if (j.action.startsWith('app-') && d.apps?.some((a) => a.last_run?.id === j.id && appState(a).tone === 'bad')) continue  // told by the app
     items.push({ key: `run-${j.id}`, tone: 'bad', text: `Run failed: ${runTitle(j)}`, href: `#/jobs/${j.id}`, action: 'See the run' })
   }
@@ -148,6 +155,17 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     const down = m.checks.filter((c) => c.status === 'failed' && (c.source || !told.has(`${m.name}|${c.module}`)))
     if (down.length) items.push({ key: `services-${m.name}`, tone: 'bad', text: `${m.name}: ${down.length === 1 ? `${down[0].name} does not answer` : `${down.length} services do not answer`}`, detail: down.length === 1 ? down[0].reason : names(down.map((c) => c.name)), href: machineHref(m.name, kind), action: 'Look into it' })
     else if (m.error) items.push({ key: `services-${m.name}`, tone: 'warn', text: `${m.name}: the services could not be checked`, detail: m.error, href: machineHref(m.name, kind), action: 'Look into it' })
+  }
+  for (const c of (d.connections ?? []).filter((x) => x.enabled)) {
+    const name = c.name || c.id
+    if (c.health?.state === 'down') items.push({ key: `conn-${c.id}`, tone: 'bad', text: `${name} ${problemWord(c.health.kind)}`, detail: c.health.message, href: `#/integrations/${encodeURIComponent(c.id)}`, action: 'See the service' })
+    const counts: Partial<Record<string, number>> = c.dns_counts ?? c.proxy_counts ?? c.nas_counts ?? c.pbs_counts ?? {}
+    const page = c.capabilities.includes('backup') ? '#/backups' : `#/${c.capabilities.includes('dns') ? 'dns' : c.capabilities.includes('proxy') ? 'proxy' : 'storage'}/${encodeURIComponent(c.id)}`
+    if (counts.conflict) items.push({ key: `conn-conflict-${c.id}`, tone: 'warn', text: `${plural(counts.conflict, 'conflict')} on ${name}`, detail: 'Something that is not Proxer’s is there with other values', href: page, action: 'Settle it' })
+    const open = ['create', 'update', 'delete', 'error'].reduce((n, k) => n + (counts[k] ?? 0), 0)
+    if (open) items.push({ key: `conn-open-${c.id}`, tone: 'drift', text: `${name}: ${plural(open, 'thing')} not as wanted`, href: page, action: 'Compare' })
+    const bad = c.alerts.some((a) => BAD_ALERTS.has(a.level))
+    if (c.alerts.length) items.push({ key: `conn-alert-${c.id}`, tone: bad ? 'bad' : 'warn', text: c.alerts.length === 1 ? `${name} has an alert` : `${name} has ${c.alerts.length} alerts`, detail: names(c.alerts.map((a) => a.text), 2), href: page, action: 'See the NAS' })
   }
   for (const c of d.certificates) {
     const s = c.status

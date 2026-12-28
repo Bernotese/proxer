@@ -11,10 +11,11 @@ import time
 from collections.abc import Iterable
 from typing import Any, NamedTuple
 
+from . import connectionchecks
 from .engine import certs
 from .engine.service import Engine
 from .jobs import DONE
-from .models import Host, JobDef, Machine
+from .models import Host, Integration, JobDef, Machine
 from .notifications import NOT_COMPARED
 from .selfupdate import ReleaseWatch
 from .store import Store
@@ -37,6 +38,10 @@ CHECKS: dict[str, Info] = {
                     ("updates_interval_hours", "hours", 720)),
     "services": Info("Service checks", "Do the services of the modules answer?", "#/machines", ("service-check",),
                      ("service",), ("service_check_interval_min", "minutes", 1440)),
+    "connections": Info("External services", "Do the DNS servers, proxies, NAS and backup servers behind the "
+                        "connections answer, has the NAS an alert? Once an hour: is there what Proxer wants on them?",
+                        "#/integrations", ("dns-check", "proxy-check", "nas-check", "pbs-check"), ("connection",),
+                        ("connection_check_interval_min", "minutes", 1440)),
     "space": Info("Disk space", "How full the disks of the machines and the storages of Proxmox are", "#/storage",
                   ("space-check",), ("space_low", "run_failed")),
     "certificates": Info("Certificates", "Renews certificates in time", "#/certificates", ("certificate",),
@@ -96,6 +101,8 @@ class Checks:
         if ident == "services" and every:  # each machine has its own time (ServiceMonitor.run_due)
             views = [self.engine.service_state.view(n) for n in self.machines]
             nxt += [max((v["checked"] or 0) + every * 60, time.time()) for v in views if v["checks"]]
+        if ident == "connections" and every:  # and so has each connection
+            nxt += [max(h["next"], time.time()) for _, h, _ in self._health() if h and h["next"]]
         nxt += [max(own, time.time())] if own is not None else []
         return {
             "id": ident, "title": info.title, "text": info.text, "href": info.href, "on": on, "automatic": automatic,
@@ -198,6 +205,37 @@ class Checks:
         return _newest(v["checked"] for v in views), \
             _result("bad" if bad else "warn", ", ".join(text)) if text else \
             _result("ok", f"{_n(len(states), 'service')} {'answers' if len(states) == 1 else 'answer'}")
+
+    def _health(self) -> list[tuple[Integration, dict | None, dict]]:
+        """The enabled connections, each with its health and its state."""
+        states, every = self.store.load_integration_state(), self.settings.connection_check_interval_min
+        return [(i, connectionchecks.view(self.store, i, st := states.get(i.id) or {}, every), st)
+                for i in self.store.list_integrations() if i.enabled]
+
+    def _connections(self) -> tuple[float | None, dict | None]:
+        rows = self._health()
+        known = [(i, h) for i, h, _ in rows if h]
+        if not known:
+            return None, None
+        when = _newest(h["checked"] for _, h in known)
+        down = [i.name or i.id for i, h in known if h["state"] == "down"]
+        once = [i.name or i.id for i, h in known if h["state"] == "failing" and not h["stale"]]
+        old = [h for _, h in known if h["state"] == "unknown" or h["stale"] and h["state"] != "down"]
+        counts = [connectionchecks.report_of(i, st).get("counts") or {} for i, _, st in rows]
+        conflicts = sum(c.get("conflict", 0) for c in counts)
+        open_ = sum(c.get(k, 0) for c in counts for k in ("create", "update", "delete", "error"))
+        alerts = sum(len(connectionchecks.serious(st)) for _, _, st in rows)
+        text = [f"Cannot be used: {', '.join(down)}"] if down else []
+        text += [_n(conflicts, "conflict")] if conflicts else []
+        text += [f"{_n(alerts, 'alert')} of the NAS"] if alerts else []
+        text += [f"{_n(open_, 'difference')} to apply"] if open_ else []
+        text += [f"Failed once, asked again: {', '.join(once)}"] if once else []
+        if missing := len(rows) - len(known) + len(old):
+            text.append(f"{missing} not checked lately")
+        if text:
+            return when, _result("bad" if down else "warn", ", ".join(text))
+        return when, _result("ok", f"{_n(len(known), 'external service')} "
+                                   f"{'answers' if len(known) == 1 else 'answer'}")
 
     def _space(self) -> tuple[float | None, dict | None]:
         data = self.engine.space_state.load()

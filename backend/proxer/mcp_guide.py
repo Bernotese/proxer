@@ -321,6 +321,9 @@ Set one up
    NAS    start_job('nas-check', id)    get_nas(id)           start_job('nas-apply', id)
    A check changes nothing. Items are ok, create, update, delete, conflict, foreign or error.
 
+Is something wrong there? list_integrations: health says whether each service answers, *_counts.conflict what is in the
+way, alerts what a NAS warns about. Proxer asks by itself every few minutes and compares every hour; it only reads.
+
 Ownership
 Proxer changes and deletes only what it owns (created, imported or taken over). Something that exists and is
 not Proxer's is a `conflict` and is never overwritten. Taking it over is the user's decision:

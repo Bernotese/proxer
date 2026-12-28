@@ -623,6 +623,20 @@ a changing run works on, and drops answers that a run started in between may hav
 result go to the notification event `service`. The checks are kept per source: the machine's own modules, or
 `job:<id>` for the module list of a job. Deleting, destroying or replacing a machine forgets them.
 
+### Watching the connections
+
+`ConnectionMonitor` (`connectionchecks.py`, its own thread, not a run) asks every enabled connection each
+`connection_check_interval_min` minutes with the provider's own `test()`, and a NAS for its alerts. Once an hour it makes the comparison of a check
+(`one(..., apply=False, save=False)` of the runners) and stores the report, unless somebody else made one meanwhile. It writes nothing on
+a service and no ownership.
+
+What it knows is next to the runs' reports in `.proxer/integrations.json`: `health` (`ok`, `failing` = one failure, `down` = a
+second one at least 45 seconds later), `nas_alerts` and `told`. `health.target` is a hash of the connection and the version of its secret, so
+an answer about yesterday's address never counts today. Runs and connection tests report through `heard()` as well, and only the monitor tells: it
+compares what is known with `told` and sends what is new to the notification event `connection`. Refused credentials
+are tried after 15 minutes, then hourly (a product may lock the address out); HTTP 429 is an answer, not a failure.
+It skips a connection a run uses, or whose machine a run changes, and drops an answer that such a run may have spoiled.
+
 ### Drift
 
 - **Infrastructure:** a plan without applying. Each difference is an item with spec value and
@@ -799,7 +813,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/space` | Disks of the machines and storages of Proxmox at the last space check: size, used, free, percent, limit, `low`; `jobs` with a `space-check` step |
 | GET | `/api/service-checks[?history=true]` | Service checks per machine: last result, reason, answer time, since when, modules whose checks start with the next configure run (`waiting`); with `history` the last 24 hours |
 | GET | `/api/vulns[?severity=&fixable=]` | Last vulnerability scan per VM (`engine/vulns.py`: dpkg/apk inventory over SSH, host and container images, matched against OSV.dev, fix state from the apt candidates and registry digests) |
-| GET | `/api/integrations`, `/api/integrations/types` | Connections with provider label, capabilities, last status and DNS counts (`{integrations, broken}`); the providers with supported products, credentials help and the JSON Schema of their `config` |
+| GET | `/api/integrations`, `/api/integrations/types` | Connections with provider label, capabilities, `health` (does it answer: `state` ok, failing, down or unknown, `kind`, `message`, `checked`, `since`, `last_ok`, `stale`, `next`), the `alerts` of a NAS, and per kind the counts and time of the last comparison (`{integrations, broken}`); `status` is how the last run or test ended; the providers with supported products, credentials help and the JSON Schema of their `config` |
 | GET, PUT, DELETE | `/api/integrations/{id}` | One connection with its last DNS check (`dns`), the records Proxer owns (`owned`) and wants (`desired`); create or change it (`config` checked by the provider; the author needs read access to a new secret reference, also when the endpoint, the type or the TLS rules change; the secret's environment must allow jobs; `?create=true` answers 409 when the id exists); remove it (409 while a job step names it; nothing changes on the application) |
 | POST | `/api/integrations/{id}/test` | Connection test of the saved connection, or of the connection in the body (nothing saved; needs read access to its secret): `{ok, message, kind}` |
 | POST | `/api/integrations/{id}/dns/records` | The options of a step `dns-record`: adds it to the job `dns-records`. One commit, nothing on the server before the job or an apply runs. 422 when the name is wanted already |

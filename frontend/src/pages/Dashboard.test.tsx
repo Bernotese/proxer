@@ -36,6 +36,7 @@ function emptyApi() {
   vi.spyOn(api, 'certificates').mockResolvedValue({ certificates: [], broken: {} })
   vi.spyOn(api, 'schedules').mockResolvedValue([])
   vi.spyOn(api, 'apps').mockResolvedValue({ apps: [], broken: {} })
+  vi.spyOn(api, 'integrations').mockResolvedValue({ integrations: [], broken: {} })
   vi.spyOn(api, 'appSets').mockResolvedValue({ sets: [] })
   vi.spyOn(api, 'restoreTests').mockResolvedValue({ network: null, command: null, tests: [] })
   vi.spyOn(api, 'backups').mockResolvedValue({ checked: NOW, error: null, warn_hours: 48, machines: [], storages: [], connections: [] })

@@ -7,8 +7,8 @@ import { useRole } from '../me'
 import { go, takeFlash } from '../router'
 import type { IntegrationDetail } from '../types'
 import type { useConnections } from './connections'
-import { connectionState } from './Integrations'
-import { when } from './jobUtils'
+import { connectionState } from './connections'
+import { ago, when } from './jobUtils'
 
 const ABOUT = { dns: ['dns'], proxy: ['proxy'], nas: ['space', 'nas'] }
 type Action = 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
@@ -59,7 +59,7 @@ export default function ConnectionPage({ title, intro, path, only, data, kind, e
             <header className="net-conn-head">
               <div>
                 <h2><Led tone={state.tone} label={state.text} /> {d.name || d.id}</h2>
-                <p className="muted small">{d.label}, <span className="mono">{d.endpoint}</span>{d.status && !d.status.ok && <>. <span className="bad-text">{d.status.message}</span> ({when(d.status.checked)})</>}{!d.enabled && '. Disabled: runs leave it out.'}</p>
+                <p className="muted small">{d.label}, <span className="mono">{d.endpoint}</span>{d.enabled && d.health && <>, <span className={state.tone === 'bad' || state.tone === 'warn' ? `${state.tone}-text` : undefined}>{state.text}</span>{state.why && `: ${state.why}`} <span title={when(d.health.checked)}>(asked {ago(d.health.checked)})</span></>}{!d.enabled && '. Disabled: runs leave it out.'}</p>
               </div>
               <div className="row gap wrap">
                 {canWrite && d.enabled && <>

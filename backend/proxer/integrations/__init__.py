@@ -162,11 +162,11 @@ def instantiate(integration: Integration, secret: str | None, username: str | No
                transport or TEST_TRANSPORT)
 
 
-def open_provider(store: Any, vault: Any, integration_id: str, actor: str,
+def open_provider(store: Any, vault: Any, integration_id: str, actor: str | None,
                   transport: httpx.BaseTransport | None = None) -> Provider:
     """The provider of a saved connection, ready to use; close() it afterwards. Reads the credentials
-    from the secret store (audited as ``actor``) and refuses disabled connections, a missing secret and
-    a secret whose environment jobs may not use."""
+    from the secret store (audited as ``actor``; None = not audited, for what asks every few minutes) and refuses
+    disabled connections, a missing secret and a secret whose environment jobs may not use."""
     integration = _get(store, integration_id)
     if not integration.enabled:
         raise IntegrationError(f"connection '{integration_id}' is disabled", kind="config")

@@ -38,6 +38,7 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
+from ..connectionchecks import heard_by_run
 from ..integrations import IntegrationError, open_provider, parse_config, provider_class
 from ..integrations.nas import (
     GIB,
@@ -712,7 +713,7 @@ class NasRunner:
     """Check or apply the datasets and shares of connections. One broken connection does not stop the
     others."""
 
-    def __init__(self, store: Any, address: Callable[[Machine], str | None], actor: str):
+    def __init__(self, store: Any, address: Callable[[Machine], str | None], actor: str | None):
         self.store, self.address, self.actor = store, address, actor
 
     def targets(self, ids: list[str] | None) -> list[Integration]:
@@ -791,13 +792,14 @@ class NasRunner:
         self.store.update_integration_state(integration_id, nas_owned=owned.to_json())
 
     def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True,
-            only: JobShare | None = None) -> dict:
-        """Check (and apply) one connection; the report is saved and returned. Never raises for a
+            only: JobShare | None = None, save: bool = True) -> dict:
+        """Check (and apply) one connection; the report is returned and, with ``save``, kept. Never raises for a
         problem of the connection: that is the report's ``error``. ``only``: change what this step is about and
         judge that alone (``ok`` of the answer); the saved report is about the whole NAS all the same."""
         report: dict[str, Any] = {"checked": time.time(), "mode": "apply" if apply else "check", "ok": False,
                                   "error": None, "items": [], "counts": _counts([]), "changed": 0, "failed": 0}
         provider, mine = None, None
+        failure: IntegrationError | None = None
 
         def about(kind: str, key: str, action: str) -> bool:
             return only is None or only.changes(kind, key, action)
@@ -828,7 +830,7 @@ class NasRunner:
                 diff = Diff(cfg, nfs, have, owned, jobs)
             before = set(owned.from_job)
             owned.note_jobs(diff.items)
-            if apply or owned.from_job != before:
+            if apply or save and owned.from_job != before:
                 self._save(integ.id, owned)
             report["items"] = diff.items
             report["counts"] = counts = _counts(diff.items)
@@ -840,7 +842,7 @@ class NasRunner:
                 report["error"] = f"{counts['error']} item(s) cannot be done as wanted (see the items)"
             report["ok"] = report["error"] is None
         except IntegrationError as e:
-            report["error"] = str(e)
+            report["error"], failure = str(e), e
             r.log(f"  ✘ {integ.id}: {e}")
             log.warning("nas %s of connection %s failed: %s", report["mode"], integ.id, e)
         finally:
@@ -849,10 +851,12 @@ class NasRunner:
                     provider.close()
                 except Exception as e:  # noqa: BLE001 - closing must not change the result
                     log.debug("connection %s: close failed: %s", integ.id, type(e).__name__)
-        self.store.update_integration_state(
-            integ.id, nas=report,
-            status={"ok": report["ok"], "checked": report["checked"],
-                    "message": report["error"] or _summary(report["counts"])})
+        if save:
+            self.store.update_integration_state(
+                integ.id, nas=report,
+                status={"ok": report["ok"], "checked": report["checked"],
+                        "message": report["error"] or _summary(report["counts"])})
+            heard_by_run(self.store, integ, failure)
         r.event("nas", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
                 counts=report["counts"], items=[it for it in report["items"] if it["status"] not in ("ok", "foreign")])
         if only is not None:
