@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { saved } from '../components/Saved'
 import { ask } from '../components/Confirm'
+import DocsLink from '../components/DocsLink'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Field, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -12,9 +13,9 @@ import { useSection } from '../settingsDraft'
 import type { SecretEnv, User, UserRole } from '../types'
 
 const ROLE_TEXT: Record<UserRole, string> = {
-  admin: 'Everything: users, API tokens, settings and every secret.',
-  operator: 'Changes machines, images, modules and jobs and runs them. Secrets only where an environment grants it.',
-  viewer: 'Looks at everything (no secret values) and reads job logs. Secrets only where an environment grants it.',
+  admin: 'Everything, also users, settings and every secret.',
+  operator: 'Changes and runs machines, modules and jobs. Secrets only where an environment grants it.',
+  viewer: 'Only looks. Secrets only where an environment grants it.',
 }
 const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : 'never')
 
@@ -61,7 +62,7 @@ export default function Users({ section, minPassword = 8 }: { section?: string; 
       <header className="page-head">
         <div>
           <h1>Users</h1>
-          <p>Who can log in, and with which role. Access to secrets is set per environment under <a href="#/secrets">Secrets</a>.</p>
+          <p>Who can log in, and with which role. <DocsLink to="users" /></p>
         </div>
         <button className="primary" onClick={() => setAdding(true)}><Icon name="plus" />Add user</button>
       </header>
@@ -117,7 +118,7 @@ export default function Users({ section, minPassword = 8 }: { section?: string; 
             </tbody>
           </table>
         )}
-        <p className="muted small">The owner account <code>admin</code> is set with <code>proxer passwd</code> in the container. A new role, a new password or disabling logs that user out at once.</p>
+        <p className="muted small">A new role, a new password or disabling logs that user out at once.</p>
       </Card>
       <TokensCard onChanged={() => setTokens((n) => n + 1)} />
       <LoginProvider onChanged={load} />

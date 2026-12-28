@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Card, CodeBlock, ErrorBox } from '../components/ui'
 import { Icon } from '../components/icons'
 import { go } from '../router'
@@ -33,7 +34,7 @@ export default function CodeBrowser({ initial }: { initial: string }) {
       <header className="page-head">
         <div>
           <h1>Code</h1>
-          <p>The workspace as files: a git repository of plain YAML. Read-only here; the pages of Proxer, you or an AI in the repository change it.</p>
+          <p>The workspace as files, read-only here. <DocsLink to="workspace" /></p>
         </div>
       </header>
       <ErrorBox error={error} />

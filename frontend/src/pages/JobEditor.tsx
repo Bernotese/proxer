@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { api } from '../api'
 import { DnsMachinesFields, DnsRecordFields } from '../components/DnsFields'
+import DocsLink from '../components/DocsLink'
 import { CommandFields, HttpFields, WaitFields } from '../components/FreeStepFields'
 import { HostPicker } from '../components/HostPicker'
 import { InputField } from '../components/ModuleInputs'
@@ -101,7 +102,7 @@ export default function JobEditor({ id }: { id?: string }) {
         <div>
           <div className="muted small"><a href="#/jobs">Jobs</a> / {id ? <><a href={`#/jobs/def/${id}`}>{id}</a> / edit</> : 'new'}</div>
           <h1>{id ? `Edit ${jd.name || id}` : 'New job'}</h1>
-          <p className="muted">Saved as <code>jobs/{jd.id || '<id>'}.yaml</code> and committed. Stages run in order; the steps of a stage one after the other.</p>
+          <p className="muted">Stages and their steps run one after the other. <DocsLink to="jobs" /></p>
         </div>
         <div className="row gap">
           <button onClick={() => go(id ? `/jobs/def/${id}` : '/jobs')}>{canWrite ? 'Cancel' : 'Back'}</button>
@@ -119,7 +120,7 @@ export default function JobEditor({ id }: { id?: string }) {
         <Card title="Job">
           <div className="row gap">
             <Field label="Name"><input value={jd.name} placeholder={jd.id || 'Nightly configuration'} onChange={(e) => set(named(e.target.value))} /></Field>
-            <Field label="ID" hint={id ? 'The file name; cannot change' : 'The file name, from the name unless you type one: lowercase letters, digits, dots and dashes'}>
+            <Field label="ID" hint={id ? 'The file name; cannot change' : 'Lowercase letters, digits, dots and dashes'}>
               <input value={jd.id} disabled={!!id} placeholder="nightly-config" onChange={(e) => set({ id: e.target.value.toLowerCase() })} />
             </Field>
           </div>
@@ -174,7 +175,7 @@ function TemplateCard({ picked, ready, onPick }: { picked: JobTemplate | null; r
   return (
     <Card title="Start from">
       <fieldset className="choices job-templates" disabled={!ready}>
-        <legend className="muted">A template fills in the job below. Everything in it can be changed, and nothing is saved yet.</legend>
+        <legend className="muted">Fills in the job below. Nothing is saved yet.</legend>
         {options.map((o) => (
           <label key={o.title} className={picked === o.t ? 'choice picked' : 'choice'}>
             <input type="radio" name="job-template" checked={picked === o.t} onChange={() => onPick(o.t)} />
@@ -299,7 +300,7 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
       )}
       {step.action === 'space-check' && (
         <div className="stack tight">
-          <Field label="Warn when used (%)" hint="A disk or storage this full fails the step. Channels hear of it once, until there is space again">
+          <Field label="Warn when used (%)" hint="A disk or storage this full fails the step">
             <input type="number" min={1} max={99} value={typeof o.max_used === 'number' ? o.max_used : ''} placeholder="85" onChange={(e) => {
               const { max_used: _m, ...rest } = o
               set({ options: e.target.value ? { ...rest, max_used: Number(e.target.value) } : rest })
@@ -316,7 +317,7 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
               set({ options: e.target.value.trim() ? { ...rest, storage: e.target.value.trim() } : rest })
             }} />
           </Field>
-          <Field label="Mode" hint="Snapshot keeps the machine running; the others pause or stop it for a consistent copy">
+          <Field label="Mode" hint="Only Snapshot keeps the machine running">
             <select value={typeof o.mode === 'string' ? o.mode : 'snapshot'} onChange={(e) => opt('mode', e.target.value)}>
               <option value="snapshot">Snapshot</option><option value="suspend">Suspend</option><option value="stop">Stop</option>
             </select>
@@ -359,7 +360,7 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
             ))}
           </div>
           <div className="row gap wrap">
-            <Field label="Pilot machine" hint="Staged update: this machine first, the others one by one once it is healthy. The first machine that fails stops the step. Empty = no staging, no health check.">
+            <Field label="Pilot machine" hint="Goes first; the others follow one by one once it is healthy. Empty = all without a health check.">
               <input className="mono" list={pilots} value={typeof o.pilot === 'string' ? o.pilot : ''} placeholder={o.pilot === '' ? 'name a machine' : 'none'} onChange={(e) => {
                 const rest = { ...o }
                 delete rest.pilot
@@ -381,7 +382,7 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
         <div className="stack tight">
           <label className="check locked"><input type="checkbox" checked={false} disabled aria-describedby={lockedId} /> allow replacing VMs whose image, storage or node changed</label>
           <label className="check locked"><input type="checkbox" checked={false} disabled aria-describedby={lockedId} /> allow destroying VMs that left the spec</label>
-          <p id={lockedId} className="field-hint">Locked in jobs: both delete the VM and its disk, and a job runs unattended. Confirm them on the <a href="#/rollout">Rollout page</a>.</p>
+          <p id={lockedId} className="field-hint">Never in a job: both delete the VM and its disks. Confirm them on the <a href="#/rollout">Rollout page</a>.</p>
         </div>
       )}
       {step.action === 'drift' && (
@@ -412,9 +413,9 @@ function ModulePicker({ step, mods, secretsSet, onChange }: { step: PipelineStep
           <button className={list !== null ? 'active' : ''} onClick={() => onChange(list ?? [])}>These modules</button>
         </div>
       </div>
-      {list === null ? <p className="muted small">Runs the modules each machine has in its spec, baseline first.</p> : (
+      {list === null ? <p className="muted small">The modules each machine has, baseline first.</p> : (
         <>
-          <p className="muted small">Runs exactly these modules, with these inputs, on every matched machine (like a playbook). Secret inputs are stored outside git.</p>
+          <p className="muted small">Only these modules, with these inputs, on every matched machine.</p>
           {list.map((sel, i) => {
             const mod = byId[sel.id]
             const inputs = Object.entries(mod?.inputs ?? {})
@@ -481,7 +482,7 @@ function SchedulesCard({ jd, set }: CardProps) {
     <Card title="Schedules" actions={<button className="small" onClick={() => put([...s, '0 3 * * *'])}>+ Add</button>}>
       {s.length === 0 && <p className="muted small">No schedule: the job runs when you start it (or via the API).</p>}
       {s.map((c, i) => <CronRow key={i} cron={c} onChange={(v) => put(s.map((x, j) => (j === i ? v : x)))} onRemove={() => put(s.filter((_, j) => j !== i))} />)}
-      <p className="muted small">minute hour day month weekday, or @hourly, @daily, @weekly, @monthly. A run that cannot start because another one is busy waits up to 30 minutes.</p>
+      <p className="muted small">minute hour day month weekday, or @hourly, @daily, @weekly, @monthly. <DocsLink to="schedules" /></p>
     </Card>
   )
 }
@@ -516,7 +517,7 @@ function ApiCard({ jd, set, saved, token, setToken }: CardProps & { saved: boole
           )}
           <pre className="code small">{example}</pre>
           <div><button className="small" onClick={async () => { setCopied(await copy(example)); window.setTimeout(() => setCopied(false), 1500) }}>{copied ? 'Copied ✓' : 'Copy curl'}</button></div>
-          <p className="muted small">Or with a login/API token: <code>POST /api/job-defs/{jd.id || '<id>'}/run</code>. Header <code>X-Proxer-Token</code> or <code>?token=</code>; rate-limited.</p>
+          <p className="muted small">Other ways to start it: <DocsLink to="jobTrigger" /></p>
         </div>
       )}
     </Card>
@@ -543,8 +544,8 @@ export function NotifyCard({ jd, set }: CardProps) {
   return (
     <Card title="Notifications">
       <ErrorBox error={error} />
-      <p className="muted small">Which <a href="#/notifications">channels</a> are told when a run of this job ends. A channel gets one message per run, whatever the reasons.</p>
-      {names.length === 0 && !error && <p className="muted small">There is no channel yet. Discord, ntfy, e-mail and webhooks are added under <a href="#/notifications">Notifications</a>.</p>}
+      <p className="muted small">Which <a href="#/notifications">channels</a> are told when a run of this job ends.</p>
+      {names.length === 0 && !error && <p className="muted small">There is no channel yet. Add one under <a href="#/notifications">Notifications</a>.</p>}
       {names.map((n) => {
         const c = picked.find((x) => x.channel === n)
         const events = channels.find((x) => x.name === n)?.events
@@ -568,7 +569,7 @@ function ParamsCard({ jd, set }: CardProps) {
   const put = (params: JobDef['params']) => set({ params })
   return (
     <Card title="Parameters">
-      <p className="muted small">Variables a run can set (UI, API, webhook body <code>{'{"params": {...}}'}</code>). Use them as <code>{'${name}'}</code> in module inputs and options. Only declared names are accepted.</p>
+      <p className="muted small">Values a run can set, used as <code>{'${name}'}</code> in module inputs and options. <DocsLink to="jobParameters" /></p>
       {entries.map(([k, p]) => (
         <div key={k} className="row gap center">
           <code>{k}</code>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ask } from '../components/Confirm'
+import DocsLink from '../components/DocsLink'
 import { api } from '../api'
 import { fmtBytes } from '../components/LiveStatus'
 import { Card, ErrorBox, Field, Led } from '../components/ui'
@@ -48,7 +49,7 @@ export default function OwnBackupCard({ refresh = 0 }: { refresh?: number }) {
     <Card title="Proxer itself" actions={canWrite && !form && <button className="small" disabled={!!busy} onClick={run}>{busy ?? 'Back up now'}</button>}>
       <div className="stack tight">
         <ErrorBox error={error} />
-        <p className="muted small">Settings, history and secrets of Proxer, not your machines. Backed up every night into its own container.</p>
+        <p className="muted small">Settings, history and secrets of Proxer, not your machines. Every night. <DocsLink to="ownBackup" /></p>
         <ul className="nas-alerts">
           <li><Led tone={local.newest ? 'ok' : 'warn'} label={local.newest ? 'ok' : 'none yet'} />
             <span>In the container: {local.newest ? <>{local.count} {local.count === 1 ? 'backup' : 'backups'}, the newest <span title={when(local.newest.time)}>{ago(local.newest.time)}</span>, {fmtBytes(local.newest.size)}</> : 'none yet'}
@@ -60,7 +61,7 @@ export default function OwnBackupCard({ refresh = 0 }: { refresh?: number }) {
             {admin && !form && (target.nfs
               ? <span className="row gap"><button className="small" disabled={!!busy} onClick={() => setForm(true)}>Change…</button><button className="small" disabled={!!busy} onClick={stop}>Stop</button></span>
               : <button className="small primary" disabled={!!busy || !data.encrypted} title={data.encrypted ? undefined : 'Only encrypted backups leave the container: set a passphrase first (see above)'} onClick={() => setForm(true)}>Copy to the NAS…</button>)}</li>
-          <li><Led tone="none" /><span className="muted small">The workspace alone (the spec, without secrets and runs) can also go to a private git repository with every commit: <a href="#/settings/git">Settings › Git remote</a>.</span></li>
+                    <li><Led tone="none" /><span className="muted small">The workspace alone, without secrets, can also be mirrored: <a href="#/settings/git">Git remote</a>.</span></li>
         </ul>
         {form && <TargetForm keep={target.keep} nfs={target.nfs} managed={data.managed} busy={busy} onCancel={() => setForm(false)} onSave={setUp} />}
       </div>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import DocsLink from '../components/DocsLink'
 import FirstSteps from '../components/FirstSteps'
 import { seen } from '../answers'
 import { api } from '../api'
@@ -150,12 +151,12 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
             <h1>Machines</h1>
             {total > 0 && <MachineCounters facts={items} shown={shown.length} noStatus={live?.ok === false} filter={filter} onFilter={setFilter} />}
           </div>
-          <p>What runs on Proxmox, and hardware reached over SSH.</p>
+          <p>VMs and containers on Proxmox, and hardware reached over SSH. <DocsLink to="machines" /></p>
         </div>
         {canWrite && (
           <div className="row gap wrap">
-            <button title="Take VMs and containers that already exist on Proxmox into the spec. The import changes nothing on Proxmox." onClick={() => go('/import')}>Import from Proxmox</button>
-            <button title="A Linux machine that already runs, such as a Raspberry Pi: Proxer manages its software over SSH." onClick={() => go('/hosts/new')}><Icon name="plus" />Add hardware</button>
+            <button title="Take VMs and containers that already exist into the spec. Changes nothing on Proxmox." onClick={() => go('/import')}>Import from Proxmox</button>
+            <button title="A Linux machine that already runs, such as a Raspberry Pi" onClick={() => go('/hosts/new')}><Icon name="plus" />Add hardware</button>
             <button className="primary" onClick={() => go('/vms/new')}><Icon name="plus" />New machine</button>
           </div>
         )}
@@ -196,7 +197,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
         <section className="card" aria-label="No machines yet">
           <div className="empty">
             <h2>Create the first machine</h2>
-            <p className="muted">Build an OS image under Images, then create a machine: size it, pick an image and the modules to install.</p>
+            <p className="muted">It needs an image that is built.</p>
             <Readiness />
             <FirstSteps />
           </div>

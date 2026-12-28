@@ -37,7 +37,7 @@ export function ProxyHostFields({ conn, host, vms, taken, onChange }: {
   return (
     <div className="form">
       {optError && <p className="warn-text small" role="status">The proxy could not be read ({optError}): its own certificates and access lists are not offered.</p>}
-      <Field label="Domain names" hint={taken ? `${taken} is already in another proxy host.` : 'One per line or comma separated. The set of domains identifies the host: Proxer finds it again by them.'}>
+      <Field label="Domain names" hint={taken ? `${taken} is already in another proxy host.` : 'One per line or comma separated.'}>
         <ListInput className="mono" value={h.domains} placeholder="git.example.com" onChange={(domains) => set({ domains })} />
       </Field>
       <div className="row gap wrap">
@@ -51,7 +51,7 @@ export function ProxyHostFields({ conn, host, vms, taken, onChange }: {
           </select>
         </Field>
         {mode === 'vm' ? (
-          <Field label="Machine" hint="Its address is looked up at every check and apply: a VM’s static address, else the one Proxer last saw; a physical host’s own address.">
+          <Field label="Machine" hint="Its address is looked up at every check and apply.">
             <select value={h.vm ?? ''} onChange={(e) => set({ vm: e.target.value || null })}>
               <option value="" disabled>Choose…</option>
               {h.vm && !vms.some((v) => v.name === h.vm) && <option value={h.vm}>{h.vm} (not in the workspace)</option>}
@@ -63,7 +63,7 @@ export function ProxyHostFields({ conn, host, vms, taken, onChange }: {
         )}
         <Field label="Port"><input className="num" type="number" min={1} max={65535} value={h.forward_port || ''} onChange={(e) => set({ forward_port: Number(e.target.value) })} /></Field>
       </div>
-      <Field label="Certificate" hint="From the secret store: Proxer uploads it to the proxy and replaces it there when the store holds a newer one. On the proxy: one it issued or holds itself; Proxer only assigns it.">
+      <Field label="Certificate" hint="From the secret store, Proxer also renews it on the proxy.">
         <select value={cert} onChange={(e) => set({ certificate: e.target.value || null })}>
           <option value="">none (http only)</option>
           {!known && <option value={cert}>{certLabel(cert)}</option>}
@@ -85,7 +85,7 @@ export function ProxyHostFields({ conn, host, vms, taken, onChange }: {
         </Field>
         <label className="check"><input type="checkbox" checked={h.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled</label>
       </div>
-      <Field label="Advanced configuration (optional)" hint="Extra nginx configuration for this host, as in NPM’s Advanced tab. NPM lets only administrators set it.">
+      <Field label="Advanced configuration (optional)" hint="Extra nginx configuration. NPM lets only administrators set it.">
         <textarea className="mono" rows={3} spellCheck={false} value={h.advanced_config} onChange={(e) => set({ advanced_config: e.target.value })} />
       </Field>
     </div>

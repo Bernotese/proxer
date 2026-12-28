@@ -11,6 +11,7 @@ import pytest
 from test_api import env  # noqa: F401 - pytest fixture
 from test_installer import _install_function
 
+from proxer.config import DOCS_SITE
 from proxer.updatecheck import Paths, UpdateCheck, github_repo, read_rollback, repo_label
 
 REPO = "https://github.com/Bernotese/proxer.git"
@@ -96,7 +97,7 @@ def test_update_available(tmp_path: Path):
     assert changes["compare_url"] == "https://github.com/Bernotese/proxer/compare/v0.12.0...v0.13.0"
     assert [p["command"] for p in s["procedure"]["steps"]][1:] == ["proxer-update", "proxer-rollback"]
     assert "install/proxer.sh" in s["procedure"]["steps"][0]["command"]
-    assert s["procedure"]["docs"].endswith("docs/user-guide.md#14-updating-proxer")
+    assert s["procedure"]["docs"] == DOCS_SITE + "operate/update/"
 
 
 def test_the_answer_of_the_repository_is_kept_for_a_while(tmp_path: Path):

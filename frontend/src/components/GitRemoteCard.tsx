@@ -4,6 +4,7 @@ import { api } from '../api'
 import GoodToKnow from './GoodToKnow'
 import type { GitRemote, GitRemoteStatus } from '../types'
 import { CopyCode } from './CopyCode'
+import DocsLink from './DocsLink'
 import { remoteState, remoteUnsaved, remoteUrlProblem } from './gitRemote'
 import { Card, ErrorBox, Field, FormArea, Led } from './ui'
 
@@ -58,13 +59,11 @@ export function GitRemoteCard({ remote, onChange, admin, savedEpoch }: {
       <ErrorBox error={error} />
       <div className="form">
         <p className="muted small">
-          Proxer can mirror the workspace in a private git repository (GitHub, GitLab, Gitea, Forgejo, a bare repository on a server):
-          every commit is pushed there in the background. Proxer only pushes and never forces: nothing on the remote is overwritten.
-          Secrets are not part of the workspace repository and are not pushed.
+                    Pushes every commit to a private git repository, without secrets. <DocsLink to="gitRemote" />
         </p>
         <div className="field">
           <span className="field-label">1. Add Proxer's public key to the repository</span>
-          <span className="field-hint">As a deploy key <strong>with write access</strong>. The private half stays in the container and is used for nothing else.</span>
+          <span className="field-hint">As a deploy key <strong>with write access</strong>.</span>
           {st && <div><CopyCode text={st.public_key} /></div>}
         </div>
         <FormArea readOnly={!admin}><div className="form">
@@ -100,7 +99,7 @@ export function GitRemoteCard({ remote, onChange, admin, savedEpoch }: {
             </span></div>
           </div>
         )}
-        {st?.host_keys.length ? <p className="muted small">Compare the fingerprint with the one your git server publishes. If the remote shows another host key later, Proxer stops pushing until you forget the stored one.</p> : null}
+        {st?.host_keys.length ? <p className="muted small">Compare the fingerprint with the one your git server publishes.</p> : null}
         {admin && st && (
           <div className="row gap center">
             <button type="button" onClick={newKey} disabled={!!busy}>{busy === 'key' ? 'Creating…' : 'New key'}</button>

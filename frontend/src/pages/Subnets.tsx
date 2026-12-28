@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ask } from '../components/Confirm'
+import DocsLink from '../components/DocsLink'
 import { seen } from '../answers'
 import { api } from '../api'
 import GoodToKnow from '../components/GoodToKnow'
@@ -39,7 +40,7 @@ function List() {
       <header className="page-head">
         <div>
           <h1>Addresses</h1>
-          <p>Your subnets, who uses which address, and which ones Proxer may give out.</p>
+          <p>Who uses which address, and which ones Proxer may give out. <DocsLink to="addresses" /></p>
         </div>
         {canWrite ? add : <ReadOnlyNote role={role} />}
       </header>
@@ -51,7 +52,7 @@ function List() {
         {data && !data.subnets.length && (
           <Card>
             <Empty title="No subnets yet" action={canWrite ? add : undefined}>
-              Name your network and a range your router does not hand out. New machines then get their address from it with one click.
+              Name your network and a range your router does not hand out.
             </Empty>
           </Card>
         )}
@@ -234,7 +235,7 @@ function Editor({ id, draft }: { id?: string; draft?: string }) {
               {!id && <Field label="ID" hint={idError || 'Names the file subnets/<id>.yaml.'}><input className="mono" value={net.id} placeholder="lan" autoFocus onChange={(e) => set({ id: e.target.value.trim() })} /></Field>}
               <Field label="Name"><input value={net.name} placeholder="Home network" onChange={(e) => set({ name: e.target.value })} /></Field>
               <Field label="Network (CIDR)"><input className="mono" value={net.cidr} placeholder="192.168.1.0/24" onChange={(e) => set({ cidr: e.target.value.trim() })} /></Field>
-              <Field label="Gateway" hint="Set on a machine's first card. Empty for a network without a way out."><input className="mono" value={net.gateway ?? ''} placeholder="192.168.1.1" onChange={(e) => set({ gateway: e.target.value.trim() || null })} /></Field>
+              <Field label="Gateway" hint="Empty for a network without a way out."><input className="mono" value={net.gateway ?? ''} placeholder="192.168.1.1" onChange={(e) => set({ gateway: e.target.value.trim() || null })} /></Field>
               <div className="row gap">
                 <Field label="Bridge">
                   <select value={net.bridge ?? ''} onChange={(e) => set({ bridge: e.target.value || null })}>

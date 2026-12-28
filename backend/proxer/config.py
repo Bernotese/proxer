@@ -21,6 +21,8 @@ BACKUP_PASSPHRASE_FILE = Path(os.environ.get("PROXER_BACKUP_PASSPHRASE_FILE", CO
 SSH_KEY = Path(os.environ.get("PROXER_SSH_KEY", CONFIG_DIR / "ssh" / "id_ed25519"))
 # The workspace's git remote: Proxer's key pair for it (id_ed25519, id_ed25519.pub) and its known_hosts.
 GIT_SYNC_DIR = Path(os.environ.get("PROXER_GIT_SYNC_DIR", CONFIG_DIR / "git-sync"))
+# The documentation the UI links to. The same address is in frontend/src/docTargets.json (a test compares them).
+DOCS_SITE = "https://bernotese.github.io/proxer-docs/"
 STATIC_DIR = Path(os.environ.get("PROXER_STATIC", Path(__file__).parent / "static"))
 # Only for setups where a reverse proxy (Authelia, Authentik, ...) already does the login.
 AUTH_DISABLED = os.environ.get("PROXER_AUTH", "on").lower() in {"off", "0", "false", "disabled"}

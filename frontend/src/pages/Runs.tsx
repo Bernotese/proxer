@@ -1,6 +1,7 @@
 import { useEffect, useState, useReducer } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Card, Empty, ErrorBox } from '../components/ui'
 import { Icon } from '../components/icons'
 import { IconTile, runLook } from '../components/looks'
@@ -42,7 +43,7 @@ export default function Runs({ state }: { state?: string }) {
       <header className="page-head">
         <div>
           <h1>Runs</h1>
-          <p>What Proxer did, newest first.</p>
+          <p>What Proxer did, newest first. <DocsLink to="runs" /></p>
         </div>
       </header>
       <ErrorBox error={error} />

@@ -115,7 +115,7 @@ function TagsDialog({ picked, onClose, onDone }: { picked: MachineItem[]; onClos
             </fieldset>
           )}
           {both && <p className="warn small">#{both} is in both lists.</p>}
-          <p className="muted small">One commit for all. Jobs that pick machines by tag use the new tags at once; Proxmox shows them after the next rollout.</p>
+          <p className="muted small">Jobs that pick machines by tag use the new tags at once, Proxmox after the next rollout.</p>
         </div>
         <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
           <button type="button" onClick={onClose}>Cancel</button>

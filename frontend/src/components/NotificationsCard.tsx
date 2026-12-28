@@ -52,7 +52,7 @@ export function NotificationsCard({ channels, hooks, jobs, publicUrl, admin, onC
   return (
     <Card id="s-channels" title="Channels">
       <p className="muted small">Changes count after <strong>Save &amp; commit</strong>.</p>
-      {channels.length === 0 && <Empty title="No channel yet">Nothing is sent. A Discord channel needs nothing but its webhook URL. A job can also name a channel for its own runs.</Empty>}
+      {channels.length === 0 && <Empty title="No channel yet">Nothing is sent. A Discord channel needs only its webhook URL.</Empty>}
       {channels.length > 0 && !publicUrl && <p className="warn-text small">Set the <a href="#/settings/proxer">Public URL</a> to get links in the messages.</p>}
       {channels.map((c, i) => {
         const t = tests[i], last = status[c.name]
@@ -117,7 +117,7 @@ function ChannelForm({ channel: c, hooks, events, onHook, onChange }: { channel:
             : <SecretField label="Secret with the topic" hint="The value of this entry is the topic." value={c.topic_secret} placeholder="ntfy/topic" onChange={(v) => onChange({ ...c, topic_secret: v })} />}
         </div>
         <label className="check"><input type="checkbox" checked={c.topic_secret !== null} onChange={(e) => onChange({ ...c, topic: e.target.checked ? null : '', topic_secret: e.target.checked ? '' : null })} /> Keep the topic in the secret store</label>
-        {c.topic_secret === null && !c.secret && <p className="warn-text small">Without access control on the server, anyone who knows the topic can read the messages and send their own: keep it in the secret store.</p>}
+        {c.topic_secret === null && !c.secret && <p className="warn-text small">Anyone who knows the topic can read the messages and send their own, unless the server has access control: keep it in the secret store.</p>}
         <SecretField label="Access token (optional)" hint="Name of the entry with a token (tk_…)." value={c.secret ?? ''} placeholder="ntfy/token" onChange={(v) => onChange({ ...c, secret: v || null })} />
         {c.secret && c.url.toLowerCase().startsWith('http://') && <p className="warn-text small">Plain http: the token crosses the network unencrypted.</p>}
         {c.url.toLowerCase().startsWith('https://') && <TlsFields tls={c.tls} onChange={(tls) => onChange({ ...c, tls })} />}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { plural } from '../hub'
 import { api, type ApiError } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Badge, Card, Empty, ErrorBox, Led, ReadOnlyNote } from '../components/ui'
 import { Icon } from '../components/icons'
 import { go, setFlash } from '../router'
@@ -55,7 +56,7 @@ export default function ImportVms() {
         <div>
           <a className="muted small" href="#/machines">← Machines</a>
           <h1>Import from Proxmox</h1>
-          <p className="muted">Takes machines that already exist on Proxmox into the workspace. Nothing changes on Proxmox.</p>
+          <p className="muted">Takes machines that already exist into the workspace. Nothing changes on Proxmox. <DocsLink to="import" /></p>
         </div>
         {!preview && <button onClick={load}><Icon name="loop" /> Refresh</button>}
       </header>
@@ -65,7 +66,7 @@ export default function ImportVms() {
 
       {rows && !preview && (
         <Card title="1. Pick the machines" actions={<span className="muted small">{importable.length} importable · {rows.length - importable.length} not</span>}>
-          <p className="muted small">One is missing? Proxer’s API token usually sees only its own pool. Add it to that pool in Proxmox (Datacenter &gt; Pools &gt; proxer &gt; Members), then refresh. That changes nothing on the machine.</p>
+          <p className="muted small">One is missing? Add it to Proxer’s pool in Proxmox (Datacenter &gt; Pools &gt; proxer &gt; Members), then refresh.</p>
           {rows.length === 0
             ? <Empty title="Nothing found">Proxmox shows no VM or container to Proxer’s API token.</Empty>
             : (
@@ -97,15 +98,15 @@ export default function ImportVms() {
       {preview && (
         <div className="stack">
           <Card title="2. Review what would be written">
-            <p className="muted small">Read from Proxmox just now. Each machine becomes <code>vms/&lt;name&gt;.yaml</code> with <code>imported: true</code>. What a spec cannot hold is listed and stays on Proxmox as it is.</p>
+            <p className="muted small">Each machine becomes <code>vms/&lt;name&gt;.yaml</code>. What a spec cannot hold is listed and stays on Proxmox as it is.</p>
             <div className="stack">
               {preview.map((e) => <Entry key={e.vmid} e={e} name={names[e.vmid] ?? e.name} onRename={(n) => rename(e.vmid, n)} onApply={() => review()} busy={busy} />)}
             </div>
           </Card>
           <Card title="3. Confirm">
             <div className="warn stack-tight" role="note">
-              <span><strong>The import does not change the machines.</strong> Proxer only touches VMs that carry the <code>proxer</code> tag, and containers that carry <code>proxer-ct</code> too. An imported machine without it shows up as “not managed” in the plan and stays read-only: no apply, no modules, no power actions.</span>
-              <span>Handing a machine over is a separate step for an admin on its machine page (“Let Proxer manage this VM” or “… this container”). It adds the tag; after that the plan may propose changes (never a replace or a destroy of an imported machine because of its image).</span>
+              <span><strong>The import does not change the machines.</strong> Without Proxer’s tag they are “not managed”, and Proxer only reads them.</span>
+              <span>An admin hands a machine over on its page. From then on the plan may propose changes, but never a replace. <DocsLink to="manage" /></span>
             </div>
             {conflicts.length > 0 && <p className="bad-text" role="alert">{conflicts.length === 1 ? '1 machine' : `${conflicts.length} machines`} cannot be imported as {conflicts.length === 1 ? 'it is' : 'they are'}. Fix the name or go back and unpick them; nothing is written while a conflict is open.</p>}
             <div className="row gap" style={{ justifyContent: 'flex-end', marginTop: 12 }}>

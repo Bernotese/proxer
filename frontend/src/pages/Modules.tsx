@@ -16,6 +16,7 @@ import { baseId, isStored, moduleKey, moduleLabel, pickable } from '../modules'
 import { go } from '../router'
 import { useRole } from '../me'
 import AddToMachine from '../components/AddToMachine'
+import DocsLink from '../components/DocsLink'
 import type { Baseline, InputUse, Module, ModuleDetail, ModuleSelection, Variables } from '../types'
 import { HubModuleDialog, HubView, RemoveModuleDialog } from './Hub'
 import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns, varMachineHref } from './Variables'
@@ -87,7 +88,7 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
               </span>
             )}
           </div>
-          <p>What sets up software on your machines. A module changes only what differs.</p>
+          <p>What sets up software on your machines. <DocsLink to="modules" /></p>
         </div>
         {canWrite && <button className="primary" onClick={() => go('/modules/new')}><Icon name="plus" /> New module</button>}
       </header>
@@ -242,7 +243,7 @@ function ModuleMatrix({ mods }: { mods: Module[] }) {
         </table>
       </div>
       {unused > 0 && <p className="muted small">{unused} module{unused === 1 ? '' : 's'} in the filter {unused === 1 ? 'is' : 'are'} not used by any machine and not shown.</p>}
-      <p className="muted small">Hover a cell for its values; every value with its source is under <a className="accent" href="#/variables/machine">Variables</a>.</p>
+      <p className="muted small">Hover a cell for its values. All of them are under <a className="accent" href="#/variables/machine">Variables</a>.</p>
     </Card>
   )
 }
@@ -511,21 +512,21 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
             <p className="lead">{m.description}</p>
             <h2>What it does on the machine</h2>
             <EffectList effects={m.effects ?? []} ports={m.ports} onStep={openStep} />
-            {(m.effects ?? []).some((e) => e.kind === 'command' || e.kind === 'container') && <p className="muted small">Read from the steps. A command can change more than its name says; the step shows it in full.</p>}
+            {(m.effects ?? []).some((e) => e.kind === 'command' || e.kind === 'container') && <p className="muted small">A command can change more than its name says; the step shows it in full.</p>}
             {m.notes && <><h2>Notes</h2>{m.notes.split(/\n\s*\n/).map((para, i) => <p key={i} className="muted token">{para}</p>)}</>}
-            {m.helper && <p className="muted">Databases for apps: when an app uses this server, Proxer creates a database and a user of its own for it. Removing the app keeps its data. Proxer does this with the module {all.some((x) => x.id === m.helper) ? <a className="accent" href={`#/modules/${m.helper}`}>{m.helper}</a> : m.helper}, which it adds by itself.</p>}
-            {!!m.helper_for?.length && <p className="muted">The lists of modules leave it out, because nobody has to pick it. It belongs to {m.helper_for.map((id, i) => <Fragment key={id}>{i > 0 && ', '}{all.some((x) => x.id === id) ? <a className="accent" href={`#/modules/${id}`}>{id}</a> : id}</Fragment>)}.</p>}
+            {m.helper && <p className="muted">Apps can use this server: each gets a database and a user of its own, through the module {all.some((x) => x.id === m.helper) ? <a className="accent" href={`#/modules/${m.helper}`}>{m.helper}</a> : m.helper}. <DocsLink to="databaseModule" /></p>}
+            {!!m.helper_for?.length && <p className="muted">Proxer adds it by itself. It belongs to {m.helper_for.map((id, i) => <Fragment key={id}>{i > 0 && ', '}{all.some((x) => x.id === id) ? <a className="accent" href={`#/modules/${id}`}>{id}</a> : id}</Fragment>)}.</p>}
             {m.homepage && <p className="small token"><Icon name="link" size={13} /> <a className="accent" href={m.homepage} target="_blank" rel="noreferrer">{m.homepage}</a></p>}
-            <p className="muted small">{hub.state === 'hub' ? <>From the hub, unchanged. <em>Edit</em> changes your copy in the workspace; it then counts as modified, and an update asks which version to keep.</>
-              : hub.state === 'modified' ? <>From the hub, changed in this workspace. An update asks whether to take the new version or keep yours.</>
-                : <>A module of your own: it lives only in <code>modules/{m.id}/</code> of this workspace.</>}</p>
+            <p className="muted small">{hub.state === 'hub' ? <>From the hub, unchanged.</>
+              : hub.state === 'modified' ? <>From the hub, changed here. An update asks which version to keep.</>
+                : <>A module of your own, in <code>modules/{m.id}/</code>.</>}</p>
           </section>
 
           <section id="mod-steps" className="card">
-            <header className="card-head"><h2>How it runs</h2><span className="muted small">in this order; click a step for its check, its parameters and its code</span></header>
+            <header className="card-head"><h2>How it runs</h2><span className="muted small">in this order; click a step for its code</span></header>
             <StepTimeline steps={m.step_info} inputs={m.inputs} anchor="mod-step" />
             {handlers.length > 0 && <>
-              <h3 className="muted">At the end <span className="small">(once, and only if a step that names it changed something)</span></h3>
+              <h3 className="muted">At the end <span className="small">(only after a change)</span></h3>
               <StepTimeline steps={handlers.map(([k, s]) => ({ ...s, label: k }))} inputs={m.inputs} handler />
             </>}
           </section>
@@ -570,14 +571,14 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
               : <>It is added under Machines → a machine → Modules.</>}</p>}
             {usage && inputs.length > 0 && <>
               <ModuleValuesTable meta={usage.meta} cols={usage.cols} />
-              <div className="var-legend muted small"><SourceTag source="default" /><SourceTag source="baseline" /><SourceTag source="machine" /><span>Column headers lead to the machine or the baseline, where you change a value.</span></div>
+              <div className="var-legend muted small"><SourceTag source="default" /><SourceTag source="baseline" /><SourceTag source="machine" /><span>To change a value, click its column header.</span></div>
             </>}
-            {usage && !inputs.length && <p className="muted small">The module has no inputs; it does the same on every machine.</p>}
+            {usage && !inputs.length && <p className="muted small">The module has no inputs.</p>}
           </section>
 
           {!!m.checks?.length && (
             <section id="mod-checks" className="card">
-              <header className="card-head"><h2>Service checks</h2><span className="muted small">asked at the end of a run and then every few minutes: does it really answer?</span></header>
+              <header className="card-head"><h2>Service checks</h2><span className="muted small">asked after a run and then every few minutes</span></header>
               <ul className="svc-list">
                 {m.checks.map((c, i) => {
                   const kind = CHECK_KINDS.find((k) => k in c) ?? ''
@@ -589,7 +590,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
 
           {!!m.remove?.length && (
             <section id="mod-remove" className="card">
-              <header className="card-head"><h2>Removal</h2><span className="muted small">what a run does to take it off a machine (Machines → a machine → Modules)</span></header>
+              <header className="card-head"><h2>Removal</h2><span className="muted small">what takes it off a machine</span></header>
               <ol className="small">{m.remove.map((s, i) => <li key={i}>{s}</li>)}</ol>
             </section>
           )}
@@ -630,7 +631,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
                   <Icon name={from === 'baseline' ? 'shield' : 'server'} size={12} /> {n}{m.drift_on.includes(n) ? ' · drift' : ''}</a>
               })}
             </div>
-            {m.in_baseline && <p className="muted small">In the baseline, so every machine that takes the baseline gets it (<a className="accent" href="#/modules/~baseline">edit baseline</a>).</p>}
+            {m.in_baseline && <p className="muted small">In the baseline (<a className="accent" href="#/modules/~baseline">edit</a>).</p>}
           </Card>
           <UsageCard kind="module" id={m.id} title="Other references" quiet skip={['vm', 'host', 'module']} />
         </div>

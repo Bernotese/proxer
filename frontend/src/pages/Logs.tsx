@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Card, ErrorBox } from '../components/ui'
 import type { LogLevel, LogLine } from '../types'
 
@@ -43,7 +44,7 @@ export default function Logs() {
       <header className="page-head">
         <div>
           <h1>System log</h1>
-          <p>What Proxer itself did and what went wrong. The log of a run is on its page under <a href="#/runs">Runs</a>.</p>
+          <p>What Proxer itself did. The log of a run is under <a href="#/runs">Runs</a>. <DocsLink to="logs" /></p>
         </div>
       </header>
       <ErrorBox error={error} />
@@ -68,7 +69,7 @@ export default function Logs() {
             </div>
           ))}
         </div>
-        <p className="muted small">The last 2000 lines since Proxer started are kept here. The full log is in the journal of the container: <code>journalctl -u proxer</code>. Secrets are never logged.</p>
+        <p className="muted small">The last 2000 lines since the start. All of them: <code>journalctl -u proxer</code> in the container.</p>
       </Card>
     </>
   )

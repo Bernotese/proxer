@@ -1,9 +1,10 @@
 """What each function of Proxer needs before it works, and whether that is there (GET /api/needs).
 
 One entry per function: what it does, its needs with their state, what happens without them, and what is good to know
-before somebody relies on it. The texts are in ``FEATURES``, the checks in ``Checker``. The UI shows an entry on the
-page of the function and all of them on the page Requirements; an agent reads the same through MCP. The section "What
-needs what" of docs/user-guide.md has the same functions (a test compares them).
+before somebody relies on it. These texts are short, the explanation is on the page of the documentation in ``doc``.
+They are in ``FEATURES``, the checks in ``Checker``. The UI shows an entry on the page of the function and all of them
+on the page Requirements; an agent reads the same through MCP. The section "What needs what" of docs/user-guide.md has
+the same functions (a test compares them).
 
 Most answers come from the workspace. Proxmox is asked for a few things (storages, rights, the test network); when it
 does not answer they are ``unknown``, never ``missing``. Other applications are not asked: what their last check said
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import connectionchecks, nasbackup
+from .config import DOCS_SITE
 from .engine import EngineError
 from .engine.backups import backup_storages, connections, covering_jobs, pbs_config
 from .engine.modules import base_id
@@ -32,7 +34,6 @@ if TYPE_CHECKING:
     from .engine.service import Engine
 
 log = logging.getLogger(__name__)
-DOCS = "https://github.com/Bernotese/proxer/blob/main/docs/user-guide.md"
 TTL = 15.0
 
 
@@ -43,163 +44,120 @@ class Feature(NamedTuple):
     href: str  # its page in the UI
     without: str  # what happens when a required need is missing
     notes: tuple[str, ...]  # good to know before relying on it
-    doc: str  # the anchor in the user guide
+    doc: str  # its page in the documentation, with the anchor
 
 
 FEATURES: dict[str, Feature] = {
     "machines": Feature(
         "New virtual machines", "Machines", "Creates VMs on Proxmox from an image.", "#/machines",
         "A rollout stops: there is nothing to create the machine from.",
-        ("An image has to be built once before the first machine can use it. Containers need none.",
-         "A VM with DHCP is reached at the address its guest agent reports. A static address works without it.",
-         "Changing the image, the node or the storage of the first disk builds the VM anew. Its disks are lost, and "
-         "Proxer asks before."),
-        "create-a-machine"),
+        ("Changing the image, the node or the storage of the first disk builds the VM anew. Its disks are lost, and "
+         "Proxer asks before.",),
+        "machines/create/"),
     "containers": Feature(
         "New LXC containers", "Machines", "Creates containers from the system templates of Proxmox.", "#/machines",
         "A new container cannot be created. Existing ones are not affected.",
-        ("Containers are always unprivileged, so they cannot mount NFS shares and are no place for a router or a file "
-         "server. Use a VM for those.",
-         "A later change of the user or the SSH keys does not reach a container that exists: use the module users."),
-        "containers-lxc"),
+        ("Containers cannot mount NFS shares. Use a VM for that.",),
+        "machines/containers/"),
     "app_updates": Feature(
         "App updates", "Apps", "Installs a newer version of an app, after a backup of its machines.", "#/apps",
         "The update stops before it changes anything, unless you take the tick at the backup away.",
-        ("The backup comes first: when it fails, the app stays as it is.",
-         "Proxmox cannot back up a physical host. Back it up yourself and take the tick away.",
-         "The backup holds whole machines. Going back to it also takes back everything else on them, and data on a NAS "
-         "is not part of it.",
-         "A new major version of the database (such as PostgreSQL 17 to 18) is refused, because it could not read the "
-         "old data."),
-        "apps-finished-applications"),
+        ("Going back to the backup takes back everything else on the machine too. Data on a NAS is not part of it.",
+         "Proxmox cannot back up a physical host. Back it up yourself and take the tick away."),
+        "software/apps/#update-an-app"),
     "app_address": Feature(
         "Addresses for apps", "Apps", "Gives an app a DNS name, a proxy host and a certificate.", "#/apps",
         "The app is reached at the address and port of its machine.",
-        ("Each part is optional: a DNS name also works without a proxy, then the port stays in the address.",
-         "A certificate needs the proxy. A new one also needs a DNS connection that can prove the name to "
-         "Let's Encrypt.",
-         "A record or proxy host Proxer did not create is left alone until you take it over."),
-        "apps-finished-applications"),
+        ("A record or proxy host Proxer did not create is left alone until you take it over.",),
+        "software/apps/#address"),
     "updates": Feature(
         "Update and vulnerability checks", "Machines", "Reads pending packages, newer container images and known "
-        "vulnerabilities on every running machine.", "#/updates",
+        "vulnerabilities.", "#/updates",
         "",
-        ("A check only reads. Nothing is installed until you start an update.",
-         "Machines that are off or cannot be reached are left out, and the page says so.",
-         "Updating packages makes no backup first. Start one before a big update, or put a backup step in front of it "
-         "in a job.",
-         "Images from a private registry are not compared: Proxer asks registries without a login."),
-        "updates-packages-and-containers"),
+        ("Updating packages makes no backup first. Start one before a big update.",),
+        "machines/updates/"),
     "image_updates": Feature(
-        "Newer versions of container images", "Machines", "Writes a newer version of an image into the workspace and "
-        "rolls it out, after a backup.", "#/updates",
+        "Newer versions of container images", "Machines", "Rolls out a newer version of an image, after a backup.",
+        "#/updates",
         "The update stops before anything changes on the machine, unless you take the tick at the backup away.",
-        ("New versions are found by the update check, so run that first.",
-         "Read the release notes before a new major version: Proxer does not know them.",
-         "A new major version of a database is never offered, because its data has to be moved."),
-        "take-over-a-newer-image-version"),
+        ("Read the release notes before a new major version: Proxer does not know them.",),
+        "machines/updates/#newer-versions-of-container-images"),
     "dns": Feature(
         "DNS records", "Network", "Sets the DNS records of your machines on your DNS server.", "#/dns",
         "Proxer sets no records.",
-        ("Saving a record changes nothing on the DNS server. The job or Apply does.",
-         "A machine without a known address gets no record. With DHCP that is until Proxer has seen it once.",
-         "Records Proxer did not create are never changed until you take them over."),
-        "17-external-services-dns-records-for-your-machines"),
+        ("Saving a record changes nothing on the DNS server. The job or Apply does.",),
+        "network/dns/"),
     "proxy": Feature(
         "Proxy hosts", "Network", "Sets up which domain leads to which machine on Nginx Proxy Manager.", "#/proxy",
         "Proxer sets up no proxy hosts.",
-        ("Proxer does not install the proxy, it manages one that runs.",
-         "A proxy host needs a DNS record that points to the proxy. Proxer sets it only with a DNS connection.",
-         "The account on the proxy must not use two-factor authentication.",
-         "Proxy hosts are not part of the drift check. Put a proxy check into a job on a schedule to watch them."),
-        "18-external-services-nginx-proxy-manager"),
+        ("The account on the proxy must not use two-factor authentication.",
+         "Proxy hosts are not part of the drift check. Put a proxy check into a job on a schedule."),
+        "network/proxy/"),
     "certificates": Feature(
         "Certificates", "Network", "Gets certificates from Let's Encrypt and renews them.", "#/certificates",
         "No certificate can be issued or renewed.",
-        ("The domain has to be yours and its zone answered on the internet. The machines need not be reachable.",
-         "Start with the staging switch on. Let's Encrypt allows 5 certificates per week for the same names.",
-         "A certificate in the secret store is on no machine yet: the module ssl or a proxy host brings it there, and "
-         "the job under After a renewal does it again each time."),
-        "certificates"),
+        ("The domain has to be yours. The machines need not be reachable from the internet.",
+         "A new certificate is on no machine yet: the module ssl or a proxy host brings it there."),
+        "network/certificates/"),
     "subnets": Feature(
         "Free addresses", "Network", "Gives new machines the next free static address.", "#/subnets",
         "You type static addresses yourself, or machines use DHCP.",
-        ("Proxer does not configure your router. Enter a range its DHCP server does not hand out.",
-         "A device that is switched off and not reserved looks free. Reserve its address."),
-        "subnets-and-addresses"),
+        ("A device that is switched off and not reserved looks free. Reserve its address.",),
+        "network/addresses/"),
     "machine_backups": Feature(
         "Backups of the machines", "Storage and backups", "Backs up whole VMs and containers through Proxmox.",
         "#/backups", "Your machines have no backup from Proxer, and app updates stop before they begin.",
-        ("Physical hosts and folders on the NAS are not part of it. Use the module restic-backup for hosts, and the "
-         "snapshots of the NAS.",
-         "The backup server is not backed up itself. Proxer can build it again, its data is on the NAS.",
-         "A container's volume is only in the backup when its Backup switch is on.",
-         "Proxer never deletes a backup. The backup server thins them out by the retention you set.",
-         "It works without a backup server too: a job step can name a Proxmox storage that may hold backups. App "
-         "updates need the backup server."),
-        "21-backups-of-the-machines"),
+        ("Physical hosts and folders on the NAS are not part of it.",
+         "A container's volume is only in the backup when its Backup switch is on."),
+        "storage/machine-backups/"),
     "restore_tests": Feature(
         "Restore tests", "Storage and backups", "Restores a backup as an isolated copy and checks that it works.",
         "#/backups", "No restore test can run. The backups themselves are not affected.",
-        ("The copy needs room for all disks on the default storage and free memory.",
-         "Other runs wait until the test is over, and it reads the whole backup. Choose a quiet time.",
-         "Machines with a device or folder of the host cannot be tested, because only root may restore them."),
-        "restore-test-does-the-backup-really-work"),
+        ("Other runs wait until the test is over. Choose a quiet time.",),
+        "storage/restore-tests/"),
     "own_backup": Feature(
         "Backups of Proxer itself", "Storage and backups", "Saves the workspace, the settings and the secrets every "
         "night.", "#/backups", "",
         ("Keep the passphrase outside of Proxer. Without it nobody can read an encrypted backup.",
-         "Only encrypted backups are copied to the NAS, because they hold every secret.",
-         "It does not hold your machines, and the backups of the machines do not hold it."),
-        "13-backups-and-restore"),
+         "It does not hold your machines."),
+        "operate/backup/"),
     "nas": Feature(
         "Folders and shares on the NAS", "Storage and backups", "Creates datasets and shares on TrueNAS and opens them "
         "to your machines.", "#/storage", "Proxer creates no folders or shares. Machines can still mount shares "
         "you made yourself.",
-        ("Works with TrueNAS 25.10 or newer, over https.",
-         "LXC containers cannot mount NFS shares. Use a VM.",
-         "Proxer never deletes a dataset. Remove it in TrueNAS when you no longer need it."),
-        "20-external-services-truenas"),
+        ("LXC containers cannot mount NFS shares. Use a VM.",),
+        "storage/nas/"),
     "space": Feature(
         "Warning before a disk is full", "Storage and backups", "Looks at the disks of the machines and the storages "
         "of Proxmox on a schedule.", "#/storage", "Nobody is warned when a disk runs full.",
-        ("Network shares are not counted.",
-         "A machine that should run and cannot be asked fails the check too."),
-        "space-check-warn-before-a-disk-is-full"),
+        ("Network shares are not counted.",),
+        "automation/checks/#the-space-check"),
     "notifications": Feature(
         "Notifications", "Activity", "Tells you about failed runs, services that do not answer and more.",
         "#/notifications", "Failures are only visible in Proxer.",
-        ("Each channel has its own list of events. News such as available updates are off in a new channel.",
-         "A message is sent once. When the channel is down it is not repeated."),
-        "notifications"),
+        ("A message is sent once. When the channel is down it is not repeated.",),
+        "setup/notifications/"),
     "drift": Feature(
         "Drift checks", "Machines", "Finds differences between the workspace and Proxmox.", "#/drift",
         "Changes made by hand are found only when you start a check yourself.",
-        ("The software on a machine is only compared when that is ticked on the page of the machine.",
-         "A check changes nothing. You decide whether to adopt, revert or fix."),
-        "8-drift-adopt-revert-fix"),
+        ("The software on a machine is only compared when that is ticked on the page of the machine.",),
+        "machines/drift/"),
     "service_checks": Feature(
         "Service checks", "Activity", "Asks every few minutes whether the services on your machines answer.",
         "#/machines", "Services are asked only during runs, so a failure in between goes unnoticed.",
-        ("The checks come with the modules and app sets. A module without checks is not watched.",
-         "A new check counts after the next run on the machine."),
-        "service-checks-does-it-really-answer"),
+        ("A module without checks is not watched.",),
+        "software/service-checks/"),
     "connection_checks": Feature(
-        "Watching external services", "Activity", "Asks every few minutes whether the DNS servers, proxies, NAS and "
-        "backup servers you connected answer, and any other web address or port you name. What Proxer manages on "
-        "them is compared once an hour with what it wants there.",
+        "Watching external services", "Activity", "Asks every few minutes whether the services you connected answer.",
         "#/integrations", "An external service that is down is noticed when the next run fails.",
-        ("One failure is no outage: you are told when the next try fails as well.",
-         "Refused credentials are tried again after 15 minutes and then once an hour at most, so that the service does "
-         "not lock Proxer out.",
-         "Nothing is changed. Differences wait for you to apply them."),
-        "external-services-do-they-answer"),
+        ("You are told after the second failure in a row.",),
+        "setup/connections/#read-the-state-of-a-connection"),
     "git_remote": Feature(
         "Mirror of the workspace", "Settings", "Pushes every change to a private git repository.", "#/settings/git",
         "The history of the workspace is only on this machine and in Proxer's own backups.",
         ("The mirror holds no secrets, so it does not replace Proxer's own backup.",
-         "Proxer only pushes. Changes made in the repository do not come back."),
-        "mirror-the-workspace-in-a-private-git-repository"),
+         "Changes made in the repository do not come back."),
+        "setup/git-remote/"),
 }
 
 # What an account that is limited to some machines reads: the functions it can use, without details of the rest.
@@ -539,7 +497,7 @@ def report(checker: Checker, limited: bool = False) -> list[dict[str, Any]]:
             needs = [{**n, "detail": "", "href": "", "action": ""} for n in needs]
         out.append({"id": ident, "title": f.title, "area": f.area, "text": f.text, "href": f.href,
                     "state": state_of(needs, used), "used": used, "needs": needs, "without": f.without,
-                    "notes": list(f.notes), "doc": f"{DOCS}#{f.doc}"})
+                    "notes": list(f.notes), "doc": DOCS_SITE + f.doc})
     return out
 
 

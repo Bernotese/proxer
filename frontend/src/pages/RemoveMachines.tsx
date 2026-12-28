@@ -55,8 +55,7 @@ export default function RemoveMachines({ picked, may, onClose, onRemoved }: {
       <Modal className="narrow" title="Removed from the spec" onClose={onClose}>
         <div className="stack">
           <ErrorBox error={error} />
-          <p><strong>{gone.join(', ')}</strong> {gone.length === 1 ? 'is' : 'are'} no longer in the spec. Nothing changed on Proxmox: a machine that exists there
-            stays, with its disks, until a rollout of the infrastructure with “Allow destroying” ticked.</p>
+          <p><strong>{gone.join(', ')}</strong> {gone.length === 1 ? 'is' : 'are'} no longer in the spec. On Proxmox they stay, with their disks, until a rollout with “Allow destroying” ticked.</p>
         </div>
         <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
           <button onClick={onClose}>Close</button>
@@ -69,8 +68,7 @@ export default function RemoveMachines({ picked, may, onClose, onRemoved }: {
     <Modal className="narrow" title={`Remove ${many ? `${fit.length} machines` : fit[0]?.name ?? 'machines'} from the spec`} onClose={() => { if (!busy) onClose() }}>
       <div className="stack">
         <ErrorBox error={error} />
-        <p>{many ? 'Their spec files are' : 'Its spec file is'} deleted, one commit each. {many ? 'They stay' : 'It stays'} on Proxmox until a rollout of the infrastructure with
-          “Allow destroying” ticked; only that deletes the machine and its disks.</p>
+        <p>{many ? 'Their spec files are' : 'Its spec file is'} deleted, one commit each. {many ? 'They stay' : 'It stays'} on Proxmox until a rollout with “Allow destroying” ticked: that deletes the machine and its disks.</p>
         <ul className="plain-list">
           {fit.map((m) => (
             <li key={m.name}><strong>{m.name}</strong>
