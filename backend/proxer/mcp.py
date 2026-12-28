@@ -1308,6 +1308,9 @@ NOT_TOOLS: dict[str, str] = {
         "POST /api/own-config/certificate", "POST /api/own-config/restart")},
     "GET /api/notifications/status": "Notification channels are tested by a person in the UI (page Notifications)",
     "POST /api/notifications/test": "Notification channels are tested by a person in the UI (page Notifications)",
+    **{r: "What a person's form holds before it is saved; an agent keeps its own draft and uses save_vm or save_app"
+       for r in ("GET /api/drafts", "GET /api/drafts/{draft_id}", "PUT /api/drafts/{draft_id}",
+                 "DELETE /api/drafts/{draft_id}")},
     "GET /api/health": "The liveness probe; proxer_info and doctor say more",
     "GET /api/jobs/{job_id}/stream": "A live stream; get_job with wait follows a run",
     "POST /api/hooks/jobs/{job_id}": "Called by other systems with a job's trigger token; run_job_def starts a job",

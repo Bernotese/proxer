@@ -73,6 +73,7 @@ from .dns_api import register as register_dns
 from .doctor import run_checks
 from .documentation_api import Pages
 from .documentation_api import register as register_documentation
+from .drafts import register as register_drafts
 from .engine import EngineError, containers, restore
 from .engine import dns as dns_engine
 from .engine import nas as nas_engine
@@ -1797,6 +1798,7 @@ put_host = register_hosts(
 renamer = register_machines(app, store=store, engine=engine, runner=runner, access=access, commit=_commit,
                             actor=_actor)
 runner.blocked = renamer.blocked
+register_drafts(app, store=store, actor=_actor)
 renamer.notes = notes_folder
 register_oidc(app, oidc=oidc, auth=auth, set_session=_set_session, actor=_actor, audit=vault.audit,
               off=AUTH_DISABLED)
