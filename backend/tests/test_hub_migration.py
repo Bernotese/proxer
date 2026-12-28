@@ -99,7 +99,7 @@ def test_a_workspace_of_0_12_keeps_working(tmp_path):
                 assert new[rel] == old[rel], (mid, rel)
         spec = yaml.safe_load(new["module.yaml"])
         old_spec = yaml.safe_load(old["module.yaml"])
-        for key in ("version", "min_proxer", "checks", "notes"):  # notes: text for people
+        for key in ("version", "min_proxer", "checks", "description", "notes"):  # the last two: text for people
             spec.pop(key, None)
             old_spec.pop(key, None)
         spec["steps"] = [s for s in spec["steps"] if (mid, s.get("name")) not in ADDED]

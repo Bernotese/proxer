@@ -302,7 +302,7 @@ function KindSwitch({ items, value, onChange }: { items: MachineItem[]; value: M
   )
 }
 
-/** First run: the checks of Settings > Readiness that still fail, with the place to fix each. */
+/** First run: the checks of Settings > Ready to roll out? that still fail, with the place to fix each. */
 function Readiness() {
   const [checks, setChecks] = useState<Check[] | null>(null)
   useEffect(() => { api.doctor().then(setChecks).catch(() => setChecks(null)) }, [])

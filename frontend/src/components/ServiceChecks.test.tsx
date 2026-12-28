@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,6 +40,15 @@ describe('ServiceChecks', () => {
     expect(box.textContent).toContain('grafana: the module has service checks')
     expect(box.querySelectorAll('.svc-history')[0].querySelectorAll('i.ok').length).toBe(1)
     expect(box.querySelector('button')!.textContent).toBe('Check now')
+  })
+  it('keeps all bars of the day in view in a narrow card', async () => {
+    vi.spyOn(api, 'serviceChecks').mockResolvedValue(report([check({})]))
+    await render()
+    expect(box.querySelectorAll('.services-wrap > .services .svc-day > .svc-history > i').length).toBe(48)
+    // no layout in the tests: the rules this rests on are there, a line of its own and bars that shrink
+    const css = readFileSync('src/index.css', 'utf8')
+    expect(css).toMatch(/\.services-wrap \{ container-type: inline-size; \}/)
+    expect(css).toMatch(/@container \(max-width: 759px\) \{[^@]*\.svc-day \{ grid-column: 1 \/ -1; \}[^@]*\.svc-history i \{ flex: 1 1 0; width: auto;/)
   })
   it('is not there on a machine without checks', async () => {
     vi.spyOn(api, 'serviceChecks').mockResolvedValue(report([check({})]))
