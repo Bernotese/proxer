@@ -69,6 +69,7 @@ const readNasUpdates = () => api.nasUpdates()
 const NONE: never[] = []
 const readSets = () => api.appSets()
 const readNeeds = () => api.needs()
+const readConnections = () => api.integrations()
 const readDeletions = () => api.deletions()
 const readTests = () => api.restoreTests()
 const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -88,6 +89,7 @@ export default function Dashboard() {
   const backups = usePolled(readBackups, 'backups', 5 * 60_000)
   const space = usePolled(readSpace, 'space', 5 * 60_000)
   const nas = usePolled(readNasUpdates, 'nas-updates', 60 * 60_000)
+  const connections = usePolled(readConnections, 'integrations')
   const apps = usePolled(api.apps, 'apps')
   const sets = usePolled(readSets, 'app-sets', 5 * 60_000)
   const tests = usePolled(readTests, 'restore-tests', 5 * 60_000)
@@ -101,8 +103,8 @@ export default function Dashboard() {
   const data: DashboardData = {
     live, vms: vms.data ?? [], hosts: hosts.data?.hosts ?? [], jobs: jobs.data ?? [], updates: reports, drift: drift.data,
     services: services.data?.machines ?? [],
-    certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [], backups: backups.data, apps: apps.data?.apps, nas: nas.data?.nas, space: space.data, deletions: deletions.data ?? [],
-    broken: { hosts: hosts.data?.broken ?? {}, certificates: certs.data?.broken ?? {}, apps: apps.data?.broken ?? {} },
+    certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [], backups: backups.data, apps: apps.data?.apps, nas: nas.data?.nas, space: space.data, deletions: deletions.data ?? [], connections: connections.data?.integrations ?? NONE,
+    broken: { hosts: hosts.data?.broken ?? {}, certificates: certs.data?.broken ?? {}, integrations: connections.data?.broken ?? {}, apps: apps.data?.broken ?? {} },
   }
   const machines = useMemo(() => [
     ...(vms.data ?? []).map((v) => vmItem(v, live, reports[v.vm.name])),
@@ -112,7 +114,7 @@ export default function Dashboard() {
   // the heading makes a claim: only once everything it rests on has answered
   const loading = !live || !vms.data || !hosts.data || !jobs.data
   const parts: [string, Polled<unknown>][] = [['the machines', vms], ['the hardware', hosts], ['the runs', jobs], ['the apps', apps], ['the updates', updates], ['the drift', drift],
-    ['the certificates', certs], ['the service checks', services], ['the schedules', schedules], ['the backups', backups], ['the updates of the NAS', nas], ['the disk space', space], ['the deletions', deletions]]
+    ['the certificates', certs], ['the service checks', services], ['the schedules', schedules], ['the backups', backups], ['the updates of the NAS', nas], ['the disk space', space], ['the external services', connections], ['the deletions', deletions]]
   // a limited account is refused what is about every machine: that is no fault, only its own machines and runs count
   const failing = parts.filter(([, p], i) => p.error && (!limited || i < 4))
   const firstRun = !limited && vms.data?.length === 0 && hosts.data?.hosts.length === 0

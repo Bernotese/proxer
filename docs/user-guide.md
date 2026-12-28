@@ -369,11 +369,12 @@ you rely on them. When something you use lacks a part that is set up on another 
 | [Notifications](#notifications) | A channel. Optional: the public URL, for links in the messages | Failures are only visible in Proxer. |
 | [Drift checks](#8-drift-adopt-revert-fix) | A check on a schedule (on by default). Optional: a notification channel | Changes made by hand are found only when you start a check yourself. |
 | [Service checks](#service-checks-does-it-really-answer) | A check every few minutes (on by default). Optional: software that brings checks, a notification channel | Services are asked only during runs, so a failure in between goes unnoticed. |
+| [Watching external services](#external-services-do-they-answer) | A check every few minutes (on by default), a connection. Optional: a notification channel | An external service that is down is noticed when the next run fails. |
 | [Mirror of the workspace](#mirror-the-workspace-in-a-private-git-repository) | A private repository that knows Proxer's SSH key | The history of the workspace is only on this machine and in Proxer's own backups. |
 
 - **Two backup servers:** a backup in front of an update names no storage. With more than one connected backup server it cannot
   choose and the update stops. Switch off all connections but one. A job can name the storage in its backup step.
-- **A connection counts** when it is switched on and its last check, apply or test did not fail. Proxer does not ask the other
+- **A connection counts** when it is switched on and did not fail when Proxer [asked it last](#external-services-do-they-answer). Proxer does not ask the other
   application when you open the page.
 - An account limited to some machines sees the functions for its machines, without the names of storages and jobs.
 
@@ -2677,6 +2678,7 @@ last ran, what it found, and which notification channels are told. A change ther
 | Updates and vulnerabilities | The interval (`updates_interval_hours`) | every 24 hours on a new installation; an instance that exists keeps its value (off unless changed) |
 | Service checks | The interval (`service_check_interval_min`) | every 5 minutes |
 | Proxer itself | The interval (`release_check_hours`): is there a [new release](#new-releases)? | every day |
+| External services | The interval (`connection_check_interval_min`), see [below](#external-services-do-they-answer) | every 5 minutes |
 | Disk space | A job with the step *Space check*. **Switch on** creates `disk-space` | off |
 | Certificates | Nothing: it runs every night while there is a certificate that renews itself | automatic |
 | Backups | A job with the step *Backup*. The [setup](#21-backups-of-the-machines) creates it | off |
@@ -2694,6 +2696,27 @@ last ran, what it found, and which notification channels are told. A change ther
 - Accounts limited to some machines do not see the page.
 
 Scripts read it with `GET /api/checks`. Everything is stored where it always was: in the settings and in the jobs.
+
+### External services: do they answer?
+
+Proxer looks at every connection that is switched on (DNS server, proxy, NAS, backup server) by itself, also when no run
+uses it. It only reads.
+
+- **Every 5 minutes: does it answer?** Proxer logs in and reads something small. The state and the time of this look are on
+  *Settings › Connections* and on the page of the service. A state that is too old is shown as such, never as *reachable*.
+- **One failure is no outage.** Proxer asks again after a minute, and only when that fails as well, the service counts as
+  down: it is on the overview, and the notification event **External service** is sent. It is sent once more
+  when the service answers again.
+- **Refused credentials** are tried again after 15 minutes and then once an hour, because AdGuard Home and others
+  lock out an address that keeps failing. After you changed the connection or its secret, Proxer asks at once. So does **Test connection**.
+- **Once an hour: is it as wanted?** The same comparison as **Check**, without a run. A new **conflict** (something that is not
+  Proxer's has the name) is told once and stays on the overview until it is settled. Differences wait for you: nothing is applied.
+- **Alerts of the NAS** (from *warning* up) are on the overview and are told once, with the same event. When they cannot be
+  read, the last ones stay and Proxer says so.
+- While a run works on a connection, or on the machine behind it, Proxer waits.
+- The trail of the secret store has one line per connection and start of Proxer for these looks, not one every 5 minutes.
+  The comparison of a proxy reads the certificates its hosts use, with their keys: each of these reads has a line.
+- Existing notification channels do not have the new event. Tick it under *Settings › Notifications*.
 
 ### Schedules
 

@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .connectionchecks import problem_word
 from .integrations.http import ca_context
 from .models import (
     NTFY_TOPIC_RE,
@@ -519,6 +520,37 @@ class Notifier:
                                          path, level, data={"status": status, "services": [
                                              {"machine": c["vm"], "module": c["module"], "name": c["name"]}
                                              for c in rows[:50]]}))
+
+    def connections_changed(self, changes: list[dict]) -> None:
+        """What is new about the connections (ConnectionMonitor.on_changes): one message per kind of news."""
+        for what in ("down", "up", "conflict", "alert"):
+            rows = [c for c in changes if c["what"] == what]
+            if not rows:
+                continue
+            ids = dict.fromkeys((c["name"], c["id"]) for c in rows)
+            several = len(ids) > 1
+            twice = {n for n, _ in ids if sum(n == x for x, _ in ids) > 1}  # two services may have the same name
+            rows = [{**c, "name": f"{c['name']} ({c['id']})"} if c["name"] in twice else c for c in rows]
+            first, names = rows[0], list(dict.fromkeys(c["name"] for c in rows))
+            if what == "down":
+                head = f"{len(names)} external services cannot be used" if several else \
+                    f"{first['name']} {problem_word(first.get('kind'))}"
+            elif what == "up":
+                head = f"{len(names)} external services answer again" if several else f"{first['name']} answers again"
+            else:
+                word = "new conflict" if what == "conflict" else "new alert"
+                head = f"{len(rows)} {word}s" if len(rows) > 1 else word.capitalize()
+                head += f" on {_names(names, 3)}"
+            lines = [": ".join(x for x in (c["name"] if several else "", c["text"]) if x) for c in rows]
+            if what == "conflict":
+                lines.append("Something that is not Proxer's is there with other values. Proxer leaves it alone until "
+                             "you take it over.")
+            lines = [x for x in lines if x]
+            path = first["page"] if len({c["page"] for c in rows}) == 1 else "integrations"
+            level = "bad" if any(c["level"] == "bad" for c in rows) else first["level"]
+            more = [f"+{len(lines) - 20} more"] if len(lines) > 20 else []
+            self.emit("connection", Message(head, lines[:20] + more, path, level, data={"status": what, "connections": [
+                {"id": c["id"], "name": c["name"]} for c in rows[:50]]}))
 
     def login_locked(self, client: str, failures: int, seconds: float) -> None:
         if self._quiet("login", "locked", LOGIN_QUIET):  # guesses from many addresses are one message

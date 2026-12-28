@@ -1957,6 +1957,9 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "login_locked": EventInfo("Login locked", "Too many failed logins from one address"),
     "service": EventInfo("Service does not answer", "A service check of a module fails or its machine is not "
                          "reachable, and when it answers again"),
+    "connection": EventInfo("External service: outage, conflict or alert", "A connection (DNS server, proxy, NAS, "
+                            "backup server) does not answer twice in a row, and when it answers again; a new conflict "
+                            "on it; a new alert of the NAS. Each is told once"),
     "space_low": EventInfo("Disk almost full", "A space check found a machine or a storage of Proxmox over the limit "
                            "of its job. Told once, until there is space again"),
     "drift": EventInfo("New drift", "Only what the last drift check did not have"),
@@ -2194,6 +2197,9 @@ class Settings(BaseModel):
     drift_interval_min: int = Field(15, ge=0)  # 0 = off
     # Ask the service checks of the modules on every machine again every N minutes. 0 = only in runs.
     service_check_interval_min: int = Field(5, ge=0, le=1440)
+    # Ask every connection (DNS server, proxy, NAS, backup server) again whether it answers, every N minutes, and
+    # compare it once an hour with what is wanted there. 0 = only in runs and connection tests.
+    connection_check_interval_min: int = Field(5, ge=0, le=1440)
     # On how many machines a run that only reads (check, drift, updates, service and space check) works at the same
     # time. 1 = one after the other. Runs that change something always take one machine after the other.
     parallel_machines: int = Field(4, ge=1, le=16)

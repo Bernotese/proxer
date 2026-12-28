@@ -364,9 +364,16 @@ class TrueNAS(NasProvider):
                 "temperature": temps.get(d["name"])} for d in disks]
         return sorted(out, key=lambda d: (d["pool"] or "~", d["name"]))[:MAX_DISKS]
 
+    def alerts(self) -> list[dict[str, Any]]:
+        try:
+            return self._alerts()
+        except (KeyError, TypeError, ValueError, AttributeError) as e:  # an answer of another shape (a newer version)
+            raise IntegrationError(f"alerts: the answer of this TrueNAS version was not understood "
+                                   f"({type(e).__name__})") from e
+
     def _alerts(self) -> list[dict]:
-        out = [{"level": str(a.get("level") or "").lower(), "text": _plain(a.get("formatted") or a.get("text")),
-                "since": _date(a.get("datetime"))}
+        out = [{"id": a.get("uuid"), "level": str(a.get("level") or "").lower(),
+                "text": _plain(a.get("formatted") or a.get("text")), "since": _date(a.get("datetime"))}
                for a in self._read("alert.list", what="reading the alerts") if not a.get("dismissed")]
         return sorted(out, key=lambda a: -(a["since"] or 0))[:100]
 

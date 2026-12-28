@@ -12,7 +12,7 @@ vi.mock('../api', () => ({
 
 const conn = (id: string, capabilities = ['nas']) => ({
   id, name: id.toUpperCase(), type: 'truenas', endpoint: 'https://192.0.2.10', credentials: {}, tls: { verify: true }, enabled: true, label: 'TrueNAS', capabilities,
-  status: { ok: true, message: 'fine', checked: 1 }, config: { datasets: [{ name: `${id}/media`, kind: 'filesystem', comment: '' }] },
+  status: { ok: true, message: 'fine', checked: 1 }, health: null, alerts: [], config: { datasets: [{ name: `${id}/media`, kind: 'filesystem', comment: '' }] },
 }) as unknown as IntegrationDetail
 const nodes = (over: Partial<NodesInfo> = {}): NodesInfo => ({ ok: true, storages: [
   { storage: 'tank-vm', node: 'pve', status: 'available', plugintype: 'zfspool', content: 'images,rootdir', disk: 2 ** 30, maxdisk: 4 * 2 ** 30 },

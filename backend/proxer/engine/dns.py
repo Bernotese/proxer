@@ -32,6 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from ..connectionchecks import heard_by_run, target_of
 from ..integrations import DnsProvider, IntegrationError, open_provider, parse_config, provider_class
 from ..integrations.dns import (
     DnsConfig,
@@ -418,7 +419,7 @@ def _counts(items: list[dict]) -> dict[str, int]:
 class DnsRunner:
     """Check or apply the DNS records of connections. One broken connection does not stop the others."""
 
-    def __init__(self, store: Any, address: Callable[[Machine], str | None], actor: str):
+    def __init__(self, store: Any, address: Callable[[Machine], str | None], actor: str | None):
         self.store, self.address, self.actor = store, address, actor
 
     def targets(self, ids: list[str] | None) -> list[Integration]:
@@ -498,8 +499,9 @@ class DnsRunner:
         return report["error"] is None and not bad
 
     def one(self, r: Reporter, integ: Integration, apply: bool, delete: bool = True, only: set[str] | None = None,
-            without: str = "", keys: set[tuple[str, str]] | None = None, whole: bool = False) -> dict:
-        """Check (and apply) one connection; the report is saved and returned. Never raises for a
+            without: str = "", keys: set[tuple[str, str]] | None = None, whole: bool = False,
+            save: bool = True) -> dict:
+        """Check (and apply) one connection; the report is returned and, with ``save``, kept. Never raises for a
         problem of the connection: that is the report's ``error``. ``only``: change nothing but the records with
         these names; ``keys``: nothing but these records (name, type), and remove only what is in their way;
         ``without``: as if this app had no address; ``whole``: change nothing when a foreign record is in the way of
@@ -508,6 +510,8 @@ class DnsRunner:
                                   "error": None, "zone": None, "items": [], "notes": [], "counts": _counts([]),
                                   "changed": 0, "failed": 0}
         provider = None
+        failure: IntegrationError | None = None
+        target = target_of(self.store, integ)
 
         def about(items: list[dict]) -> list[dict]:
             # the log and the event of a step are about its names; the saved report has everything
@@ -573,7 +577,7 @@ class DnsRunner:
             self._log_items(r, about(items), apply)
             report["ok"] = report["error"] is None
         except IntegrationError as e:
-            report["error"] = str(e)
+            report["error"], failure = str(e), e
             r.log(f"  ✘ {integ.id}: {e}")
             log.warning("DNS %s of connection %s failed: %s", report["mode"], integ.id, e)
         finally:
@@ -582,10 +586,12 @@ class DnsRunner:
                     provider.close()
                 except Exception as e:  # noqa: BLE001 - closing must not change the result
                     log.debug("connection %s: close failed: %s", integ.id, type(e).__name__)
-        self.store.update_integration_state(
-            integ.id, dns=report,
-            status={"ok": report["ok"], "checked": report["checked"],
-                    "message": report["error"] or _summary(report["counts"])})
+        if save:
+            self.store.update_integration_state(
+                integ.id, dns=report,
+                status={"ok": report["ok"], "checked": report["checked"],
+                        "message": report["error"] or _summary(report["counts"])})
+            heard_by_run(self.store, integ, failure, target)
         r.event("dns", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
                 zone=report["zone"], counts=_counts(about(report["items"])),
                 notes=[n for n in report["notes"] if about_note(n)],

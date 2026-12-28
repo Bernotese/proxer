@@ -18,7 +18,7 @@ const item = (name: string, status: DnsItem['status'], want: string | null, have
 const want = (name: string, value: string, source: string) => ({ name, type: 'A' as const, value, ttl: null, source })
 const conn = (id: string, over: Record<string, unknown> = {}) => ({
   id, name: id.toUpperCase(), type: 'pihole', endpoint: 'http://192.0.2.53', credentials: { secret: 'dns/pi' }, tls: { verify: true }, enabled: true, label: 'Pi-hole',
-  capabilities: ['dns'], status: { ok: true, message: 'fine', checked: 1 }, config: { zone: 'lab.example', records: [], machines: { enabled: true } }, dns: null, desired: [], owned: [], notes: [], ...over,
+  capabilities: ['dns'], status: { ok: true, message: 'fine', checked: 1 }, health: null, alerts: [], config: { zone: 'lab.example', records: [], machines: { enabled: true } }, dns: null, desired: [], owned: [], notes: [], ...over,
 }) as unknown as IntegrationDetail
 const LAB = conn('lab', {
   config: { zone: 'lab.example', records: [{ name: 'nas', type: 'A', value: '192.0.2.10' }, { name: 'tv', type: 'A', value: '192.0.2.12' }, { name: 'web', type: 'A', value: '192.0.2.99' }] },
@@ -73,6 +73,17 @@ describe('DNS rows', () => {
 })
 
 describe('DNS records', () => {
+  it('shows an outage that begins while the page is open', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      connections(LAB)
+      await show(<Dns />)
+      expect(box.textContent).not.toContain('refused the connection')
+      connections({ ...LAB, health: { state: 'down', kind: 'connect', message: 'refused the connection', checked: 2, since: 2, last_ok: 1, stale: false, next: null } })
+      await act(async () => { vi.advanceTimersByTime(30_000) }); await flush()
+      expect(box.textContent).toContain('refused the connection')
+    } finally { vi.useRealTimers() }
+  })
   it('shows every connection, and one alone by its address', async () => {
     connections(LAB, conn('public', { enabled: false }), conn('npm', { capabilities: ['proxy'] }))
     await show(<Dns />)
