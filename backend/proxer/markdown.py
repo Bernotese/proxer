@@ -17,7 +17,7 @@ TEXT, NAME, END = "\ue000", "\ue001", "\ue002"  # ``clean`` takes private charac
 SPAN_RE = re.compile(f"([{TEXT}{NAME}])([^{END}]*){END}")
 # Punctuation that means something in Markdown or in Obsidian (#tag, ==mark==, %%comment%%, $math$, ^block)
 SPECIAL_RE = re.compile(r"([\\`*_\[\]#|~=$%^!{}])")
-USERINFO_RE = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s@]*@")
+USERINFO_RE = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s?#]*@")
 URL_RE = re.compile(r"https?://[A-Za-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~/%+-]*)?")
 # File names no Windows takes, whatever follows the dot
 RESERVED = {"con", "prn", "aux", "nul", *(f"{d}{i}" for d in ("com", "lpt") for i in range(10))}

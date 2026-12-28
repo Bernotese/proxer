@@ -470,3 +470,18 @@ def test_closed_for_an_account_with_some_machines(team):  # noqa: F811
 def test_a_viewer_reads_it(env):  # noqa: F811
     env.post("/api/users", json={"name": "vera", "password": "vera-password", "role": "viewer"})
     assert _login(env, "vera", "vera-password").get("/api/documentation/zip").status_code == 200
+
+
+def test_a_name_that_is_a_stored_value_as_a_whole():
+    def hits(value: str, name: str) -> set[str]:
+        return SecretCheck([{"name": "s", "kind": "password", "value": value}]).name(name)
+
+    for made_up in ("x9f3k2q7w", "s3cr3t-tok9en", "3f2a9c1e-77b0"):
+        assert hits(made_up, made_up) == {"s"}, made_up
+    for plain in ("media", "/mnt/tank/media", "10.0.0.5:8006", "nas.lab.example", "web-01"):
+        assert hits(plain, plain) == set(), plain
+
+
+def test_a_login_in_an_address_goes_whole():
+    assert markdown.tidy("see https://me:p@ss@wiki.example.org/x") == "see https://wiki.example.org/x"
+    assert markdown.tidy("https://wiki.example.org?to=a@b.c") == "https://wiki.example.org?to=a@b.c"

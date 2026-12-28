@@ -26,6 +26,9 @@ PUBLIC_FIELDS = {"username", "user", "login", "public_key", "certificate", "cert
 # what a name has in common with a stored value by chance: words such as media or web-01, a DNS name, an address
 WORD_RE = re.compile(r"[a-z]+\d{0,3}([.-][a-z]+\d{0,3})*|\d{1,3}(\.\d{1,3}){3}")
 
+# the same with paths, ports and plain numbers: a name that is a stored value as a whole, such as /mnt/tank/media
+PLAIN_RE = re.compile(r"[^a-z0-9]*([a-z]+\d{0,3}|\d+)([^a-z0-9]+([a-z]+\d{0,3}|\d+))*[^a-z0-9]*")
+
 
 class Needle(NamedTuple):
     text: str
@@ -93,11 +96,12 @@ class SecretCheck:
         return {n.entry for n in self.needles if (n.word.search(text) if n.word else n.text in low)}
 
     def name(self, text: str) -> set[str]:
-        """The same for a name: one that is a value as a whole, or has a plain word in common with it, is chance."""
+        """The same for a name: one that has plain words in common with a value, or is one of plain words as a whole, is
+        chance. One that looks made up is not."""
         low = text.casefold()
         words = set(re.split(r"[^a-z0-9]+", low)) | {low}
         return {n.entry for n in self.needles
-                if (n.word.search(text) if n.word else n.text in low) and n.text.casefold() != low
+                if (n.word.search(text) if n.word else n.text in low) and not (n.text.casefold() == low and PLAIN_RE.fullmatch(low))
                 and not (WORD_RE.fullmatch(n.text.casefold()) and _in_words(n.text.casefold(), words, low))}
 
     def page(self, text: str) -> set[str]:
