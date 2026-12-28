@@ -4,6 +4,7 @@ import { api } from '../api'
 import { appHref } from '../apps'
 import { Icon } from '../components/icons'
 import { connectionLook, IconTile, KIND_LOOK, ModIcon } from '../components/looks'
+import { MapViews } from '../components/Views'
 import { Empty, ErrorBox, Led, PageSkeleton } from '../components/ui'
 import { backupsOf, causeOf, layout, neededBy, needsLook, needsOf, quiet, route, stateOf, stateText, type Box, type Line, type Sheet, type Spot } from '../labmap'
 import { machineHref } from '../machines'
@@ -232,7 +233,7 @@ export default function LabMap() {
     return () => document.removeEventListener('keydown', key)
   }, [picked, close])
 
-  if (!data || !plan) return error ? <><header className="page-head"><h1>Map</h1></header><ErrorBox error={error} /></> : <PageSkeleton title="Map" />
+  if (!data || !plan) return error ? <><header className="page-head"><h1>Map</h1><MapViews at="map" /></header><ErrorBox error={error} /></> : <PageSkeleton title="Map" />
   const count = (n: number, one: string, more: string) => <><strong>{n}</strong> {n === 1 ? one : more}</>
   const apps = data.parts.filter((p) => p.kind === 'app'), machines = data.parts.filter((p) => p.kind === 'machine')
   const silent = apps.filter((p) => stateOf(data, p.id).state === 'bad').length
@@ -257,6 +258,7 @@ export default function LabMap() {
           </div>
           <p>Select a part to see what it needs and what needs it.</p>
         </div>
+        <MapViews at="map" />
       </header>
       <ErrorBox error={error && `The map could not be refreshed, it shows how it was at ${new Date(data.checked * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${error}`} />
       {!data.proxmox.ok && !empty && <div className="error" role="alert"><Icon name="alert" /><span>Proxmox does not answer, so the state of the machines is not known{data.proxmox.error ? `: ${data.proxmox.error}` : ''}.</span></div>}

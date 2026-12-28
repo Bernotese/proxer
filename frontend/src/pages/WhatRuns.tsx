@@ -5,6 +5,7 @@ import { Icon } from '../components/icons'
 import { IconTile, KIND_LOOK } from '../components/looks'
 import { By, Cell, Entries, Folder, Jobs, RecordName } from '../components/RunsParts'
 import { ErrorBox, PageSkeleton } from '../components/ui'
+import { MapViews } from '../components/Views'
 import { machineHref } from '../machines'
 import { useRole } from '../me'
 import { moduleLabel } from '../modules'
@@ -85,7 +86,7 @@ export default function WhatRuns() {
   }, [])
   const text = q.trim().toLowerCase()
   const texts = useMemo(() => new Map((data?.machines ?? []).map((m) => [m.name, words(m).toLowerCase()])), [data])
-  if (!data) return error ? <><header className="page-head"><h1>What runs where</h1></header><ErrorBox error={error} /></> : <PageSkeleton title="What runs where" />
+  if (!data) return error ? <><header className="page-head"><h1>What runs where</h1><MapViews at="map/list" /></header><ErrorBox error={error} /></> : <PageSkeleton title="What runs where" />
   const hit = (e: unknown) => !text || words(e).toLowerCase().includes(text)
   const machines = data.machines.filter((m) => !text || texts.get(m.name)?.includes(text))
   const { dns, proxy, nas } = data.elsewhere
@@ -98,6 +99,7 @@ export default function WhatRuns() {
           <h1>What runs where</h1>
           <p>What is set for each machine, whether rolled out or not.</p>
         </div>
+        <MapViews at="map/list" />
       </header>
       <ErrorBox error={error} />
       {data.unread.map((u) => <div key={u.id} className="error" role="alert"><Icon name="alert" /><span>The connection <a href={`#/integrations/${u.id}`}>{u.name}</a> is left out, its settings do not load: {u.error}</span></div>)}

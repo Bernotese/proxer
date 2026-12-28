@@ -19,8 +19,8 @@ from .notifications import Message, Notifier
 from .vault import VaultError
 
 log = logging.getLogger(__name__)
-PAGE = "deletions"
-WHERE = "Activity > Deletions"
+PAGE = "rollout/~deletions"
+WHERE = "Machines > Rollout > Deletions"
 
 
 def register(app: FastAPI, *, deletions: Deletions, judge: Judge, tokens: Any, notifier: Notifier, store: Any,

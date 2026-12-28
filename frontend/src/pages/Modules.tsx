@@ -21,7 +21,7 @@ import { UsersEditor } from '../components/UsersEditor'
 import { RollOutBaseline } from '../components/RolloutParts'
 import type { Baseline, InputUse, Module, ModuleDetail, ModuleSelection, Variables } from '../types'
 import { BaseSetup, HubModuleDialog, HubView, RemoveModuleDialog } from './Hub'
-import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns, varMachineHref } from './Variables'
+import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns, varMachineHref, type ValueColumn } from './Variables'
 
 /** Modules: the workspace's modules (baseline, cards, dependency map), the hub, and one module's page. */
 export default function Modules({ selected }: { selected?: string }) {
@@ -505,6 +505,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
           {writes && !m.helper_for?.length && <button className="primary" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Add to a machine…</button>}
         </div>
       </header>
+      {m.used_by.length > 0 && <RunsOn m={m} cols={usage?.cols ?? []} />}
       <ErrorBox error={error} />
       {note && <p className="status-line ok-text" role="status"><Led tone="ok" />{note}</p>}
       {hub.update && <p className="status-line warn-text"><Led tone="warn" />Version {hub.update} is in the hub; the workspace has {hub.version ?? m.version}.
@@ -639,9 +640,9 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
             <div className="chips">
               {m.used_by.map((n) => {
                 const col = usage?.cols.find((c) => c.scope === 'machine' && c.label === n)
-                const from = col?.m.origin === 'baseline' ? 'baseline' : 'own'
-                return <a key={n} className={m.drift_on.includes(n) ? 'chip drift-chip' : 'chip'} href={col?.href ?? machineHref(n)} title={from === 'baseline' ? 'from the baseline' : "the machine's own"}>
-                  <Icon name={from === 'baseline' ? 'shield' : 'server'} size={12} /> {n}{m.drift_on.includes(n) ? ' · drift' : ''}</a>
+                const origin = col?.m.origin
+                return <a key={n} className={m.drift_on.includes(n) ? 'chip drift-chip' : 'chip'} href={col?.href ?? machineHref(n)} title={origin === 'baseline' ? 'from the baseline' : origin?.startsWith('app:') ? `from the app ${origin.slice(4)}` : "the machine's own"}>
+                  <Icon name={origin === 'baseline' ? 'shield' : origin?.startsWith('app:') ? 'grid' : 'server'} size={12} /> {n}{m.drift_on.includes(n) ? ' · drift' : ''}</a>
               })}
             </div>
             {m.in_baseline && <p className="muted small">In the baseline (<a className="accent" href="#/modules/~baseline">edit</a>).</p>}
@@ -650,6 +651,19 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
         </div>
       </div>
     </>
+  )
+}
+
+const SHOWN = 8
+/** The machines a module is on, by name, right under its title: the first thing somebody asks who came from a machine. */
+function RunsOn({ m, cols }: { m: Module; cols: ValueColumn[] }) {
+  const [all, setAll] = useState(false)
+  const list = all ? m.used_by : m.used_by.slice(0, SHOWN), more = m.used_by.length - list.length
+  return (
+    <p className="runs-on"><span className="muted">On {plural(m.used_by.length, 'machine')}:</span>{' '}
+      {list.map((n, i) => <span key={n}>{i > 0 && ', '}<a href={cols.find((c) => c.scope === 'machine' && c.label === n)?.href ?? machineHref(n)}>{n}</a>{m.drift_on.includes(n) && <span className="muted"> (<a href={`#/rollout/~drift/${encodeURIComponent(n)}`}>drift</a>)</span>}</span>)}
+      {more > 0 && <> and <button className="link" onClick={() => setAll(true)}>{more} more</button></>}
+    </p>
   )
 }
 

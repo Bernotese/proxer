@@ -4,6 +4,7 @@ import { api } from '../api'
 import DocsLink from '../components/DocsLink'
 import { IconTile, type Look } from '../components/looks'
 import { Card, ErrorBox, Led, PageSkeleton } from '../components/ui'
+import { CheckViews } from '../components/Views'
 import { useRole } from '../me'
 import type { CheckRow, JobDef, JobDefAction, Settings } from '../types'
 import { ago, describeCron, when } from './jobUtils'
@@ -61,6 +62,7 @@ export default function Checks() {
           <h1>Checks</h1>
           <p className="muted">What Proxer looks at by itself. Who is told is under <a href="#/notifications">Notifications</a>. <DocsLink to="checks" /></p>
         </div>
+        <CheckViews at="checks" />
       </header>
       <ErrorBox error={error ?? loading} />
       {said && <p className="status-line" role="status"><Led tone="ok" />{said}</p>}

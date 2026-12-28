@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isDetail, navFor, pageOf, searchPages, type NavAccess } from '../nav'
+import { isDetail, movedTo, navFor, pageOf, searchPages, type NavAccess } from '../nav'
 import { AreaTabs, SideNav } from './Navigation'
 
 let root: Root, host: HTMLDivElement
@@ -20,28 +20,32 @@ describe('navigation', () => {
   it('has one place for every page', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
-    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'deletions', 'dns', 'documentation', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines', 'map',
-      'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'schedules', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables', 'what-runs'])
+    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'dns', 'documentation', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines', 'map',
+      'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
   })
 
-  it('has no tab Deletions where nothing ever waited for an approval, and still finds the page', () => {
-    const quiet = navFor({ admin: true, limited: false, deletions: false })
-    expect(quiet.areas.flatMap((a) => a.pages.map((p) => p.path))).not.toContain('deletions')
-    expect(searchPages(navFor({ admin: true, limited: false }), true).map((p) => p.label)).toContain('Deletions')
+  it('finds the pages that became a part of another one, and knows their old addresses', () => {
+    const found = (access: NavAccess) => searchPages(navFor(access), access.admin, access.limited).map((p) => p.path)
+    const parts = ['/map/list', '/rollout/~drift', '/rollout/~deletions', '/checks/schedules']
+    expect(found({ admin: true, limited: false })).toEqual(expect.arrayContaining(parts))
+    expect(found({ admin: false, limited: true }).filter((p) => parts.includes(p))).toEqual(['/map/list', '/rollout/~drift'])
+    expect(movedTo(['drift', 'web01'])).toEqual(['rollout', '~drift', 'web01'])
+    expect([movedTo(['what-runs']), movedTo(['deletions']), movedTo(['schedules'])]).toEqual([['map', 'list'], ['rollout', '~deletions'], ['checks', 'schedules']])
+    expect([movedTo([]), movedTo(['rollout', 'web01']), movedTo(['toString'])]).toEqual([null, null, null])
   })
 
   it('shows the pages of the open area as tabs and marks both', async () => {
     await show(['updates'])
-    expect(tabs()).toEqual(['Machines', 'Rollout', 'Drift', 'Updates', 'Images'])
+    expect(tabs()).toEqual(['Machines', 'Rollout', 'Updates', 'Images'])
     expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe('Updates')
     expect(marked()?.textContent).toBe('Machines')
     expect(marked()?.getAttribute('aria-current')).toBe('true')
   })
 
-  it('has the map right after the start page, and What runs where at its old address beside it', async () => {
-    for (const [route, label] of [[['map'], 'Map'], [['what-runs'], 'What runs where'], [[], 'Overview']] as const) {
+  it('has the map right after the start page, and What runs where as its second side', async () => {
+    for (const [route, label] of [[['map'], 'Map'], [['map', 'list'], 'Map'], [[], 'Overview']] as const) {
       await show([...route])
-      expect(tabs().slice(0, 4)).toEqual(['Overview', 'Map', 'What runs where', 'Requirements'])
+      expect(tabs().slice(0, 3)).toEqual(['Overview', 'Map', 'Requirements'])
       expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe(label)
       expect(marked()?.textContent).toBe('Overview')
     }
@@ -61,24 +65,24 @@ describe('navigation', () => {
   })
 
   it('has the rollout and drift with the machines, and one entry for the history', async () => {
-    for (const route of [['rollout'], ['rollout', 'web01'], ['drift', 'web01']]) {
+    for (const route of [['rollout'], ['rollout', 'web01'], ['rollout', '~drift', 'web01']]) {
       await show(route)
       expect(marked()?.textContent).toBe('Machines')
-      expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe(route[0] === 'drift' ? 'Drift' : 'Rollout')
+      expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe('Rollout')
     }
     // the old address of the audit log leads to the same tab
     for (const route of [['history'], ['history', 'abc123'], ['audit']]) {
       await show(route)
-      expect(tabs()).toEqual(['Runs', 'Jobs', 'Checks', 'Schedules', 'Deletions', 'History'])
+      expect(tabs()).toEqual(['Runs', 'Jobs', 'Checks', 'History'])
       expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe('History')
     }
     // somebody without admin rights has the same tabs, an account limited to some machines no history
     await show(['runs'], { admin: false, limited: false })
-    expect(tabs()).toEqual(['Runs', 'Jobs', 'Checks', 'Schedules', 'Deletions', 'History'])
+    expect(tabs()).toEqual(['Runs', 'Jobs', 'Checks', 'History'])
     await show(['runs'], { admin: false, limited: true })
     expect(tabs()).toEqual(['Runs', 'Jobs'])
     await show(['rollout'], { admin: false, limited: true })
-    expect(tabs()).toEqual(expect.arrayContaining(['Rollout', 'Drift']))
+    expect(tabs()).toEqual(expect.arrayContaining(['Rollout']))
   })
 
   it('has the external services in the side bar, at their old address', async () => {

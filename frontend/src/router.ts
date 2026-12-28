@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState, useTransition } from 'react'
+import { movedTo } from './nav'
 
 const decode = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
 const parse = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decode)
+
+/** An old address becomes the one the page has today, without an entry of its own in the browser's history. */
+const settle = () => {
+  const now = movedTo(parse())
+  if (now) window.history.replaceState(null, '', `#/${now.map(encodeURIComponent).join('/')}`)
+}
 
 /** Set while an editor has unsaved changes (see useDirtyGuard): the question asked before leaving the page. */
 let leaveGuard: string | null = null
@@ -29,7 +36,7 @@ let current = ''
 export const replaceAddress = (path: string) => { current = `#${path}`; window.history.replaceState(null, '', current) }
 
 export function useRouting(): { route: string[]; leaving: boolean } {
-  const [at, setAt] = useState(() => ({ hash: window.location.hash, route: parse() }))
+  const [at, setAt] = useState(() => { settle(); return { hash: window.location.hash, route: parse() } })
   const [pending, startMove] = useTransition()
   const [slow, setSlow] = useState(false)
   const shown = useRef(at.hash)
@@ -43,6 +50,7 @@ export function useRouting(): { route: string[]; leaving: boolean } {
   useEffect(() => {
     current = window.location.hash
     const on = () => {
+      settle()
       if (window.location.hash === current) return
       if (leaveGuard && !window.confirm(leaveGuard)) {
         // stay: put the old address back without another hashchange, the page keeps its state

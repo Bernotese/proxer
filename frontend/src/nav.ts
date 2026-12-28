@@ -7,16 +7,13 @@
 export type NavPage = { path: string; label: string; icon: string }
 export type NavArea = { id: string; label: string; icon: string; pages: NavPage[] }
 /** What decides which pages an account sees. `limited`: it reaches only some machines (access.py). */
-export type NavAccess = { admin: boolean; limited: boolean
-  /** false: nothing ever waited for an approval here, so the page Deletions gets no tab (the search still finds it) */
-  deletions?: boolean }
+export type NavAccess = { admin: boolean; limited: boolean }
 
 const page = (path: string, label: string, icon: string): NavPage => ({ path, label, icon })
 
 const HOME: NavArea = { id: 'overview', label: 'Overview', icon: 'dashboard', pages: [
   page('', 'Overview', 'dashboard'),
   page('map', 'Map', 'map'),
-  page('what-runs', 'What runs where', 'machines'),
   page('requirements', 'Requirements', 'list'),
   page('documentation', 'Documentation', 'file'),
 ] }
@@ -26,7 +23,6 @@ const AREAS: NavArea[] = [
   { id: 'machines', label: 'Machines', icon: 'machines', pages: [
     page('machines', 'Machines', 'machines'),
     page('rollout', 'Rollout', 'play'),
-    page('drift', 'Drift', 'eye'),
     page('updates', 'Updates', 'updates'),
     page('images', 'Images', 'image'),
   ] },
@@ -45,8 +41,6 @@ const AREAS: NavArea[] = [
     page('runs', 'Runs', 'activity'),
     page('jobs', 'Jobs', 'jobs'),
     page('checks', 'Checks', 'check'),
-    page('schedules', 'Schedules', 'clock'),
-    page('deletions', 'Deletions', 'trash'),
     page('history', 'History', 'history'),
   ] },
   { id: 'blocks', label: 'Building blocks', icon: 'modules', pages: [
@@ -69,12 +63,11 @@ const SETTINGS: NavArea = { id: 'settings', label: 'Settings', icon: 'settings',
 /** Pages only admins can use. */
 const ADMIN_PAGES = new Set(['users', 'logs', 'service'])
 /** Pages about every machine at once: closed to somebody who is limited to some (access.py). */
-const WHOLE_PAGES = new Set(['documentation', 'deletions', 'variables', 'checks', 'schedules', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications', 'proxer-update'])
+const WHOLE_PAGES = new Set(['documentation', 'variables', 'checks', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications', 'proxer-update'])
 
 /** What this account sees: pages it cannot use are left out, and an area without a page as well. */
-export function navFor({ admin, limited, deletions = true }: NavAccess): { home: NavArea; areas: NavArea[]; settings: NavArea } {
-  const open = (a: NavArea): NavArea => ({ ...a, pages: a.pages.filter((p) => (admin || !ADMIN_PAGES.has(p.path)) && !(limited && WHOLE_PAGES.has(p.path))
-    && (deletions || p.path !== 'deletions')) })
+export function navFor({ admin, limited }: NavAccess): { home: NavArea; areas: NavArea[]; settings: NavArea } {
+  const open = (a: NavArea): NavArea => ({ ...a, pages: a.pages.filter((p) => (admin || !ADMIN_PAGES.has(p.path)) && !(limited && WHOLE_PAGES.has(p.path))) })
   return { home: open(HOME), areas: AREAS.map(open).filter((a) => a.pages.length > 0), settings: open(SETTINGS) }
 }
 
@@ -83,18 +76,22 @@ export const areaPath = (a: NavArea) => a.pages[0].path
 
 /** Addresses without a line of their own, and the page they belong to. The audit log is a side of the page History. */
 const PART_OF: Record<string, string> = { vms: 'machines', hosts: 'machines', import: 'machines', audit: 'history' }
+/** Pages that became a part of another one: old links, bookmarks and messages still lead there (router.ts). */
+const MOVED: Record<string, string[]> = { 'what-runs': ['map', 'list'], drift: ['rollout', '~drift'], deletions: ['rollout', '~deletions'], schedules: ['checks', 'schedules'] }
+/** The address a route has today, or null when it is up to date. */
+export const movedTo = (route: string[]): string[] | null => (Object.hasOwn(MOVED, route[0] ?? '') ? [...MOVED[route[0]], ...route.slice(1)] : null)
 /** The page of the navigation a route belongs to. */
 export const pageOf = (route: string[]) => PART_OF[route[0]] ?? route[0] ?? ''
 
 /** Other words a page is found by in the search: what people call it, and what is on it. */
 const ALSO: Record<string, string> = {
   '': 'dashboard start home', map: 'topology diagram dependencies graph live status systems', requirements: 'needs missing setup', documentation: 'docs obsidian markdown notes wiki export zip', machines: 'vms containers lxc hosts hardware inventory',
-  rollout: 'deploy apply plan roll out', drift: 'differences adopt revert', 'what-runs': 'services ports where',
+  rollout: 'deploy apply plan roll out',
   updates: 'apt upgrade packages container images', images: 'templates cloud image build',
   subnets: 'subnet ipam ip address network range', dns: 'records names zone', proxy: 'nginx proxy manager hosts reverse',
   certificates: 'tls ssl lets encrypt acme', backups: 'pbs vzdump restore test', storage: 'nas truenas nfs smb datasets',
   runs: 'history log output queue', jobs: 'pipeline schedule cron webhook templates', checks: 'drift interval service checks space vulnerabilities',
-  schedules: 'cron next runs timetable', deletions: 'approval approve tokens', history: 'git commits changes',
+  history: 'git commits changes',
   modules: 'baseline hub software', variables: 'inputs values', secrets: 'vault password token key environment',
   code: 'yaml files workspace git', settings: 'proxmox defaults log level public url hub', service: 'port certificate restart https',
   integrations: 'integration connections pihole adguard technitium unifi cloudflare npm truenas pbs',
@@ -102,7 +99,11 @@ const ALSO: Record<string, string> = {
   account: 'password', 'proxer-update': 'version release upgrade', logs: 'log journal debug',
 }
 /** Places inside a page that people look for by name, and the things one starts from the search. */
-const INSIDE: { label: string; hint: string; icon: string; path: string; page: string; also?: string }[] = [
+const INSIDE: { label: string; hint: string; icon: string; path: string; page: string; also?: string; whole?: boolean }[] = [
+  { label: 'What runs where', hint: 'Map', icon: 'machines', path: '/map/list', page: 'map', also: 'services ports where list' },
+  { label: 'Drift', hint: 'Rollout', icon: 'eye', path: '/rollout/~drift', page: 'rollout', also: 'differences adopt revert' },
+  { label: 'Deletions', hint: 'Rollout', icon: 'trash', path: '/rollout/~deletions', page: 'rollout', also: 'approval approve tokens', whole: true },
+  { label: 'Schedules', hint: 'Checks', icon: 'clock', path: '/checks/schedules', page: 'checks', also: 'cron next runs timetable' },
   { label: 'Hub', hint: 'Modules', icon: 'layers', path: '/modules/~hub', page: 'modules', also: 'install catalog store' },
   { label: 'Baseline', hint: 'Modules', icon: 'shield', path: '/modules/~baseline', page: 'modules', also: 'modules for every machine' },
   { label: 'New machine', hint: 'Machines', icon: 'plus', path: '/vms/new', page: 'machines', also: 'create add vm container' },
@@ -127,8 +128,8 @@ export function searchPages({ home, areas, settings }: ReturnType<typeof navFor>
   const at = all.findIndex((p) => p.path === '/history')
   if (admin && at >= 0) all.splice(at + 1, 0, { label: 'Audit log', hint: all[at].hint, icon: 'list', path: '/audit', also: 'who changed started' })
   const open = new Set(all.map((p) => p.path.slice(1)))
-  // the hub is about every machine: an account with some machines has the page Modules without it
-  return [...all, ...INSIDE.filter((x) => open.has(x.page) && !(limited && x.path.startsWith('/modules/~hub'))).map(({ label, hint, icon, path, also }) => ({ label, hint, icon, path, also }))]
+  // `whole`, and the hub: about every machine, not for an account with some of them
+  return [...all, ...INSIDE.filter((x) => open.has(x.page) && !(limited && (x.whole || x.path.startsWith('/modules/~hub')))).map(({ label, hint, icon, path, also }) => ({ label, hint, icon, path, also }))]
 }
 
 /** Pages whose sub-pages stand alone, with their own way back: there the tabs of the area make room. */

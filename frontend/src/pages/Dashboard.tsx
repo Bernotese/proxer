@@ -135,7 +135,7 @@ export default function Dashboard() {
           <div className="page-facts over-facts" role="status">
             {live?.ok && virtual.length > 0 && <a className="fact" href="#/machines"><strong>{virtual.filter((m) => m.st?.status === 'running').length}</strong> of {virtual.length} machines run</a>}
             {going + waiting > 0 && <a className="fact" href={going ? '#/runs/going' : '#/runs/waiting'}><Led tone={going ? 'busy' : 'off'} />{going > 0 && <><strong>{going}</strong> {going === 1 ? 'run' : 'runs'} going</>}{waiting > 0 && `${going ? ', ' : ''}${waiting} waiting`}</a>}
-            {drift.data && machines.length > 0 && <a className="fact" href="#/drift">{drift.data.checked ? `drift checked ${ago(drift.data.checked)}` : 'drift not checked yet'}</a>}
+            {drift.data && machines.length > 0 && <a className="fact" href="#/rollout/~drift">{drift.data.checked ? `drift checked ${ago(drift.data.checked)}` : 'drift not checked yet'}</a>}
             {blocked > 0 && <a className="fact" href="#/requirements"><Led tone="warn" /><strong>{blocked}</strong> {blocked === 1 ? 'function lacks' : 'functions lack'} something</a>}
             {live?.ok && <span className="fact">live, {clock(live.checked)}</span>}
           </div>
@@ -239,7 +239,7 @@ function Machines({ items, live, services, backups }: { items: MachineItem[]; li
                 <td className="over-load">{m.st?.status === 'running' ? <MiniUsage st={m.st} vm={m.kind === 'vm'} /> : null}</td>
                 {saved && <td className="small">{backup.text ? <a className={backup.tone ? `${backup.tone}-text` : 'muted'} href="#/backups"><span className="fold-word">backup </span>{backup.text.replace(/^backup /, '')}</a> : null}</td>}
                 {todo && <td>{m.drift > 0 || pending > 0 ? <span className="chips">
-                  {m.drift > 0 && <a className="badge drift" href={`#/drift/${encodeURIComponent(m.name)}`}>{m.drift} drift</a>}
+                  {m.drift > 0 && <a className="badge drift" href={`#/rollout/~drift/${encodeURIComponent(m.name)}`}>{m.drift} drift</a>}
                   {pending > 0 && <a className="badge warn" href="#/updates">{pending} {pending === 1 ? 'update' : 'updates'}</a>}
                 </span> : null}</td>}
               </tr>
@@ -303,13 +303,13 @@ function Today({ jobs, schedules, now }: { jobs: Job[] | null; schedules: Schedu
         <h3 className="over-part">Still to come</h3>
         <ul className="dash-list">
           {coming.map((r) => (
-            <li key={r.id}><a className="dash-row over-line" href="#/schedules">
+            <li key={r.id}><a className="dash-row over-line" href="#/checks/schedules">
               <Icon name="clock" size={15} className="dash-row-icon" />
               <span className="dash-row-main">{r.name || r.target || r.id}</span>
               <span className="over-when" title={new Date(r.next! * 1000).toLocaleString()}>{clock(r.next!)}, {until(r.next!, now)}</span>
             </a></li>
           ))}
-          {later && <li><a className="dash-row over-line" href="#/schedules">
+          {later && <li><a className="dash-row over-line" href="#/checks/schedules">
             <Icon name="clock" size={15} className="dash-row-icon" /><span className="dash-row-main muted">Nothing more today. Next: {later.name || later.target || later.id}</span>
             <span className="over-when" title={new Date(later.next! * 1000).toLocaleString()}>{until(later.next!, now)}</span>
           </a></li>}

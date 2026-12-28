@@ -151,7 +151,9 @@ everything.
   marked. Add a page by adding a line to its area. Addresses (`#/updates`) do not contain the area, so a link
   never breaks when a page moves.
 - On a phone the tabs scroll sideways when they do not fit, and the open one is brought into sight.
-- A state that other pages link to is part of the address: `#/runs/failed`, `#/drift/<machine>`.
+- A state that other pages link to is part of the address: `#/runs/failed`, `#/rollout/~drift/<machine>`.
+- Pages that belong together are one tab with a switch in the head (`components/Views.tsx`: map and list, rollout and drift and
+  deletions, checks and schedules). A page that moves keeps its old address: a line in `MOVED` (`nav.ts`).
 - A page an account cannot use has no tab, and an area without a page has no entry (`navFor`).
 - Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`7` the areas, `,` settings, `T` light/dark,
   `?` the list of keys. They do nothing while typing in a field or while a dialog is open. A text that names the key
