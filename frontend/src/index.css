@@ -1625,7 +1625,7 @@ a.tree-file { text-decoration: none; }
 .md h2 { font-size: var(--fs-xl); margin: 14px 0 10px; } .md h3 { margin: 26px 0 8px; }
 .md .table { width: auto; min-width: min(100%, 420px); } .md .table td { vertical-align: top; }
 .md .table td, .md .table th { overflow-wrap: normal; padding-block: 6px; }
-.md ul { margin: 8px 0; padding-left: 20px; }
+.md li a:not([class]) { color: var(--accent-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; } .md ul { margin: 8px 0; padding-left: 20px; }
 .md-callout { background: var(--panel-2); border-radius: var(--r-box); padding: 10px 14px; margin: 10px 0; font-size: var(--fs-sm); }
 .md-callout strong { display: flex; align-items: center; gap: 7px; } .md-callout p { margin: 2px 0 0; color: var(--muted); }
 .md-callout.warn strong { color: var(--warn-ink); }
