@@ -784,7 +784,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/secrets/audit` | Who did what to which entry, newest first (`?name=`); non-admins see their environments only |
 | GET | `/api/secrets/usage` | Where each entry is referenced (machines, baseline, jobs, modules) |
 | GET | `/api/secret-approvals` | Every use of a secret by a module with its state (`approved`, `missing`, `changed`, `revoked`), the module version and `can_approve`; uses of secrets you may not list are left out |
-| POST | `/api/secret-approvals/approve`, `/revoke` `{place, module, secret, version}` | Decide about one use (read access to the secret; `*` needs an admin). Approve answers 409 when the module is another version than the one given |
+| POST | `/api/secret-approvals/approve`, `/revoke` `{place, module, secret, version}` | Decide about one use (read access to the secret; `*` needs an admin; not with a token of scope `read`). Approve answers 409 when the module is another version than the one given |
 | GET, POST | `/api/secret-envs` | Environments you may list (with your level); create one (admin) |
 | PUT, DELETE | `/api/secret-envs/{id}` | Change name, colour, `jobs`, `access` grants; remove an empty one (admin) |
 | GET | `/api/secret-envs/subjects` | Users, roles and tokens an environment can grant access to |

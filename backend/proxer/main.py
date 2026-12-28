@@ -430,7 +430,7 @@ def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> boo
         return token and path.startswith(SECRETS_SCOPE_PATHS) and not _admin_only(method, path)
     if _admin_only(method, path):
         return False
-    if token and scope == "read" and path.startswith("/api/secrets") and method not in SAFE_METHODS:
+    if token and scope == "read" and path.startswith(SECRET_PATHS) and method not in SAFE_METHODS:
         return path in READ_ONLY_POSTS or method == "POST" and path.endswith("/reveal")
     if path.startswith(SECRET_PATHS) or path in ("/api/auth/password", "/api/auth/me", "/api/auth/logout"):
         return True
@@ -2454,8 +2454,8 @@ def list_approvals(request: Request) -> list[dict]:
     ``state``: approved, missing (never approved), changed (another version of the module was approved) or
     revoked. A run gets a secret only while its use is approved. ``can_approve``: whether you may. Uses of
     secrets you may not list are left out."""
-    may, levels = _may_use(request), _env_levels(request)
-    admin = _principal(request).admin
+    may, levels, who = _may_use(request), _env_levels(request), _principal(request)
+    admin, decides = who.admin, (who.kind, who.role) != ("token", "read")
     envs = {m["name"]: m["env"] for m in _vault_call(vault.list)}
     hosts = {h.name for h in store.list_hosts()}
     out = []
@@ -2466,7 +2466,7 @@ def list_approvals(request: Request) -> list[dict]:
         env = envs.get(r["secret"], r["env"] or DEFAULT_ENV)
         if admin or (r["secret"] != ANY and allows(levels.get(env, "none"), "list")):
             out.append({k: v for k, v in r.items() if k not in ("generate", "env")} |
-                       {"host": r["place"] in hosts, "can_approve": may(r["secret"], r)})
+                       {"host": r["place"] in hosts, "can_approve": decides and may(r["secret"], r)})
     return out
 
 

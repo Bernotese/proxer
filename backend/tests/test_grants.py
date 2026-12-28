@@ -156,6 +156,31 @@ def test_withdrawn_stays_withdrawn_until_approved(team):
     assert [a["action"] for a in c.get("/api/secrets/audit?name=team/db").json()][:2] == ["approve", "revoke"]
 
 
+def test_a_read_token_does_not_decide(team):
+    c, olga = team
+    c.put("/api/modules/app", json=leak("{{ secret('team/db') }}"))
+    olga.put("/api/vms/db02", json=vm("db02", {"id": "app"}))
+    heads = {s: {"Authorization": "Bearer " + c.post("/api/tokens", json={
+        "name": f"t-{s}", "scope": s, "approve_deletes": False}).json()["token"]} for s in ("read", "write", "secrets")}
+    team_env = next(e for e in c.get("/api/secret-envs").json() if e["id"] == "team")
+    more = [{"subject": f"token:t-{s}", "level": "read"} for s in heads]
+    changed = {**team_env, "access": team_env["access"] + more}
+    assert c.put(f"/api/secret-envs/{team_env['id']}", json=changed).status_code == 200
+
+    def row(head):
+        return next(r for r in c.get("/api/secret-approvals", headers=head).json() if r["secret"] == "team/db")
+
+    use = {"place": "db02", "module": "app", "secret": "team/db", "version": row(heads["read"])["version"]}
+    assert row(heads["read"])["can_approve"] is False
+    for what in ("revoke", "approve"):
+        r = c.post(f"/api/secret-approvals/{what}", headers=heads["read"], json=use)
+        assert r.status_code == 403 and "has scope 'read'" in r.json()["detail"]
+    for s in ("write", "secrets"):
+        assert row(heads[s])["can_approve"] is True
+        assert c.post("/api/secret-approvals/revoke", headers=heads[s], json=use).json()["state"] == "revoked"
+        assert c.post("/api/secret-approvals/approve", headers=heads[s], json=use).json()["state"] == "approved"
+
+
 def test_who_sees_and_decides(team):
     c, olga = team
     c.put("/api/modules/app", json=leak())

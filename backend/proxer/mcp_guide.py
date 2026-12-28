@@ -474,7 +474,8 @@ SECRETS = """\
 # Secret store
 
 Entries live in environments. Your token sees an environment only when it was granted list, read or write
-there (list_secret_envs shows your level); admins see all. A token with scope `read` never changes a secret.
+there (list_secret_envs shows your level); admins see all. A token with scope `read` never changes a secret,
+and does not approve the use of one.
 A token with scope `secrets` reaches only the secret store.
 
 - list_secrets / get_secret: metadata, never values. secrets_usage: where each entry is used.
