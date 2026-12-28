@@ -101,7 +101,8 @@ class SecretCheck:
         low = text.casefold()
         words = set(re.split(r"[^a-z0-9]+", low)) | {low}
         return {n.entry for n in self.needles
-                if (n.word.search(text) if n.word else n.text in low) and not (n.text.casefold() == low and PLAIN_RE.fullmatch(low))
+                if (n.word.search(text) if n.word else n.text in low)
+                and not (n.text.casefold() == low and PLAIN_RE.fullmatch(low))
                 and not (WORD_RE.fullmatch(n.text.casefold()) and _in_words(n.text.casefold(), words, low))}
 
     def page(self, text: str) -> set[str]:
