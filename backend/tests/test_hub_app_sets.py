@@ -149,7 +149,7 @@ def test_routes_cli_and_mcp(api, monkeypatch, capsys):  # noqa: F811
     assert c.get("/api/hub/app-sets/notes").json()["version"] == "1.0.0"
     assert c.get("/api/hub/app-sets/nope").status_code == 404
     assert c.post("/api/hub/app-sets/notes/install").json()["version"] == "1.0.0"
-    assert c.get("/api/history").json()[0]["subject"] == "proxer: add app set notes 1.0.0 from the hub"
+    assert c.get("/api/history").json()[0]["subject"] == "proxer: get the app notes 1.0.0 from the hub"
     assert c.post("/api/hub/app-sets/notes/install", json={}).status_code == 409
     assert [(s["version"], s["state"]) for s in c.get("/api/app-sets").json()["sets"]] == [("1.0.0", "hub")]
     # removing the version drops its lock entry
@@ -167,6 +167,6 @@ def test_routes_cli_and_mcp(api, monkeypatch, capsys):  # noqa: F811
     monkeypatch.setattr(cli, "_http_client", lambda url, tok: TestClient(
         c.main.app, headers={"Authorization": f"Bearer {tok}"}))
     assert cli.main(["hub", "list"]) == 0
-    assert "app set notes" in (out := capsys.readouterr().out) and "new version 1.1.0" in out
+    assert "app notes" in (out := capsys.readouterr().out) and "new version 1.1.0" in out
     assert cli.main(["hub", "install", "--app-set", "notes@1.1.0"]) == 0
-    assert "app set notes 1.1.0 is in the workspace" in capsys.readouterr().out
+    assert "the app notes 1.1.0 is in the workspace" in capsys.readouterr().out

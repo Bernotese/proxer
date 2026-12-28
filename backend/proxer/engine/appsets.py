@@ -336,10 +336,10 @@ def _file_of(value: Any) -> tuple[str, str] | None:
 
 def _read(folder: Path, name: str) -> str:
     if not FILE_NAME_RE.match(name) or name == SET_FILE:
-        raise AppSetError(f"'{name}' is not a file of the set (plain names only)")
+        raise AppSetError(f"'{name}' is not a file of the app (plain names only)")
     p = folder / name
     if p.is_symlink() or not p.is_file():
-        raise AppSetError(f"the set has no file '{name}'")
+        raise AppSetError(f"the app has no file '{name}'")
     if p.stat().st_size > MAX_FILE:
         raise AppSetError(f"{name} is larger than {MAX_FILE // 1024} KiB")
     try:
@@ -387,13 +387,13 @@ def lint_set(aset: AppSet, folder: Path) -> list[str]:
     if aset.needs.database and DB_PASSWORD in [*aset.secrets, *aset.ask]:
         errors.append(f"'{DB_PASSWORD}' is the name of the secret `needs.database` generates: pick another one")
     ids = [m.id for m in aset.modules]
-    errors += [f"module '{i}' is in the set more than once" for i in dict.fromkeys(ids) if ids.count(i) > 1]
+    errors += [f"module '{i}' is in the app more than once" for i in dict.fromkeys(ids) if ids.count(i) > 1]
     if all(m.shared for m in aset.modules):
         errors.append("modules: at least one has to belong to the app (not `shared`)")
     texts, bad = _texts(aset, folder)
     errors += bad
     if any("loop" in c or "command" in c for c in aset.checks):
-        errors.append("checks: `loop` and `command` are for modules, a set asks with http, tcp or service")
+        errors.append("checks: `loop` and `command` are for modules, an app asks with http, tcp or service")
     errors += lint_checks(aset.checks, set())
     if re.search(r"\bsecrets\b|needs\.database\.password", said := str(aset.checks)) or any(
             q.type == "secret" and re.search(rf"\bvalues\.{k}\b", said) for k, q in aset.ask.items()):
@@ -409,7 +409,7 @@ def lint_set(aset: AppSet, folder: Path) -> list[str]:
                                   "address": {"name", "host", "url"} if aset.publish else set()}
     for where, text in texts:
         if SECRET_REF in text or text.startswith(VAULT_REF):
-            errors.append(f"{where}: a set cannot name a secret of the store. Generate one under `secrets` or ask "
+            errors.append(f"{where}: an app cannot name a secret of the store. Generate one under `secrets` or ask "
                           "for it with a question of type secret")
         try:
             tree = env.parse(text)
@@ -417,7 +417,7 @@ def lint_set(aset: AppSet, folder: Path) -> list[str]:
             errors.append(f"{where}: not a valid template ({e})")
             continue
         if any(n.name == "secret" for n in tree.find_all(nodes.Name) if n.ctx == "load"):
-            errors.append(f"{where}: secret() works in modules only, a set uses secrets.<name>")
+            errors.append(f"{where}: secret() works in modules only, an app uses secrets.<name>")
         for n in tree.find_all((nodes.Getattr, nodes.Getitem)):
             if not isinstance(n.node, nodes.Name) or n.node.name not in known:
                 continue
@@ -450,7 +450,7 @@ def answers(aset: AppSet, app: App) -> dict[str, Any]:
 
 def check_answers(aset: AppSet, app: App, stored: set[str]) -> list[str]:
     """What is wrong with the answers. ``stored``: keys of the secret answers the store has already."""
-    out = [f"the set has no question '{k}'" for k in app.values if k not in aset.ask]
+    out = [f"the app has no question '{k}'" for k in app.values if k not in aset.ask]
     prefix = f"{aset.id}: "
     out += [e.removeprefix(prefix) for e in check_inputs(aset.questions, app.values)]
     out += [f"{s.label or k} is required" for k, s in aset.ask.items()
@@ -498,7 +498,7 @@ def _database(need: DatabaseNeed, app: App, site: Site | None) -> tuple[dict[str
     if c is None:
         raise AppSetError("the app needs a database: say where it is (needs.database)")
     if c.use not in need.options:
-        raise AppSetError(f"needs.database: this set offers {', '.join(need.options)}, not '{c.use}'")
+        raise AppSetError(f"needs.database: this app offers {', '.join(need.options)}, not '{c.use}'")
     engine = c.engine or need.engine[0]
     if engine not in need.engine:
         raise AppSetError(f"needs.database: the app works with {' or '.join(need.engine)}, not {engine}")
@@ -595,13 +595,13 @@ def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None,
     if aset.publish:
         ctx["address"] = _address(aset, app, values, site)
     elif app.address.name:
-        raise AppSetError("address: this set does not say what to publish")
+        raise AppSetError("address: this app has none, it does not say what to publish")
     own, shared = _storage(aset, app, values, site), []
     if aset.needs.database:
         ctx["needs"]["database"], db_own, db_shared = _database(aset.needs.database, app, site)
         own, shared = own + db_own, shared + db_shared
     elif app.needs.database:
-        raise AppSetError("needs.database: this set does not ask for a database")
+        raise AppSetError("needs.database: this app does not ask for a database")
     env = make_env(None)
     for m in aset.modules:
         inputs = {}

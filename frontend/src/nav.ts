@@ -103,7 +103,7 @@ const ALSO: Record<string, string> = {
 }
 /** Places inside a page that people look for by name, and the things one starts from the search. */
 const INSIDE: { label: string; hint: string; icon: string; path: string; page: string; also?: string }[] = [
-  { label: 'Hub', hint: 'Modules', icon: 'layers', path: '/modules/~hub', page: 'modules', also: 'install catalog sets store' },
+  { label: 'Hub', hint: 'Modules', icon: 'layers', path: '/modules/~hub', page: 'modules', also: 'install catalog store' },
   { label: 'Baseline', hint: 'Modules', icon: 'shield', path: '/modules/~baseline', page: 'modules', also: 'modules for every machine' },
   { label: 'New machine', hint: 'Machines', icon: 'plus', path: '/vms/new', page: 'machines', also: 'create add vm container' },
   { label: 'Import from Proxmox', hint: 'Machines', icon: 'plus', path: '/import', page: 'machines', also: 'existing vms take over' },

@@ -24,6 +24,7 @@ const choose = (label: string, value: string) => act(async () => {
 beforeEach(() => {
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
+  calls.hub.mockResolvedValue({ sets: [], modules: [] })
   calls.modules.mockResolvedValue([mod('docker', { category: 'Containers', used_by: ['web'] }), mod('nginx', { category: 'Web', drift_on: ['web'], used_by: ['web'] }), mod('ufw', { category: 'Security' })])
   calls.baseline.mockResolvedValue({ baseline: { enabled: true, modules: [{ id: 'ufw', inputs: { ports: [80] } }], exclude: ['pi'] }, secrets_set: [] })
 })

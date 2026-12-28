@@ -1,16 +1,18 @@
-# App sets and apps
+# Apps
 
-A module sets up one thing on a machine. An **app set** combines modules into a finished application: it asks a few
-questions, generates the passwords and says which modules run with which values. An **app** is one installation of a
-set on a machine.
+A module sets up one thing on a machine. An **app** is a finished application on a machine, made of modules: it asks a
+few questions, generates the passwords and knows which modules run with which values.
 
-Sets come from the [hub](https://bernotese.github.io/proxer-hub/app-sets/) or are written in the workspace. The Hub view of
-the Modules page shows those of the hub; apps are set up on the page **Apps** ([user guide](user-guide.md#apps-finished-applications)), through the API or MCP. A set of your own is written as files or through the API; there is no page for that yet. The
-*sets* of the hub (`base`, `router`, ...) are something else: plain lists of modules.
+What an app is made from is its **template**. Templates come from the [hub](https://bernotese.github.io/proxer-hub/app-sets/)
+or are written in the workspace, and one template can be used for several apps. Both are on the page **Apps**
+([user guide](user-guide.md#apps-finished-applications)), in the API and in MCP. A template of your own is written as files or
+through the API; there is no page for that yet.
+
+The web UI says *app* for both. Files, routes and tools call the template `app-set` or `set`.
 
 ## From the hub to a running app
 
-1. `POST /api/hub/app-sets/paperless-ngx/install` (or `proxer hub install --app-set paperless-ngx`) writes the set to
+1. `POST /api/hub/app-sets/paperless-ngx/install` (or `proxer hub install --app-set paperless-ngx`) writes the template to
    `sets/paperless-ngx/<version>/`. `GET /api/hub/app-sets/paperless-ngx` shows it first, with its files, questions and
    containers.
 2. `POST /api/survey`, then `POST /api/apps/offers`: what is there already that the app can use.
@@ -19,7 +21,7 @@ the Modules page shows those of the hub; apps are set up on the page **Apps** ([
 
 A newer version in the hub is installed next to the one you have. The apps stay where they are until each is saved with
 the new version. A version nobody uses is removed with `DELETE /api/app-sets/<id>?version=`. The module descriptions,
-checksums and archive rules of [hub.md](hub.md) apply to sets too.
+checksums and archive rules of [hub.md](hub.md) apply to templates too.
 
 ## The app
 
@@ -29,24 +31,24 @@ id: paperless           # = file name; also the name of its module copies (compo
 set: paperless
 version: 1.0.0          # stays until somebody moves the app to another version
 machine: docker01       # VM, container or physical host; fixed
-values: {port: 8000, documents: /data/paperless}    # answers to the questions of the set
+values: {port: 8000, documents: /data/paperless}    # answers to the questions of the template
 ```
 
-A set that needs a database adds where it is, see [What is there already](#what-is-there-already).
+A template that needs a database adds where it is, see [What is there already](#what-is-there-already).
 
-This file is all there is. The modules are worked out from the set and the answers on every run, the way the modules
+This file is all there is. The modules are worked out from the template and the answers on every run, the way the modules
 of the baseline are, and are written nowhere. They run in every configure, check and drift check of the machine.
 
 - **The app's own modules** run as copies named after the app, so two apps with `compose-app` fit on one machine.
 - **Shared modules** such as `docker` belong to the machine. Saving an app adds the missing ones to the machine's own
-  list, with the set's values; one that is there keeps its values. Removing the app leaves them.
+  list, with the template's values; one that is there keeps its values. Removing the app leaves them.
 
 | Step | API | What happens |
 |---|---|---|
 | Look | `POST /api/apps/preview` | Modules with their steps, what comes from the hub, containers and their risks, secrets, and everything that is wrong. Changes nothing |
 | Save | `POST /api/apps` `{app}` | Installs missing modules from the hub, then one commit: `apps/<id>.yaml` and the machine's shared modules |
 | Install | run `app-install`, target = app id | The app's modules and those they need. The machine's other modules do not run |
-| Change | `PUT /api/apps/<id>`, then `app-install` | New answers, or another `version` of the set |
+| Change | `PUT /api/apps/<id>`, then `app-install` | New answers, or another `version` of the template |
 | Update | `PUT /api/apps/<id>` with the new `version`, then `app-install` | See [Updates](#updates) |
 | Remove | run `app-remove`, target = app id | The `remove` steps of the app's own modules, then its file goes |
 | Forget | `DELETE /api/apps/<id>` | Only the file goes. What the app set up keeps running |
@@ -55,15 +57,31 @@ of the baseline are, and are written nowhere. They run in every configure, check
 (`inputs/_app.<id>/...` in the secret store), because the data may need them: an app with the same id gets them again.
 Secrets a person typed in are deleted. A removal that fails leaves the app in the workspace and can be repeated.
 
+### Take over what runs already
+
+A machine that has a module of the app in its own list, for example `gitlab-ce` from the time before there was an app for
+it, can hand it to a new app. Nothing is installed again. Only a new app can do this, and only on the machine it is for.
+
+- **The preview says what moves** (`takes_over`): the modules, the answers read from their values (`values`), and what
+  becomes of each secret. A password the app would generate stays the one in use.
+- **`changes` are values that become others.** Those in `confirm` were set by hand and the app has no question for them:
+  each needs a yes, or nothing is saved. A default nobody chose is shown and needs none.
+- **Saving is one commit**: the modules leave the machine's list, the app has them, the secrets move along. When a step
+  fails, everything is as before. On the machine nothing changes until the next `app-install`.
+- A module of the baseline and one another app has cannot be taken over. Shared modules such as `docker` stay with the
+  machine.
+
+`POST /api/apps` with `take_over_modules: true` and `drop_values: [<names from confirm>]`; without it the answer is 409.
+
 ### Updates
 
-`update` in `GET /api/apps` names a newer version of the set in the workspace, `running` the one that is installed. Save
-the app with the new version, read the preview, then run `app-install`. Changing an image in a set of your own is an
+`update` in `GET /api/apps` names a newer version of the template in the workspace, `running` the one that is installed. Save
+the app with the new version, read the preview, then run `app-install`. Changing an image in a template of your own is an
 update too.
 
-- **An image can be ahead of the set.** `images: {ghcr.io/example/notes: v1.2.0}` in the app's file raises the version of
+- **An image can be ahead of the template.** `images: {ghcr.io/example/notes: v1.2.0}` in the app's file raises the version of
   that image for this app. The [Updates page](user-guide.md#take-over-a-newer-image-version) writes it. An entry counts
-  only while it is newer than what the set says, so a set that caught up wins. Then it is an update like any other.
+  only while it is newer than what the template says, so a template that caught up wins. Then it is an update like any other.
 - **A backup comes first.** The run backs up the app's machines with Proxmox, like `vm-backup`, the one with its database
   too. No backup, no update: without a backup storage, or when the backup fails, nothing changes. The option
   `backup: false` goes without one. A physical host needs it, because Proxmox cannot back that up. The backup goes to the
@@ -88,7 +106,7 @@ minutes. `status` in `GET /api/apps` sums them up, `checks` has each one with it
 order of the way a request takes:
 
 1. **The modules' own**, for example whether all containers of the compose file run and the page answers on the machine.
-2. **The set's own** (`checks` in `set.yaml`), for example a page only a working application delivers.
+2. **The template's own** (`checks` in `set.yaml`), for example a page only a working application delivers.
 3. **`Address`**, for an app with a DNS name and a proxy: does the name answer through the proxy? It is asked on the app's
    machine and goes straight to the proxy, so it says nothing about DNS. The certificate is checked too when Proxer
    issued it.
@@ -102,12 +120,12 @@ checks:
   - {name: Mail, tcp: "{{ values.mail_port }}", when: values.mail}
 ```
 
-The format is that of a module, with what the set's templates know, but without `loop`, `command` and secrets.
+The format is that of a module, with what the template's files know, but without `loop`, `command` and secrets.
 
 The modules of an app build on each other, so its runs stop at the first one that fails. The log has the reason, and
 the run can be repeated.
 
-An app whose set is missing or broken has no modules. The machine's other modules run as usual, and the run, the
+An app whose template is missing or broken has no modules. The machine's other modules run as usual, and the run, the
 machine and `GET /api/apps` say what is wrong.
 
 ## What is there already
@@ -120,7 +138,7 @@ names it. Nothing asks by itself, and no password leaves a machine.
 `POST /api/apps/offers` `{set, version, machine}` then says what fits, the suggestion first. What does not fit is listed
 too, with the reason.
 
-**The database.** The set says what is possible, the app which one it uses:
+**The database.** The template says what is possible, the app which one it uses:
 
 ```yaml
 # in apps/<id>.yaml
@@ -157,7 +175,7 @@ module `docker` to a machine. Images, volumes and containers stay; the preview s
 
 ## The address of an app
 
-An app whose set says what it publishes can have a DNS name, with a record on a DNS connection, a host on a proxy
+An app whose template says what it publishes can have a DNS name, with a record on a DNS connection, a host on a proxy
 connection and a certificate. All of it is optional; without it the app is at the address and port of its machine.
 
 ```yaml
@@ -187,12 +205,12 @@ different or in the way.
 - Another name, or none: the next `app-install` removes the old record and host, once the new ones work. `app-remove` removes both first. A
   certificate definition stays and is renewed until you delete it.
 - A renewed certificate is brought to the proxy by the run that renews it.
-- The entries belong to the app: they are in no job and in no list of a connection, and a job step cannot want the same name. An app whose set does not load keeps its address.
+- The entries belong to the app: they are in no job and in no list of a connection, and a job step cannot want the same name. An app whose template does not load keeps its address.
 - After `DELETE /api/apps/<id>` nobody wants the record and the host any more: the next `dns-apply` and `proxy-apply`
   remove them.
 - Accounts limited to some machines cannot give an app an address or change it.
 
-## The set
+## The template
 
 A folder `sets/<id>/<version>/` with `set.yaml` and the files it uses, side by side.
 
@@ -231,18 +249,18 @@ modules:
 | `name`, `description`, `notes`, `category`, `icon`, `homepage`, `min_proxer` | As in a module |
 | `ask` | The questions, written like the inputs of a module ([modules.md](modules.md#inputs)): type, label, default, `required`, limits, `pattern`. Also `storage`: in templates it is the folder |
 | `needs.database` | `engine` (one or a list), `options` out of `bundled`, `existing`, `new`, `default`, `min_version`, `max_version` (`17` allows 17.x; with several engines `{postgresql: 14, mariadb: "10.5"}`), `extensions` of PostgreSQL. Without it the app has no database Proxer knows of |
-| `publish` | What people open: `port` on the machine (a number or a template with `values`), `scheme` (`http`), and for a proxy `websockets`, `max_upload_mb` (0 = no limit), `timeout_seconds`. Without it an app of the set has no address |
+| `publish` | What people open: `port` on the machine (a number or a template with `values`), `scheme` (`http`), and for a proxy `websockets`, `max_upload_mb` (0 = no limit), `timeout_seconds`. Without it an app of the template has no address |
 | `secrets` | Generated once per app on the first run, never asked: `length` (32), `charset` (`alnum`) |
 | `machine` | A suggestion: `cores`, `memory_mb`, `root_gb` |
 | `checks` | What proves that the application answers, see [Does it answer?](#does-it-answer) |
 | `modules` | `id`, `inputs`, `shared: true` for a module of the machine, `once: true` for an own module that cannot be there several times (it has no `instances`) |
 
 **Values.** A string in `inputs` is a template with `app.id`, `app.name`, `app.machine`, `values.<question>` and
-`secrets.<key>`, and the filters of modules. `{template: <file>}` is a file of the set filled in the same way,
+`secrets.<key>`, and the filters of modules. `{template: <file>}` is a file of the template filled in the same way,
 `{file: <file>}` one taken as it is. A secret appears as a reference, so it reaches neither git nor the preview.
 
 **The address in templates** is `address` with `url` (what people type, also without a DNS name), `host` and `name` (empty
-without one). It is there when the set has `publish`.
+without one). It is there when the template has `publish`.
 
 **The database in templates** is `needs.database` with `use`, `engine`, `host`, `port`, `name`, `user` and `password`. With
 `bundled` the compose file starts it as a service named `database`, which is then the `host`:
@@ -257,7 +275,7 @@ services:
 {% endif %}
 ```
 
-**What a set cannot do.** It holds no commands: those are in modules, which you can read before you install them. It
+**What a template cannot do.** It holds no commands: those are in modules, which you can read before you install them. It
 cannot name a secret of the store, and an app may use only its own secrets. Somebody who answers a question with
 `vault:<name>` or `${secret:<name>}` needs read access to that secret.
 
@@ -266,12 +284,12 @@ Docker or reach folders of the system, extra rights, and images without a fixed 
 and is no proof that a container is harmless.
 
 **Versions.** An app stays on its version until it is saved with another one; `update` in `GET /api/apps` names a newer
-one in the workspace. Changing a set without raising its version changes the apps on it with their next run. When a new
+one in the workspace. Changing a template without raising its version changes the apps on it with their next run. When a new
 version drops a module, what that module set up stays on the machine; the preview says so.
 
-## Make a set of your own
+## Make a template of your own
 
-**From a compose file.** `POST /api/app-sets/draft` `{id, name, compose, env}` turns one into a set. **From an app that
+**From a compose file.** `POST /api/app-sets/draft` `{id, name, compose, env}` turns one into a template. **From an app that
 runs already:** the same with `{id, machine, app}`; `POST /api/app-sets/running` `{machine}` lists what runs in Docker
 there, compose projects and single containers. Both read only and save nothing.
 
@@ -290,17 +308,17 @@ questions, or in `keep` to leave them as they are. `notes` lists what needs a lo
 version. Passwords of the compose file are not in the draft.
 
 It is a draft: a compose file does not say everything. Read it, fill in description and category, save it with
-`PUT /api/app-sets/{id}` and try it with an app. An app of the set starts empty; the data of the one that runs is not
+`PUT /api/app-sets/{id}` and try it with an app. An app of the template starts empty; the data of the one that runs is not
 copied. A compose file that builds its image, or is made of several files, cannot be used; the output of
 `docker compose config` can.
 
-**Give it to others.** `GET /api/app-sets/{id}/share` shows the set the way others would get it. Private addresses, DNS
+**Give it to others.** `GET /api/app-sets/{id}/share` shows the template the way others would get it. Private addresses, DNS
 names Proxer knows from your apps, certificates and connections, and mail addresses are replaced with examples
 (`changes`). `check` names lines you should read, such as a machine's name or something that looks like a password. A value
 of the secret store in a file is a `problem`, and nothing is given out until it is gone. **Proxer cannot know everything that
 is private: read the files.**
 
-- **Another Proxer:** `GET /api/app-sets/{id}/archive` is a `.tar.gz` for *Upload archive* on the Hub view there.
+- **Another Proxer:** `GET /api/app-sets/{id}/archive` is a `.tar.gz` for *Upload archive* under *Apps > Add app* there.
 - **The public hub:** `POST /api/app-sets/{id}/submit` `{digest, token_secret}` opens a pull request on GitHub, where
   the hub checks it. `digest` comes from `share`, so nothing goes out that was not shown. `token_secret` names an entry of
   the secret store with a GitHub token; it has to be a
@@ -309,7 +327,7 @@ is private: read the files.**
   to the hub Proxer makes a fork in your account first. The pull request is public under your GitHub name. Only
   admins can submit.
 
-What the hub expects of a set is in its [README](https://github.com/Bernotese/proxer-hub#contributing-an-app-set)
+What the hub expects of a template is in its [README](https://github.com/Bernotese/proxer-hub#contributing-an-app-set)
 and, step by step, in its [AGENTS.md](https://github.com/Bernotese/proxer-hub/blob/main/AGENTS.md).
 
 ## Routes
@@ -323,7 +341,7 @@ and, step by step, in its [AGENTS.md](https://github.com/Bernotese/proxer-hub/bl
 | PUT | `/api/app-sets/{id}[?create=true]` | the same body; writes the version named in it |
 | DELETE | `/api/app-sets/{id}?version=` | 409 while an app uses it |
 | POST | `/api/app-sets/running` `{machine}` | what runs in Docker on a machine |
-| POST | `/api/app-sets/draft` `{id, name, compose, env \| machine, app, ask, keep}` | a set made from it; saves nothing |
+| POST | `/api/app-sets/draft` `{id, name, compose, env \| machine, app, ask, keep}` | a template made from it; saves nothing |
 | GET | `/api/app-sets/{id}/share[?version=]` | what others would get: `files`, `changes`, `check`, `problems`, `digest` |
 | GET | `/api/app-sets/{id}/archive[?version=]` | the same as a `.tar.gz`; `POST /api/hub/upload` takes it |
 | POST | `/api/app-sets/{id}/submit` `{version?, digest, token_secret, repository?, text?}` | pull request to the hub; admins |

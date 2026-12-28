@@ -41,6 +41,7 @@
     "schedules": ["automation/triggers-and-schedules/", "schedules"],
     "checks": ["automation/checks/", "the checks"],
     "modules": ["software/modules/", "modules"],
+    "apps": ["software/apps/", "apps"],
     "writeModule": ["software/write-a-module/", "writing a module"],
     "moduleYaml": ["reference/module-yaml/", "the fields of a module"],
     "moduleInputs": ["reference/module-yaml/#inputs", "inputs of a module"],

@@ -6,7 +6,7 @@ import Setup, { SETUP_SEEN } from '../components/Setup'
 import { cmpVersion, diffLineClass, moduleUse, sourceLabel } from '../hub'
 import { MeContext } from '../me'
 import type { Me } from '../types'
-import { HubModuleDialog, HubView, RemoveModuleDialog, UploadDialog } from './Hub'
+import { BaseSetup, HubModuleDialog, HubView, RemoveModuleDialog, UploadDialog } from './Hub'
 import { catalog, composePreview, dockerPreview, emptyCatalog, INDEX_URL, nginxPreview, workspaceModule } from './hubFixtures'
 
 const calls = vi.hoisted(() => ({
@@ -175,28 +175,48 @@ describe('hub view', () => {
     expect(document.querySelector('.modal')).toBeNull()
   })
 
-  it('installs a set and lists what is missing first', async () => {
-    calls.hubInstallSet.mockResolvedValue({ installed: [{ id: 'disks', version: '1.0.0' }, { id: 'ssh-hardening', version: '1.0.0' }], images: [], commit: 'abc' })
+  it('installs several modules at once and lists what is missing first', async () => {
+    calls.hubInstallSet.mockResolvedValue({ installed: [], images: ['debian-13'], commit: 'abc' })
     await show(<HubView onChanged={() => {}} />)
-    await click(button('Install 2 parts…'))
+    expect(text()).not.toMatch(/\bsets?\b/i)
+    expect(text()).not.toContain('Base setup')  // the baseline offers it
+    await click(button('Install 1 part…'))
     const rows = Array.from(document.querySelectorAll('.hub-set-list li')).map((li) => li.textContent)
-    expect(rows.find((r) => r?.includes('Timezone'))).toContain('in the workspace (1.0.0)')
-    expect(rows.find((r) => r?.includes('Data disks'))).toContain('installs 1.0.0')
-    await click(button('Install 2 parts'))
+    expect(rows.find((r) => r?.includes('Docker Engine'))).toContain('in the workspace (1.0.0)')
+    await click(button('Install 1 part'))
     // the baseline is an offer, off unless ticked
-    expect(calls.hubInstallSet).toHaveBeenCalledWith('base', { images: false, baseline: false })
-    expect(text()).toContain('Set Base setup: installed 2 modules (disks, ssh-hardening).')
+    expect(calls.hubInstallSet).toHaveBeenCalledWith('web', { images: true, baseline: false })
+    expect(text()).toContain('Web server: installed 1 image (debian-13).')
     expect(text()).not.toContain('baseline:')
   })
 
-  it('puts the modules of a set into the baseline when asked to', async () => {
-    calls.hubInstallSet.mockResolvedValue({ installed: [{ id: 'disks', version: '1.0.0' }], images: [], baseline: ['disks', 'ssh-hardening'], commit: 'abc' })
+  it('has no section for that when only the base setup is left', async () => {
+    calls.hub.mockResolvedValue({ ...catalog, sets: catalog.sets.filter((s) => s.id === 'base') })
     await show(<HubView onChanged={() => {}} />)
-    await click(button('Install 2 parts…'))
-    await click(Array.from(document.querySelectorAll('.modal label.check')).find((l) => l.textContent?.includes('baseline'))?.querySelector('input'))
-    await click(button('Install 2 parts'))
+    expect(text()).not.toContain('Several modules at once')
+  })
+
+  it('says where an application is that somebody searches here', async () => {
+    calls.hub.mockResolvedValue({ ...catalog, app_sets: [{ id: 'immich', name: 'Immich', description: 'Photos', images: [], installed: [], versions: [] }] })
+    await show(<HubView onChanged={() => {}} />)
+    expect(text()).not.toContain('Immich')
+    await type(document.querySelector<HTMLInputElement>('input[type="search"], .search')!, 'immi')
+    expect(text()).toContain('Immich is an app: set it up under Apps.')
+  })
+
+  it('adds the base setup to the baseline, and is gone when everything is in it', async () => {
+    calls.hubInstallSet.mockResolvedValue({ installed: [{ id: 'disks', version: '1.0.0' }], images: [], baseline: ['disks', 'ssh-hardening'], commit: 'abc' })
+    const done = vi.fn()
+    await show(<BaseSetup inBaseline={['timezone', 'apt']} onDone={done} />)
+    await click(button('Add the base setup'))
+    const rows = Array.from(document.querySelectorAll('.hub-set-list li')).map((li) => li.textContent)
+    expect(rows.find((r) => r?.includes('Timezone'))).toContain('in the baseline')
+    expect(rows.find((r) => r?.includes('Data disks'))).toContain('installs 1.0.0')
+    await click(button('Install and put into the baseline'))
     expect(calls.hubInstallSet).toHaveBeenCalledWith('base', { images: false, baseline: true })
-    expect(text()).toContain('Put into the baseline: disks, ssh-hardening.')
+    expect(done).toHaveBeenCalledWith('Base setup: installed 1 module (disks). Put into the baseline: disks, ssh-hardening.')
+    await show(<BaseSetup inBaseline={['timezone', 'apt', 'disks', 'ssh-hardening']} onDone={done} />)
+    expect(button('Add the base setup')).toBeUndefined()
   })
 
   it('gives a viewer the preview but no button that writes', async () => {
@@ -428,7 +448,7 @@ describe('a feature that needs a module', () => {
 describe('setup step', () => {
   const empty = () => { calls.modules.mockResolvedValue([]); calls.images.mockResolvedValue({ images: [], error: null }); calls.hub.mockResolvedValue(emptyCatalog) }
 
-  it('offers the set "base" and an image in an empty workspace and does both with one click', async () => {
+  it('offers the base setup and an image in an empty workspace and does both with one click', async () => {
     empty()
     calls.hubInstallSet.mockResolvedValue({ installed: emptyCatalog.sets[0].modules.map((id) => ({ id, version: '1.0.0' })), images: [], baseline: emptyCatalog.sets[0].modules, commit: 'abc' })
     calls.hubAddImage.mockResolvedValue({ id: 'ubuntu-24.04', version: '1.1.0', default: true, commit: 'def' })
@@ -437,7 +457,7 @@ describe('setup step', () => {
     expect(text()).toContain('Base setup')
     expect(document.querySelector<HTMLInputElement>('.setup-image.active input')?.checked).toBe(true)
     expect(document.querySelector('.setup-image.active')?.textContent).toContain('Ubuntu 24.04')
-    await click(button('Install the set and add the image'))
+    await click(button('Install it and add the image'))
     expect(calls.hubInstallSet).toHaveBeenCalledWith('base', { baseline: true })
     expect(calls.hubAddImage).toHaveBeenCalledWith('ubuntu-24.04', true)
     expect(text()).toContain('Installed 4 modules from the hub and put them into the baseline.')
@@ -448,13 +468,13 @@ describe('setup step', () => {
     expect(document.querySelector('.modal')).toBeNull()
   })
 
-  it('says what was done when the image fails after the set', async () => {
+  it('says what was done when the image fails after the base setup', async () => {
     empty()
     calls.hubInstallSet.mockResolvedValue({ installed: [{ id: 'disks', version: '1.0.0' }], images: [], commit: 'abc' })
     calls.hubAddImage.mockRejectedValue(new ApiError('no route to the hub', 502))
     await show(<Setup />)
-    await click(button('Install the set and add the image'))
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain('The set is installed (1 module), but the image was not added: no route to the hub')
+    await click(button('Install it and add the image'))
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('The base setup is installed (1 module), but the image was not added: no route to the hub')
   })
 
   it('is put off with "Not now" and does not come back', async () => {

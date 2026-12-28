@@ -77,7 +77,7 @@ export function ImageVersionDialog({ machine, host, container, onClose }: { mach
           <p className={major ? 'warn-text small' : 'muted small'}>{major
             ? 'A new major version can need changes by hand. Read its release notes first.'
             : 'Read the release notes first: some versions need more than a new image.'}
-            {plan.place.kind === 'app' && ' The app set names an older version; once it catches up, its version counts again.'}</p>
+            {plan.place.kind === 'app' && ' The app names an older version; once it catches up, its version counts again.'}</p>
           {!plan.back_up.length ? <p className="muted small">A physical host cannot be backed up by Proxmox: back it up yourself first.</p>
             : <label className="check"><input type="checkbox" checked={backup} disabled={!!busy || done} onChange={(e) => setBackup(e.target.checked)} />
                 <span>Back up {backs} first <span className="muted small">{backup ? '(when the backup fails, nothing is updated)' : '(without one there is no way back when the new version changes the data)'}</span></span></label>}

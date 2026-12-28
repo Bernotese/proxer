@@ -83,7 +83,7 @@ The UI, the API and this guide use these words in one meaning each.
 | **Revert** | Resolve infrastructure drift by putting the spec's value back on Proxmox (an apply; you review it on the Rollout page first). |
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
-| **App set**, **app** | A template of an application made of modules, `sets/<id>/<version>/`, and one installation of it on a machine, `apps/<id>.yaml` ([app-sets.md](app-sets.md)). |
+| **App** | A finished application on a machine, made of modules, `apps/<id>.yaml`. What it is made from comes from the hub or is your own, `sets/<id>/<version>/` ([app-sets.md](app-sets.md)). |
 | **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server), `integrations/<id>.yaml`. Listed under External services; its records or proxy hosts are under Network, NAS shares and backups under Storage and backups. |
 | **Take over** | Make a DNS record, a proxy host or a dataset or share on a NAS that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
 | **Proxy host** | One entry of Nginx Proxy Manager: a set of domain names forwarded to a target. Proxer identifies it by its domain names. |
@@ -250,11 +250,11 @@ to use your own, open **Settings > Proxer service** ([below](#proxer-service)). 
 `pct exec <CTID> -- proxer passwd`.
 
 **A new workspace** has no modules and no images. The first login of an admin or operator therefore
-opens *Set up this workspace*: it offers the hub's set **Base setup** (the modules every machine
-should have) and one image (the newest Ubuntu is preselected). **Install the set and add the image** does both, each as one commit:
-the set's modules also go into the baseline, and the image becomes the default image when none is
-set, so a first machine can be created right away. **Not now** closes it for this browser. Everything it offers stays available under Modules → Hub
-and Images → From the hub. It never shows in a workspace that already has a module or an image. An appliance (a
+opens *Set up this workspace*: it offers the **Base setup** (the modules every machine
+should have) and one image (the newest Ubuntu is preselected). **Install it and add the image** does both, each as one commit:
+the modules also go into the baseline, and the image becomes the default image when none is
+set, so a first machine can be created right away. **Not now** closes it for this browser. Everything it offers stays available: the base setup at
+the baseline on the Modules page, the images under Images → From the hub. It never shows in a workspace that already has a module or an image. An appliance (a
 finished system such as Home Assistant OS) is not offered as the image new machines start from, here or as the
 default image in the settings.
 
@@ -264,7 +264,7 @@ succeeded also leads on to the new machine.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/setup-dark.png">
-  <img src="screenshots/setup-light.png" alt="The setup step of a new workspace: the set Base setup and an image">
+  <img src="screenshots/setup-light.png" alt="The setup step of a new workspace: the base setup and an image">
 </picture>
 
 - **Change the password:** Settings > Your account (8 to 1024 characters; the same limits hold for every account, in the UI, the API and the CLI). Changing it logs out
@@ -665,7 +665,7 @@ Folded, because the installer sets these and they rarely change.
 
 | Field | Default | Meaning |
 |---|---|---|
-| Indexes | the official hub | Where modules, images and sets are installed from (`hub.sources`): one address of an `index.json` per line, searched in this order. Empty = no hub |
+| Indexes | the official hub | Where modules, apps and images are installed from (`hub.sources`): one address of an `index.json` per line, searched in this order. Empty = no hub |
 | Fetched again every (hours) | 24 | How often Proxer reads the indexes again (`hub.refresh_hours`). 0 = only when somebody presses **Refresh** on the hub page |
 
 ### Saving
@@ -755,7 +755,7 @@ template. New VMs are always cloned from the **newest** template of their image.
 Proxer itself brings no image definitions. They come from the [hub](hub.md) (**From the hub**, see
 below), or you write your own (**Own image**). The official hub offers `ubuntu-26.04`, `ubuntu-24.04`,
 `ubuntu-22.04`, `debian-13` and `debian-12` (all amd64), `ubuntu-24.04-ai-host` (the same Ubuntu with
-the CPU type `host`, for the module set *AI host*), and `home-assistant-os`, which is an
+the CPU type `host`, for the app *AI host*), and `home-assistant-os`, which is an
 [appliance](#appliances-home-assistant-os).
 
 ### Build an image
@@ -1035,7 +1035,7 @@ system, a partition "rest of the disk" that is not the last one.
 
 Two things make a layout real. A rollout (its part on Proxmox, `apply`) adds the disks on Proxmox (slots `scsi10`, `scsi11`, … in
 the order of the list, so a disk you attached by hand is never taken for one) and grows them. The
-module **`disks`** ("Disks and file systems", part of the module set *Base setup*) sets them up on the guest:
+module **`disks`** ("Disks and file systems", part of the *Base setup*) sets them up on the guest:
 GPT partition table, partitions, file systems, an `/etc/fstab` entry by UUID, mount. It has no
 inputs: the layout of the machine is its input. A machine with partitions but without that module
 shows a warning.
@@ -1522,7 +1522,7 @@ from.
 
 | The image comes from | What is saved | The run that follows |
 | --- | --- | --- |
-| an app | `images` in `apps/<id>.yaml`, a version of its own for this app; it counts until the app set has the same or a higher one | installs the app again |
+| an app | `images` in `apps/<id>.yaml`, a version of its own for this app; it counts until the app's version from the hub has the same or a higher one | installs the app again |
 | a module of the machine (compose file, its `.env`, or an image field) | only the tag in that input; comments and everything else stay | configures the machine |
 | a job step | the same, in the job | runs the job, on every machine it is for; the backup covers all of them |
 
@@ -1684,23 +1684,22 @@ the baseline editor.
 
 ### The hub: install, update, remove
 
-The hub is the public catalog Proxer installs modules, images and sets from
-([hub.md](hub.md) has the details). **Modules → Hub** shows it:
+The hub is the public catalog Proxer installs modules, apps and images from
+([hub.md](hub.md) has the details). **Modules → Hub** shows the modules; apps are under
+[Apps](#apps-finished-applications), images under [Images](#images-from-the-hub):
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/modules-hub-dark.png">
-  <img src="screenshots/modules-hub-light.png" alt="The Hub tab of the Modules page: sets, search, categories and the modules of the hub">
+  <img src="screenshots/modules-hub-light.png" alt="The Hub tab of the Modules page: search, categories and the modules of the hub">
 </picture>
 
 - The line at the top names each hub and when it was last read. When a hub cannot be reached,
   Proxer shows what it read last, or the snapshot it carries, and says so. **Refresh** reads it now.
-- **Sets** are named bundles (for example *Base setup*). A set's card shows which of its parts
-  are in the workspace; **Install … parts…** lists what would be installed and installs the rest. Tick *Put the set's
-  modules into the baseline* there to give them to every machine; it is off unless you tick it.
-  The message afterwards names the modules the baseline did not have yet. A set that is complete
-  keeps a **Show** button, so its modules can still be put into the baseline later.
+- **Several modules at once**, when the hub has some that belong together: **Install … parts…** lists what is missing and
+  installs it. Tick *Put them into the baseline* there to give them to every machine.
+- When the search finds an app, a line leads to the page Apps.
 - The search, the choice *Not installed*, *In the workspace* or *Update available*, and the category
-  narrow the list. The sets are left out while a state or a category is chosen. A card shows the newest version, the version in the workspace with
+  narrow the list.  A card shows the newest version, the version in the workspace with
   its label, and what the module needs. A module that needs a newer Proxer says so and cannot be
   installed.
 
@@ -1818,8 +1817,9 @@ before a run, so a typo in a port or a database name is caught before it reaches
 ### Baseline: what every machine gets
 
 The baseline (`baseline.yaml` in the workspace) is a list of modules, with values, that every
-machine gets **before its own modules**. It is empty until you fill it: the setup at the first login
-offers the module set *Base setup* for it, one module per concern: **Disks and file systems**, **QEMU guest agent**, **Timezone**, **APT packages**, **Unattended upgrades**,
+machine gets **before its own modules**. It is empty until you fill it. The setup at the first login
+and the button **Add the base setup** on the Modules page install the modules every machine should have and put them in; what the
+baseline has already stays as it is. One module per concern: **Disks and file systems**, **QEMU guest agent**, **Timezone**, **APT packages**, **Unattended upgrades**,
 **SSH hardening** and **Journal (journald)**. Edit it with **Edit baseline** on the Modules page:
 tick modules, set their values, switch the baseline off, or exclude machines. A machine can also
 opt out in its editor (Modules tab, *This machine gets the baseline*). When a machine lists a
@@ -1899,9 +1899,9 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `codex` | OpenAI's Codex for every user of the machine, with daily updates; every user signs in once with `codex login --device-auth` | `version`, `auto_update`, `config` (TOML) |
 | `docker-sandboxes` | Docker Sandboxes (`sbx`): coding agents each in a microVM of its own. Ubuntu 24.04 or newer in a VM with the CPU type `host` (nested virtualization), not in a container. A sandbox stops when its last session ends; `sbx run -d` keeps it running. | `user`, `docker_id`, `docker_token`, `network` |
 | `hermes-agent` | Hermes Agent as a service, with its web app on port 9120 (local, or with a password on the network). Needs 4 GB of memory. | `webapp`, `port`, `webapp_user`, `webapp_password`, `public_url`, `trusted_proxies`, `auto_update` |
-| `ai-projects` | A list of projects for coding agents, each with a sandbox that keeps running (Claude Code and Codex in it) and a Hermes agent of its own. Ubuntu only. Needs `docker-sandboxes` and `hermes-agent`; all three are the module set *AI host*. | `projects` (one per line), `cpus`, `memory_gb`, `provider`, `model`, `claude_token`, `claude_api_key`, `openai_api_key` (secrets) |
+| `ai-projects` | A list of projects for coding agents, each with a sandbox that keeps running (Claude Code and Codex in it) and a Hermes agent of its own. Ubuntu only. Needs `docker-sandboxes` and `hermes-agent`; all three are the app *AI host*. | `projects` (one per line), `cpus`, `memory_gb`, `provider`, `model`, `claude_token`, `claude_api_key`, `openai_api_key` (secrets) |
 | `gitlab-ce` | GitLab Community Edition: git, issues, CI/CD, optionally a container registry. For a machine of its own with 4 GB of memory at least, better 8 GB. Updates stop at the versions GitLab must not skip. | `external_url` (empty = the machine's address), `http_port`, `trusted_proxies`, `certificate`, `certificate_key`, `root_password` (secret, first run only), `root_email`, `sign_up`, `ssh_port`, `registry_url`, `registry_port`, `memory`, `extra_config` |
-| `gitlab-runner` | Runs GitLab's CI/CD jobs in Docker containers or a shell. Next to `gitlab-ce` it registers itself (module set *GitLab*), for another GitLab enter its address and a runner token. | `url`, `token` (secret), `name`, `tags`, `run_untagged`, `executor`, `image`, `concurrent`, `privileged`, `volumes`, `extra_hosts`, `ca_file` |
+| `gitlab-runner` | Runs GitLab's CI/CD jobs in Docker containers or a shell. Next to `gitlab-ce` it registers itself (app *GitLab*), for another GitLab enter its address and a runner token. | `url`, `token` (secret), `name`, `tags`, `run_untagged`, `executor`, `image`, `concurrent`, `privileged`, `volumes`, `extra_hosts`, `ca_file` |
 
 Modules run in this order: `requires` first, then `order` (the base setup 0 to 2, ssh and sudo 3, firewall 5,
 docker and users 10, the router modules 20 to 24, nfs 30, databases, `ssl`, GitLab and the AI tools 40, modules that name
@@ -2237,16 +2237,17 @@ on the machine needs, or one that comes from the baseline, cannot be removed thi
 
 ### Apps: finished applications
 
-An *app set* combines modules into an application, an *app* is one installation of it on a machine
-([app-sets.md](app-sets.md)). The page **Apps** (`#/apps`) lists them: does the app answer, did it all day, where does
+An *app* is a finished application on a machine, made of modules ([app-sets.md](app-sets.md)). The page **Apps** (`#/apps`) lists them: does the app answer, did it all day, where does
 it run, and how old is the last backup.
 
-**Add an app:** choose a set. One that is only in the hub is fetched first. Then the form asks for
+**Add app** lists what the hub and your workspace have. **Look inside** shows the modules, files and containers of an app
+before anything is written; **Choose** opens its form, and fetches it from the hub first when it is not here. **Upload
+archive** takes one from a file. The form asks for
 
 - the **machine**. The one that fits best is at the top, with what speaks against the others. **Look at the machines**
   reads over SSH what is there: free space and memory, Docker, database servers, mounted disks and shares. It changes
   nothing and only runs when you press it. If nothing fits, the form says which size a new machine should have.
-- the **settings** of the set, for example where the data lives: a folder next to the app, a mounted share, or a folder
+- the **settings** of the app, for example where the data lives: a folder next to the app, a mounted share, or a folder
   you name.
 - the **database**, when the app needs one: in a container of the app, on a server that is there, or on a new one. The
   machine, the ID and the database cannot be changed after the first save.
@@ -2255,7 +2256,13 @@ it run, and how old is the last backup.
 
 *What will happen* next to it follows every change: errors, what is set up where, the containers with their ports, and
 what the DNS and proxy connections have for the name already. If something else has the address, you decide whether
-Proxer may take it over. **Save and install** starts the run, **Save only** leaves the machine as it is.
+Proxer may take it over.
+
+**Already on this machine** appears when the machine has modules of this app in its own list, for example GitLab from
+before there was an app for it. The app takes them over with their values and passwords; nothing is installed again. A
+value the app has no question for is listed, and each needs your yes ([details](app-sets.md#take-over-what-runs-already)).
+
+**Save and install** starts the run, **Save only** leaves the machine as it is.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/app-dark.png">
@@ -2267,7 +2274,7 @@ how it is, and the line is cut before a part that is broken. So a proxy that doe
 an app that is down. Below it are the service checks, the last runs and what the app is made of.
 
 - **Change** opens the form again. What you save is on the machine only after the next install.
-- **Update to ...** appears when the workspace has a newer version of the set. Saving it changes nothing on the machine
+- **Update to ...** appears when the hub or the workspace has a newer version. Saving it changes nothing on the machine
   yet; **Install ...** then backs up the machine and updates the app. Without a backup it stops, unless you take the tick
   away. So it needs a [backup server](#21-backups-of-the-machines). When there is none, or Proxmox cannot use it, the dialog
   says so before you start. An app on a physical host is updated without a backup, because Proxmox cannot make one: back it up
@@ -2277,7 +2284,7 @@ an app that is down. Below it are the service checks, the last runs and what the
   generated passwords stay.
 - **Forget** only takes the app out of Proxer. It keeps running.
 
-An account limited to some machines sees and changes the apps on them. Giving an app a DNS name, or fetching a set from
+An account limited to some machines sees and changes the apps on them. Giving an app a DNS name, or fetching one from
 the hub, needs an account that reaches everything.
 
 The same without the UI:
@@ -2293,8 +2300,8 @@ proxer app remove notes         # its data and generated passwords stay
 An app can have its own DNS name, proxy host and certificate, new ones or some that are there already
 ([the address of an app](app-sets.md#the-address-of-an-app)).
 
-A set of your own starts from a compose file or from an app that runs in Docker already, and can be given to others
-([make a set of your own](app-sets.md#make-a-set-of-your-own)).
+An app of your own starts from a compose file or from one that runs in Docker already, and can be given to others
+([how](app-sets.md#make-a-template-of-your-own)).
 
 The machine's module list shows what an app brings. You change it in the app, not on the machine.
 
@@ -2859,7 +2866,7 @@ hosts/<name>.yaml  one file per physical host
 images/<id>.yaml   one file per image
 modules/<id>/      modules, installed from the hub or your own
 hub.lock.yaml      what was installed from the hub
-sets/<id>/<version>/  app sets
+sets/<id>/<version>/  what apps are made from
 apps/<id>.yaml     apps
 integrations/<id>.yaml  connections
 certificates/<id>.yaml  certificate definitions
@@ -3024,7 +3031,7 @@ shows what goes, which disks or data are lost, which token asked and when the re
 | Area | Needs approval |
 |---|---|
 | Runs | `destroy`, `vm-restore`, `module-remove`, `app-remove`, `pbs-apply` (retention); `apply` and `deploy` with `allow_destroy` or `allow_replace`; `dns-apply`, `proxy-apply` and `nas-apply`, unless `delete` is `false` |
-| Workspace | Removing a machine, host, module, image, app, app set, job, subnet, certificate or connection, releasing an address, and replacing your own changes with the hub's version |
+| Workspace | Removing a machine, host, module, image, app, version of an app, job, subnet, certificate or connection, releasing an address, and replacing your own changes with the hub's version |
 | Secret store and keys | Deleting a secret or an environment, withdrawing an approval, revoking a job's trigger token, forgetting a host key |
 | Jobs | Starting (or repeating) a job with such a step. Saving one that starts by itself: with a schedule, a trigger token, or after a certificate renewal. Removing a step that declares a DNS record, proxy host or share, giving it another name or domain, and other retention rules for a backup server |
 
@@ -3099,7 +3106,7 @@ route of the API that is not on the short list below.
 - The server's `instructions` (sent at `initialize`) describe the cycle every change follows: read, change
   the spec, preview, run, verify.
 - `guide` explains the concepts and has one topic per kind of work, each a step list that names the tools in
-  order: `start`, `machines`, `addresses`, `software`, `apps`, `contribute` (a module or app set of your own into the
+  order: `start`, `machines`, `addresses`, `software`, `apps`, `contribute` (a module or app of your own into the
   hub), `images`, `runs`, `updates`, `import`, `connections`, `backups`, `restore-tests`, `jobs`,
   `secrets`, `safety`, `files` (every workspace file format) and `limits`. The same texts are MCP
   resources (`proxer://guide/<topic>`).

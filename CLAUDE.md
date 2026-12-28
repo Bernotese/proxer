@@ -15,7 +15,7 @@ Read first: [docs/architecture.md](docs/architecture.md) (design, data flow, API
 [docs/engine-plan.md](docs/engine-plan.md) (plan and roadmap, section 14 = what is done, open and decided against),
 [docs/modules.md](docs/modules.md) (module format), [docs/hub.md](docs/hub.md) (the hub: contract of index, lock file,
 API and migration),
-[docs/app-sets.md](docs/app-sets.md) (app sets and apps), [docs/hermes.md](docs/hermes.md) (Hermes Agent on the MCP server;
+[docs/app-sets.md](docs/app-sets.md) (apps and what they are made from), [docs/hermes.md](docs/hermes.md) (Hermes Agent on the MCP server;
 a new writing tool may need a rule there, a test checks it), [docs/user-guide.md](docs/user-guide.md),
 [docs/first-deploy.md](docs/first-deploy.md), [docs/reference.md](docs/reference.md) (installer, paths,
 environment variables, CLI), [docs/development.md](docs/development.md), [docs/ci.md](docs/ci.md).
@@ -92,7 +92,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/hub.py          Hub client (docs/hub.md): indexes and their cache, archive rules, hub.lock.yaml, states,
                          install / update / remove, images, sets, upload; hub_api.py: the /api/hub routes
   proxer/hub_snapshot/   Copy of the official hub inside the package (index.json + archives); `make hub-snapshot`
-  proxer/apps_api.py     Routes of the apps and of the workspace's app sets (/api/apps, /api/app-sets); docs/app-sets.md
+  proxer/apps_api.py     Routes of the apps and of their templates, called app sets in files and routes (/api/apps, /api/app-sets); docs/app-sets.md
   proxer/dns_api.py      Routes of the DNS records of a connection (/api/integrations/{id}/dns/...: add, move into a job, take over)
   proxer/proxy_api.py    Routes of the proxy hosts of a connection (/api/integrations/{id}/proxy...: last check,
                          editor options, take over, import with preview)
@@ -141,12 +141,13 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          input goes where. Nothing is rendered or guessed; a new step type or parameter = a case there
     steps.py             The ten step types: package, apt_repo, file, template, directory, line,
                          download, service, user, command
-    appsets.py           App sets: format, lint, from an app to its modules (Store.selections), what a compose file starts
+    appsets.py           Apps: format of their templates (`set.yaml`), lint, from an app to its modules (Store.selections), what a compose file starts
     appupdate.py         What an app-install changes about an app that runs; no jump of a database's major version
-    setdraft.py          A draft of an app set from a compose file or from what runs in Docker on a machine
-    setshare.py          An app set for others: private values out, archive, pull request to a hub on GitHub
+    setdraft.py          A draft of an app's template from a compose file or from what runs in Docker on a machine
+    setshare.py          An app for others: private values out, archive, pull request to a hub on GitHub
+    takeover.py          A new app takes modules over from the machine's own list: answers, secrets, what would change
     survey.py            What is on a machine that an app could use: Docker, database servers, storage (reads only)
-    offers.py            Which of it fits an app set, with reasons (POST /api/apps/offers)
+    offers.py            Which of it fits an app, with reasons (POST /api/apps/offers)
     publish.py           The address of an app: its DNS record, proxy host and certificate (added to dns.py and proxy.py)
     images.py            Cloud image → verified download → build VM (import-from) → template, one per image
     freesteps.py         Job steps of one's own: command, http, wait; where params and secrets may go in them
@@ -322,7 +323,8 @@ the admin confirm it. Release notes written by hand need that section too ([docs
   A swallowed exception gets at least a `log.warning`/`log.debug` line.
 - Python: type hints, `from __future__ import annotations`, ruff clean. TypeScript:
   oxlint clean, plain CSS in `index.css`.
-- **Words:** a *job* is a job definition, a *run* is one execution (glossary in
+- **Words:** there are *modules* and *apps*; "app set" and "set" stay in files, routes, CLI options and tool names and are not shown to
+  people. A *job* is a job definition, a *run* is one execution (glossary in
   [docs/user-guide.md](docs/user-guide.md#glossary)); keep button labels and docs to it.
 - **UI:** follow [docs/ui-design.md](docs/ui-design.md) (tokens, status lamps, shared classes,
   `useRole()` for write actions, `useDirtyGuard()` in editors);
@@ -335,9 +337,8 @@ the admin confirm it. Release notes written by hand need that section too ([docs
 
 - **Work through pull requests.** Branch from `main` (`feature/…`, `fix/…`, `docs/…`), commit,
   push and open a pull request. It is merged once the checks are green.
-- **Larger feature pull requests get a CodeRabbit review.** Comment `@coderabbitai review` under the pull request and
-  wait for it. Check each remark, fix the ones that are right, say why when one is not, then merge. Small fixes, docs
-  and release pull requests need none.
+- **Read your own diff critically once more before you merge.** Green checks are what a merge needs; no review by an
+  external service is asked for.
 - `main` stays green. Never push directly to `main`, never force-push `main`.
 - **On a real Proxmox host, touch only test VMs.** Do not stop, change, destroy or reconfigure
   other VMs/CTs, their storage or the host network. Test VMs must carry the `proxer` tag and be

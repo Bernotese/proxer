@@ -7,13 +7,13 @@ import { ModIcon } from './looks'
 import { History } from './ServiceChecks'
 import { Badge, Led } from './ui'
 
-/** The mark of an app: the one of its set. */
+/** The mark of an app. */
 export function AppIcon({ set, size }: { set?: Pick<AppSetOut, 'id' | 'category' | 'icon'>; size?: number }) {
   return <ModIcon m={set ?? { category: '', icon: 'grid' }} size={size} />
 }
 
 /** Every app: does it answer, did it all day, where is it, and is it backed up. Used on the Apps page and on the overview. */
-export function AppTable({ apps, sets, services, backups, tests }: { apps: AppOut[]; sets: AppSetOut[]; services: ServiceMachine[]; backups: BackupOverview | null; tests: RestoreTestBrief[] }) {
+export function AppTable({ apps, offered = {}, sets, services, backups, tests }: { apps: AppOut[]; offered?: Record<string, string>; sets: AppSetOut[]; services: ServiceMachine[]; backups: BackupOverview | null; tests: RestoreTestBrief[] }) {
   // what needs a look comes first; a column that would stay empty is left out
   const rank = (a: AppOut) => ({ bad: 0, warn: 1 } as Record<string, number>)[appState(a).tone] ?? 2
   const shown = [...apps].sort((a, b) => rank(a) - rank(b))
@@ -25,14 +25,14 @@ export function AppTable({ apps, sets, services, backups, tests }: { apps: AppOu
       <thead><tr><th>App</th><th>Now</th>{checked && <th>Last 24 hours</th>}<th>Machine</th>{saved && <th>Backup</th>}{tested && <th>Restore test</th>}</tr></thead>
       <tbody>
         {shown.map((a) => {
-          const s = appState(a), b = backup(a)
+          const s = appState(a), b = backup(a), update = a.update ?? (a.running ? offered[a.app.set] : null)
           return (
             <tr key={a.app.id}>
               <td className="fold-mid"><div className="over-who"><AppIcon set={sets.find((x) => x.id === a.app.set)} size={14} /><div>
                 <a className="over-name" href={appHref(a.app.id)}>{a.name}</a>
                 {a.url && <div className="sub-line"><a href={a.url} target="_blank" rel="noreferrer">{a.url.replace(/^https?:\/\//, '')}</a></div>}</div></div></td>
               <td className="fold-mid"><span className={`mrow-state ${s.tone}`} title={s.detail}><Led tone={s.tone} /><span>{s.text}</span></span>
-                {(a.update || waitingVersion(a)) && <div className="chips"><Badge tone="warn">{a.update ? `version ${a.update} is there` : `${waitingVersion(a)} not installed`}</Badge></div>}</td>
+                {(update || waitingVersion(a)) && <div className="chips"><Badge tone="warn">{update ? `version ${update} is there` : `${waitingVersion(a)} not installed`}</Badge></div>}</td>
               {checked && <td>{a.checks.length > 0 && <History rows={mergedHistory(appChecks(a, services))} />}</td>}
               <td><span className="fold-word muted small">on </span>{a.app.machine}</td>
               {saved && <td className="small">{b.text && <a className={b.tone ? `${b.tone}-text` : 'muted'} href="#/backups"><span className="fold-word">backup </span>{b.text.replace(/^backup /, '')}</a>}</td>}

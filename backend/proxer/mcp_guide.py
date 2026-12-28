@@ -151,12 +151,13 @@ A machine's `modules` list is `[{id, inputs}]`. The baseline's modules run first
 
 Find a module
 - list_modules: what is in the workspace, with inputs and where it is used. get_module(id) for one.
-- hub_search(q): what the hub offers for a word (modules, images, sets of modules, app sets), in a short form.
+- hub_search(q): what the hub offers for a word (modules, apps as app_sets, images, sets), in a short form.
   Without q, `categories` shows what there is; kind, category and installed narrow it down. Start here.
   hub_list is the whole hub with every detail in one long answer. hub_refresh fetches the index.
 - hub_preview(id) shows a hub module before installing: inputs, steps, every shell line.
-- hub_install(id) puts it into the workspace (one commit); hub_install_set(id) installs a whole set, with
-  baseline=true it also enters the baseline.
+- hub_install(id) puts it into the workspace (one commit); hub_install_set(id) installs modules that
+  belong together (`base`: what every machine should have), with baseline=true they also enter the baseline.
+  Finished applications are not here but under guide('apps').
 
 Give it to a machine
 1. get_module(id) for its inputs (type, default, required).
@@ -565,15 +566,17 @@ Every tool is one call of Proxer's REST API with your token. The calls below hav
 """
 
 APPS = """\
-# Apps: finished applications from app sets
+# Apps: finished applications
 
-An app set (sets/<id>/<version>/) is a template of an application: questions, generated secrets, the modules that set
-it up and their files, usually a compose file. An app (apps/<id>.yaml) is one installation of a set on a machine. Its
-modules come from the set and the answers on every run; do not add them to the machine yourself.
+The template of an app (sets/<id>/<version>/, from the hub or written here) has questions, generated secrets, the
+modules that set it up and their files, usually a compose file. An app (apps/<id>.yaml) is one installation of it on a
+machine. Its modules come from the template and the answers on every run; do not add them to the machine yourself.
+The tools and fields call the template `app_set` or `set`. With the user just say app: the web UI knows no other word.
 
 Install
-1. list_app_sets shows the sets here, hub_search(q, kind='app_sets') those of the hub: hub_app_set_preview(id), then
-   hub_install_app_set(id). get_app_set(id): `set.ask` holds the questions with type, default and required.
+1. list_app_sets shows the templates here, hub_search(q, kind='app_sets') those of the hub:
+   hub_app_set_preview(id), then hub_install_app_set(id). get_app_set(id): `set.ask` holds the questions with type,
+   default and required.
 2. make_survey, then app_offers(set): machines, database servers and places for data that are there, the suggestion
    first. Offer the user the choice; `ok: false` has the reason in `notes`. No machine fits: create one first,
    `new_machine` says what it should have. A physical host is only looked at when the user agrees.
@@ -582,15 +585,19 @@ Install
    needs.database is a `choice` of app_offers: bundled, existing (own database and user on that server, nothing else
    there is touched) or new. It is fixed afterwards. A question of type storage takes a `value` of app_offers, or a
    folder below one.
-   address {name, dns, proxy, certificate} when the user wants a DNS name and the set has `publish`: app_offers(set,
-   name=...) lists connections, what they have for the name, and certificates that cover it; certificate "new" has one
-   issued. preview_app then has `address.conflicts`: a record or proxy host that is not Proxer's. Ask the user before
-   you save with take_over=true, it is changed by the next run.
+   address {name, dns, proxy, certificate} when the user wants a DNS name and the template has `publish`:
+   app_offers(set, name=...) lists connections, what they have for the name, and certificates that cover it;
+   certificate "new" has one issued. preview_app then has `address.conflicts`: a record or proxy host that is not
+   Proxer's. Ask the user before you save with take_over=true, it is changed by the next run.
+   `takes_over`: modules of the app the machine has in its own list already. The app can take them over, nothing is
+   installed again: `modules` are what moves, `values` what the app keeps, `changes` what gets another value. Show the
+   user all of it; each name in `confirm` is a value the app has no question for and needs their yes. Then save_app
+   with take_over_modules=true and drop_values=[those names]. Without it the save is refused.
 4. save_app(app, create=true), start_job('app-install', id), get_job(run, wait=50), get_app(id): status ok.
-Secrets of the set are generated on the first run. An answer of type secret goes to the secret store; give
+Secrets of the template are generated on the first run. An answer of type secret goes to the secret store; give
 `vault:<name>` to use an entry that exists.
 
-Change: save_app with the whole app and new values, then app-install. New version of the set (`update` in get_app):
+Change: save_app with the whole app and new values, then app-install. Newer version (`update` in get_app):
 the same with that `version`. The preview says what changes. app-install then backs up the app's machines first; without
 a backup storage it stops, and options {backup: false} goes without (ask the user). Another major version of the app's
 database is refused: tell the user, do not work around it.
@@ -599,7 +606,7 @@ Remove: ask the user, then start_job('app-remove', id). Containers, DNS record a
 proxy host go; data, generated secrets and shared modules such as docker stay.
 The same id installed again finds its data and passwords.
 
-Write a set
+Write a template
 set.yaml has id, name, version (MAJOR.MINOR.PATCH), ask {key: {type, label, default, required, ...}} (types as in
 module inputs, and `storage`: a place for data, in templates a folder), secrets {key: {length}}, machine {cores,
 memory_mb, root_gb}, needs {database: {engine, options: [bundled, existing, new], min_version, extensions}},
@@ -613,19 +620,20 @@ checks: [{name, http | tcp | service, expect, contains, when}] prove that the ap
 secrets); app-install fails when one does.
 With `bundled` the compose file has to start the database itself, as a service named `database`:
 {% if needs.database.use == 'bundled' %}...{% endif %}.
-A set holds no commands and names no secret of the store. Use fixed image versions. check_app_set, then save_app_set.
+A template holds no commands and names no secret of the store. Use fixed image versions.
+check_app_set, then save_app_set.
 From a compose file or an app that runs: draft_app_set(id, compose, env), or list_running_apps(machine) and
 draft_app_set(id, machine, app). Tell the user what the `notes` say, go through `variables` (`fixed` ones may need to be
 a question: call it again with ask=[...]), write description, notes and category, then save_app_set.
 
-Give a set to others
+Give an app to others
 share_app_set(id) shows what would be public. Show the user every file, `changes` and `check`; `problems` have to be
-solved in the set first. Only when the user says yes: submit_app_set(id, digest, token_secret). It opens a public pull
-request under the user's GitHub name and needs an admin token. guide('contribute') has what the hub expects.
+solved in the template first. Only when the user says yes: submit_app_set(id, digest, token_secret). It opens a public
+pull request under the user's GitHub name and needs an admin token. guide('contribute') has what the hub expects.
 """
 
 CONTRIBUTE = """\
-# Into the hub: a module or an app set for everybody
+# Into the hub: a module or an app for everybody
 
 The hub is a git repository (the official one: github.com/Bernotese/proxer-hub). What is merged there is published
 at once, and a published version never changes: a later change is a higher version. So only what was tried goes in.
@@ -672,8 +680,8 @@ A module
    If hub_install fails, the old module is in the history (history, get_commit): save_module it again, put the
    entries back, and tell the user.
 
-An app set
-1. Write and try it here: guide('apps'), "Write a set" (check_app_set, save_app_set), then preview_app, save_app,
+An app
+1. Write and try it here: guide('apps'), "Write a template" (check_app_set, save_app_set), then preview_app, save_app,
    start_job('app-install', id) twice (the second run changes nothing), get_app, and start_job('app-remove', id) after
    asking: the data is still there.
 2. share_app_set(id) shows the files as they would be public, `changes`, `check` and `problems`; show the user all of
@@ -689,8 +697,8 @@ TOPICS: dict[str, tuple[str, str]] = {
     "machines": ("Create, change, power, remove and replace VMs; drift", MACHINES),
     "addresses": ("Subnets, free addresses for machines, reservations", ADDRESSES),
     "software": ("Modules, baseline, searching the hub, writing a module", SOFTWARE),
-    "apps": ("App sets and apps: install, change, remove, write a set", APPS),
-    "contribute": ("Bring a module or an app set you wrote into the hub", CONTRIBUTE),
+    "apps": ("Apps: install, take over what runs, change, remove, write one", APPS),
+    "contribute": ("Bring a module or an app you wrote into the hub", CONTRIBUTE),
     "images": ("OS images: add, build, update", IMAGES),
     "runs": ("Start a run, wait for it, read its result", RUNS),
     "updates": ("Update checks, vulnerabilities, staged upgrades", UPDATES),

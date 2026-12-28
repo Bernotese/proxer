@@ -14,8 +14,8 @@ const seen = () => { try { return localStorage.getItem(SETUP_SEEN) === '1' } cat
 const remember = () => { try { localStorage.setItem(SETUP_SEEN, '1') } catch { /* private mode: asked again next time */ } }
 
 /**
- * The first step in a new workspace: it has no modules and no images, so the first login offers the hub's set
- * "base" and one image. One button does both; each is one hub call and one commit.
+ * The first step in a new workspace: it has no modules and no images, so the first login offers the base setup of
+ * the hub and one image. One button does both; each is one hub call and one commit.
  */
 /** An image new machines can start from by default: not an appliance, which is one finished system with a purpose of its own. */
 const startable = (i: HubImage) => i.compatible && !i.image.appliance
@@ -52,12 +52,12 @@ export default function Setup() {
     setBusy(true); setError(null)
     try {
       // two hub calls; when the second fails the first stays done and the dialog says so
-      // a usable start: the set's modules go into the baseline, the image becomes the default when none is set
+      // a usable start: the modules go into the baseline, the image becomes the default when none is set
       const set = base ? await api.hubInstallSet(BASE, { baseline: true }) : { installed: [], baseline: [] }
       let isDefault = false
       if (image) {
         try { isDefault = (await api.hubAddImage(image, true)).default } catch (e) {
-          throw new Error(`${base ? `The set is installed (${plural(set.installed.length, 'module')}), but the image was not added: ` : ''}${(e as Error).message}`, { cause: e })
+          throw new Error(`${base ? `The base setup is installed (${plural(set.installed.length, 'module')}), but the image was not added: ` : ''}${(e as Error).message}`, { cause: e })
         }
       }
       remember()
@@ -68,11 +68,11 @@ export default function Setup() {
   if (done) return (
     <Modal title="The workspace is set up" onClose={close} className="narrow">
       <p className="status-line ok-text setup-done"><Led tone="ok" />
-        <span>{base && <>Installed {plural(done.modules, 'module')} from the hub{done.baseline > 0 ? <> and put {done.baseline === done.modules ? 'them' : `${done.baseline} of the set's`} into the baseline</> : <>; the baseline had the set's modules already</>}. </>}
+        <span>{base && <>Installed {plural(done.modules, 'module')} from the hub{done.baseline > 0 ? <> and put {done.baseline === done.modules ? 'them' : `${done.baseline} modules`} into the baseline</> : <>; the baseline had them already</>}. </>}
         {done.image && <>Added the image {hub.images.find((i) => i.id === done.image)?.name ?? done.image}{done.isDefault ? ': it is the default image, so new machines start from it.' : '. The default image stays as it was.'}</>}</span></p>
       <ol className="setup-next">
         {done.image && <li><strong>Build the image</strong> once on the Images page: Proxer downloads it and turns it into a Proxmox template.</li>}
-        {base && <li><strong>Look at the baseline</strong> under Modules: the set's modules are in it, so every machine gets them. Change it as you like.</li>}
+        {base && <li><strong>Look at the baseline</strong> under Modules: the base setup is in it, so every machine gets them. Change it as you like.</li>}
         <li><strong>Create a machine</strong> under Machines.</li>
       </ol>
       <div className="row gap modal-foot">
@@ -90,7 +90,7 @@ export default function Setup() {
       <p>This workspace has no modules and no images yet. Both come from the <strong>hub</strong>, the public catalog Proxer installs from. Start with what every machine should have: its modules go into the baseline and the image becomes the default for new machines. Everything can be changed or removed later.</p>
       {base && (
         <section className="setup-part">
-          <h3><Icon name="layers" size={15} /> Set: {base.name} <span className="muted small">{plural(base.modules.length, 'module')}</span></h3>
+          <h3><Icon name="layers" size={15} /> {base.name} <span className="muted small">{plural(base.modules.length, 'module')}</span></h3>
           <p className="muted small">{base.description}</p>
           <div className="chips small">{base.modules.map((id) => <span key={id} className="chip" title={id}>{names.get(id) ?? id}</span>)}</div>
         </section>
@@ -112,12 +112,12 @@ export default function Setup() {
           </div>
         </section>
       )}
-      <p className="muted small">More modules, sets and images are under Modules → Hub and Images → From the hub.</p>
+      <p className="muted small">More is under Modules → Hub, Images → From the hub and Apps.</p>
       <div className="row gap modal-foot">
         <span className="grow" />
         <button onClick={close} title="The hub stays available under Modules and Images">Not now</button>
         <button className="primary" disabled={busy || (!base && !image)} onClick={run}>
-          {busy ? 'Setting up…' : base && image ? 'Install the set and add the image' : base ? 'Install the set' : 'Add the image'}</button>
+          {busy ? 'Setting up…' : base && image ? 'Install it and add the image' : base ? 'Install the base setup' : 'Add the image'}</button>
       </div>
     </Modal>
   )

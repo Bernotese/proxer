@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("drift", help="compare Proxmox and the guests with the spec")
     sc = sub.add_parser("services", help="ask the service checks of the modules now")
     sc.add_argument("vm", nargs="?", help="only this machine")
-    apx = sub.add_parser("app", help="apps: app sets on machines")
+    apx = sub.add_parser("app", help="the apps on the machines")
     aps = apx.add_subparsers(dest="app_cmd", required=True)
     aps.add_parser("list", help="every app, its machine and whether it answers")
     aps.add_parser("install", help="set an app of the workspace up on its machine").add_argument("id")
@@ -141,16 +141,16 @@ def main(argv: list[str] | None = None) -> int:
     cr = ces.add_parser("renew", help="renew every enabled certificate that is due (what the daily schedule does)")
     cr.add_argument("--force", action="store_true", help="renew all of them now (mind the CA's rate limits)")
     ces.add_parser("list", help="certificates with state and expiry")
-    hb = sub.add_parser("hub", help="modules, images and app sets from the hub: list, install, update, remove")
+    hb = sub.add_parser("hub", help="modules, images and apps from the hub: list, install, update, remove")
     hbs = hb.add_subparsers(dest="hub_cmd", required=True)
     hl = hbs.add_parser("list", help="what the hub offers and what is installed")
     hl.add_argument("--installed", action="store_true", help="only what is in the workspace")
     hl.add_argument("--updates", action="store_true", help="only what has a newer version in the hub")
-    hi = hbs.add_parser("install", help="install modules (with the modules they require), or a set")
+    hi = hbs.add_parser("install", help="install modules (with those they require), or get an app")
     hi.add_argument("ids", nargs="*", metavar="id[@version]")
-    hi.add_argument("--set", dest="set_id", metavar="ID", help="install the modules of a set that are missing")
-    hi.add_argument("--app-set", dest="app_set", metavar="ID[@VERSION]", help="put an app set into the workspace")
-    hi.add_argument("--images", action="store_true", help="with --set: also add the set's images")
+    hi.add_argument("--set", dest="set_id", metavar="ID", help="install modules that belong together, such as base")
+    hi.add_argument("--app-set", dest="app_set", metavar="ID[@VERSION]", help="get an app, to set it up afterwards")
+    hi.add_argument("--images", action="store_true", help="with --set: also add its images")
     hu = hbs.add_parser("update", help="update installed modules and images (all with an update when none is named)")
     hu.add_argument("ids", nargs="*", metavar="id")
     hm = hu.add_mutually_exclusive_group()
@@ -628,18 +628,18 @@ def _hub(args: argparse.Namespace) -> int:
                     state = ", ".join(f"{i['state']} {i['version']}" for i in it["installed"]) or "-"
                     hint = f"new version {it['update']}" if it["update"] else "" if it["compatible"] \
                         else f"needs Proxer {it['min_proxer']}"
-                    print(f"app set {it['id']:<24} {it['latest']:<8} {state:<16} {hint}".rstrip())
+                    print(f"app {it['id']:<28} {it['latest']:<8} {state:<16} {hint}".rstrip())
                 return 0
             if cmd == "install":
                 if not args.ids and not args.set_id and not args.app_set:
-                    print("Name a module (id or id@version), a set (--set ID) or an app set (--app-set ID).",
+                    print("Name a module (id or id@version), several at once (--set ID) or an app (--app-set ID).",
                           file=sys.stderr)
                     return 1
                 if args.app_set:
                     sid, _, version = args.app_set.partition("@")
                     res = call(c, "POST", f"/api/hub/app-sets/{sid}/install", {"version": version or None})
                     if res:
-                        print(f"app set {sid} {res['version']} is in the workspace")
+                        print(f"the app {sid} {res['version']} is in the workspace")
                 if args.set_id:
                     res = call(c, "POST", f"/api/hub/sets/{args.set_id}/install", {"images": args.images})
                     if res:

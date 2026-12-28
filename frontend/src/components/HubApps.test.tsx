@@ -3,11 +3,11 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { HubAppSet, HubAppSetPreview } from '../types'
-import { HubAppSets } from './HubAppSets'
+import { AppLook } from './HubApps'
 
 const calls = vi.hoisted(() => ({ integrationTypes: vi.fn(async () => [] as unknown[]), hubAppSet: vi.fn(), hubInstallAppSet: vi.fn() }))
 vi.mock('../api', async (load) => ({ ...(await load<object>()), api: calls }))
-vi.mock('../me', () => ({ useRole: () => ({ canWrite: true, role: 'admin' }) }))
+vi.mock('../me', () => ({ useRole: () => ({ canWrite: true, writes: true, role: 'admin' }) }))
 
 const notes: HubAppSet = {
   id: 'notes', name: 'Notes', description: 'Keeps notes.', category: 'Documents', icon: '', homepage: '', min_proxer: '0.14.0',
@@ -33,18 +33,15 @@ afterEach(() => act(async () => root.unmount()))
 
 it('shows containers, risks and questions before a new version goes in next to the old one', async () => {
   const done = vi.fn()
-  await act(async () => root.render(<HubAppSets sets={[notes]} query="" onDone={done} />))
-  expect(document.body.textContent).toContain('update 1.1.0')
-  await act(async () => button('Look at 1.1.0').click())
+  await act(async () => root.render(<AppLook id="notes" hub={notes} versions={[]} onClose={() => {}} onDone={done} />))
   for (const part of ['notes:1.0', 'controls Docker itself', 'Port', 'on a server you have already', 'set.yaml']) expect(document.body.textContent).toContain(part)
-  await act(async () => button('Install 1.1.0').click())
+  await act(async () => button('Get 1.1.0').click())
   expect(calls.hubInstallAppSet).toHaveBeenCalledWith('notes', '1.1.0', false)
-  expect(done).toHaveBeenCalledWith('App set Notes 1.1.0 is in the workspace.')
+  expect(done).toHaveBeenCalledWith('Notes 1.1.0 is in the workspace.', '1.1.0')
 })
 
-it('is searched with the hub and gone when nothing matches', async () => {
-  await act(async () => root.render(<HubAppSets sets={[notes]} query="docum" onDone={() => {}} />))
-  expect(document.querySelectorAll('.hub-app-set')).toHaveLength(1)
-  await act(async () => root.render(<HubAppSets sets={[notes]} query="nginx" onDone={() => {}} />))
-  expect(document.querySelectorAll('.hub-app-set')).toHaveLength(0)
+it('offers nothing this Proxer cannot run', async () => {
+  await act(async () => root.render(<AppLook id="notes" hub={{ ...notes, compatible: false, min_proxer: '9.0.0' }} versions={[]} onClose={() => {}} onDone={() => {}} />))
+  expect(button('Get 1.1.0')).toBeUndefined()
+  expect(document.body.textContent).toContain('needs Proxer 9.0.0')
 })

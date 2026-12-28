@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from . import __version__, auditlog, integrations
 from .access import Machines, need
 from .certificates_api import check_target
-from .engine import appupdate, publish, setdraft, setshare
+from .engine import appupdate, publish, setdraft, setshare, takeover
 from .engine.appsets import (
     APP_SECRETS,
     FILE_NAME_RE,
@@ -73,7 +73,7 @@ from .hub import Hub
 from .integrations.dns import DnsConfig, in_zone
 from .integrations.proxy import ProxyConfig
 from .models import NAME_RE, NEW_CERTIFICATE, VM, App, AppAddress, AppNeeds, Certificate, Host, ModuleSelection
-from .store import Change, Store
+from .store import Change, Store, input_secret_name
 from .vault import Principal
 
 log = logging.getLogger(__name__)
@@ -83,10 +83,15 @@ github_transport: httpx.BaseTransport | None = None  # the tests put a fake GitH
 class AppIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     app: App
-    install_modules: bool = Field(True, description="Install modules the set needs and the workspace does not have "
+    install_modules: bool = Field(True, description="Install modules the app needs and the workspace does not have "
                                                     "from the hub. Without it they are an error.")
     take_over: bool = Field(False, description="Make a DNS record or proxy host that is under the app's address "
                                                "already Proxer's own: the run app-install then changes it.")
+    take_over_modules: bool = Field(False, description="A new app: move the modules the preview lists under "
+                                    "`takes_over` from the machine's own list into the app, with their values and "
+                                    "stored secrets. Nothing is installed again.")
+    drop_values: list[str] = Field(default_factory=list, max_length=500, description="The values the app does not "
+                                   "keep, agreed to one by one: `takes_over.confirm` of the preview.")
 
 
 class SetIn(BaseModel):
@@ -104,7 +109,7 @@ class SurveyIn(BaseModel):
 
 class DraftIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: str = Field(description="The id of the new set")
+    id: str = Field(description="The id of the new app")
     name: str = Field("", max_length=80)
     compose: str = Field("", description="A compose file. Or leave it out and name what runs already:")
     env: str = Field("", description="The .env file that belongs to it. Its passwords do not get into the draft")
@@ -148,6 +153,8 @@ class Plan(BaseModel):
     checks: list[dict[str, Any]] = Field(default_factory=list)  # the set's own ones
     install: list[str] = Field(default_factory=list)  # modules that come from the hub first
     certificate: Certificate | None = None  # a definition that is written with the app
+    takes: takeover.TakeOver | None = None  # modules that are in a machine's own list now
+    moves: dict[str, takeover.Move] = Field(default_factory=dict)  # secrets of theirs that become the app's
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
@@ -178,22 +185,32 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     def the_set(set_id: str, version: str = "") -> LoadedSet:
         found = store.get_set(set_id, version)
         if found is None:
-            raise HTTPException(404, f"no app set '{set_id}'{f' {version}' if version else ''} in the workspace")
+            raise HTTPException(404, f"the workspace has no app '{set_id}'{f' {version}' if version else ''} to set up")
         return found
+
+    def may_not_read(request: Request | None, name: str) -> str:
+        """Why the author of a request may not pass this secret on; empty when they may."""
+        try:
+            if request is not None:
+                check_rights(request, {name: {"generate": False, "env": None}})
+        except HTTPException as e:
+            return str(e.detail)
+        return ""
 
     def stored_keys(app_id: str) -> set[str]:
         prefix = secret_name(app_id, "")
         return {e["name"][len(prefix):] for e in store.vault.list(prefix)}
 
-    def prepare(spec: App, old: App | None) -> Plan:
+    def prepare(spec: App, old: App | None, request: Request | None = None) -> Plan:
+        """``request``: who saves a new app, which can take modules of the machine over."""
         found = store.get_set(spec.set, spec.version)
         if found is None:
             what = f"{spec.set} {spec.version}".rstrip()
-            raise HTTPException(422, f"set: there is no app set {what} in the workspace")
+            raise HTTPException(422, f"set: {what} is not in the workspace")
         spec = spec.model_copy(update={"version": found.version})
         out = Plan(app=spec, found=found)
         if found.spec is None or found.errors:
-            out.errors = [f"the set {spec.set} {found.version}: {e}" for e in found.errors]
+            out.errors = [f"{spec.set} {found.version}: {e}" for e in found.errors]
             return out
         if old and old.machine != spec.machine:
             out.errors.append(f"machine: the app is on {old.machine}. Remove it there and make a new one; Proxer does "
@@ -208,21 +225,31 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         if out.errors:
             return out
         if not hub.compatible(found.spec.min_proxer):
-            out.errors.append(f"the set needs Proxer {found.spec.min_proxer} or newer")
-        out.errors += check_answers(found.spec, spec, stored_keys(spec.id))
+            out.errors.append(f"{found.spec.name} needs Proxer {found.spec.min_proxer} or newer")
+        mods, every = store.modules(), {}
+        lists = {n: vm.modules for n, vm in vms.items() if vm} if request else {}
+        there_now = takeover.entries(found.spec, spec, lists)
+        before = takeover.Answers(there_now, found.spec, spec, mods, store.vault, input_secret_name,
+                                  lambda name: may_not_read(request, name))
+        if before.values:
+            out.app = spec = spec.model_copy(update={"values": {**before.values, **spec.values}})
+        out.moves, out.errors = before.moves, [*out.errors, *before.errors]
+        have_secrets = stored_keys(spec.id) | set(before.moves)
+        out.errors += check_answers(found.spec, spec, have_secrets)
         if out.errors:
             return out
         typed = {k for k, v in spec.values.items() if v not in (None, "")}
         try:
-            out.own, out.shared, out.checks = derive(
-                found.spec, Path(found.path), spec, stored_keys(spec.id) | typed, store)
+            out.own, out.shared, out.checks = derive(found.spec, Path(found.path), spec, have_secrets | typed, store)
         except AppSetError as e:
             out.errors.append(str(e))
             return out
-        mods, every = store.modules(), {}
+        out.takes = takes if (takes := before.compare(out.own)).modules else None
+        taken = {(t["machine"], t["module"]) for t in takes.modules}
         for name, vm in vms.items():
             assert vm is not None
-            have = [(k, i, o) for k, i, o in store.selections(vm) if o != f"app:{spec.id}"]
+            have = [(k, i, o) for k, i, o in store.selections(vm) if o != f"app:{spec.id}"
+                    and not (o == "vm" and (name, k) in taken)]
             there = {base_id(k) for k, _, _ in have}
             for p in out.shared:
                 if p.machine == name and p.module.id not in there:
@@ -253,7 +280,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 hint = " (a newer version from the hub may have it)" if m.instance and not mods[m.id].instances else ""
                 out.errors.append(f"module '{m.key}': {'; '.join(mod.errors)}{hint}")
                 continue
-            out.errors += check_inputs(mod, m.inputs)
+            if wrong := check_inputs(mod, m.inputs):
+                newer = next((h.get("update") for h in hub.catalog()["modules"] if h["id"] == m.id), None)
+                out.errors += [f"{e} (the hub has version {newer} of the module)" if newer else e for e in wrong]
         for sels in every.values():
             out.errors += same_copies(sels, mods)
             out.warnings += [w for w in order_modules([k for k, _ in sels if k in mods], mods)[1]
@@ -297,7 +326,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         db = spec.needs.database
         if need_db is None:
             if db:
-                out.errors.append("needs.database: this set does not ask for a database")
+                out.errors.append("needs.database: this app does not ask for a database")
             return spec
         before = old.needs.database if old else None
         db = db or before or need_db.choice()
@@ -305,7 +334,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             out.errors.append("needs.database: say which database the app uses (POST /api/apps/offers lists them)")
             return spec
         if db.use not in need_db.options:
-            out.errors.append(f"needs.database: this set offers {', '.join(need_db.options)}, not '{db.use}'")
+            out.errors.append(f"needs.database: this app offers {', '.join(need_db.options)}, not '{db.use}'")
             return spec
         if db.use == "new" and not db.machine:
             db = db.model_copy(update={"machine": spec.machine})
@@ -347,7 +376,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             return spec
         assert out.found.spec is not None
         if out.found.spec.publish is None:
-            out.errors.append("address: this set does not say what to publish")
+            out.errors.append("address: this app has none, it does not say what to publish")
             return spec
         for other in store.list_apps():
             if other.id != spec.id and other.address.name == a.name:
@@ -478,6 +507,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 "ok": not p.errors, "errors": p.errors, "warnings": p.warnings, "modules": rows,
                 "address": address_out(p.app),
                 "certificate": p.certificate.model_dump(mode="json", exclude_defaults=True) if p.certificate else None,
+                "takes_over": p.takes.model_dump() | {"confirm": p.takes.confirm} if p.takes else None,
                 "install_from_hub": p.install, "services": compose_services([m.module for m in p.own]),
                 "secrets": [{"name": n, "generate": r["generate"], "exists": store.vault.exists(n)
                              if n.startswith(f"inputs/{APP_SECRETS}{p.app.id}/") else None}
@@ -554,13 +584,15 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         """What saving and installing this app means, without changing anything: its modules with inputs and steps
         (``state``: app = its own, add = goes into the machine's module list, present = is there already),
         modules that come from the hub first, the containers its compose file starts with their ``risks``, the secrets,
-        and ``errors`` that keep it from being saved."""
+        and ``errors`` that keep it from being saved. ``takes_over``: modules the machine has in its own list and a
+        new app would take over (``take_over_modules``), with the answers and secrets that come from them (``values``,
+        ``secrets``), the inputs that change (``changes``) and those that need a yes (``confirm``, ``drop_values``)."""
         need(machines(request), spec.machines, "read")
         old = store.try_app(spec.id)
         if old:
             the_app(spec.id, request)
         own_address(request, spec, old)
-        p = prepare(spec, old)
+        p = prepare(spec, old, by(request, spec.id))
         out, a = shown(p), p.app.address
         if a.name and not p.errors and (a.dns or a.proxy) and machines(request) is None:
             found = publish.look(store, p.app, engine.address, actor(request))
@@ -568,6 +600,21 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             out["address"]["conflicts"] = publish.conflicts(found)
             out["warnings"] = [*out["warnings"], *found["problems"], *out["address"]["conflicts"]]
         return out
+
+    def by(request: Request, app_id: str) -> Request | None:
+        return None if (store.apps_dir / f"{app_id}.yaml").exists() else request
+
+    def check_take_over(p: Plan, body: AppIn) -> None:
+        """The modules leave the machine's list only when that was asked for, with a yes for each lost value."""
+        if p.takes is None:
+            return
+        if not body.take_over_modules:
+            raise HTTPException(409, "; ".join(f"{t['machine']} has '{t['module']}' already in its module list"
+                                               for t in p.takes.modules)
+                                + ". The app can take that over (take_over_modules); the preview says what changes")
+        if missing := [n for n in p.takes.confirm if n not in body.drop_values]:
+            raise HTTPException(409, f"the app does not keep these values of the machine: {', '.join(missing)}. "
+                                     "Agree to each with drop_values")
 
     def to_take_over(spec: App, request: Request) -> tuple[App, dict[str, Any] | None]:
         """(the app, what is under its address). An access list of a proxy host that is taken over stays."""
@@ -595,16 +642,18 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         if body.take_over:
             body.app, found = to_take_over(body.app, request)
         with store.lock:
-            p = prepare(body.app, old)
+            who = by(request, body.app.id)
+            p = prepare(body.app, old, who)
             if p.errors:
                 raise HTTPException(422, "; ".join(p.errors))
+            check_take_over(p, body)
             if p.install:
                 if not body.install_modules:
-                    raise HTTPException(409, "the set needs modules that are not in the workspace: "
+                    raise HTTPException(409, f"{p.app.set} needs modules that are not in the workspace: "
                                              + ", ".join(p.install))
                 if machines(request) is not None:
-                    raise HTTPException(403, f"the set needs {', '.join(p.install)} from the hub: only somebody with "
-                                             "access to every machine installs modules")
+                    raise HTTPException(403, f"{p.app.set} needs {', '.join(p.install)} from the hub: only somebody "
+                                             "with access to every machine installs modules")
             need(machines(request), p.app.machines, "run")
             check_address(request, p, old)
             check_rights(request, foreign([m.module for m in p.own + p.add], p.app),
@@ -615,29 +664,46 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                     with approvals(request, trusted=True):
                         hub.install(mid, author=author(request))
             if from_hub:  # the inputs are checked against what came
-                p = prepare(body.app, old)
+                p = prepare(body.app, old, who)
                 if p.errors:
                     raise HTTPException(422, "; ".join(p.errors))
+                check_take_over(p, body)
             place = APP_SECRETS + p.app.id
-            with commit(request, f"proxer: {'update' if old else 'add'} app {p.app.id}"), \
+            takes = p.takes.modules if p.takes else []
+            changed = list(dict.fromkeys([*(m.machine for m in p.add), *(t["machine"] for t in takes)]))
+            what = f"proxer: {'update' if old else 'add'} app {p.app.id}"
+            if takes:
+                what += f", with {', '.join(t['module'] for t in takes)} of {' and '.join(changed)}"
+                auditlog.note(p.app.id, f"took over {', '.join(t['module'] for t in takes)}")
+            with commit(request, what), store.all_or_nothing(app=p.app, machines=changed), \
                     approvals(request, place, provided=names_of(p.app)):
-                for name in dict.fromkeys(m.machine for m in p.add):
-                    vm = store.get_machine(name)
-                    assert vm is not None  # prepare checked it
-                    more = [m.module for m in p.add if m.machine == name]
-                    with approvals(request, name, more):
-                        vm.modules = [*vm.modules, *more]
-                        (store.save_host if isinstance(vm, Host) else store.save_vm)(vm, actor(request))
+                for key, move in p.moves.items():
+                    store.vault.put(secret_name(p.app.id, key), move.value, "password",
+                                    f"{key} of the app {p.app.id}", actor(request))
                 if p.certificate:
                     store.save_certificate(p.certificate)
-                store.save_app(p.app, actor(request))
+                store.save_app(p.app, actor(request))  # first: a module in both lists is the machine's
+                for name in changed:
+                    vm = store.get_machine(name)
+                    assert vm is not None  # prepare checked it
+                    gone = {t["module"] for t in takes if t["machine"] == name}
+                    more = [m.module for m in p.add if m.machine == name]
+                    with approvals(request, name, more):
+                        vm.modules = [*(m for m in vm.modules if m.key not in gone), *more]
+                        (store.save_host if isinstance(vm, Host) else store.save_vm)(vm, actor(request))
+                    for key in gone:
+                        prefix = input_secret_name(name, key, "")
+                        for move in p.moves.values():
+                            if move.entry.startswith(prefix):
+                                store.vault.delete(move.entry, actor(request))
         if found:
             try:
                 publish.take_over(store, p.app, engine.address, actor(request), found)
             except integrations.IntegrationError as e:
                 p.warnings.append(f"nothing was taken over: {e}")
         return {**describe(store.get_app(p.app.id)), "warnings": p.warnings,  # type: ignore[arg-type]
-                "installed": from_hub, "added": [m.module.id for m in p.add]}
+                "installed": from_hub, "added": [m.module.id for m in p.add],
+                "taken_over": [t["module"] for t in takes]}
 
     @app.post("/api/apps", status_code=201)
     def create_app(body: AppIn, request: Request) -> dict:
@@ -703,20 +769,21 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     @app.post("/api/apps/offers")
     def app_offers(body: OffersIn, request: Request) -> dict:
         """What of the things that are there already an app of this set can use, from the last look at the
-        machines (POST /api/survey): ``machines`` for it and ``new_machine`` (what a new one should have),
+        machines (POST /api/survey): ``machines`` for it (``runs``: has it already)
+        and ``new_machine`` (what a new one should have),
         ``needs.database`` and ``storage`` per question of that type. Each list starts with the suggestion;
         ``ok: false`` says in ``notes`` why not. ``choice`` goes into the app's ``needs.database``, ``value`` into
         its answer. ``address``: DNS and proxy connections and certificates; with a ``name`` what they have for it."""
         found = the_set(body.set, body.version)
         if found.spec is None or found.errors:
-            raise HTTPException(422, f"the set {body.set} {found.version}: {'; '.join(found.errors)}")
+            raise HTTPException(422, f"{body.set} {found.version}: {'; '.join(found.errors)}")
         mine, survey = in_reach(request, "run"), store.load_survey()
         ranked = places(found.spec, mine, survey)
         if body.machine:
             need(machines(request), [body.machine], "run")
             if store.try_machine(body.machine) is None:
                 raise HTTPException(404, f"no machine '{body.machine}'")
-        best = next((p["machine"] for p in ranked if p["fits"] and p["asked"]), "")
+        best = next((p["machine"] for p in ranked if p["runs"] or p["fits"] and p["asked"]), "")
         where = body.machine or best
         # whole connections, not machines: only for accounts that see everything
         shares = nas_shares(store.load_integration_state()) if machines(request) is None else []
@@ -837,7 +904,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         found, text = checked(SetIn(spec=made.spec, files=made.files))
         notes = list(made.notes)
         if body.app:
-            notes.append(f"An app of this set starts empty. The data of {body.app} on {body.machine} is not copied")
+            notes.append(f"The new app starts empty. The data of {body.app} on {body.machine} is not copied")
         return {"id": found.id, "version": found.version, "yaml": text, "files": made.files, "spec": made.spec,
                 "variables": made.variables, "notes": notes, "errors": found.errors}
 
@@ -885,7 +952,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         if out.problems:
             raise HTTPException(422, "; ".join(out.problems))
         if out.digest != body.digest:
-            raise HTTPException(409, "the set is not what the preview showed: look at it again")
+            raise HTTPException(409, "the app is not what the preview showed: look at it again")
         repo = body.repository or setshare.repository(store.load_settings().hub.sources)
         if not repo:
             raise HTTPException(422, "the hub is not on GitHub: name a `repository`")
@@ -896,11 +963,11 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         assert found.spec is not None  # it has no problems
         try:
             url = setshare.GitHub(token.strip(), github_transport).submit(
-                repo, found.id, found.version, out.files, f"App set {found.spec.name} {found.version}",
+                repo, found.id, found.version, out.files, f"App {found.spec.name} {found.version}",
                 body.text.strip() or found.spec.description)
         except setshare.SubmitError as e:
             raise HTTPException(502, str(e)) from None
-        log.info("app set %s %s submitted to %s", found.id, found.version, repo)
+        log.info("app %s %s submitted to %s", found.id, found.version, repo)
         return {"id": found.id, "version": found.version, "repository": repo, "url": url}
 
     @app.put("/api/app-sets/{set_id}")
@@ -915,12 +982,13 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             raise HTTPException(422, "; ".join(found.errors))
         exists = store.get_set(set_id, found.version) is not None
         if create and exists:
-            raise HTTPException(409, f"the set {set_id} {found.version} exists already; pick a higher version")
+            raise HTTPException(409, f"{set_id} {found.version} exists already; pick a higher version")
         with store.lock:
             users = [a for a in store.list_apps() if (a.set, a.version) == (set_id, found.version)]
             assert found.spec is not None  # it has no errors
             own = {secret_name(a.id, k) for a in users for k in found.spec.secret_keys}
-            with commit(request, f"proxer: {'update' if exists else 'add'} app set {set_id} {found.version}"), \
+            verb = "update" if exists else "add"
+            with commit(request, f"proxer: {verb} version {found.version} of the app {set_id}"), \
                     approvals(request, provided=own):
                 store.save_set(set_id, found.version, text, body.files)
         return get_set(set_id, request, found.version)
@@ -932,7 +1000,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         if users := set_out(found)["used_by"]:
             raise HTTPException(409, f"still used by {', '.join(users)}: move them to another version, or remove "
                                      "them first")
-        with commit(request, f"proxer: remove app set {set_id} {version}"):
+        with commit(request, f"proxer: remove version {version} of the app {set_id}"):
             store.delete_set(set_id, version)
             hub.drop_lock_entries()
         return {"ok": True}

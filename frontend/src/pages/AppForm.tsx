@@ -3,40 +3,46 @@ import { api } from '../api'
 import { appHref, freeId, mountPath, suggestAddress } from '../apps'
 import { AppIcon } from '../components/AppParts'
 import { ConnectInstead, useConnectable } from '../components/ConnectInstead'
+import { AppLook } from '../components/HubApps'
+import { HubUpdateBadge } from '../components/HubBits'
 import { Icon } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led } from '../components/ui'
+import { useHub } from '../hub'
 import { useRole } from '../me'
 import { go, setFlash, useDirtyGuard } from '../router'
-import { emptyAddress, type AppAddress, type AppOffers, type AppOut, type AppPreview, type AppSetDetail, type AppSetOut, type AppSpec, type HubAppSet, type ModuleInput } from '../types'
+import { emptyAddress, type AppAddress, type AppOffers, type AppOut, type AppPreview, type AppSetDetail, type AppSetOut, type AppSpec, type AppTakeOver, type HubAppSet, type ModuleInput } from '../types'
+import { HubSources, UploadDialog } from './Hub'
 
-/** The first step of a new app: what it should be. Sets of the workspace first, then what the hub has besides. */
+/** The first step of a new app: what it should be. What is in the workspace first, then what the hub has besides. */
 export function PickSet() {
-  const { canWrite, writes } = useRole()
+  const { canWrite, writes, limited } = useRole()
   const connectable = useConnectable()
+  const { hub, error: hubError, load, refresh, refreshing } = useHub()
   const [sets, setSets] = useState<AppSetOut[] | null>(null)
-  const [hub, setHub] = useState<HubAppSet[]>([])
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [hubError, setHubError] = useState<string | null>(null)
-  useEffect(() => {
-    api.appSets().then((r) => setSets(r.sets)).catch((e) => { setSets([]); setError((e as Error).message) })
-    api.hub().then((r) => setHub(r.app_sets ?? [])).catch((e) => setHubError((e as Error).message))
-  }, [])
+  const [look, setLook] = useState<string | null>(null)
+  const [upload, setUpload] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const loadSets = () => { api.appSets().then((r) => setSets(r.sets)).catch((e) => { setSets((s) => s ?? []); setError((e as Error).message) }) }
+  useEffect(loadSets, [])
+  const offered = hub?.app_sets ?? []
   const newest = (sets ?? []).filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i)
   const q = query.trim().toLowerCase()
   const match = (s: { name: string; id: string; description: string; category: string }) => !q || `${s.name} ${s.id} ${s.description} ${s.category}`.toLowerCase().includes(q)
-  const here = newest.filter(match), there = hub.filter((h) => !newest.some((s) => s.id === h.id) && match(h))
+  const here = newest.filter(match), there = offered.filter((h) => !newest.some((s) => s.id === h.id) && match(h))
+  const done = (message: string) => { setLook(null); setUpload(false); setNote(message); loadSets(); void load() }
   const fetchSet = async (s: HubAppSet) => {
     setBusy(s.id); setError(null)
     try { await api.hubInstallAppSet(s.id, s.latest); go(`/apps/new/${s.id}`) } catch (e) { setError((e as Error).message); setBusy('') }
   }
-  const card = (s: AppSetOut | HubAppSet, note: ReactNode, action: ReactNode) => (
+  const card = (s: AppSetOut | HubAppSet, state: ReactNode, action: ReactNode, update?: string | null) => (
     <li key={s.id} className="mod-card compact app-pick">
-      <div className="mod-card-head"><AppIcon set={s} size={18} /><div className="grow"><strong>{s.name || s.id}</strong>{s.category && <div className="muted small">{s.category}</div>}</div></div>
+      <div className="mod-card-head"><AppIcon set={s} size={18} /><div className="grow"><strong>{s.name || s.id}</strong>{s.category && <div className="muted small">{s.category}</div>}</div>{update && <HubUpdateBadge version={update} />}</div>
       <p className="small">{s.description}</p>
-      <div className="row gap center wrap">{action}<span className="muted small">{note}</span></div>
+      <div className="row gap center wrap">{action}<button onClick={() => setLook(s.id)}>{update ? `Look at ${update}` : 'Look inside'}<span className="sr-only"> {s.name || s.id}</span></button><span className="muted small">{state}</span></div>
       <ConnectInstead type={connectable('app-set', s.id)} />
     </li>
   )
@@ -44,17 +50,55 @@ export function PickSet() {
     <>
       <header className="page-head"><div><a className="muted small" href="#/apps">← Apps</a><h1>Add an app</h1><p>What should it be? Next you say where it runs and answer its questions.</p></div></header>
       <ErrorBox error={error} />
-      {newest.length + hub.length > 6 && <div className="toolbar"><input className="search" type="search" aria-label="Search app sets" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /></div>}
-      {!sets && <p className="muted" role="status">Loading the app sets…</p>}
+      {hub && !limited && <div className="row gap center wrap hub-bar">
+        <div className="grow"><HubSources hub={hub} /></div>
+        <button onClick={() => void refresh()} disabled={refreshing} title="Read every hub index again now"><Icon name="loop" size={14} /> {refreshing ? 'Reading…' : 'Refresh'}</button>
+        {canWrite && <button onClick={() => setUpload(true)} title="Add an app or a module from an archive (.tar.gz) on this computer"><Icon name="up" size={14} /> Upload archive</button>}
+      </div>}
+      {note && <p className="status-line ok-text" role="status"><Led tone="ok" /><span>{note}</span></p>}
+      {newest.length + offered.length > 6 && <div className="toolbar"><input className="search" type="search" aria-label="Search the apps" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /></div>}
+      {!sets && <p className="muted" role="status">Loading the apps…</p>}
       <ul className="mod-grid app-picks">
         {here.map((s) => card(s, s.errors.length ? <span className="bad-text">{s.errors[0]}</span> : `version ${s.version}${s.used_by.length ? `, used by ${s.used_by.join(', ')}` : ''}`,
-          <button className="primary" disabled={!writes || s.errors.length > 0} onClick={() => go(`/apps/new/${s.id}`)}>Choose<span className="sr-only"> {s.name || s.id}</span></button>))}
+          <button className="primary" disabled={!writes || s.errors.length > 0} onClick={() => go(`/apps/new/${s.id}`)}>Choose<span className="sr-only"> {s.name || s.id}</span></button>,
+          offered.find((h) => h.id === s.id)?.update))}
         {there.map((s) => card(s, s.compatible ? `version ${s.latest} from the hub` : `needs Proxer ${s.min_proxer}`,
-          <button disabled={!canWrite || !s.compatible || !!busy} onClick={() => void fetchSet(s)}>{busy === s.id ? 'Fetching…' : <>Get and choose<span className="sr-only"> {s.name}</span></>}</button>))}
+          <button className="primary" disabled={!canWrite || !s.compatible || !!busy} onClick={() => void fetchSet(s)}>{busy === s.id ? 'Getting…' : <>Choose<span className="sr-only"> {s.name}</span></>}</button>))}
       </ul>
       {hubError && canWrite && <p className="muted small" role="status">The hub could not be read: {hubError}</p>}
-      {sets && here.length + there.length === 0 && <Card><Empty title={q ? 'Nothing matches' : 'No app sets here'}>{q ? 'Try another word.' : <>App sets come from the <a href="#/modules/~hub">hub</a>, or you write one yourself.</>}</Empty></Card>}
+      {sets && here.length + there.length === 0 && <Card><Empty title={q ? 'Nothing matches' : 'No apps to choose from'}>{q ? 'Try another word.' : <>They come from the hub, set under <a href="#/settings/hub">Settings &gt; Hub</a>, or you write one yourself.</>}</Empty></Card>}
+      {look && <AppLook id={look} hub={offered.find((h) => h.id === look)} versions={(sets ?? []).filter((s) => s.id === look)} onClose={() => setLook(null)} onDone={done} />}
+      {upload && <UploadDialog onClose={() => setUpload(false)} onDone={done} />}
     </>
+  )
+}
+
+/** A value of a module, short enough for one line. */
+const shortly = (v: unknown) => (v === '' || v == null || (Array.isArray(v) && !v.length) ? 'empty' : v === true ? 'on' : v === false ? 'off' : Array.isArray(v) ? v.join(', ') : String(v))
+const PASSWORD = {
+  kept: 'The app keeps using the password that is stored now.',
+  new: 'No password is stored for it. Proxer generates one, but software that is set up already may keep the one it has. Then enter that one in the secret store.',
+  earlier: 'The secret store has the password of an earlier app with this ID, and the app uses that one.',
+}
+
+/** The machine has the software already, from its own module list: what the app takes over, and what it does not keep. */
+export function TakeOver({ from, names, on, agreed, onChange }: { from: AppTakeOver; names: Record<string, string>; on: boolean; agreed: string[]; onChange: (on: boolean, agreed: string[]) => void }) {
+  const name = (m: string) => names[m] ?? m
+  const what = [...new Set(from.modules.map((m) => name(m.module)))].join(' and '), where = [...new Set(from.modules.map((m) => m.machine))].join(' and ')
+  const mark = (row: AppTakeOver['changes'][number]) => (
+    <>{name(row.module)}: {row.label}, {row.secret ? 'a stored secret' : <><span className="mono break">{shortly(row.old)}</span> becomes <span className="mono break">{shortly(row.new)}</span></>}</>
+  )
+  return (
+    <Card title="Already on this machine">
+      <p>{what} {from.modules.length === 1 ? 'is' : 'are'} in the module list of {where}. The app can take {from.modules.length === 1 ? 'it' : 'them'} over: nothing is installed again, and its values are filled in below.</p>
+      <label className="check"><input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked, agreed)} /> Make {from.modules.length === 1 ? 'it' : 'them'} part of this app</label>
+      {[...new Set(from.secrets.map((s) => s.state))].map((s) => <p key={s} className={s === 'kept' ? 'muted small' : 'warn-text small'}>{PASSWORD[s]}</p>)}
+      {from.confirm.length > 0 && <fieldset className="choices"><legend>The app does not keep these values. Agree to each:</legend>
+        {from.changes.filter((c) => c.confirm).map((c) => (
+          <label key={c.name} className="check"><input type="checkbox" checked={agreed.includes(c.name)} onChange={(e) => onChange(on, e.target.checked ? [...agreed, c.name] : agreed.filter((x) => x !== c.name))} /><span>{mark(c)}</span></label>
+        ))}</fieldset>}
+      {from.changes.some((c) => !c.confirm) && <details><summary>Other values that change</summary><ul className="plain-list small">{from.changes.filter((c) => !c.confirm).map((c) => <li key={c.name}>{mark(c)}</li>)}</ul></details>}
+    </Card>
   )
 }
 
@@ -104,7 +148,7 @@ function StorageField({ name, spec, value, app, offers, onChange }: { name: stri
 
 const STATUS = { ok: 'is there', create: 'will be created', update: 'will be changed', conflict: 'is taken by something else', error: 'cannot be read' } as Record<string, string>
 
-/** Add an app of a set (`set`), or change one (`id`, with `version` to move it to another version of its set). */
+/** Add an app (`set`: which one), or change one (`id`, with `version` to move it to another version). */
 export default function AppForm({ set: setId, id, version }: { set?: string; id?: string; version?: string }) {
   const { writes, canWrite, canOn, limited } = useRole()
   const isNew = !id
@@ -116,6 +160,7 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
   const [preview, setPreview] = useState<AppPreview | null>(null)
   const [checking, setChecking] = useState(false)
   const [takeOver, setTakeOver] = useState(false)
+  const [modules, setModules] = useState<{ on: boolean; agreed: string[] }>({ on: false, agreed: [] })
   const [looking, setLooking] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -184,6 +229,8 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
     return () => { gone = true; window.clearTimeout(t) }
   }, [body])
 
+  const takes = preview?.takes_over ?? null
+  useEffect(() => setModules({ on: false, agreed: [] }), [machine])  // the yes was for what that machine has
   const survey = async () => {
     setLooking(true); setError(null)
     try { await api.survey(null); setRound((r) => r + 1) } catch (e) { setError((e as Error).message) } finally { setLooking(false) }
@@ -192,7 +239,7 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
     if (!spec) return
     setSaving(true); setError(null)
     try {
-      const r = await api.saveApp(spec, isNew, takeOver)
+      const r = await api.saveApp(spec, isNew, takeOver, takes && { drop: takes.confirm })
       leave(); setDirty(false)
       if (r.warnings.length) setFlash(r.warnings.join('\n'))
       // an update goes through the page of the app: it asks about the backup first
@@ -207,7 +254,9 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
   const update = !!old?.running && old.running !== spec.version
   const mayInstall = writes && canOn([spec.machine])
   const conflicts = preview?.address.conflicts ?? []
-  const good = !!preview?.ok && !checking && (!conflicts.length || takeOver)
+  const undecided = !!takes && !(modules.on && takes.confirm.every((c) => modules.agreed.includes(c)))
+  const kept = (name: string) => !!takes?.secrets.some((s) => s.state === 'kept' && s.name === name)
+  const good = !!preview?.ok && !checking && (!conflicts.length || takeOver) && !undecided
   const ask = Object.entries(set.set?.ask ?? {})
   const db = offers?.needs.database, dbNow = spec.needs.database
   const sameDb = (a: unknown) => JSON.stringify(Object.entries(a ?? {}).filter(([, v]) => v).sort()) === JSON.stringify(Object.entries(dbNow ?? {}).filter(([, v]) => v).sort())
@@ -248,12 +297,15 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
             </div>
           </Card>
 
+          {takes && preview && <TakeOver from={takes} names={Object.fromEntries(preview.modules.map((m) => [m.module, m.name]))} {...modules} onChange={(on, agreed) => setModules({ on, agreed })} />}
+
           {ask.length > 0 && <Card title="Settings">
             <div className="form">{ask.map(([key, q]) => {
+              const value = key in spec.values ? spec.values[key] : takes?.values[key]
               const put = (v: unknown) => change({ values: { ...spec.values, [key]: v } })
               return q.type === 'storage'
-                ? <StorageField key={key} name={key} spec={q} value={spec.values[key]} app={spec.id} offers={offers?.storage[key] ?? []} onChange={put} />
-                : <InputField key={key} name={key} spec={q as ModuleInput} value={spec.values[key]} isSet={!!old?.secrets_set.includes(key)} onChange={put} />
+                ? <StorageField key={key} name={key} spec={q} value={value} app={spec.id} offers={offers?.storage[key] ?? []} onChange={put} />
+                : <InputField key={key} name={key} spec={q as ModuleInput} value={value} isSet={!!old?.secrets_set.includes(key) || !!takes?.secrets.some((s) => s.state === 'kept' && s.name.endsWith(`/${key}`))} onChange={put} />
             })}</div>
           </Card>}
 
@@ -309,7 +361,7 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
                 {preview.address.proxy && <><dt>Proxy</dt><dd>host {STATUS[preview.address.proxy.status] ?? preview.address.proxy.status}</dd></>}
                 <dt>Set up</dt><dd><ul className="plain-list">{preview.modules.map((m) => <li key={`${m.machine}-${m.module}`}>{m.name} <span className="muted">on {m.machine}{m.state === 'present' ? ', is there' : m.from_hub ? ', from the hub' : ''}</span></li>)}</ul></dd>
                 {preview.services.length > 0 && <><dt>Containers</dt><dd><ul className="plain-list">{preview.services.map((s) => <li key={`${s.module}-${s.service}`} title={s.image}>{s.service}{s.ports.length > 0 && <span className="muted"> port {s.ports.join(', ')}</span>}{s.risks.map((r) => <span key={r} className="warn-text"> {r}</span>)}</li>)}</ul></dd></>}
-                {preview.secrets.length > 0 && <><dt>Passwords</dt><dd>{preview.secrets.filter((s) => s.generate && !s.exists).length || 'none'} generated, kept in the secret store</dd></>}
+                {preview.secrets.length > 0 && <><dt>Passwords</dt><dd>{preview.secrets.filter((s) => s.generate && !s.exists && !kept(s.name)).length || 'none'} generated, kept in the secret store</dd></>}
               </dl>
               <details><summary>The file apps/{spec.id}.yaml</summary><CodeBlock code={preview.file} /></details>
             </div>}
@@ -318,6 +370,7 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
               {!update && mayInstall && <button className="primary" disabled={!good || saving} onClick={() => void save(true)}><Icon name="play" />{saving ? 'Saving…' : 'Save and install'}</button>}
               <button className={update || !mayInstall ? 'primary' : undefined} disabled={!good || saving || !mayInstall || (!isNew && !dirty)} onClick={() => void save(false)}>{update ? `Save version ${spec.version}` : 'Save only'}</button>
             </div>
+            {preview?.ok && undecided && <p className="warn-text small">Agree under <em>Already on this machine</em> first, or choose another machine.</p>}
             <p className="field-hint">{update ? 'Nothing changes on the machine yet. The page of the app then installs the version, after a backup.' : 'Saving changes the workspace. The installation is a run you can watch.'}</p>
           </Card>
           {set.set?.notes && <Card title="Good to know"><p className="small set-notes">{set.set.notes.replace(/`/g, '').replace(/(\S)\n(?=[^\s*-])/g, '$1 ')}</p></Card>}

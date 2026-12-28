@@ -64,7 +64,7 @@ DELETES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "DELETE /api/apps/{app_id}": (
         "Take the app {0} out of the workspace", "What it set up keeps running on its machine, but Proxer does not "
         f"look after it any more. Its stored secrets go. {_GIT}", ("apps/{0}.yaml",)),
-    "DELETE /api/app-sets/{set_id}": ("Delete the app set {0}", f"{_GIT}", ("sets/{0}",)),
+    "DELETE /api/app-sets/{set_id}": ("Delete a version of the app {0} no machine uses", f"{_GIT}", ("sets/{0}",)),
     "DELETE /api/job-defs/{job_id}": (
         "Delete the job {0}", f"Its schedules, trigger token and stored secrets go. {_GIT}", ("jobs/{0}.yaml",)),
     "DELETE /api/job-defs/{job_id}/token": (
@@ -595,9 +595,9 @@ MAY_DELETE: dict[str, Callable[[Judge, tuple[str, ...], Mapping[str, str], dict]
     "POST /api/hub/images/{image_id}/update": lambda j, p, q, b: j._hub(
         p, q, b, what="image", folder="images/{0}.yaml", drops=b.get("mode") == "replace"),
     "POST /api/hub/app-sets/{set_id}/install": lambda j, p, q, b: j._hub(
-        p, q, b, what="app set", folder="sets/{0}", drops=_yes(b.get("replace"))),
+        p, q, b, what="app", folder="sets/{0}", drops=_yes(b.get("replace"))),
     "POST /api/hub/upload": lambda j, p, q, b: j._hub(
-        p, q, b, what="module or app set of an uploaded archive", folder="", drops=_yes(q.get("replace"))),
+        p, q, b, what="module or app of an uploaded archive", folder="", drops=_yes(q.get("replace"))),
 }
 
 

@@ -202,7 +202,7 @@ def _services(text: str, w: _Work) -> tuple[dict[str, dict], dict[str, Any]]:
     if data.get("include") or any("extends" in s for s in services.values()):
         raise DraftError("`include` and `extends` need other files: give the output of `docker compose config`")
     if any(not s.get("image") for s in services.values()):
-        raise DraftError("a service has no `image`. A set cannot build one: publish the image first")
+        raise DraftError("a service has no `image`. An app cannot build one: publish the image first")
     for s in services.values():
         s["environment"] = _environment(s)
         files = s.pop("env_file", None)
@@ -424,7 +424,7 @@ def _volumes(services: dict[str, dict], w: _Work) -> None:
                     continue
             if src.startswith("./") or src == ".":
                 if PurePosixPath(src).suffix:
-                    w.note(f"{name} mounts the file {src}, which a set cannot bring along: Docker makes an empty "
+                    w.note(f"{name} mounts the file {src}, which an app cannot bring along: Docker makes an empty "
                            "folder of that name")
                 continue
             if not src.startswith(("/", "~", "../")) or src.rstrip("/") in SYSTEM_PATHS or src.startswith(KEPT_MOUNTS):
@@ -618,7 +618,7 @@ def draft(compose: str, *, set_id: str, name: str, env: str = "", ask: list[str]
     w = _Work(dotenv(env), set(ask or []), set(keep or []))
     services, top = _services(compose, w)
     if any(top.pop(k, None) for k in ("secrets", "configs")):
-        w.note("`secrets` and `configs` of the compose file need files a set cannot bring along: remove them or use "
+        w.note("`secrets` and `configs` of the compose file need files an app cannot bring along: remove them or use "
                "variables")
         for s in services.values():
             s.pop("secrets", None)

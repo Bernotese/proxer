@@ -13,8 +13,8 @@ with everything kept as plain YAML in a git repository.
 - **Machines.** Click a VM or LXC container together and see the plan before anything changes on Proxmox. Physical
   Linux machines can be looked after too.
 - **Software.** Docker, Nginx, PostgreSQL, a firewall and more are modules from the [hub](docs/hub.md), ticked per
-  machine; your own is a few lines of YAML. Under **Apps**, [app sets](docs/app-sets.md) such as Paperless-ngx and Immich set up a whole
-  application, with its address and backup.
+  machine; your own is a few lines of YAML. Under **Apps**, [finished applications](docs/app-sets.md) such as GitLab, Paperless-ngx and Immich
+  are set up with a few questions, with their address and backup.
 - **Network.** Addresses, DNS records, reverse proxy hosts and Let's Encrypt certificates, on the systems you already
   run (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare, Nginx Proxy Manager).
 - **Storage and backups.** Backups to a Proxmox Backup Server with restore tests, and shares on TrueNAS.
@@ -114,7 +114,7 @@ flowchart LR
 - [Reference](docs/reference.md): what the installer does, paths, login and roles, API,
   environment variables, CLI
 - [Modules](docs/modules.md): the module format and how to write your own
-- [App sets](docs/app-sets.md): finished applications, and how to make your own
+- [Apps](docs/app-sets.md): finished applications, and how to make your own
 - [Hermes Agent](docs/hermes.md): let an AI agent run the homelab through Proxer, with the right permissions
 - [The hub](docs/hub.md): where modules and images are installed from, versions and updates
 - [Architecture](docs/architecture.md) and [plan and roadmap](docs/engine-plan.md)

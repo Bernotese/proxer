@@ -69,7 +69,7 @@ def test_derive_and_files(tmp_path):
     ({"modules": [{"id": "app", "inputs": {"text": "{{ secret('x') }}"}}]}, "secret() works in modules only"),
     ({"modules": [{"id": "app", "inputs": {"text": "${secret:other}"}}]}, "cannot name a secret of the store"),
     ({"modules": [{"id": "app", "inputs": {"password": "vault:other"}}]}, "cannot name a secret of the store"),
-    ({"modules": [{"id": "app", "inputs": {"text": {"file": "../set.yaml"}}}]}, "not a file of the set"),
+    ({"modules": [{"id": "app", "inputs": {"text": {"file": "../set.yaml"}}}]}, "not a file of the app"),
     ({"modules": [{"id": "app", "inputs": {"text": {"template": "no.txt"}}}]}, "has no file 'no.txt'"),
     ({"modules": [{"id": "app", "inputs": {"text": "{{ oops"}}]}, "not a valid template"),
     ({"modules": [{"id": "docker", "shared": True}]}, "at least one has to belong to the app"),
@@ -257,7 +257,11 @@ def test_what_is_refused(c):
     vm = c.get("/api/vms/web").json()["vm"]
     vm["modules"].append({"id": "app", "instance": "one"})
     assert c.put("/api/vms/web", json=vm).status_code == 200
-    assert "has 'app@one' already" in errors()
+    # it could become part of the app (test_takeover.py), but only when that is asked for
+    assert c.post("/api/apps/preview", json=APP).json()["takes_over"]["modules"] == [
+        {"module": "app@one", "machine": "web"}]
+    r = c.post("/api/apps", json={"app": APP})
+    assert r.status_code == 409 and "has 'app@one' already" in r.json()["detail"]
     vm["modules"][-1] = {"id": "app", "instance": "mine", "inputs": {"name": "one"}}
     assert c.put("/api/vms/web", json=vm).status_code == 200
     assert "the same copy" in errors()

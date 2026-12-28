@@ -55,7 +55,8 @@ accent and amber above 80%.
 
 ## The hub
 
-Modules, images and sets come from the hub ([hub.md](hub.md)). The word in the UI is always **hub**
+Modules, apps and images come from the hub ([hub.md](hub.md)). There are **modules** and **apps**, no "sets": the
+word stays in files, routes and tools. The word in the UI is always **hub**
 (not catalog, store, registry or built-in), in lower case inside a sentence.
 
 | What | How it looks | Component |
