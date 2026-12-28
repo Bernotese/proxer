@@ -4,10 +4,12 @@ this API."""
 from __future__ import annotations
 
 import io
+import logging
 import zipfile
 from collections.abc import Callable
 from typing import Any
 
+import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 
 from .documentation import OWN, TOP, Built, Documentation
@@ -16,6 +18,7 @@ from .pagesecrets import SecretCheck
 from .store import Store
 from .vault import VaultError
 
+log = logging.getLogger(__name__)
 ZIP_NAME = "homelab-documentation.zip"
 FIRST_DATE = (1980, 1, 1, 0, 0, 0)  # the same pages are the same archive
 
@@ -43,7 +46,12 @@ def register(app: FastAPI, *, store: Store, changes: OpenChanges, token: Callabl
         accounts = {settings.ssh_user, *(m.user for m in store.list_machines()),
                     *(i.credentials.username or "" for i in store.list_integrations())}
         shows = shows_secret(request)
-        return Documentation(store, SecretCheck(entries, accounts), changes.report()).build(
+        try:
+            waiting: dict[str, Any] | None = changes.report()
+        except (yaml.YAMLError, TypeError, ValueError, OSError):  # baseline.yaml, which the overview then names
+            log.warning("documentation: without what is not rolled out, a file of the workspace does not load")
+            waiting = None
+        return Documentation(store, SecretCheck(entries, accounts), waiting).build(
             lambda name: name == "Proxmox token" or shows(name))
 
     @app.get("/api/documentation")

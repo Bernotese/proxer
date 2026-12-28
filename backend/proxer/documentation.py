@@ -4,6 +4,7 @@ job, and an overview, linked with each other.
 ``Documentation(...).build()`` answers with the finished files, path -> text. It knows no target: the preview and the
 ZIP take them as they are. The pages say what is *wanted*, worked out from the workspace like whatruns.py. Nothing is
 asked, no state and no time is in them, so the same workspace gives the same bytes.
+One thing is outside of git: an address noted from DHCP (.proxer/outputs.json) can tell which machine an entry leads to.
 
 **No secrets.** What is on a page is written down here field by field; inputs of modules, values of apps, commands,
 requests, webhooks and references to the secret store are not. Behind that stands ``SecretCheck``: a thing whose own
@@ -133,13 +134,13 @@ def _unique(items: Iterable[str]) -> list[str]:
 
 
 class Documentation:
-    """``open_changes``: OpenChanges.report(), what is saved but not rolled out. ``check``: the values no page may
-    hold."""
+    """``open_changes``: OpenChanges.report(), what is saved but not rolled out; None = that is not known.
+    ``check``: the values no page may hold."""
 
     def __init__(self, store: Store, check: SecretCheck, open_changes: dict[str, Any] | None = None):
         self.store, self.check = store, check
         self.settings = store.load_settings()
-        self.runs = WhatRuns(store)
+        self.runs = WhatRuns(store, without_baseline=True)
         self.uses = connectionuse.uses_or_none(store)
         self.modules = store.modules()
         self.open = {m["name"]: m["kind"] for m in (open_changes or {}).get("machines", [])}
@@ -147,8 +148,10 @@ class Documentation:
             "machine": {m.name: m for m in self.runs.machines}, "app": self.runs.apps,
             "service": {i.id: i for i in store.list_integrations()},
             "network": {s.id: s for s in store.list_subnets()}, "job": self.runs.jobs}
+        self.compared = open_changes is not None
         self.unread = sorted({*store.broken_vms(), *store.broken_hosts(), *store.broken_apps(),
-                              *store.broken_integrations(), *store.broken_subnets(), *store.broken_jobdefs()})
+                              *store.broken_integrations(), *store.broken_subnets(), *store.broken_jobdefs(),
+                              *(["baseline.yaml"] if self.runs.baseline_error else [])})
         self.lines = self._lines()
         self.now: Part | None = None  # whose page is being written
         self.names = {k: md.file_names(v) for k, v in self.things.items()}
@@ -605,6 +608,8 @@ class Documentation:
                  "instead.", ""]
         for title, body in parts:
             lines += self._part(title, body)
+        if self.unread and not self.compared:
+            lines += ["So it is not known what is not rolled out yet, and the pages do not say it.", ""]
         if not any(self.things.values()):
             lines += ["Nothing is set up in Proxer yet.", ""]
         return "\n".join(lines).rstrip("\n") + "\n"

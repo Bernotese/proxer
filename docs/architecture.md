@@ -630,6 +630,8 @@ result go to the notification event `service`. The checks are kept per source: t
 `Documentation(...).build()` turns the workspace into Markdown files (path to text) and knows nothing of where they go. What
 stands where comes from `whatruns.py`, what depends on what from `labmap.connections()`, the note "not rolled out" from
 `openchanges.py`. No time and no live state is written, so the same workspace gives the same files.
+One thing they use is not in git: the addresses noted from DHCP (`.proxer/outputs.json`). They are not written down, but a
+DNS record or proxy host set to such an address leads to its machine, so a new note can change that link.
 
 - **Every value on a page is named in the code.** There is no loop over the fields of a model, so a new field is not
   published by accident. Module inputs, app values, commands, URLs of steps and webhooks are not read.
@@ -808,7 +810,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/what-runs` | Per machine: `apps`, `modules`, `dns`, `proxy`, `nas`, `jobs`, each entry with `by` (the job, app, connection, machine or baseline it is written in; apps and jobs have their own `id` instead); `elsewhere` for what leads to no machine. From the workspace alone. `?machine=` = this one only |
 | GET | `/api/map` | The lab as a map (`labmap.py`): `parts` (nodes, machines, apps, database servers, external services), `connections` between them (`from` needs `to`; `kind` runs-on, database, proxy, dns, nas, backup; `reason`) and `states` per part. The connections come from the workspace alone (`labmap.connections(store)`, always in the same order). The states come from what is known already: the list of Proxmox (kept for 3 seconds; when it does not answer, for 10), the service checks, the connection checks and the last run of an app. No check is started, and what is not known or too old is `none`, never `ok`. `unread`: files that do not load |
 | GET | `/api/documentation` | The homelab as notes for Obsidian (`documentation.py`): `pages` (`path`, `kind`, `id`, `title`; with `?text=true` the `text` too, `?page=` = one page with its text), `folder`, `own_folder`, `held` (pages that are not given out: `path`, `kind`, `id`, `leak`, and the names of the `secrets` if the caller may see them), `unread`. From the workspace alone, not for accounts limited to machines |
-| GET | `/api/documentation/zip` | The same pages as a ZIP. The same workspace gives the same bytes |
+| GET | `/api/documentation/zip` | The same pages as a ZIP. The same workspace and noted DHCP addresses give the same bytes |
 | GET | `/api/needs` | What each function needs (`needs.py`): `state` (ready, partly, missing, unused, unknown), `needs` with their state and where to set them up, `without`, `notes`, `doc`. From the workspace and one look at Proxmox, kept for 15 seconds (`?fresh=true` asks again); other applications are not asked |
 | GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |
 | GET | `/api/machine-groups` | Machine groups and the accounts and tokens they limit (admin) |

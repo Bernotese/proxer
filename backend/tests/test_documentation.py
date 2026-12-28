@@ -302,6 +302,32 @@ def test_broken_files_and_missing_machines(team):  # noqa: F811
     assert "npm (its file does not load)" in files["Homelab/Jobs/names.md"]
 
 
+def test_a_broken_baseline(team):  # noqa: F811
+    c, _ = team
+    full(c)
+    (c.main.store.root / "baseline.yaml").write_text("modules: [broken\n")
+    r = whole(c)
+    files = {p["path"]: p["text"] for p in r["pages"]}
+    links(files)
+    assert r["unread"] == ["baseline.yaml"] and "`baseline.yaml`" in files["Homelab/Overview.md"]
+    assert "not known what is not rolled out" in files["Homelab/Overview.md"]
+    assert "[[Homelab/Apps/notes" in section(files["Homelab/Machines/test01.md"], "Needed by")
+
+
+def test_a_noted_dhcp_address_is_not_written_but_says_where_an_entry_leads(team):  # noqa: F811
+    c, _ = team
+    full(c)
+    save(c, "job-defs/lease", {"id": "lease", "name": "Lease", "stages": [{"name": "s", "steps": [
+        {"name": "x", "action": "dns-record", "target": "dns",
+         "options": {"name": "leased", "value": "10.0.0.199"}}]}]})
+    before = pages(c)
+    assert "leased.lab.example" not in before["Homelab/Machines/lease.md"] and pages(c) == before
+    c.main.store.save_outputs({"lease": {"ipv4": "10.0.0.199"}})
+    after = pages(c)
+    assert "leased.lab.example" in after["Homelab/Machines/lease.md"]
+    assert "10.0.0.199" not in after["Homelab/Machines/lease.md"] and pages(c) == after
+
+
 def test_a_page_that_cannot_be_made_costs_no_other(team, monkeypatch, caplog):  # noqa: F811
     c, _ = team
     real = documentation.Documentation._machine

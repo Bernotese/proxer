@@ -405,7 +405,7 @@ What to know:
 
 - The pages come from what is **saved** in Proxer. A machine or app that is not rolled out yet says so on its page. Whether something
   runs, answers or has updates is not in them, and neither is the time they were made: without a change in Proxer you
-  get the same files again.
+  get the same files again. Only a new address from DHCP can change which machine a DNS record or proxy host leads to.
 - An address from DHCP is not written down, only that it comes from DHCP.
 - **Left out on purpose:** secrets, the inputs of modules, the answers given to an app, commands and URLs of job steps,
   and webhook addresses.
