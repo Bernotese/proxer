@@ -341,6 +341,11 @@ Done in 0.25: the page Map and the homelab as notes for Obsidian, only modules a
 what a machine has already, a part of an app can depend on an answer), an older version of a file back from the History,
 a backup rule per machine, shorter texts with links to the documentation.
 
+Done in 0.26: one state per machine and app with the reason and the next step, the rollout page by baseline, apps and
+machines, users apart from Proxer's own login, a page per machine, a result and a full log per run, drafts, images built
+by the rollout, an app with a new machine in one save, the other machines of Proxmox to look at and to link, fewer pages,
+scheduled checks in the background.
+
 Open:
 
 - Signed release tags.
