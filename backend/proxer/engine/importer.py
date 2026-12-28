@@ -24,6 +24,7 @@ from .containers import actual as container_state
 from .pveconf import COPY_TAG, nic_mac, parse_kv, size_gb, tags_of
 from .vms import (
     DISK_KEYS,
+    IMAGE_TAG,
     MANAGED_TAG,
     NIC_KEY,
     SOURCE_TAG,
@@ -73,10 +74,11 @@ def candidates(client: ProxmoxClient, s: Settings, vms: list[VM], known_vmids: d
     owners = _owners(vms, known_vmids)
     out = []
     for r in sorted(_rows(client), key=lambda r: int(r.get("vmid") or 0)):
-        if r.get("template"):
+        tags = tags_of(r.get("tags"))
+        # right after a node started Proxmox does not say yet that something is a template; Proxer's own have a tag
+        if r.get("template") or IMAGE_TAG in tags:
             continue
         vmid = int(r["vmid"])
-        tags = tags_of(r.get("tags"))
         reason = ""
         if vmid in owners:
             reason = f"already in the spec as {owners[vmid]}"

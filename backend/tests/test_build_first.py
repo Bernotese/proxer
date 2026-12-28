@@ -104,3 +104,18 @@ def test_a_static_template_that_is_gone_stays_an_error(lab):
     c.main.store.save_settings(type(s).model_validate(s.model_dump()))
     machine(c, "web01")
     assert "does not exist" in lines(run(c, "apply")) and built(c) == 0
+
+
+def test_a_template_of_a_node_that_has_just_started_is_not_built_again(lab):
+    """For some seconds, and as long as a node is away, Proxmox lists it without a name, a state or "template"."""
+    c = lab
+    machine(c, "web01")
+    c.pve.add_image_template(image="small")
+    row = c.pve._row
+    c.pve._row = lambda vm: {**row(vm), "status": "unknown", "template": 0, "name": None}
+    [change] = c.post("/api/plan/preview", json={"name": "new01", "image": "small"}).json()["changes"]
+    assert change["kind"] == "error" and "Try again in a minute" in change["note"]
+    assert run(c, "apply", "web01")["status"] == "failed" and built(c) == 0
+    assert c.get("/api/guests").json()["guests"] == []
+    c.pve._row = row
+    assert run(c, "apply", "web01")["status"] == "succeeded" and built(c) == 0
