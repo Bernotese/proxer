@@ -21,6 +21,13 @@ export type Question = {
 type Pending = Question & { text: string; answer: (yes: boolean) => void }
 
 let host: ((p: Pending) => void) | null = null
+let forget: (() => void) | null = null
+
+/**
+ * Answers the open question with no. For the shell when the session ends: whoever signs in again decides anew, it may
+ * be somebody else by then.
+ */
+export const forgetQuestion = () => forget?.()
 
 /**
  * Asks and resolves to the answer. `text` is the whole question: its first sentence becomes the heading, lines that
@@ -71,7 +78,8 @@ export function ConfirmHost() {
     // the page it was asked on is gone: nobody answers for it any more
     const away = () => { drop(); setWaiting(null) }
     window.addEventListener('hashchange', away)
-    return () => { host = null; window.removeEventListener('hashchange', away); drop() }
+    forget = away
+    return () => { host = null; forget = null; window.removeEventListener('hashchange', away); drop() }
   }, [])
   // Where Enter lands: on Cancel when something is lost, else on the button that goes on. A field to type in comes
   // first (the dialog itself moves the focus there).

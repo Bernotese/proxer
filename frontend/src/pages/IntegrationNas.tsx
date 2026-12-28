@@ -221,7 +221,7 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
     const what = r.kind === 'dataset'
       ? 'It stays on the NAS with all its data: Proxer never deletes a dataset or volume.'
       : 'The next apply removes the share from the NAS if it is Proxer’s. Its files stay.'
-    if (!r.spec || !await ask(`Stop managing ${r.key}? ${what}`, { action: 'Stop managing' })) return
+    if (!r.spec || !await ask(`Stop managing ${r.key}? ${what}`, { action: 'Stop managing', danger: true })) return
     setError(await save(r.kind, (lists[FIELD[r.kind]] as Spec[]).filter((_, i) => i !== r.index), r.key))
   }
   const adopt = async (r: Row) => {

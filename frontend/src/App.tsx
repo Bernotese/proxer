@@ -14,7 +14,7 @@ import CommandPalette, { type PaletteItem } from './components/CommandPalette'
 import Login from './pages/Login'
 import * as P from './lazyPages'
 import SessionExpired from './components/SessionExpired'
-import { ConfirmHost } from './components/Confirm'
+import { ConfirmHost, forgetQuestion } from './components/Confirm'
 import { SavedHost } from './components/Saved'
 import { PendingCommitBar } from './components/SaveNote'
 import OpenChangesBar from './components/OpenChangesBar'
@@ -59,7 +59,7 @@ export default function App() {
 
   useEffect(() => {
     check()
-    const onUnauthorized = () => setExpired(true)
+    const onUnauthorized = () => { forgetQuestion(); setExpired(true) }
     window.addEventListener(UNAUTHORIZED, onUnauthorized)
     return () => window.removeEventListener(UNAUTHORIZED, onUnauthorized)
   }, [])

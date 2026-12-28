@@ -3,6 +3,7 @@ import { noteRemoval } from './rolloutHints'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Change, Rollout } from '../types'
+import { ConfirmHost } from '../components/Confirm'
 
 const rollout = vi.fn<(vm?: string) => Promise<Rollout>>()
 const startJob = vi.fn<(action: string, target?: string | null, options?: Record<string, unknown>) => Promise<{ id: string }>>()
@@ -113,6 +114,50 @@ describe('destroying a machine that left the spec', () => {
     await click(button('Roll out'))
     expect(startJob).toHaveBeenCalledExactlyOnceWith('deploy', null, { allow_destroy: true, allow_replace: false, destroy_vmids: [101],
       destroy_vms: [{ vmid: 101, loses: ['scsi0: 20 GB on local-lvm'] }] })
+  })
+
+  describe('in the dialog', () => {
+    const renderWithDialog = () => act(async () => root.render(<><RolloutPage /><ConfirmHost /></>))
+    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+    const go = (text: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent === text)!
+    const typeName = (value: string) => act(async () => {
+      const el = dialog()!.querySelector('input')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value)
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const gone = (name: string, vmid: number) => ({ ...change(name, 'destroy', vmid), loses: [] })
+
+    it('wants the name of the one machine typed, and starts only then', async () => {
+      rollout.mockResolvedValueOnce(plan([gone('old01', 101)]))
+      await renderWithDialog()
+      await click(ticks()[0])
+      await click(button('Roll out'))
+      expect(go('Destroy').disabled).toBe(true)
+      await typeName('old02')
+      expect(go('Destroy').disabled).toBe(true)
+      await act(async () => { dialog()!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
+      expect(startJob).not.toHaveBeenCalled()
+      await typeName('old01')
+      await click(go('Destroy'))
+      expect(startJob).toHaveBeenCalledOnce()
+    })
+
+    it('wants the number typed for several, and both questions answered when a machine is replaced too', async () => {
+      rollout.mockResolvedValueOnce(plan([gone('old01', 101), gone('old02', 102), { ...change('web01', 'replace', 103), loses: [] }]))
+      await renderWithDialog()
+      for (const t of ticks().slice(0, 2)) await click(t)
+      await click(button('Roll out'))
+      expect(dialog()!.querySelector('h2')!.textContent).toBe('Destroy and rebuild this machine?')
+      await typeName('web01')
+      await click(go('Destroy and rebuild'))
+      expect(startJob).not.toHaveBeenCalled()  // the second question is still open
+      expect(dialog()!.querySelector('h2')!.textContent).toBe('Destroy these 2 machines?')
+      await typeName('old01')
+      expect(go('Destroy').disabled).toBe(true)
+      await typeName('2 machines')
+      await click(go('Destroy'))
+      expect(startJob).toHaveBeenCalledOnce()
+    })
   })
 
   it('opens on “Infrastructure only” right after a removal', async () => {

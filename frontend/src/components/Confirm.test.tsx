@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { ask, blocks, ConfirmHost, parts } from './Confirm'
+import { ask, blocks, ConfirmHost, forgetQuestion, parts } from './Confirm'
 
 let root: Root, host: HTMLDivElement
 beforeEach(async () => {
@@ -96,6 +96,10 @@ it('answers no when another question takes its place, when the page changes and 
   expect(dialog()!.querySelector('h2')!.textContent).toBe('Second?')
   await act(async () => { window.dispatchEvent(new Event('hashchange')) })
   expect(answers).toEqual([false, false])
+  expect(dialog()).toBeNull()
+  await act(async () => { void ask('After the session ended?').then((a) => answers.push(a)) })
+  await act(async () => { forgetQuestion() })
+  expect(answers.splice(2)).toEqual([false])
   expect(dialog()).toBeNull()
   await act(async () => { void ask('Third?').then((a) => answers.push(a)) })
   await act(async () => root.render(<div />))

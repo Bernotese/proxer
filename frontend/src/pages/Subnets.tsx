@@ -81,7 +81,7 @@ function SubnetCard({ subnet: s, names, onChange }: { subnet: SubnetOut; names: 
     setBusy(true); setError(null)
     try { await what(); await onChange() } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  const release = async (address: string) => { if (await ask(`Release ${address}? Proxer may then assign it to a machine.`, { action: 'Release' })) void run(() => api.releaseAddress(s.id, address)) }
+  const release = async (address: string) => { if (await ask(`Release ${address}? Proxer may then assign it to a machine.`, { action: 'Release', danger: true })) void run(() => api.releaseAddress(s.id, address)) }
   const { size, free, next } = s.usage
   const spans = s.reserved.filter((r) => r.address.includes('-'))
   const facts = [s.gateway && `gateway ${s.gateway}`, s.bridge, s.vlan && `VLAN ${s.vlan}`, s.dhcp.length > 0 && `DHCP ${s.dhcp.join(', ')}`].filter(Boolean)

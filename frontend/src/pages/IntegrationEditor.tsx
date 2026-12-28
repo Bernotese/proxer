@@ -105,7 +105,11 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
-    if (!id || !await ask(isWatched ? `Stop watching ${id}? Nothing changes on it.` : `Remove ${id} from Proxer? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : isBackup ? 'The backups and the settings of the backup server' : 'Records Proxer created on the server'} stay there.`, { action: isWatched ? 'Stop watching' : 'Remove', danger: true })) return
+    if (!id) return
+    // what still names the connection: a certificate keeps pointing at one that is gone, and its renewal fails
+    const uses = await api.integrationUses().then((r) => r.integrations.find((i) => i.id === id)?.uses ?? null).catch(() => null)
+    const usedBy = uses ? [...uses.certificates.map((c) => `certificate ${c.name || c.id}`), ...uses.apps.map((a) => `app ${a.name || a.id}`), ...uses.jobs.map((j) => `job ${j.name || j.id}`)] : []
+    if (!await ask(isWatched ? `Stop watching ${id}? Nothing changes on it.` : `Remove ${id} from Proxer? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : isBackup ? 'The backups and the settings of the backup server' : 'Records Proxer created on the server'} stay there.`, { action: isWatched ? 'Stop watching' : 'Remove', danger: true, usedBy })) return
     try { const r = await api.deleteIntegration(id); leave(); setFlash(r.note ?? null); go('/integrations') } catch (e) { setError((e as Error).message) }
   }
   const runTest = async () => {
