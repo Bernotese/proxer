@@ -75,7 +75,7 @@ export function AppLook({ id, hub, versions, onClose, onDone }: {
             {Object.entries(set.ask).map(([key, q]) => <li key={key}>{q.label || key}{q.help && <span className="muted"> {q.help}</span>}</li>)}
           </ul>
         </>}
-        {p && <p className="small">Modules: {p.modules.map((m) => m.id + (m.optional ? ' (only when an answer asks for it)' : '') + (m.installed ? '' : m.in_hub ? ' (comes from the hub with the first app)' : ' (not in the hub)')).join(', ')}</p>}
+        {p && <p className="small">Modules: {p.modules.map((m) => m.id + (m.optional ? ' (only when an answer asks for it)' : '') + (m.installed ? '' : m.in_hub ? ' (from the hub)' : ' (not in the hub)')).join(', ')}</p>}
         {texts.length > 0 && <>
           <h3>Files</h3>
           {texts.map(([file, text]) => <details key={file}><summary className="mono small">{file}</summary><CodeBlock code={text} /></details>)}
@@ -95,7 +95,7 @@ export function AppLook({ id, hub, versions, onClose, onDone }: {
         </ul>
       </>}
       <div className="row gap modal-foot center">
-        {!canWrite ? <ReadOnlyNote role={role} /> : fetches ? <span className="muted small">{reset ? 'This version was changed here. Your changes are lost.' : 'This writes its files into the workspace. No machine is touched.'}</span>
+        {!canWrite ? <ReadOnlyNote role={role} /> : fetches ? <span className="muted small">{reset ? 'The changes made here to this version are lost.' : 'Only the workspace changes, no machine.'}</span>
           : hub && !hub.compatible && <Badge tone="warn">needs Proxer {hub.min_proxer}</Badge>}
         <ConnectInstead type={connectable('app-set', id)} />
         <span className="grow" />

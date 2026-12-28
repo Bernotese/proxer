@@ -270,7 +270,7 @@ describe('the form', () => {
     await wait(1500)
     expect(text()).toContain('Git is in the module list of docker01.')
     expect(text()).toContain('Registry, https://reg.lab becomes empty')
-    expect(text()).toContain('keeps using the password that is stored now')
+    expect(text()).toContain('keeps using the stored password')
     expect(document.querySelector<HTMLInputElement>('input[type=number]')!.value).toBe('8080')  // what the machine has is filled in
     const tick = (label: string) => act(async () => { [...document.querySelectorAll('label')].find((l) => l.textContent?.includes(label))!.querySelector('input')!.click() })
     await tick('part of this app')
@@ -284,7 +284,7 @@ describe('the form', () => {
     calls.appOffers = async () => offers({ address: null, machines: [place('docker01')] })
     await show(<AppForm set="paperless" />, limited)
     await wait(1500)
-    expect(text()).toContain('given by an administrator')
+    expect(text()).toContain('Only an administrator can give it a DNS name')
     expect(button('Save and install')!.disabled).toBe(false)
   })
 })

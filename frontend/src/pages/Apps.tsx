@@ -64,7 +64,7 @@ export default function Apps() {
             {count('ok') > 0 && <span className="fact"><Led tone="ok" /><strong>{count('ok')}</strong> {count('ok') === 1 ? 'answers' : 'answer'}</span>}
             {count('bad') > 0 && <span className="fact"><Led tone="bad" /><strong>{count('bad')}</strong> with a problem</span>}
           </div>}
-          <p>Finished applications on your machines. Each comes with its database, address and passwords. <DocsLink to="apps" /></p>
+          <p>Finished applications on your machines. <DocsLink to="apps" /></p>
         </div>
         {writes && apps && apps.length > 0 && <button className="primary" onClick={() => go('/apps/new')}><Icon name="plus" />Add app</button>}
       </header>
@@ -74,7 +74,7 @@ export default function Apps() {
       {Object.entries(broken).map(([id, why]) => <p key={id} className="bad-text small" role="alert"><Led tone="bad" /> <a href={`#/code/apps/${id}.yaml`}>apps/{id}.yaml</a> cannot be read: {why}</p>)}
       {apps?.length === 0 && <Card><Empty title="No apps yet"
         action={writes ? <button className="primary" onClick={() => go('/apps/new')}><Icon name="plus" />Add the first app</button> : undefined}>
-        Pick one, for example Paperless-ngx or Immich, and say where it should run. Proxer sets up the rest.</Empty></Card>}
+        Pick one, such as Paperless-ngx or Immich, and say where it runs. Proxer sets up the rest.</Empty></Card>}
       {apps && apps.length > 0 && <Card><AppTable apps={apps} offered={offered} sets={sets} services={services} backups={backups} tests={tests} /></Card>}
     </>
   )
@@ -131,7 +131,7 @@ export function AppPage({ id }: { id: string }) {
   const runs = jobs.filter((j) => (j.action.startsWith('app-') && j.target === id) || j.target === spec.machine || j.machines?.includes(spec.machine)).slice(0, RUNS)
   const backup = appBackup(backups?.machines.find((m) => m.name === spec.machine), backups)
   const menu: MenuEntry[] = [
-    ...(a.running ? [{ label: 'Set up again', icon: 'play', note: 'Checks every part of the app and repairs what differs', disabled: busy, onPick: () => void start('app-install') }] : []),
+    ...(a.running ? [{ label: 'Set up again', icon: 'play', note: 'Checks every part and repairs what differs', disabled: busy, onPick: () => void start('app-install') }] : []),
     { label: 'Show the file', icon: 'code', href: `#/code/apps/${id}.yaml` },
     ...(a.running || a.last_run ? [{ label: 'Remove…', icon: 'trash', note: 'Takes the app off its machine, its data stays', disabled: busy, onPick: () => setDialog('remove') }] : []),
     { label: 'Forget…', icon: 'x', note: 'Proxer no longer looks after it, it keeps running', disabled: busy, onPick: () => setDialog('forget') },
@@ -190,16 +190,16 @@ export function AppPage({ id }: { id: string }) {
       {dialog === 'update' && <UpdateDialog a={a} version={waiting!} machines={machines} host={machines.find((m) => hosts.includes(m))} onClose={() => setDialog(null)} onStart={(backupFirst) => start('app-install', backupFirst ? {} : { backup: false })} />}
       {dialog === 'remove' && (
         <Confirm title={`Remove ${a.name}?`} action="Remove the app" onClose={() => setDialog(null)} onConfirm={() => start('app-remove')}>
-          <p>Proxer stops the app on {spec.machine} and takes away what it set up{spec.address.name ? `, with the DNS record and the proxy host of ${spec.address.name}` : ''}.</p>
-          <p><strong>Its data stays</strong>: folders, volumes, the database and the generated passwords. An app with the same ID gets them again.</p>
+          <p>This stops the app on {spec.machine} and removes what Proxer set up{spec.address.name ? `, with the DNS record and the proxy host of ${spec.address.name}` : ''}.</p>
+          <p><strong>Its data stays</strong>: folders, volumes, the database and the generated passwords. <DocsLink to="appRemove" /></p>
         </Confirm>
       )}
       {dialog === 'forget' && (
         <Confirm title={`Forget ${a.name}?`} action="Forget the app" onClose={() => setDialog(null)} onConfirm={async () => {
           try { const r = await api.forgetApp(id); setFlash(`${a.name} is no longer in Proxer. ${r.note}`); go('/apps') } catch (e) { setError((e as Error).message); setDialog(null) }
         }}>
-          <p>Only the file <code>apps/{id}.yaml</code> goes. The app keeps running on {spec.machine}, but Proxer no longer checks or updates it.</p>
-          {(spec.address.dns || spec.address.proxy) && <p>The next apply of its DNS and proxy connections removes the entries of {spec.address.name}.</p>}
+          <p>The app keeps running on {spec.machine}, but Proxer no longer checks or updates it. <DocsLink to="appRemove" /></p>
+          {(spec.address.dns || spec.address.proxy) && <p>The next DNS and proxy apply removes the entries of {spec.address.name}.</p>}
         </Confirm>
       )}
     </>
@@ -228,9 +228,9 @@ function UpdateDialog({ a, version, machines, host, onClose, onStart }: { a: App
   return (
     <Modal title={`Update ${a.name} from ${a.running} to ${version}`} onClose={onClose}>
       <label className="check"><input type="checkbox" checked={backup} disabled={!!host} onChange={(e) => setBackup(e.target.checked)} /> Back up {machines.join(' and ')} first</label>
-      <p className="muted small">{host ? `${host} is a physical host, which Proxmox cannot back up. Back it up yourself before you start.${others && ` The update makes no backup of ${others} either: start one on the page Backups first.`}`
-        : backup && a.backed_up ? 'The backup from an earlier try of this update is less than a day old and is used.'
-        : backup ? 'When the backup fails, nothing is updated. It holds the whole machine, but not data on a NAS.' : 'Without a backup there is no way back when the new version changes the data.'}</p>
+      <p className="muted small">{host ? `Proxmox cannot back up the physical host ${host}. Back it up yourself first.${others && ` ${others} gets no backup either: start one under Backups first.`}`
+        : backup && a.backed_up ? 'Uses the backup of an earlier try, less than a day old.'
+        : backup ? 'If the backup fails, nothing is updated. Data on a NAS is not in it.' : 'Without a backup there is no way back once the new version changes the data.'}</p>
       {gap && <NoBackupPlace need={gap} />}
       <div className="row gap modal-foot"><Badge>{a.running} → {version}</Badge><span className="grow" /><button onClick={onClose}>Cancel</button>
         <button className="primary" disabled={busy || !!gap} onClick={() => { setBusy(true); void onStart(backup) }}>Update</button></div>
