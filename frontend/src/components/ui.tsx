@@ -91,7 +91,7 @@ export function useDialogFocus(box: RefObject<HTMLElement | null>, onClose: () =
     const before = document.activeElement as HTMLElement | null
     const el = box.current
     const focusable = () => Array.from(el?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])') ?? [])
-    ;(el?.querySelector<HTMLElement>('[autofocus]') ?? focusable().find((f) => f.tagName !== 'BUTTON') ?? focusable()[0] ?? el)?.focus()
+    ;(el?.querySelector<HTMLElement>('[autofocus]') ?? focusable().find((f) => f.tagName !== 'BUTTON' && !f.matches('.docs-link')) ?? focusable()[0] ?? el)?.focus()
     const onKey = (e: KeyboardEvent) => {
       if (openDialogs[openDialogs.length - 1] !== me) return
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close.current() }

@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import DocsLink from './DocsLink'
 import { Modal } from './ui'
 
 let root: Root, host: HTMLDivElement
@@ -28,4 +29,9 @@ it('a click beside an untouched dialog closes it', async () => {
   await act(async () => root.render(<Modal title="Group" onClose={close}><p>Text</p></Modal>))
   await beside()
   expect(close).toHaveBeenCalledTimes(1)
+})
+
+it('a dialog starts in its first field, not on a link to the documentation above it', async () => {
+  await act(async () => root.render(<Modal title="Setup" onClose={() => {}}><p>Text <DocsLink to="setup" /></p><input aria-label="Name" /></Modal>))
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Name')
 })
