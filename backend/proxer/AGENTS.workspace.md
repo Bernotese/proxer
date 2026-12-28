@@ -628,7 +628,8 @@ curl -s -H "$H" $P/api/hub                                   # the whole hub at 
 curl -s -H "$H" $P/api/hub/modules/docker                    # preview: inputs, shell lines, diff against the workspace
 curl -s -H "$H" -X POST $P/api/hub/modules/docker/install    # into modules/docker/ (with its requirements), one commit
 curl -s -H "$H" -H "$J" -X POST $P/api/hub/modules/docker/update -d '{"mode":"keep"}'   # mode only for a module changed here: keep | replace
-curl -s -H "$H" $P/api/what-runs                               # per machine: apps, modules, DNS records, proxy hosts, NAS folders, jobs; `by` = the file each is written in (apps and jobs: their `id`); ?machine=<name> for one
+curl -s -H "$H" $P/api/what-runs                               # per machine: apps, modules, DNS, proxy hosts, NAS, jobs; `by` = where each is written; ?machine=<name>
+curl -s -H "$H" $P/api/map                                     # what depends on what, with states
 curl -s -H "$H" $P/api/needs                                   # what each function needs (backups, app updates, DNS, ...) and what is missing
 curl -s -H "$H" $P/api/usage/machine/web01                   # what refers to it and what it refers to (also module/, job/): look before you remove
 curl -s -H "$H" $P/api/vms/web01/copy                        # draft for a machine like this one, and what it leaves out; saves nothing

@@ -54,7 +54,8 @@ class WhatRuns:
             self._job(jd)
         for file, error in store.broken_integrations().items():
             self.unread.append({"id": Path(file).stem, "name": Path(file).stem, "error": error})
-        for integ in store.list_integrations() if connections is None else connections:
+        self.connections = store.list_integrations() if connections is None else connections
+        for integ in self.connections:
             if integ.enabled:
                 self._connection(integ)
 
