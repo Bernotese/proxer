@@ -324,6 +324,33 @@ fails; it then says what is missing. The live state is read every 5 seconds, the
 rest every 30, and what is slow to read, such as backups and disk space, every 5 minutes. The
 list of all machines is the **Machines** page (`#/machines`).
 
+### The map
+
+**Overview > Map** (`#/map`) shows everything that is deployed and what depends on what. It draws itself from the workspace:
+a new app stands there as soon as it is saved, and its state follows without a reload.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/map-dark.png">
+  <img src="screenshots/map-light.png" alt="The map: a proxy and a DNS server at the left, the machines with their apps in the middle, a NAS and a backup server at the right, and lines between them">
+</picture>
+
+- **In the middle** is a sheet for each Proxmox node and one for hardware. An app stands in the box of its machine, and so does a
+  database server. Machines with nothing on them and no problem are folded, with their number.
+- **Access** at the left has the proxy and the DNS server, **Storage and backup** at the right the NAS and the backup server.
+  *Other services* are only watched.
+- **A line** leads from a part to what it needs. It is red and dashed when that does not answer. The lines of DNS and backups, and
+  those from a service to the machine it runs on, are dotted. They show for the selected part, or for all with **Show DNS and backup lines**.
+- **Select a part** to see all it needs and all that needs it, also through other parts: which apps stop when I switch off
+  this machine? A backup is not a need, it has a line of its own. `Escape` ends the selection.
+- When an app does not answer and something it needs has a problem, the panel says what to **look at first**.
+- **Needs attention** leaves only the machines with a problem on them.
+
+The map asks again every 10 seconds, every 5 while something is being installed. It starts no check: how an app is comes from its
+last [service check](#service-checks-does-it-really-answer), and an answer that is too old shows as *not asked lately*, never as fine. A part Proxer
+does not know about is not there, such as an app you set up by hand. On a phone the parts stand below each other, with
+what they need in words. An account limited to some machines sees those, without the external services. The same
+answer is `GET /api/map`.
+
 ### The search
 
 **Search** at the top of the side bar (`Ctrl K`, on a Mac `⌘ K`, or `/`) jumps to a page, to a place inside one
@@ -1346,7 +1373,7 @@ the plan lists it as `destroy` like any other VM that left the spec.
 
 ### What runs where
 
-**Machines > What runs where** shows every machine with all that Proxer puts on it or points at it, and where each part is
+**Overview > What runs where** shows every machine with all that Proxer puts on it or points at it, and where each part is
 written down, so you know which job to open when you want to change it:
 
 | Part | What is listed | Where it can come from |

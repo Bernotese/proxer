@@ -126,7 +126,7 @@ everything.
 ## Layout
 
 ```
- Proxer                Machines  Rollout  Drift  What runs where  Updates  Images
+ Proxer                Machines  Rollout  Drift  Updates  Images
  [ Search   Ctrl K ]   -------------------------------------------------------------------
    Overview            Machines   4 machines  3 running    [Add hardware] [New machine]
    Apps                [ All 4 | Virtual machines 3 | Hardware 1 ]  [ Search            ]
@@ -163,6 +163,11 @@ everything.
 - What a thing depends on, in order, is a `.chain` (`<Chain>`, the page of an app): one box per part with its lamp, and
   the line before a broken part is cut. A part nobody looked at has a grey lamp, never a green one. On a phone it stands
   upright.
+- What the whole lab depends on is the **map** (`.map`, `pages/LabMap.tsx`; the rules for it are in `src/labmap.ts`). Everything has a
+  fixed place, whatever its state, so nothing jumps while it refreshes. Lines have right angles with round corners and run
+  only in the gaps between the columns and in the free strip of a sheet, never over a box. What would be on almost every
+  machine (DNS, backups) is dotted and drawn when asked for. The selected part has the accent colour, the rest steps back,
+  and a broken line is red *and* dashed. Every line is there in words too: that is what a phone and a screen reader get.
 - A choice between things that exist is a `.choices` list: radio buttons, the suggestion first, what speaks against one
   under it. More than five are shortened.
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
