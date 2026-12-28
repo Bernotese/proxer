@@ -70,7 +70,7 @@ def test_settings_have_the_official_hub_as_default():
 def test_bundled_snapshot_is_complete_and_stands_in_for_the_official_hub(tmp_path):
     index = snapshot_index()
     assert index and index["format"] == 1 and {"docker", "disks", "ssl", "compose-app"} <= set(index["modules"])
-    assert {"base", "router"} <= set(index["sets"]) and "ubuntu-24.04" in index["images"]
+    assert "base" in index["sets"] and "router" in index["app_sets"] and "ubuntu-24.04" in index["images"]
     for mid, rec in index["modules"].items():  # the latest version only, relative paths, the right checksum
         assert len(rec["versions"]) == 1 and rec["latest"] == rec["versions"][0]["version"]
         entry = rec["versions"][0]
