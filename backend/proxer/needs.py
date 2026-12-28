@@ -104,7 +104,7 @@ FEATURES: dict[str, Feature] = {
         ("Saving a record changes nothing on the DNS server. The job or Apply does.",
          "A machine without a known address gets no record. With DHCP that is until Proxer has seen it once.",
          "Records Proxer did not create are never changed until you take them over."),
-        "17-integrations-dns-records-for-your-machines"),
+        "17-external-services-dns-records-for-your-machines"),
     "proxy": Feature(
         "Proxy hosts", "Network", "Sets up which domain leads to which machine on Nginx Proxy Manager.", "#/proxy",
         "Proxer sets up no proxy hosts.",
@@ -112,7 +112,7 @@ FEATURES: dict[str, Feature] = {
          "A proxy host needs a DNS record that points to the proxy. Proxer sets it only with a DNS connection.",
          "The account on the proxy must not use two-factor authentication.",
          "Proxy hosts are not part of the drift check. Put a proxy check into a job on a schedule to watch them."),
-        "18-integrations-nginx-proxy-manager"),
+        "18-external-services-nginx-proxy-manager"),
     "certificates": Feature(
         "Certificates", "Network", "Gets certificates from Let's Encrypt and renews them.", "#/certificates",
         "No certificate can be issued or renewed.",
@@ -159,7 +159,7 @@ FEATURES: dict[str, Feature] = {
         ("Works with TrueNAS 25.10 or newer, over https.",
          "LXC containers cannot mount NFS shares. Use a VM.",
          "Proxer never deletes a dataset. Remove it in TrueNAS when you no longer need it."),
-        "20-integrations-truenas"),
+        "20-external-services-truenas"),
     "space": Feature(
         "Warning before a disk is full", "Storage and backups", "Looks at the disks of the machines and the storages "
         "of Proxmox on a schedule.", "#/storage", "Nobody is warned when a disk runs full.",
