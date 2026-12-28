@@ -29,7 +29,9 @@ describe('liveState', () => {
     expect(liveState(undefined, vm(true), null).text).toBe('checking…')
     expect(liveState(undefined, vm(true), report({ ok: false })).text).toBe('status unavailable')
     expect(liveState(undefined, vm(true), report({ ok: false, configured: false })).text).toBe('no token')
-    expect(liveState(undefined, vm(true), report()).text).toBe('not created')
+    // no word about it in an answer from before it was in Proxer; a machine that is not there is in the answer
+    expect(liveState(undefined, vm(true), report()).text).toBe('checking…')
+    expect(liveState({ found: false } as VMStatus, vm(true), report()).text).toBe('not created')
   })
 
   it('shows a lock (a backup, a clone) before the state', () => {

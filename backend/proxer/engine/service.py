@@ -204,7 +204,8 @@ class Engine:
             s = self.store.load_settings()
             p = plan(c, s, [vm for _, vm in specs], self.proxer_key(),
                      self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs],
-                     half_made=self.open.half_made(), images={i.id for i in self.store.list_images()})
+                     half_made=self.open.half_made(), images={i.id for i in self.store.list_images()},
+                     noted=self.open.vmids())
             self.open.planned(p, s)
             return p
         finally:
@@ -245,8 +246,8 @@ class Engine:
                 self.store.record_address(name, vmid, ips)
                 vm = self.store.try_vm(name) if name in created else None
                 img = self.store.get_image(vm.image) if vm and not vm.imported else None
-                if img and img.web:
-                    r.log(f"✔ {name}: web interface {img.web.replace('{address}', ips[0])} (the first start may take "
+                if vm and (web := vm.web or (img.web if img else None)):
+                    r.log(f"✔ {name}: web interface {web.replace('{address}', ips[0])} (the first start may take "
                           f"some minutes)")
 
             def on_login(vm: VM, host: str) -> None:
@@ -1833,7 +1834,7 @@ class Engine:
         c = self.client()
         try:
             b = ImageBuilder(c, self.store.load_settings(), _Quiet())
-            rows = b.rows()
+            rows = b.own_rows()
             return {img.id: b.versions(img.id, rows) for img in self.store.list_images()}
         finally:
             c.close()

@@ -58,7 +58,8 @@ restore tests): select a line to change it, then **Install**. After that it:
 3. creates the Proxmox user `proxer@pve`, a role `Proxer` with only the privileges the engine
    needs, the pool `proxer` (every VM and template Proxer creates goes there) and a privilege
    separated API token. The role is granted on that pool, the VM storages, the node and the
-   bridges, not on `/`. The token is stored in `/etc/proxer/secrets.env` together with the
+   bridges, not on `/`. A second role, `ProxerRead` with `VM.Audit` and `Pool.Audit` alone, is granted on `/vms` and `/pool`, so that the page
+   Machines can show the other VMs and containers too (unless switched off, `PROXER_READ_ALL=no`). The token is stored in `/etc/proxer/secrets.env` together with the
    endpoint it is bound to, and the cluster CA goes to `/etc/proxer/pve-ca.pem`,
 4. builds the UI and installs Proxer as `proxer.service`, generates Proxer's SSH key
    (`/etc/proxer/ssh/id_ed25519`) and seeds the settings (endpoint, node, storage, bridge),

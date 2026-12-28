@@ -1782,3 +1782,6 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
 /* The accounts of people on a machine (components/UsersEditor.tsx) */
 .users { display: grid; gap: 10px; }
 .users-one { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--r-2); }
+.foreign .mrow-label { color: var(--muted); }
+.foreign-hint { padding: 10px 16px 14px; } .foreign-hint summary { cursor: pointer; font-size: var(--fs-sm); color: var(--muted); }
+.jobs-note { margin-top: 10px; }

@@ -211,6 +211,11 @@ class OpenChanges:
             e["reboot"] = {"at": time.time(), "fields": sorted({*old, *fields})}
         self._edit(change)
 
+    def vmids(self) -> set[int]:
+        """The VM IDs of the machines Proxer has or had, until they are gone."""
+        with self._lock:
+            return {int(e["vmid"]) for e in self._load().values() if e.get("vmid")}
+
     def notes(self) -> dict[str, dict]:
         """The whole note, to read (states.py)."""
         with self._lock:

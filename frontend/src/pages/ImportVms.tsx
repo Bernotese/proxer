@@ -12,16 +12,19 @@ import type { ImportCandidate, ImportEntry } from '../types'
  * #/import: take VMs and containers that already exist on Proxmox into the spec. Three steps: pick, review what would be
  * written (and what a spec cannot hold), confirm. The import writes files only; nothing on Proxmox changes.
  */
-export default function ImportVms() {
+export default function ImportVms({ pick }: { pick?: number }) {
   const [rows, setRows] = useState<ImportCandidate[] | null>(null)
-  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [picked, setPicked] = useState<Set<number>>(new Set(pick ? [pick] : []))
   const [names, setNames] = useState<Record<number, string>>({})
   const [preview, setPreview] = useState<ImportEntry[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { canWrite, role } = useRole()
 
-  const read = () => api.importCandidates().then((r) => setRows(r.vms)).catch((e) => setError((e as Error).message))
+  const read = () => api.importCandidates().then((r) => {
+    setRows(r.vms)
+    setPicked((p) => new Set([...p].filter((id) => r.vms.some((v) => v.vmid === id && v.importable))))
+  }).catch((e) => setError((e as Error).message))
   const load = () => { setError(null); read() }
   useEffect(() => { read() }, [])
 
@@ -66,7 +69,7 @@ export default function ImportVms() {
 
       {rows && !preview && (
         <Card title="1. Pick the machines" actions={<span className="muted small">{importable.length} importable · {rows.length - importable.length} not</span>}>
-          <p className="muted small">One is missing? Add it to Proxer’s pool in Proxmox (Datacenter &gt; Pools &gt; proxer &gt; Members), then refresh.</p>
+          <p className="muted small">One is missing? <a href="#/machines">Machines</a> says what Proxmox shows to Proxer. A machine Proxer shall change belongs into its pool (Datacenter &gt; Pools &gt; proxer &gt; Members).</p>
           {rows.length === 0
             ? <Empty title="Nothing found">Proxmox shows no VM or container to Proxer’s API token.</Empty>
             : (

@@ -733,8 +733,11 @@ class VM(BaseModel):
     imported: bool = False
     # A finished system Proxer runs but does not configure (Home Assistant OS): no cloud-init, no login, no
     # modules, no updates. The image decides (Image.appliance) and the store fills it in; an imported VM has no
-    # image, there it is set by hand. Left out = false.
+    # image, there it is set by hand (a container can only be one when it was imported). Left out = false.
     appliance: bool | None = None
+    # Where this machine has its web interface, e.g. "http://{address}:8123" or "https://cloud.lab.example"; its page
+    # and the list link there. Left out = what its image says (Image.web).
+    web: str | None = Field(None, max_length=300)
     # The rule "backup before a replace" for this machine alone, instead of Settings.replace_backup: block (never
     # replaced without a current backup), warn, off. Left out = the setting.
     replace_backup: Literal["off", "warn", "block"] | None = None
@@ -747,6 +750,12 @@ class VM(BaseModel):
     @classmethod
     def _dns_names(cls, v: list[str]) -> list[str]:
         return _clean_dns_names(v)
+
+    @field_validator("web")
+    @classmethod
+    def _web(cls, v: str | None) -> str | None:
+        return _match(MACHINE_WEB_RE, "web interface (like http://{address}:8123 or https://cloud.lab.example)",
+                      v.strip()) if v and v.strip() else None
 
     @model_validator(mode="before")
     @classmethod
@@ -779,7 +788,7 @@ class VM(BaseModel):
                 self.__dict__["image"] = DEFAULT_CONTAINER_TEMPLATE
         elif self.container is not None:
             raise ValueError("container: only with type: container")
-        self.__dict__["appliance"] = True if self.appliance and not self.is_container else None
+        self.__dict__["appliance"] = True if self.appliance and (self.imported or not self.is_container) else None
         return self
 
     @property
@@ -986,6 +995,9 @@ class ImageFile(BaseModel):
         return v.strip()
 
 
+# the same for one machine, which can also have a name of its own; no login, query or fragment
+MACHINE_WEB_RE = re.compile(r"^https?://(\{address\}|[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)(:[0-9]{1,5})?"
+                            r"(/[A-Za-z0-9._~/-]*)?$")
 WEB_RE = re.compile(r"^https?://\{address\}(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$")
 
 

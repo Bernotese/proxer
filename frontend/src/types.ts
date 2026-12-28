@@ -158,6 +158,8 @@ export type VM = {
   imported?: boolean
   /** a finished system that Proxer runs but does not configure; its image decides, by hand only for an imported VM */
   appliance?: boolean | null
+  /** where its web interface is: http://{address}:8123, or a name of its own */
+  web?: string | null
   /** the rule "backup before a replace" for this machine alone; left out = the setting */
   replace_backup?: 'off' | 'warn' | 'block' | null
   /** further DNS names next to the one a DNS connection builds from its pattern */
@@ -410,6 +412,13 @@ export type ImportCandidate = {
   vmid: number; name: string; node: string | null; type: 'qemu' | 'lxc'; status: string | null; tags: string[]
   tagged: boolean; cores: number | null; memory_mb: number; managed_by: string | null; importable: boolean; reason: string
 }
+/** A machine on Proxmox that is not in the workspace. `linkable`: it can be taken in, `reason` says why not. */
+export type ForeignGuest = {
+  vmid: number; name: string; node: string | null; type: 'qemu' | 'lxc'; status: string | null; tags: string[]; tagged: boolean; cores: number | null
+  memory_mb: number; disk_gb: number; uptime: number; pool: string | null; suggested_name: string; linkable: boolean; reason: string
+}
+/** `sees_all`: Proxmox shows Proxer every machine, or only its pool; `command` gives it the right. */
+export type ForeignGuests = { ok: boolean; error: string | null; sees_all: boolean | null; command: string; guests: ForeignGuest[] }
 export type ImportEntry = {
   vmid: number; proxmox_name: string; node: string | null; name: string; suggested_name: string; vm: VM | null
   tagged: boolean; unmapped: string[]; conflicts: string[]

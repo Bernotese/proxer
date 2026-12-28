@@ -186,7 +186,8 @@ class FakePVE:
             self._lagging[vm["vmid"]] -= 1
             template = 0
         kind = vm.get("type", "qemu")  # "lxc" for a container
-        return {"id": f"{kind}/{vm['vmid']}", "type": kind, "vmid": vm["vmid"],
+        pool = {"pool": vm["pool"]} if vm.get("pool") else {}
+        return {**pool, "id": f"{kind}/{vm['vmid']}", "type": kind, "vmid": vm["vmid"],
                 "name": c.get("name", c.get("hostname")), "node": vm["node"], "status": vm["status"],
                 "template": template,
                 "tags": c.get("tags", ""), "maxcpu": c.get("cores", 1), "maxmem": int(c.get("memory", 512)) << 20,

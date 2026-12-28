@@ -428,7 +428,7 @@ export default function VmEditor({ name, from, draft: draftId, addModule, module
         </div>
       )}
       {!isNew && <div className="stack-gap"><Card className={live ? undefined : 'live-wait'}><LivePanel vm={vm} report={live} address={address} proxmox={settings.proxmox_endpoint}
-        web={vm.imported ? null : images.find((i) => i.id === vm.image)?.web} /></Card></div>}
+        web={vm.web ?? (vm.imported ? null : images.find((i) => i.id === vm.image)?.web)} /></Card></div>}
 
       {isNew ? (
         <ol className="steps" aria-label="Steps">
@@ -498,12 +498,18 @@ export default function VmEditor({ name, from, draft: draftId, addModule, module
                   {!images.some((i) => i.id === vm.image) && !(vm.image in settings.templates) && <option value={vm.image}>{vm.image ? `${vm.image} (unknown)` : '(no image yet)'}</option>}
                 </select>
               </Field>}
-              {!ct && vm.imported && (
+              {vm.imported && (
                 <label className="check"><input type="checkbox" checked={!!vm.appliance} onChange={(e) => set({ appliance: e.target.checked || null, ...(e.target.checked ? { modules: [] } : {}) })} />
                   <span>Appliance <span className="muted small">a finished system such as Home Assistant OS. Proxer never logs in to it: no modules, no updates</span></span></label>
               )}
               {appliance && !vm.imported && (
                 <p className="muted small" role="note"><strong>An appliance:</strong> no login, modules or updates from Proxer. You set it up in its own web interface. <DocsLink to="appliances" /></p>
+              )}
+
+              {(vm.imported || appliance || vm.web) && (
+                <Field label="Web interface" hint="Optional. The page of the machine links there; {address} stands for its IP address.">
+                  <input className="mono" value={vm.web ?? ''} placeholder="https://{address}:8443" onChange={(e) => set({ web: e.target.value || null })} />
+                </Field>
               )}
 
               <div className="field">

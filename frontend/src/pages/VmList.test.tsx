@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
 import { MeContext } from '../me'
-import { emptyVM, type BackupOverview, type HostOut, type Job, type MachineState, type Me, type Settings, type StatusReport, type UpdateReport, type VMOut } from '../types'
+import { emptyVM, type BackupOverview, type ForeignGuest, type ForeignGuests, type HostOut, type Job, type MachineState, type Me, type Settings, type StatusReport, type UpdateReport, type VMOut } from '../types'
 import VmList from './VmList'
 
 const NOW = Date.now() / 1000
@@ -20,6 +20,10 @@ const LIVE = {
   configured: true, ok: true, error: null, checked: NOW,
   vms: { gateway: running(101), 'web-01': running(103), 'web-02': running(104, 'stopped'), 'db-01': running(102) },
 } as unknown as StatusReport
+
+const NOBODY: ForeignGuests = { ok: true, error: null, sees_all: true, command: 'pveum role add ProxerRead', guests: [] }
+const guest = (name: string, vmid: number, over: Partial<ForeignGuest> = {}): ForeignGuest => ({ vmid, name, node: 'pve', type: 'qemu', suggested_name: name.toLowerCase(), pool: null,
+  uptime: 60, disk_gb: 32, status: 'running', tags: [], tagged: false, cores: 2, memory_mb: 2048, reason: '', linkable: true, ...over })
 
 let root: Root
 let box: HTMLDivElement
@@ -46,6 +50,7 @@ beforeEach(() => {
   vi.spyOn(api, 'states').mockResolvedValue({ proxmox: true, machines: [], apps: [] })
   vi.spyOn(api, 'updates').mockResolvedValue({ vms: { 'db-01': { summary: { packages: 4, security: 0, images_outdated: 0, reboot: false } } as UpdateReport } })
   vi.spyOn(api, 'drift').mockResolvedValue({ checked: null, ok: true, items: [] })
+  vi.spyOn(api, 'guests').mockResolvedValue(NOBODY)
   vi.spyOn(api, 'hosts').mockResolvedValue({ hosts: [], broken: {}, support: { os: [], arch: [] } })
   vi.spyOn(api, 'nodes').mockResolvedValue({ ok: true, nodes: [] })
   vi.spyOn(api, 'backups').mockRejectedValue(new Error('no backups'))
@@ -85,6 +90,49 @@ describe('Machines: the one state', () => {
     await render(viewer)
     expect(row('gateway').textContent).toContain('Incomplete')
     expect(row('gateway').querySelector('.mrow-status button')).toBeNull()
+  })
+})
+
+describe('Machines: not in Proxer', () => {
+  const others = () => box.querySelector<HTMLElement>('[aria-label="Not in Proxer"]')
+  const menu = async (name: string) => { await click(others()!.querySelector<HTMLButtonElement>(`.mrow[aria-label="${name}"] button`)!); return [...document.querySelectorAll('[role="menuitem"]')].map((e) => e.textContent) }
+  beforeEach(() => { vi.mocked(api.guests).mockResolvedValue({ ...NOBODY, guests: [guest('NAS', 120, { tags: ['old'] }), guest('dhcp', 121, { type: 'lxc' })] }) })
+
+  it('lists them apart, to look at: no tick box, no state of Proxer, no counter', async () => {
+    await render()
+    expect(others()!.querySelectorAll('.mrow')).toHaveLength(2)
+    expect(others()!.querySelector('input[type="checkbox"]')).toBeNull()
+    expect(counter('running').textContent).toBe('3 running')
+    const entries = await menu('NAS')
+    expect(entries.map((e) => e!.split('…')[0].slice(0, 15))).toEqual(['Link as an appl', 'Import', 'Open in Proxmox'])
+  })
+  it('goes with the search and the kind, and not with a counter', async () => {
+    await render()
+    await type('#old')
+    expect(rows()).toEqual(['NAS'])
+    expect(text()).not.toContain('No machine matches')
+    await type('')
+    await click(counter('running'))
+    expect(others()).toBeNull()
+  })
+  it('gives somebody who only looks the way to Proxmox and nothing else', async () => {
+    await render(viewer)
+    expect(await menu('NAS')).toEqual(['Open in Proxmox'])
+  })
+  it('says how to see the rest, to an admin only', async () => {
+    vi.mocked(api.guests).mockResolvedValue({ ...NOBODY, sees_all: false })
+    await render()
+    expect(others()!.textContent).toContain('pveum role add ProxerRead')
+    await act(async () => root.unmount()); root = createRoot(box)
+    await render(viewer)
+    expect(others()).toBeNull()
+  })
+  it('shows a machine that left Proxer and is still on Proxmox', async () => {
+    vi.mocked(api.states).mockResolvedValue({ proxmox: true, apps: [], machines: [
+      { name: 'gone', kind: 'vm', appliance: false, power: 'running', module: null, step: null, state: 'leftover', reason: 'removed from Proxer', next: null, busy: null, run: null, vmid: 109 }] })
+    await render()
+    expect(box.querySelector('[aria-label="Left on Proxmox"]')!.textContent).toContain('gone')
+    expect(box.querySelector('[aria-label="Left on Proxmox"]')!.textContent).toContain('VM 109')
   })
 })
 

@@ -4,6 +4,7 @@ import FirstSteps from '../components/FirstSteps'
 import { seen } from '../answers'
 import { api } from '../api'
 import Drafts from '../components/Drafts'
+import ForeignMachines, { Leftovers } from '../components/ForeignMachines'
 import GoodToKnow from '../components/GoodToKnow'
 import { ErrorBox, Led } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -17,6 +18,7 @@ import { MiniUsage, fmtUptime, useLiveStatus } from '../components/LiveStatus'
 import { moduleLabel } from '../modules'
 import { proxmoxLinks } from '../proxmoxLinks'
 import { useOpenChanges } from '../openChanges'
+import { matchesGuest, useForeignGuests } from '../foreign'
 import { go, takeFlash } from '../router'
 import { machineState, STATE, useStates } from '../states'
 import { useRole } from '../me'
@@ -53,6 +55,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   const [ticked, setTicked] = useState<string[]>([])
   const [proxmox, setProxmox] = useState('')  // the address of Proxmox, for the links to its own pages
   const [checking, setChecking] = useState<string | null>(null)
+  const [foreign, readForeign] = useForeignGuests()
   const [flash] = useState(takeFlash)
   const [filter, setFilterState] = useState<MachineFilter>(() => (kind ? { ...NO_FILTER, kind } : loadFilter()))
   const live = useLiveStatus()
@@ -139,6 +142,10 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
     }
     return [...out, ...remove, ...inProxmox]
   }
+  // the counters are about Proxer's machines: with one of them set, the others are not what somebody looks for
+  const others = (foreign?.guests ?? []).filter((g) => !filter.state && !filter.is && !filter.drift && !filter.updates
+    && (!filter.kind || filter.kind === (g.type === 'lxc' ? 'container' : 'vm')) && matchesGuest(g, filter.q))
+  const left = filtered ? [] : (states?.machines ?? []).filter((m) => m.state === 'leftover')
   const rows = (list: MachineItem[]) => (
     <div className="mlist-rows">
       {list.map((m) => <MachineRow key={m.name} m={m} mods={mods} backups={backups} checking={checking === m.name} onSpecChange={load} entries={actions(m)}
@@ -188,7 +195,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
       {picked.length > 0 && <BulkBar picked={picked} tags={canWrite} onClear={() => setTicked([])} onTagged={load}
         onRemove={picked.some((m) => !notRemovable(m, mayDelete)) ? () => setRemoving(picked) : undefined} />}
       {loaded && noHosts && <div className="stack"><HostIntro support={hosts.support} /></div>}
-      {total > 0 && shown.length === 0 && !noHosts && (
+      {total > 0 && shown.length === 0 && others.length === 0 && !noHosts && (
         <section className="card stack-gap" aria-label="No machine matches">
           <div className="empty">
             <h2>No machine matches the filter</h2>
@@ -222,6 +229,8 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
           {rows(hardware)}
         </section>
       )}
+      <Leftovers machines={left} />
+      {foreign && <ForeignMachines found={foreign} guests={others} proxmox={proxmox} onLinked={() => { load(); readForeign() }} />}
       {power && <PowerDialog vm={power.vm} action={power.action} onClose={() => setPower(null)} onSpecChange={load} />}
       {removing && <RemoveMachines picked={removing} may={mayDelete} onClose={() => setRemoving(null)} onRemoved={() => { setTicked([]); load() }} />}
       {renaming && <RenameMachine name={renaming.name} kind={renaming.kind} onClose={() => setRenaming(null)} onRenamed={load} />}
@@ -263,6 +272,7 @@ function MachineRow({ m, mods, backups, checking, entries, ticked, onTick, onSpe
       </div>
       <div className="mrow-net">
         {m.address ? <span className="ip">{m.address}</span> : <span className="sub-line">no address yet</span>}
+        {m.web && <a className="text-link small" href={m.web} target="_blank" rel="noreferrer">Web interface</a>}
         {m.addressNote && <span className="sub-line">{m.addressNote}</span>}
       </div>
       <div className="mrow-hw">

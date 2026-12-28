@@ -13,6 +13,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+import re
 import ssl
 import threading
 import time
@@ -289,7 +290,8 @@ def _ip_key(row: dict) -> tuple[str, int, str]:
 def match_vm(
     vm: VM, known_vmid: int | None, rows: list[dict], default_node: str
 ) -> dict | None:
-    """Find the Proxmox VM or container for a spec entry: by VM ID if we know it, else by name."""
+    """Find the Proxmox VM or container for a spec entry: by VM ID if we know it, else by name, and then only one with
+    Proxer's tag: somebody else's machine can have the same name."""
     rows = [r for r in rows if (r.get("type") == "lxc") == vm.is_container]
     vmid = vm.vmid or known_vmid
     if vmid:
@@ -299,7 +301,8 @@ def match_vm(
         return (
             None  # the ID is ours; a VM with the same name elsewhere is someone else's
         )
-    named = [r for r in rows if r.get("name") == vm.name]
+    named = [r for r in rows if r.get("name") == vm.name
+             and "proxer" in re.split(r"[;, ]+", str(r.get("tags") or ""))]
     node = vm.node or default_node
     return next(
         (r for r in named if r.get("node") == node), named[0] if named else None

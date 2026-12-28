@@ -104,6 +104,8 @@ imported: false             # true: taken over from Proxmox (POST /api/import/vm
                             #   left alone until it carries the `proxer` tag (POST /api/vms/<name>/manage)
 appliance: null             # true: a finished system Proxer runs but does not configure (no modules, no login, no
                             #   updates, DHCP, no `disks`). Follows the image; set it by hand only with `imported`
+web: null                   # where its web interface is, a link on its page: https://{address}:8443 (wins over the
+                            #   image's `web`)
 replace_backup: null        # block | warn | off for this machine alone, instead of the setting
 dns_names: []               # further DNS names next to the one a DNS connection builds ({name}.{zone}):
                             #   "git" = git.<zone> on every DNS connection that covers this VM,
@@ -591,6 +593,9 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   `unknown: true` = Proxmox does not say. They stop nothing: tell the user before you go on. To keep the
   VM, set the value back or adopt it. The image a VM was built from is the tag
   `proxer-from-<image id>` on Proxmox; do not remove or edit it.
+- **A machine on Proxmox that is not Proxer's is only to look at** (`GET /api/guests`). To give one a name for DNS records,
+  proxy hosts and checks, link it: `POST /api/guests/<vmid>/appliance {"name", "address", "web"}`. It changes nothing on
+  Proxmox and stays read-only until an admin hands it over.
 - **Existing Proxmox VMs are imported, not hand-written:** `GET /api/import/vms`, then
   `POST /api/import/vms/preview {"vmids": [...]}` (read `unmapped` and `conflicts`), then
   `POST /api/import/vms {"vmids": [...], "confirm": true}`. The import changes nothing on Proxmox,
@@ -664,6 +669,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET/POST /api/hosts`, `GET/PUT/DELETE /api/hosts/{name}`, `GET .../bootstrap`, `POST .../check`, `POST .../forget-key` | physical hosts |
 | `POST /api/hosts/{name}/analyze`, `GET .../analysis`, `POST .../import {modules, stacks, confirm}` | what runs on a host, and taking it into the spec (manual only) |
 | `GET /api/plan`, `POST /api/plan/preview`, `GET /api/drift`, `POST /api/drift/adopt` | plan (all, or one unsaved VM) and drift |
+| `GET /api/guests`, `POST /api/guests/<vmid>/appliance` | machines on Proxmox that are not in Proxer; link one as an appliance |
 | `GET /api/import/vms`, `POST /api/import/vms/preview`, `POST /api/import/vms`, `POST /api/vms/<name>/manage` | import existing Proxmox VMs; hand one over (adds the `proxer` tag) |
 | `GET /api/rollout[?vm=]` | what a deploy would do, by stage: commits since the last rollout, Proxmox plan, modules per guest, last drift check |
 | `GET /api/space` | how full the disks of the machines and the storages of Proxmox were at the last `space-check`, and the jobs that check it |

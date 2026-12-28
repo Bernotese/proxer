@@ -31,7 +31,7 @@ from ..models import SERVICE_USER, Image, Settings
 from ..proxmox import ProxmoxClient, ProxmoxError
 from . import EngineError, Reporter, cancelled
 from .download import fetch
-from .vms import IMAGE_TAG, MANAGED_TAG, image_tag, image_templates, tags_of, template_name
+from .vms import IMAGE_TAG, MANAGED_TAG, elsewhere, image_tag, image_templates, tags_of, template_name
 
 log = logging.getLogger(__name__)
 
@@ -157,6 +157,10 @@ class ImageBuilder:
     def rows(self) -> list[dict]:
         return [r for r in (self.c.get("/cluster/resources", type="vm") or []) if r.get("type") in ("qemu", "lxc")]
 
+    def own_rows(self) -> list[dict]:
+        """Without what another Proxer on the cluster built: its templates have the same tags."""
+        return [r for r in self.rows() if not elsewhere(r, self.s)]
+
     def wait_listed(self, vmid: int, tag: str, timeout: float = 60) -> None:
         """Proxmox lists a new template in /cluster/resources only once its status daemon has caught up
         (some seconds). Wait for it, so a plan right after the build (the next step of a pipeline) finds it."""
@@ -186,7 +190,7 @@ class ImageBuilder:
         raise EngineError(f"no free VM ID between {self.s.template_vmid_min} and {self.s.template_vmid_max}")
 
     def versions(self, image_id: str, rows: list[dict] | None = None) -> list[dict]:
-        rows = rows if rows is not None else self.rows()
+        rows = rows if rows is not None else self.own_rows()
         return [{"vmid": r["vmid"], "name": r.get("name"), "node": r.get("node")}
                 for r in image_templates(rows, image_id)]
 
@@ -330,7 +334,7 @@ class ImageBuilder:
         exactly like this image's build VM, tagged ``proxer-image`` and ``img-<id>`` and not ``proxer``,
         with Proxer's build note as its description. Anything else is left alone. Never fatal."""
         name, tag = build_vm_name(img.id), image_tag(img.id)
-        for row in self.rows():
+        for row in self.own_rows():
             tags = tags_of(row.get("tags"))
             if row.get("type") != "qemu" or row.get("template") or row.get("name") != name \
                     or IMAGE_TAG not in tags or tag not in tags or MANAGED_TAG in tags:
@@ -372,7 +376,7 @@ class ImageBuilder:
         """Rename the template that carries the image's name to ``<name>-old``, so the new one can take the
         name and stays the one machines are cloned from even when the old one cannot be deleted. Never fatal."""
         name = template_name(img.id)
-        for r in image_templates(self.rows(), img.id):
+        for r in image_templates(self.own_rows(), img.id):
             if int(r["vmid"]) == new_vmid or r.get("type") != "qemu" or r.get("name") != name \
                     or MANAGED_TAG in tags_of(r.get("tags")):
                 continue
@@ -388,7 +392,7 @@ class ImageBuilder:
         versions of Proxer left (they kept several). Machines are full clones, so none depends on them;
         a template Proxmox refuses to delete (linked clones made by hand, a lock) stays and is tried
         again by the next build."""
-        for r in image_templates(self.rows(), img.id):
+        for r in image_templates(self.own_rows(), img.id):
             tags = tags_of(r.get("tags"))
             if int(r["vmid"]) == keep_vmid or r.get("type") != "qemu" or IMAGE_TAG not in tags \
                     or MANAGED_TAG in tags:

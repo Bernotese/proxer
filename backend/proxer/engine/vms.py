@@ -406,6 +406,19 @@ def actual_state(config: dict, status: str | None, container: bool = False) -> d
 
 
 # --- finding VMs --------------------------------------------------------------------------
+def elsewhere(row: dict, s: Settings) -> bool:
+    """Whether a machine or template is in a pool of somebody else, for example of another Proxer on the cluster. Its
+    tags are then not a word to this one. Only told apart where Proxer has a pool of its own."""
+    own, pool = s.proxmox_pool, str(row.get("pool") or "")
+    return bool(own and pool and pool != own and not pool.startswith(f"{own}/"))
+
+
+def _ours(rows: list[dict], s: Settings, vms: list[VM], known_vmids: dict[str, int]) -> list[dict]:
+    """The rows a plan is about. What the spec names by its ID counts wherever it is."""
+    named = {i for vm in vms if (i := vm.vmid or known_vmids.get(vm.name))} | {t.vmid for t in s.templates.values()}
+    return [r for r in rows if r.get("vmid") in named or not elsewhere(r, s)]
+
+
 def find_row(vm: VM, rows: list[dict], known_vmid: int | None = None) -> dict | None:
     vmid = vm.vmid or known_vmid
     if vmid:
@@ -478,13 +491,16 @@ def resolve_source(vm: VM, s: Settings, rows: list[dict]) -> tuple[int, str] | s
 def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | None,
          known_vmids: dict[str, int] | None = None, broken: dict[str, str] | None = None,
          files: list[str] | None = None, half_made: dict[str, dict] | None = None,
-         images: Container[str] = ()) -> Plan:
+         images: Container[str] = (), noted: Container[int] = ()) -> Plan:
     """``files``: the spec file of each entry of ``vms`` (same order), for messages. A file's name and
     the name inside it are not tied to each other, so two files can describe the same machine.
-    ``half_made``: machines a run began to make and may not have finished (OpenChanges.half_made)."""
+    ``half_made``: machines a run began to make and may not have finished (OpenChanges.half_made). ``noted``: the VM
+    IDs Proxer remembers of its machines. With a pool of its own, only those and what is in the pool are taken for
+    machines that left the spec: the tag alone could be somebody else's."""
     known_vmids = known_vmids or {}
     files = files if files is not None else [f"vms/{vm.name}.yaml" for vm in vms]
     rows = [r for r in (client.get("/cluster/resources", type="vm") or []) if r.get("type") in ("qemu", "lxc")]
+    rows = _ours(rows, s, vms, known_vmids)
     qemu = [r for r in rows if r.get("type") == "qemu"]
     out = Plan()
     for path, reason in sorted((broken or {}).items()):
@@ -608,7 +624,8 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
             c.machine = p.vm.type
     for r in rows:
         if row_managed(r) and int(r["vmid"]) not in COPY_IDS and IMAGE_TAG not in tags_of(r.get("tags")) \
-                and not r.get("template") and int(r["vmid"]) not in claimed:
+                and not r.get("template") and int(r["vmid"]) not in claimed \
+                and (not s.proxmox_pool or r.get("pool") or int(r["vmid"]) in noted):
             out.orphans.append(Change(str(r.get("name")), "destroy", vmid=int(r["vmid"]), destructive=True,
                                       current=r.get("node"), machine="container" if r.get("type") == "lxc" else "vm",
                                       note="tagged 'proxer' on Proxmox but no longer in the spec"))

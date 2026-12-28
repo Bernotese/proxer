@@ -20,8 +20,8 @@ FREE = set("""
     save_vm save_host save_app save_app_set save_subnet save_certificate save_integration save_baseline save_image
     save_module save_job_def save_image_update change_job_step put_secret create_backup_setup reserve_address
     hub_install hub_install_set hub_install_app_set hub_update hub_update_image hub_add_image
-    rename_machine tag_machines import_vms import_proxy_hosts import_host_apps adopt_drift adopt_dns_record
-    adopt_proxy_host adopt_nas_item
+    rename_machine tag_machines import_vms link_appliance import_proxy_hosts import_host_apps adopt_drift
+    adopt_dns_record adopt_proxy_host adopt_nas_item
     add_dns_record add_dns_machines add_proxy_host add_nas_folder share_nas_folder
     move_dns_to_job move_proxy_to_job move_nas_to_job
     start_job run_job_def cancel_job run_own_backup check_host analyze_host make_survey list_running_apps draft_app_set

@@ -170,6 +170,7 @@ form starts with:
 | Access token (private repository) | the one the checkout was cloned with | `PROXER_REPO_TOKEN` |
 | Backups | encrypted | `PROXER_BACKUP_ENCRYPT=yes\|no` |
 | Restore tests | the bridge `vmbrtest`, which leads nowhere, and a card on it for the container | `PROXER_RESTORE_NET=yes\|no` |
+| Other machines (Proxer may read all VMs and containers) | yes | `PROXER_READ_ALL=yes\|no` |
 
 Only as environment variables: `PROXER_TLS=no` (plain HTTP on `PROXER_PORT`), `PROXER_STORAGE_ID`
 and `PROXER_STORAGE_PATH` (the shared storage, default `proxer` at `/var/lib/proxer-storage`),
@@ -210,8 +211,11 @@ On the **host**:
   `VM.Allocate`, `VM.Clone`, `VM.Config.*`, `VM.PowerMgmt`, `VM.Audit`, `VM.GuestAgent.Audit`
   (on PVE 8: `VM.Monitor`), `Datastore.AllocateSpace`, `Datastore.Audit`, `SDN.Use`,
   `Sys.Audit` and `Pool.Audit`. There is no `Sys.Modify`, no console and no guest-agent exec:
-  Proxer cannot see or change VMs outside its pool. A VM disk on a storage added later needs the
+  Proxer cannot change VMs outside its pool. A VM disk on a storage added later needs the
   role on `/storage/<id>` as well (re-run `proxer.sh --fix-permissions <CTID>`).
+- A second role `ProxerRead` that only reads (`VM.Audit`, `Pool.Audit`), granted on `/vms` and `/pool`, so that the page Machines can show
+  [what else is on Proxmox](#machines-that-are-not-in-proxer). Say no in the form (`PROXER_READ_ALL=no`) and Proxer
+  sees its own pool only.
 - The cluster CA, copied to `/etc/proxer/pve-ca.pem`, so the container verifies the Proxmox
   certificate. The token is bound to the host's endpoint (`PROXMOX_VE_ENDPOINT`).
 
@@ -914,8 +918,8 @@ What is different from other machines:
 - USB sticks (Zigbee, Z-Wave) are passed through in Proxmox itself (VM > Hardware > Add > USB Device). Proxer keeps
   what you add there.
 
-A Home Assistant VM that is there already can be [imported](#import-vms-that-already-exist-on-proxmox). Tick **Appliance** on
-its page, then Proxer does not try to log in to it.
+A Home Assistant VM, or any other system that is there already, can be
+[linked as an appliance](#link-one-as-an-appliance).
 
 ### Images from the hub
 
@@ -968,6 +972,52 @@ container there is also **Duplicate…** and [**Remove…**](#delete-a-machine),
 **Open in Proxmox** and **Console** lead to the page and the console of the machine in the web interface of Proxmox, in
 a new tab. The page of the machine has the same links under *On Proxmox*. They use the address of the
 [Proxmox connection](#proxmox-connection), so your browser has to reach it, and Proxmox asks for its own login.
+
+#### Machines that are not in Proxer
+
+**Not in Proxer**, at the end of the list, shows the other VMs and containers on Proxmox: name, state, ID, node and size.
+They are there to look at. Proxer has no code that changes, starts, stops, backs up or deletes one of them; the only
+entry that is always there is **Open in Proxmox**. From the three dots you can also
+
+- [**Link as an appliance…**](#link-one-as-an-appliance): Proxer knows it and leaves it alone.
+- [**Import…**](#import-vms-that-already-exist-on-proxmox): it becomes a machine Proxer can set up, after a hand-over.
+
+The search and the switch between VMs and containers count for them too, the other filters do not. An account that is
+limited to machine groups does not see them.
+
+**Left on Proxmox** lists machines that were removed from Proxer and still exist there. Only the
+[rollout](#rollout-plan-apply-configure-deploy) removes them, after a question.
+
+An older installation sees its own pool only. The list then says so, and shows an admin the command that changes it. Run
+it as root on the Proxmox host:
+
+```bash
+pveum role add ProxerRead --privs VM.Audit,Pool.Audit 2>/dev/null || pveum role modify ProxerRead --privs VM.Audit,Pool.Audit
+pveum acl modify /vms --users proxer@pve --roles ProxerRead
+pveum acl modify /vms --tokens 'proxer@pve!proxer' --roles ProxerRead
+pveum acl modify /pool --users proxer@pve --roles ProxerRead
+pveum acl modify /pool --tokens 'proxer@pve!proxer' --roles ProxerRead
+```
+
+`PROXER_READ_ALL=yes bash proxer.sh --fix-permissions <CTID>` does the same. The role lets Proxer read the
+configuration and the state of a VM and which pool it is in, nothing else. To take it back: `pveum role delete ProxerRead`.
+
+#### Link one as an appliance
+
+For a system you set up in its own interface, such as a NAS, a router or a Home Assistant that was there before Proxer.
+Operators and admins find it under **Not in Proxer**. The dialog asks for:
+
+| Field | What it is for |
+| --- | --- |
+| Name in Proxer | how jobs, records and the map call it |
+| IP address | for a VM: Proxer cannot ask it before the hand-over. Of a container Proxmox tells the address |
+| Web interface | a link on the list and on its page; `{address}` stands for its IP address |
+| Check that it answers | asks the web interface every few minutes, under [External services](#17-external-services-dns-records-for-your-machines) |
+| DNS record, Proxy host | written into the jobs *DNS records* and *Proxy hosts*, made with their next run |
+
+This writes `vms/<name>.yaml` and changes nothing on Proxmox. Proxer never logs in to the machine: no modules, updates or
+scans. Until an admin [hands it over](#import-vms-that-already-exist-on-proxmox), Proxer does not start, stop, back up
+or change it either. Backups by Proxer need the hand-over, and for it the machine has to be in Proxer's pool.
 
 #### Find machines
 
@@ -1505,8 +1555,7 @@ What to expect:
 another tool, into the spec:
 
 1. **Pick.** The list shows every VM Proxmox shows to Proxer's API token (templates left out).
-   An installed Proxer only sees the pool `proxer`: first add the VM there under
-   Datacenter > Pools > proxer > Members, which changes nothing on the VM. VMs that are already in
+   When one is missing, Proxer sees [its own pool only](#machines-that-are-not-in-proxer). VMs that are already in
    the spec, matched by VM ID, are marked and cannot be picked; neither can Proxer's own container.
 2. **Review.** For each VM the preview shows what would be written: VM ID, name, node, cores,
    memory, boot disk (size and storage), every network card (bridge, VLAN, MAC, address), user,
@@ -1524,7 +1573,8 @@ engine only touches VMs that carry the `proxer` tag. An imported VM without it s
 `unmanaged` ("not managed: tag missing") in the plan; apply, deploy, configure, updates, power
 and destroy leave it alone and do not fail because of it. To hand it over, an **admin** opens the
 machine and chooses **Let Proxer manage this VM…** (operators can import, but not widen what
-Proxer may change or destroy). That adds the `proxer` tag on Proxmox (one more
+Proxer may change or destroy). The machine has to be in Proxer's pool for that: add it in Proxmox under
+Datacenter > Pools > proxer > Members, which changes nothing on it. The hand-over adds the `proxer` tag on Proxmox (one more
 confirmation, nothing else changes); a container gets `proxer-ct` as well. From then on the plan compares the VM with its spec and an
 apply changes it like any other machine: typically it adds Proxer's SSH key to the cloud-init
 keys and removes tags the spec does not list. Review the plan first. The key reaches the guest at
@@ -3288,7 +3338,7 @@ route of the API that is not on the short list below.
 | Machines | `get_what_runs`, `get_map`, `get_documentation`, `get_documentation_folder`, `test_documentation_folder`, `set_documentation_folder`, `write_documentation`, `choose_documentation_version`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `get_login_script`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
-| Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
+| Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm`, `list_foreign_guests`, `link_appliance` |
 | Modules and baseline | `list_modules`, `get_module`, `list_step_types`, `validate_module`, `save_module`, `delete_module`, `get_baseline`, `save_baseline`, `get_variables`, `get_usage` |
 | Apps | `list_apps`, `get_app`, `get_survey`, `make_survey`, `app_offers`, `preview_app`, `save_app`, `forget_app`, `list_app_sets`, `get_app_set`, `check_app_set`, `save_app_set`, `delete_app_set`, `list_running_apps`, `draft_app_set`, `share_app_set`, `submit_app_set` |
 | Hub | `hub_search`, `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
@@ -3370,6 +3420,8 @@ The tools of the last row need an `admin` token, and so do `manage_imported_vm`,
 | `GET /api/drift`, `POST /api/drift/adopt` | Drift report; adopt one field: `{"vm": …, "field": …, "expected": <the item's current>}`. 409 with `current` when Proxmox has another value by now |
 | `GET /api/drafts`, `GET/PUT/DELETE /api/drafts/{id}` | [Drafts](#create-a-machine) of new machines and apps: `{"kind": "machine", "data": {…}}`; `left_out` names the passwords that were not kept |
 | `POST /api/plan/preview` | The Proxmox plan for one VM spec as given (unsaved): `changes`, `replace`, `unmanaged`, `warnings` ([what does not fit](#does-it-fit)) |
+| `GET /api/guests` | VMs and containers on Proxmox that are not in Proxer, to look at; `sees_all` = whether Proxmox shows Proxer all of them, `command` = what gives it that right |
+| `POST /api/guests/{vmid}/appliance` | Link one of them as an appliance: `{"name": "nas", "address": "192.0.2.20", "web": "https://{address}"}`. Needs write access. Nothing on Proxmox changes |
 | `GET /api/import/vms`, `POST /api/import/vms/preview`, `POST /api/import/vms` | Import existing Proxmox VMs: list, preview (`{"vmids": [101], "names": {"101": "web"}}`), write the spec files (`"confirm": true`). Needs write access. Nothing on Proxmox changes |
 | `POST /api/vms/{name}/manage` | Hand an imported VM over: adds the `proxer` tag on Proxmox (`{"vmid": 101, "confirm": true}`); admins only |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | Last update check (apt packages, reboot, docker stacks and images) |
@@ -3873,7 +3925,7 @@ Proxer is built for a trusted home network. Know these points:
 - **TLS to Proxmox** is verified against the pinned CA (`/etc/proxer/pve-ca.pem`). The doctor
   warns when verification is off, and the token only ever goes to the endpoint it is bound to.
 - **The Proxmox token is limited to the pool.** The `Proxer` role is granted on the pool, the
-  storages, the node (audit only) and the bridges; it cannot see or change other VMs, and it
+  storages, the node (audit only) and the bridges; other VMs it can read at most (`ProxerRead`), never change, and it
   cannot run commands in guests. Anyone who controls the container still controls Proxer's VMs.
   Keep the container updated and keep shell access to yourself.
 - **The service is sandboxed by systemd** (read-only system, private `/tmp`, no capability but
