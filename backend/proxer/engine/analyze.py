@@ -19,6 +19,7 @@ from typing import Any
 
 import yaml
 
+from .. import yamlcache
 from ..models import Host
 from .modules import Module
 from .ssh import Connection
@@ -247,7 +248,7 @@ def stack_module_missing(modules: dict[str, Module]) -> str:
 def stack_module(base: Module, mid: str, host: str, name: str, compose: str, env_secret: str | None) -> dict:
     """The workspace module of an imported stack: the workspace's compose-app (``base``, installed from the
     hub) with this stack as defaults."""
-    spec = yaml.safe_load((Path(base.path) / "module.yaml").read_text())
+    spec = yamlcache.parse((Path(base.path) / "module.yaml").read_text())
     spec.update(id=mid, name=f"{name} (from {host})",
                 description=f"Docker Compose stack {name}, imported from {host}.")
     spec.pop("requires", None)  # Docker is there already, maybe the distribution's: not ours to replace

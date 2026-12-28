@@ -145,6 +145,8 @@ Each step is a mapping with exactly one step type plus optional common keys:
 | `user` | `name`, `groups` (added, never removed), `shell`, `home`, `system` | `id`, `getent`; `useradd` / `usermod -aG` |
 | `command` | `cmd`, `creates`, `unless`, `onlyif`, `chdir`, `env` | runs `cmd` with bash only when `creates` is missing, `unless` fails or `onlyif` succeeds; without a guard it runs every time |
 
+A `mode` works with and without quotes: `mode: 0644` means the same as `mode: "0644"`.
+
 Always give a `command` a guard. That keeps runs idempotent and drift reports meaningful.
 
 The checks of a module go to the guest together, in one SSH call where possible, each in a bash of its own. So a guard
