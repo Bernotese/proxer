@@ -518,6 +518,15 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         mods = store.modules()
         if p.own:
             mods = with_checks(mods, {p.own[-1].module.key: p.checks})
+        coming = [*p.add, *p.own]
+
+        def seen(vm: Any, *extra: str) -> dict[str, Any]:
+            """The machine as the app-install will show it to a module: with everything the app brings. A module may
+            behave differently next to another one."""
+            run = [m.key for name, m in coming if name == vm.name] + list(extra)
+            others = [k for k, _, source in store.selections(vm) if source != f"app:{p.app.id}"]
+            return vm_context(vm, None, {}, run, others + run)
+
         rows = []
         for (name, m), state in [*((m, "add") for m in p.add), *((m, "app") for m in p.own)]:
             mod, vm = mods.get(m.key), store.try_machine(name)
@@ -525,7 +534,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                                    "from_hub": m.id in p.install, "inputs": m.inputs, "steps": []}
             if mod and not mod.errors and vm:
                 try:
-                    ctx = vm_context(vm, None, {}, [m.key])
+                    ctx = seen(vm)
                     row["steps"] = plan_lines(mod, resolve_inputs(mod, m.inputs, {}), ctx) + \
                         check_lines(mod, m.inputs, ctx)
                 except (ValueError, TypeError) as e:
@@ -534,7 +543,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         for name, m in p.off:
             mod, vm = mods.get(m.key), store.try_machine(name)
             steps = plan_lines(mod.model_copy(update={"steps": mod.remove}), resolve_inputs(mod, m.inputs, {}),
-                               vm_context(vm, None, {}, [m.key])) if mod and not mod.errors and vm else []
+                               seen(vm, m.key)) if mod and not mod.errors and vm else []
             rows.append({"module": m.key, "machine": name, "name": mod.name if mod else m.id,
                          "state": "remove" if steps else "stays", "from_hub": False, "inputs": {}, "steps": steps})
         rows += [{"module": m.id, "machine": name, "name": mods[m.id].name if m.id in mods else m.id,
