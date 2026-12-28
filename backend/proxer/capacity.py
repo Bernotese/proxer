@@ -5,7 +5,8 @@ Four questions, each only about what the plan changes (a machine that runs as it
 * ``memory``  the machines that run on the node, with this one, have more memory than the node;
 * ``disk``    what the machine needs more on a storage is larger than what is free there;
 * ``cores``   the machine has more cores than the node;
-* ``address`` a new static address belongs to another machine, or something answers on it.
+* ``address`` a new static address belongs to another machine, or something answers on it. Also, whether it is new or
+  not, a gateway that leads nowhere: saving refuses it, but a file can have it (`Network.gateway_problem`).
 
 A machine that exists counts once: with what its spec says instead of what it has now, and a disk with what it grows
 by. Everything is read live and nothing here stops a run. What Proxmox does not say is a warning with ``unknown``
@@ -144,7 +145,7 @@ class Capacity:
             log.warning("capacity: the resources of Proxmox cannot be read: %s", e)
             resources = []
         out = self._nodes(machines, resources, s, names(None)) + self._disks(machines, resources, s) \
-            + self._addresses(machines, s, names)
+            + self._addresses(machines, s, names) + self._gateways(machines)
         order = {m.vm.name: i for i, m in enumerate(machines)}
         return sorted(out, key=lambda w: order[w["vm"]])
 
@@ -242,6 +243,12 @@ class Capacity:
                     out.append(warning(m.vm.name, "disk", said + f", {gb} GB of it this one" + there,
                                        together=said + there))
         return out
+
+    # --- gateways -----------------------------------------------------------------------------------------
+    @staticmethod
+    def _gateways(machines: list[_Machine]) -> list[dict]:
+        return [warning(m.vm.name, "address", f"network card {i}: {problem}") for m in machines
+                for i, n in enumerate(m.vm.networks) if (problem := n.gateway_problem())]
 
     # --- addresses ----------------------------------------------------------------------------------------
     def _addresses(self, machines: list[_Machine], s: Settings,

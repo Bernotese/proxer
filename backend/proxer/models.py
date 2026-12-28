@@ -320,6 +320,21 @@ class Network(BaseModel):
             raise ValueError(f"not an IPv4 address: {v}") from e
         return v.strip()
 
+    def gateway_problem(self) -> str | None:
+        """Why this gateway leads nowhere, or None. Not a validator: a file that has it must stay readable, so that
+        it can be corrected. A gateway outside of the network is left alone, some providers want it that way."""
+        if self.mode != "static" or not self.address or not self.gateway:
+            return None
+        own, gateway = ipaddress.IPv4Interface(self.address), ipaddress.IPv4Address(self.gateway)
+        if gateway == own.ip:
+            what = "the machine's own address"
+        elif own.network.prefixlen < 31 and gateway in (own.network.network_address, own.network.broadcast_address):
+            what = f"not the address of a device in {own.network}"
+        else:
+            return None
+        return (f"gateway {gateway} is {what}, so the machine would not reach the internet over IPv4. Enter the "
+                f"address of your router")
+
 
 class AddressRange(NamedTuple):
     """First and last address of a range, written ``192.168.1.50-192.168.1.99``; one address is a range too."""

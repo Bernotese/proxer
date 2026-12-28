@@ -1435,6 +1435,8 @@ def _validate_vm(name: str, vm: VM) -> None:
     for i, n in enumerate(vm.networks):
         if n.mode == "static" and not n.address:
             raise HTTPException(422, f"network card {i}: static needs an address in CIDR form")
+        if problem := n.gateway_problem():
+            raise HTTPException(422, f"network card {i}: {problem}")
     mine = statics(vm)
     if len(set(mine)) != len(mine):
         raise HTTPException(422, "two network cards have the same address")

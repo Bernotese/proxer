@@ -1117,7 +1117,9 @@ A machine has one to eight network cards (Network & access). Card 0 (`net0`) is 
 usually carries the default gateway, and Proxer connects to its address (the static one, or what
 the guest agent reports for that card). Further cards are `net1`, `net2`, … on Proxmox, each with
 its own bridge, VLAN tag and DHCP or static address (cloud-init `ipconfig<N>`). Give a gateway only
-to the card that should carry the default route; leave it empty on the others.
+to the card that should carry the default route; leave it empty on the others. The gateway is the address
+of your router. Proxer refuses the machine's own address there: such a machine still looks half online when your
+network has IPv6, but whatever has only IPv4, GitHub for example, cannot be reached.
 
 Adding or removing a card is a normal change in the plan (Proxmox hot-plugs virtio cards), never a
 replace. Moving cards up or down moves the settings between the slots; each slot keeps its MAC

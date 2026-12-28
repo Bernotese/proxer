@@ -827,7 +827,7 @@ function NetworkCards({ nets, bridges, defaultBridge, container, dhcpOnly, onCha
           {n.mode === 'static' && (
             <div className="row gap">
               <Field label="Address (CIDR)"><input className="mono" value={n.address ?? ''} placeholder={i === 0 ? '192.168.1.50/24' : '10.10.0.1/24'} onChange={(e) => put(i, { address: e.target.value || null })} /></Field>
-              <Field label="Gateway" hint={i === 0 ? '' : 'Usually empty: only the first card gets the default route.'}>
+              <Field label="Gateway" hint={i === 0 ? 'The address of your router, not of this machine' : 'Usually empty: only the first card gets the default route.'}>
                 <input className="mono" value={n.gateway ?? ''} placeholder={i === 0 ? '192.168.1.1' : ''} onChange={(e) => put(i, { gateway: e.target.value || null })} />
               </Field>
             </div>
