@@ -94,12 +94,6 @@ def channel_secrets(ch: NotifyChannel) -> list[str]:
     return [n for n in (ch.secret, getattr(ch, "topic_secret", None), getattr(ch, "token_secret", None)) if n]
 
 
-def _own_webhook(name: str, secret: str, mention: str | None) -> NotifyChannel:
-    """The deprecated ``notify.discord`` of a job or ``alerts.discord_webhook_secret`` as a channel, until the next
-    start makes one of it (Store.migrate_discord). No channel in the settings can have such a name."""
-    return DiscordChannel.model_construct(type="discord", name=name, events=[], secret=secret, mention=mention)
-
-
 # --- senders -------------------------------------------------------------------------------------
 def _ssl_context(tls: IntegrationTLS) -> ssl.SSLContext:
     if tls.ca:
@@ -612,10 +606,7 @@ class Notifier:
             failures = {e: v for e, v in events.items() if e.endswith("_failed") or e == "space_low"}
             s = self.store.load_settings()
             there = {ch.name: ch for ch in s.notifications}
-            own_hook: list[NotifyChannel] = []
-            if jd and (own := jd.notify.discord) and should_notify(own.on, final):
-                own_hook.append(_own_webhook(f"(Discord of {jd.id})", own.webhook_secret, own.mention))
-            named = [*own_hook]
+            named: list[NotifyChannel] = []
             for c in jd.notify.channels if jd else []:
                 if not should_notify(c.on, final):
                     continue
@@ -628,9 +619,8 @@ class Notifier:
                 wanted = {e: v for e, v in events.items() if e in ch.events}
                 mine = ch in named
                 # what the job names comes first: another channel on the same webhook stays silent. Two that the job
-                # names both get their message (each has its mention), except next to its deprecated own webhook.
-                first = [x for x in (own_hook if mine else named) if x is not ch]
-                if not (wanted or mine) or self._reached(ch, first):
+                # names both get their message (each has its mention).
+                if not (wanted or mine) or (not mine and self._reached(ch, named)):
                     continue
                 if self._enqueue(ch, run_message(job, jd, final, failures | wanted)):
                     told.append(ch.name)
@@ -678,9 +668,7 @@ class Notifier:
         title, machines, worst = found
         lines = [f"{m['name']}: " + m["value"].replace("\n", "; ") for m in machines]
         told = []
-        own = [_own_webhook("(Discord of alerts)", s.alerts.discord_webhook_secret, s.alerts.mention)] \
-            if s.alerts.discord_webhook_secret else []
-        for ch in [*own, *(c for c in s.notifications if "vulns" in c.events and not self._reached(c, own))]:
+        for ch in [c for c in s.notifications if "vulns" in c.events]:
             if self._enqueue(ch, Message(title, lines, "updates", "bad" if worst in ("critical", "high") else "warn",
                                          "vulns", {"machines": [m["name"] for m in machines], "worst": worst})):
                 told.append(ch.name)

@@ -13,7 +13,7 @@ from typing import Any
 
 from . import yamlcache
 from .engine.appsets import APP_SECRETS
-from .engine.modules import Module, check_inputs, order_modules
+from .engine.modules import Module, check_inputs, order_modules, secret_refs
 from .models import Baseline, Host, Machine, ModuleSelection, Settings
 from .store import BASELINE_SECRETS, VAULT_REF, Store, input_secret_name
 
@@ -50,7 +50,7 @@ FACTS: list[dict[str, str]] = [
 CONTEXT: list[dict[str, str]] = [
     {"key": "inputs.<name>", "type": "any", "help": "The module's resolved input values (see the tables)"},
     {"key": "vm.<field>", "type": "any", "help": "The machine spec (vms/ or hosts/<name>.yaml) plus vm.address"},
-    {"key": "vm.kind", "type": "string", "help": "vm, or host for a physical machine"},
+    {"key": "vm.kind", "type": "string", "help": "vm, container, or host for a physical machine"},
     {"key": "vm.address", "type": "string", "help": "The address Proxer reaches the guest on"},
     {"key": "registered.<name>", "type": "bool", "help": "True when a step with `register: <name>` changed something"},
     {"key": "item", "type": "any", "help": "The current element inside a step with `loop:`"},
@@ -136,6 +136,12 @@ def _inputs(mod: Module, given: dict[str, Any], given_source: str, scope: str,
             elif exists(own):
                 entry = own
                 source, stored, is_set = given_source, f"vault: {entry}", True
+            elif refs := secret_refs(g):  # ${secret:<name>}, maybe with text around it
+                entry = next((r["name"] for r in refs if exists(r["name"])), "")
+                source, is_set = given_source, all(r["generate"] or exists(r["name"]) for r in refs)
+                stored = "vault: " + ", ".join(
+                    r["name"] + ("" if exists(r["name"]) or not r["generate"] else " (the first run generates it)")
+                    for r in refs)
             elif g:
                 source, stored, is_set = given_source, "spec file (move it to the secret store)", True
             elif spec.default not in (None, ""):
@@ -229,7 +235,7 @@ def _vm_context(vm: Machine, store: Store) -> dict[str, Any]:
     """What modules see as ``vm`` (engine/service.py passes the spec plus ``address``)."""
     out = store.load_outputs().get(vm.name) or {}
     data = vm.model_dump(mode="json")
-    data["kind"] = "host" if isinstance(vm, Host) else "vm"
+    data["kind"] = "host" if isinstance(vm, Host) else vm.type
     if isinstance(vm, Host):
         data.pop("modules", None)
         return data

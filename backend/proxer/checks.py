@@ -140,16 +140,12 @@ class Checks:
 
     def _told(self, events: tuple[str, ...], jobs: list[JobDef]) -> list[str]:
         """The channels that hear of a finding: through their events, or because a job of the check names them
-        for a run that failed (one named for success alone says nothing of a finding). The webhooks of before 0.21
-        count until the next start makes channels of them."""
+        for a run that failed (one named for success alone says nothing of a finding)."""
         def fails(on: list[str]) -> bool:
             return "failure" in on or "always" in on
 
         named = {c.channel for j in jobs for c in j.notify.channels if fails(c.on)}
-        out = [c.name for c in self.settings.notifications if {*events} & {*c.events} or c.name in named]
-        old = any(j.notify.discord and fails(j.notify.discord.on) for j in jobs) or \
-            ("vulns" in events and self.settings.alerts.discord_webhook_secret)
-        return [*out, *(["Discord"] if old else [])]
+        return [c.name for c in self.settings.notifications if {*events} & {*c.events} or c.name in named]
 
     # --- what the last one found: (when, result) -----------------------------------------------------
     def _drift(self) -> tuple[float | None, dict | None]:

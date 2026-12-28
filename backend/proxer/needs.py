@@ -277,7 +277,7 @@ class Checker:
     def told(self, *events: str, jobs: list[JobDef] | None = None, what: str = "") -> dict[str, Any]:
         """Does somebody hear of it? A job can name channels of its own."""
         names = [c.name for c in self.settings.notifications if {*events} & {*c.events}]
-        own = [j.name or j.id for j in jobs or [] if j.notify.discord or j.notify.channels]
+        own = [j.name or j.id for j in jobs or [] if j.notify.channels]
         return need(bool(names or own), f"A notification channel that tells you {what}",
                     ", ".join(names) or (f"set in the job {', '.join(own)}" if own else ""),
                     "#/notifications", optional=True, action="Add a channel")
@@ -398,10 +398,7 @@ class Checker:
 
     def needs_updates(self) -> tuple[list, bool]:
         jobs, every = self.scheduled("updates"), self.settings.updates_interval_hours
-        alerts = self.settings.alerts.discord_webhook_secret
         told = self.told("vulns", "updates", jobs=jobs, what="about new vulnerabilities or updates")
-        if alerts and told["state"] != "ok":
-            told.update(state="ok", detail="Discord")
         return [need(bool(every or jobs), "A check on a schedule",
                      f"every {every} hours" if every else ", ".join(j.name or j.id for j in jobs),
                      "#/checks", optional=True, action="Switch it on"), told], bool(self.machines)

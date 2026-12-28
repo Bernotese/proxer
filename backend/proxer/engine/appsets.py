@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from .. import yamlcache
 from ..models import ID_RE, INSTANCE_RE, RESERVED_NAMES, App, AppNeeds, DatabaseChoice, DatabaseEngine, ModuleSelection
+from ..vault import CHARSETS
 from .imageversions import raise_tags, resolve_in
 from .modules import (
     SECRET_REF,
@@ -373,9 +374,11 @@ def _texts(aset: AppSet, folder: Path) -> tuple[list[tuple[str, str]], list[str]
 
 def lint_set(aset: AppSet, folder: Path) -> list[str]:
     errors = [e for e in lint(aset.questions, folder)]
-    for key in aset.secrets:
+    for key, how in aset.secrets.items():
         if not KEY_RE.match(key):
             errors.append(f"secret '{key}': use lowercase letters, digits and _")
+        if how.charset not in CHARSETS:
+            errors.append(f"secret '{key}': charset must be one of {', '.join(CHARSETS)}")
         if key in aset.ask:
             errors.append(f"'{key}' is a question and a generated secret: pick two names")
     if aset.needs.database and DB_PASSWORD in [*aset.secrets, *aset.ask]:

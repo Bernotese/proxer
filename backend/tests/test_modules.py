@@ -372,6 +372,37 @@ def test_input_checks_and_lint(tmp_path):
     assert check_inputs(mod, {"p": "{{ x }}; rm -rf /", "n": 2, "r": "x"}) != []
 
 
+def test_an_unquoted_mode_is_the_mode_that_was_written(tmp_path):
+    """YAML reads 0644 as the number 420, and a file mode 420 lets nobody write the file."""
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    dest = tmp_path / "out.conf"
+    (folder / "module.yaml").write_text(textwrap.dedent(f"""\
+        id: demo
+        name: Demo
+        inputs:
+          count: {{type: int, default: 010}}
+        steps:
+          - file: {{dest: {dest}, content: x, owner: {ME}, group: {MYGROUP}, mode: 0644}}
+          - directory:
+              path: {tmp_path}/dir
+              owner: {ME}
+              group: {MYGROUP}
+              mode: 0750
+          - file: {{dest: {dest}.2, content: x, owner: {ME}, group: {MYGROUP}, mode: 640}}
+    """))
+    mod = load_module(folder, "workspace")
+    assert mod.errors == []
+    assert mod.inputs["count"].default == 8  # only a mode is text
+    assert [next(iter(s.values()))["mode"] for s in mod.steps] == ["0644", "0750", 640]
+    results = run_modules(LocalWithFacts(), {"name": "t"}, [("demo", {})], {"demo": mod}, {}, NullReporter())
+    assert not results.failed, results
+    assert oct(dest.stat().st_mode & 0o7777) == "0o644"
+    assert oct((tmp_path / "dir").stat().st_mode & 0o7777) == "0o750"
+    # what the module editor saves again keeps it
+    assert yaml.safe_load(dump_module(mod.spec()))["steps"][0]["file"]["mode"] == "0644"
+
+
 def test_dump_module_round_trip():
     mods = hub_modules()
     for mod in mods.values():

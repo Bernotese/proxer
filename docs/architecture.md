@@ -322,9 +322,9 @@ retry, the result goes to the system log and to `GET /api/notifications/status`.
 from names, statuses and counts, never from log lines. New drift is what is not in `drift_known`
 (`.proxer/notify.json`); items a check could not compare (Proxmox or a machine not reachable, a
 cancelled run) stay known. A Discord channel is skipped when a channel the job names already posts to the
-same webhook. `notify.discord` of a job and `alerts.discord_webhook_secret` are deprecated:
-`Store.migrate_discord()` makes channels of them at every start, until then the notifier treats each as a
-channel without a name in the settings.
+same webhook. `notify.discord` of a job and `alerts.discord_webhook_secret` with its `alerts.mention`, which named a
+webhook without a channel, are gone since 0.24: a file with them loads, `Store.warn_old_discord()` logs a warning at every
+start, and the API refuses a value in them (422).
 
 The events are listed once, in `models.NOTIFY_EVENTS` (label, hint, on in a new channel or not); the
 model, the JSON Schema and the UI follow from it. To add one: an entry there, and
@@ -679,7 +679,7 @@ machines of the run, or cannot be updated now, fails the run before any machine 
 
 ### Proxer itself (`updatecheck.py`, `releasenotes.py`, `selfupdate.py`)
 
-The service cannot become root (no capabilities, no sudo, a read-only system), and the update from the web UI does not
+The service cannot become root (no capability but the one to bind a port below 1024, no sudo, a read-only system), and the update from the web UI does not
 change that. It writes one file, `/run/proxer/update-request`, with a version. `proxer-self-update.path` sees it and starts a
 oneshot of root's, `proxer-self-update.py`, in a unit of its own, because the update stops `proxer.service`.
 
