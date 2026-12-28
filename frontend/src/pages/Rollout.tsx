@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ask } from '../components/Confirm'
+import DocsLink from '../components/DocsLink'
 import { api } from '../api'
 import FitWarnings from '../components/FitWarnings'
 import { Icon } from '../components/icons'
@@ -20,16 +21,16 @@ const runWord = (action: string) => (action === 'pipeline' ? 'job run' : runTitl
 
 /** The ways to roll out; the first is the usual one. Stages come from the API (`actions`). */
 const ROLLS: { action: JobAction; title: string; text: string }[] = [
-  { action: 'deploy', title: 'Everything', text: 'Creates and changes the machines on Proxmox, then installs and configures the software on them.' },
-  { action: 'apply', title: 'Infrastructure only', text: 'Creates, changes or removes machines on Proxmox. Nothing runs inside them.' },
-  { action: 'configure', title: 'Software only', text: 'Installs and configures the software on the running machines. Nothing changes on Proxmox.' },
+  { action: 'deploy', title: 'Everything', text: 'Changes the machines on Proxmox, then the software on them.' },
+  { action: 'apply', title: 'Infrastructure only', text: 'Changes the machines on Proxmox. Nothing runs inside them.' },
+  { action: 'configure', title: 'Software only', text: 'Changes the software on the running machines, nothing on Proxmox.' },
 ]
 /** What can be compared without changing anything. They differ in what is compared, for which machines, and where the result is. */
 const checksFor = (vm: string | undefined, machines: number | null): { action: JobAction; title: string; text: string }[] => [
   { action: 'check', title: `Software on ${vm ?? 'the machines'}`,
     text: 'Says what the modules would change. Proxmox is not compared.' },
   { action: 'drift', title: `Proxmox and software, ${driftReach(machines)}`,
-    text: 'The drift check, with the software of the machines where that is ticked. The result is on the page Drift.' },
+    text: 'The drift check. The result is on the page Drift.' },
 ]
 
 const STAGES: { id: RolloutStage; n: number; title: string; sub: string; icon: string }[] = [
@@ -262,7 +263,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
         <div>
           {vm && <div className="muted small"><a href="#/machines">Machines</a> / <a href={machineHref(vm, physical ? 'host' : 'vm')}>{vm}</a> / rollout</div>}
           <h1>Rollout{vm ? `: ${vm}` : ''}</h1>
-          <p className="muted">Brings what is saved onto Proxmox and into the machines. A run touches the lit stages.</p>
+          <p className="muted">Brings what is saved onto Proxmox and into the machines. <DocsLink to="rollout" /></p>
         </div>
         <div className="row gap wrap">
           <select className="ro-pick" aria-label="Rollout of" value={vm ?? ''} onChange={(e) => go(e.target.value ? `/rollout/${encodeURIComponent(e.target.value)}` : '/rollout')}>
@@ -376,7 +377,7 @@ function SpecStage({ r, on }: { r: Rollout; on: boolean }) {
       <p className="muted small">
         {s.last_rollout
           ? <>Last rollout: <a href={`#/jobs/${s.last_rollout.id}`}>{runWord(s.last_rollout.action)}</a> {ago(s.last_rollout.finished)} ({when(s.last_rollout.finished)}).</>
-          : <>No successful rollout is among the runs Proxer keeps (the last 200), so every commit counts as new.</>}
+          : <>No successful rollout is among the last 200 runs, so every commit counts as new.</>}
       </p>
       {Object.entries(s.broken).map(([f, e]) => <div key={f} className="error small"><code>{f}</code>: {e}</div>)}
       {s.since_last_rollout.length === 0 ? <p className="muted">No new commits since the last rollout.</p> : (
@@ -399,7 +400,7 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
   }, [p.changes])
   return (
     <StageCard id="proxmox" n={2} title="Proxmox: infrastructure" on={on}>
-      <p className="muted small">Read from Proxmox{p.checked ? ` ${when(p.checked)}` : ' just now'}. Only machines with Proxer's tag are touched, and disks only grow.</p>
+      <p className="muted small">Read from Proxmox{p.checked ? ` ${when(p.checked)}` : ' just now'}. Only machines with Proxer's tag are touched.</p>
       {p.error && <div className="error small">{p.error}</div>}
       {!p.error && groups.length === 0 && <p className="muted">Everything on Proxmox already matches the spec.</p>}
       <FitWarnings warnings={p.warnings} named />
@@ -444,7 +445,7 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
   return (
     <StageCard id="guests" n={3} title="Guests: software" on={on}>
       <p className="muted small">
-        The modules of each machine, in this order. A run {check ? 'only reports' : 'changes only'} what differs.
+        A run {check ? 'only reports' : 'changes only'} what differs.
         {g.last_configure && <> Last run: <a href={`#/jobs/${g.last_configure.id}`}>{runWord(g.last_configure.action)}</a> {ago(g.last_configure.finished)}.</>}
       </p>
       {g.vms.length === 0 && <p className="muted">No machines in the spec.</p>}
@@ -482,7 +483,7 @@ function VerifyStage({ r, on }: { r: Rollout; on: boolean }) {
   const v = r.verify
   return (
     <StageCard id="verify" n={4} title="Verify: does reality match the spec?" on={on} actions={<a href="#/drift" className="small">see the drift</a>}>
-      <p className="muted small">A drift check compares and changes nothing. You decide about each difference on the page Drift.</p>
+      <p className="muted small">A drift check changes nothing. You decide about each difference on the page Drift.</p>
       {v.checked == null ? <p className="muted">Never checked yet.</p> : (
         <p><Led tone={v.error ? 'bad' : v.ok ? 'ok' : 'drift'} /> {v.error ? v.error : v.ok ? 'Everything matched the spec' : `${v.infra} on Proxmox and ${v.guest} on the guests differ`} <span className="muted small">({when(v.checked)})</span></p>
       )}

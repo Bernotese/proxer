@@ -296,13 +296,13 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
       </div>
       {done && <p className="status-line" role="status"><Led tone="ok" /><span>{done}</span></p>}
       {canWrite && here > 0 && (
-        <p className="needs-module"><Led tone="none" /><span className="grow">{here === 1 ? 'One dataset or share is' : `${here} datasets and shares are`} written in this connection, not in a job. They keep working. In a job you see them next to everything else that is rolled out.</span>
+        <p className="needs-module"><Led tone="none" /><span className="grow">{here === 1 ? 'One dataset or share is' : `${here} datasets and shares are`} written in this connection, not in a job. They keep working.</span>
           <button className="small" disabled={busy} onClick={move}>Move into a job…</button></p>
       )}
       {services.map((s) => (
         <p key={s.key} className="warn" role="status">The {s.key.toUpperCase()} service: {s.status === 'update' ? 'not running, or not started at boot. An apply starts it.' : s.note}</p>
       ))}
-      {section('dataset', 'Datasets and volumes', 'A dataset is a folder tree with settings of its own, a volume a block device (zvol). Proxer never deletes either.',
+      {section('dataset', 'Datasets and volumes', 'Proxer never deletes a dataset or a volume.',
         ['Name', 'Kind', 'Space'], (r) => {
           const d = r.spec as NasDatasetSpec | null
           const volume = (d?.kind ?? r.item?.type) === 'volume'
@@ -315,7 +315,7 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
             <td>{[r.item?.used != null && `${fmtBytes(r.item.used)} used`, limit ? (volume ? `${limit} in size` : `at most ${limit}`) : !volume && 'no quota'].filter(Boolean).join(', ')}</td>
           </>
         })}
-      {section('nfs', 'NFS shares', 'For Linux machines and Proxmox. Say per share which machines or networks may mount it.',
+      {section('nfs', 'NFS shares', 'For Linux machines and Proxmox.',
         ['Path', 'Who may mount it', 'Access'], (r) => {
           const s = r.spec as NasNfsSpec | null
           const who = s ? [...s.machines, ...s.clients, ...s.networks] : r.item?.clients ?? []
@@ -325,7 +325,7 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
             <td className="small">{(s ? s.readonly : r.item?.readonly) ? 'read only' : 'read and write'}{(s ? s.enabled : r.item?.enabled) === false && <Badge tone="off">disabled</Badge>}</td>
           </>
         })}
-      {section('smb', 'SMB shares', 'For Windows, macOS and file managers. The users who may open them are managed on the NAS.',
+      {section('smb', 'SMB shares', 'For Windows and macOS. Who may open them is set on the NAS.',
         ['Name', 'Path', 'Access'], (r) => {
           const s = r.spec as NasSmbSpec | null
           return <>
@@ -446,12 +446,12 @@ function Editor({ kind, spec, isNew, exists, vms, paths, known, taken, onClose, 
         {kind === 'dataset' && <DatasetFields d={ds} isNew={isNew} fixed={!isNew && exists} set={patch} />}
         {kind === 'nfs' && <NfsFields s={nfs} isNew={isNew} vms={vms} paths={paths} set={patch} />}
         {kind === 'smb' && <SmbFields s={value as NasSmbSpec} fixed={!isNew && exists} paths={paths} set={patch} />}
-        {missing && <label className="check"><input type="checkbox" checked={withDataset} onChange={(e) => setWithDataset(e.target.checked)} /> <span>Create the dataset <code>{missing}</code> too: the NAS has none there. Untick it when this is a folder inside another dataset.</span></label>}
+        {missing && <label className="check"><input type="checkbox" checked={withDataset} onChange={(e) => setWithDataset(e.target.checked)} /> <span>Create the dataset <code>{missing}</code> too. Untick it for a folder inside another dataset.</span></label>}
         {twice && <p className="bad-text small" role="status">{name} is in the list already.</p>}
         <div className="row gap center modal-foot">
           <button className="primary" disabled={!complete || twice || saving || (!isNew && !dirty)} onClick={submit}>{saving ? 'Saving…' : isNew ? `Add ${what}` : 'Save'}</button>
           <button onClick={close}>Cancel</button>
-          <span className="muted small">{isNew && !(kind === 'dataset' && ds.kind === 'volume') ? 'Becomes a step of the job nas-shares (one commit). The NAS gets it when the job runs.' : 'Saved into the connection (one commit). The NAS changes with the next apply.'}</span>
+          <span className="muted small">{isNew && !(kind === 'dataset' && ds.kind === 'volume') ? 'A step of the job nas-shares. The NAS changes when it runs.' : 'The NAS changes with the next apply.'}</span>
         </div>
       </div>
     </Modal>
@@ -462,20 +462,20 @@ function DatasetFields({ d, isNew, fixed, set }: { d: NasDatasetSpec; isNew: boo
   const volume = d.kind === 'volume'
   const num = (v: string) => (v ? Math.max(1, Math.round(Number(v))) : null)
   return <>
-    <Field label="Kind" hint="A dataset holds files and can be shared. A volume is a block device, for example for iSCSI.">
+    <Field label="Kind" hint="A volume is a block device, for example for iSCSI.">
       <select value={d.kind} disabled={!isNew} onChange={(e) => set(e.target.value === 'volume' ? { kind: 'volume', quota_gib: null, preset: 'generic' } : { kind: 'filesystem', size_gib: null })}>
         <option value="filesystem">Dataset (files)</option>
         <option value="volume">Volume (zvol)</option>
       </select>
     </Field>
-    <Field label="Name" hint={isNew ? 'pool/name. Everything above it has to exist or be in the list too.' : 'Fixed: another name is another dataset.'}>
+    <Field label="Name" hint={isNew ? 'pool/name. What is above it has to exist.' : 'Fixed: another name is another dataset.'}>
       <input className="mono" value={d.name} disabled={!isNew} placeholder="tank/media" onChange={(e) => set({ name: e.target.value.trim() })} />
     </Field>
     <Field label="Comment (optional)"><input value={d.comment} maxLength={200} onChange={(e) => set({ comment: e.target.value })} /></Field>
     <div className="row gap wrap">
       {volume
         ? <Field label="Size (GiB)" hint="A volume can grow later, never shrink."><input className="num" type="number" min={1} value={d.size_gib ?? ''} onChange={(e) => set({ size_gib: num(e.target.value) })} /></Field>
-        : <Field label="Quota (GiB)" hint="The most it may take with everything below it. Empty = no limit."><input className="num" type="number" min={1} value={d.quota_gib ?? ''} onChange={(e) => set({ quota_gib: num(e.target.value) })} /></Field>}
+        : <Field label="Quota (GiB)" hint="With everything below it. Empty = no limit."><input className="num" type="number" min={1} value={d.quota_gib ?? ''} onChange={(e) => set({ quota_gib: num(e.target.value) })} /></Field>}
       <Field label="Compression">
         <select value={d.compression} onChange={(e) => set({ compression: e.target.value as NasDatasetSpec['compression'] })}>
           <option value="inherit">as the parent</option><option value="lz4">LZ4 (fast)</option><option value="zstd">ZSTD (smaller)</option><option value="off">off</option>

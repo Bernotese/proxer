@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { fullName, typeFor } from '../pages/dnsRows'
 import type { DnsMachinesOpts, DnsRecordOpts, MachineRef } from '../types'
+import DocsLink from './DocsLink'
 import { Field } from './ui'
 
 const seconds = (v: string) => (v ? Math.max(1, Math.round(Number(v))) : null)
@@ -60,14 +61,14 @@ export function DnsMachinesFields({ rule, zone, onChange }: { rule: DnsMachinesO
   return (
     <>
       <div className="row gap">
-        <Field label="Name pattern" hint={`{name} is the machine’s name, {zone} the zone: web01 becomes ${pattern.replace('{name}', 'web01').replace('{zone}', zone || 'zone')}. Further names per machine: its “Further DNS names”.`}>
+        <Field label="Name pattern" hint={`web01 becomes ${pattern.replace('{name}', 'web01').replace('{zone}', zone || 'zone')}.`}>
           <input className="mono" value={rule.pattern ?? ''} placeholder="{name}.{zone}" onChange={(e) => set({ pattern: e.target.value.trim() })} />
         </Field>
         <Field label="TTL (s)" hint="Empty = the server’s default">
           <input className="num" type="number" min={1} value={rule.ttl ?? ''} onChange={(e) => set({ ttl: seconds(e.target.value) })} />
         </Field>
       </div>
-      <p className="muted small">The address is the first network card’s static address, else the address Proxer last saw; for a physical host it is the host’s own address when that is an IP. A machine without a known address gets no record; the check says so.</p>
+      <p className="muted small">A machine without a known address gets no record; the check says so. <DocsLink to="dnsMachines" /></p>
     </>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Icon } from '../components/icons'
 import { Badge, Card, Empty, ErrorBox, Led } from '../components/ui'
 import { connectionLook, IconTile } from '../components/looks'
@@ -107,7 +108,7 @@ export default function Integrations() {
             {count('warn') > 0 && <span className="fact"><Led tone="warn" /><strong>{count('warn')}</strong> asked again</span>}
             {count('none') > 0 && <span className="fact"><Led tone="none" /><strong>{count('none')}</strong> not known</span>}
             {alerts > 0 && <span className="fact"><Led tone="warn" /><strong>{alerts}</strong> {alerts > 1 ? 'alerts' : 'alert'}</span>}
-          </div> : <p className="muted">What runs outside of Proxer and works together with it: DNS server, reverse proxy, NAS, backup server.</p>}
+          </div> : <p className="muted">DNS server, reverse proxy, NAS, backup server. <DocsLink to="services" /></p>}
         </div>
         {canWrite && (
           <div className="row gap wrap">
@@ -123,7 +124,7 @@ export default function Integrations() {
       {Object.entries(broken).map(([file, why]) => <div key={file} className="error" role="alert"><code>{file}</code> does not load and is ignored: {why}</div>)}
       {rows && rows.length === 0 ? (
         <Card><Empty title="No external service yet" action={canWrite ? connect : undefined}>
-          Is there a DNS server, Nginx Proxy Manager or a TrueNAS in your network already? Connect it: Proxer says when it stops answering, and can keep your DNS records, proxy hosts and shares on it. It stays where it runs.
+          Connect what runs in your network already. Proxer says when it stops answering, and can keep DNS records, proxy hosts and shares on it.
         </Empty></Card>
       ) : rows && (
         <Card>

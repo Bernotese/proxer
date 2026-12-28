@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ask } from '../components/Confirm'
+import DocsLink from '../components/DocsLink'
 import { seen } from '../answers'
 import { api } from '../api'
 import { Icon } from '../components/icons'
@@ -56,7 +57,7 @@ export default function Deletions() {
       <header className="page-head">
         <div>
           <h1>Deletions</h1>
-          <p>What an API token wants to delete. Approving sends exactly this request, once.</p>
+          <p>What an API token wants to delete. Approving does it, once. <DocsLink to="deletions" /></p>
         </div>
       </header>
       <ErrorBox error={error} />

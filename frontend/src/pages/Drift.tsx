@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api, type ApiError } from '../api'
+import DocsLink from '../components/DocsLink'
 import GoodToKnow from '../components/GoodToKnow'
 import { show } from '../components/PlanTable'
 import RunButtons from '../components/RunButtons'
@@ -51,7 +52,7 @@ export default function DriftPage({ only }: { only?: string }) {
       <header className="page-head">
         <div>
           <h1>Drift</h1>
-          <p>Where the machines differ from what is saved. Adopt writes it into the spec, revert and fix undo it on the machine.</p>
+          <p>Where the machines differ from what is saved. <DocsLink to="drift" /></p>
         </div>
         <RunButtons />
       </header>

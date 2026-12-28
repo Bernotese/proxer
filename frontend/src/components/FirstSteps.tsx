@@ -25,7 +25,7 @@ export default function FirstSteps({ hardware = false, steps = false }: { hardwa
   const images = <button key="images" className={first ? 'primary' : undefined} onClick={() => go('/images')}>{first ? 'Build an image first' : 'Go to images'}</button>
   const list: [boolean | null, string, string, string][] = [
     [added, 'Add an OS image', 'from the hub, on the page Images', '#/images'],
-    [image, 'Build it once', 'Proxer downloads it and turns it into a template on Proxmox', '#/images'],
+    [image, 'Build it once', 'into a template on Proxmox', '#/images'],
     [false, 'Create the first machine', 'size it, pick the image and the modules to install', '#/vms/new'],
   ]
   const next = list.findIndex(([done]) => !done)

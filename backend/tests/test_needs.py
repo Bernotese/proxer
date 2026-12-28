@@ -1,6 +1,7 @@
 """What each function needs, and what is missing (needs.py, GET /api/needs)."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -10,9 +11,10 @@ from fakepbs import FakePBS
 from test_access import group, team, vm  # noqa: F401
 from test_api import env  # noqa: F401
 
+from proxer.config import DOCS_SITE
 from proxer.engine import restoretest
 from proxer.models import App
-from proxer.needs import DOCS, FEATURES, LIMITED, Checker, need, state_of
+from proxer.needs import FEATURES, LIMITED, Checker, need, state_of
 from proxer.proxmox import ProxmoxError
 
 GUIDE = Path(__file__).parents[2] / "docs" / "user-guide.md"
@@ -82,10 +84,18 @@ def test_the_guide_has_every_function():
     text = GUIDE.read_text()
     anchors = {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in re.findall(r"^#+ (.+)$", text, re.M)}
     table = text.split("### What needs what", 1)[1].split("\n### ", 1)[0]
+    rows = dict(re.findall(r"^\| \[([^\]]+)\]\(#([^)]+)\) \|", table, re.M))
+    assert set(rows) == {f.title for f in FEATURES.values()}
+    for title, anchor in rows.items():
+        assert anchor in anchors, f"{title}: no heading for #{anchor}"
+
+
+def test_every_function_links_to_a_page_of_the_documentation():
+    """Whether the page and its heading exist is what `npm run docs:check` (frontend/) looks up."""
+    targets = json.loads((GUIDE.parents[1] / "frontend" / "src" / "docTargets.json").read_text())
+    assert targets["base"] == DOCS_SITE
     for ident, f in FEATURES.items():
-        assert f.doc in anchors, f"{ident}: no heading for #{f.doc}"
-        assert f"| [{f.title}](#{f.doc}) |" in table, f"{ident} is not in the table"
-    assert DOCS.endswith("docs/user-guide.md")
+        assert re.fullmatch(r"([a-z0-9-]+/)+(#[a-z0-9-]+)?", f.doc), f"{ident}: {f.doc}"
 
 
 def test_state():

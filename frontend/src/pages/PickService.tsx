@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { connectionLook, IconTile } from '../components/looks'
 import { ErrorBox, ReadOnlyNote } from '../components/ui'
 import { useRole } from '../me'
@@ -8,11 +9,11 @@ import type { IntegrationType } from '../types'
 
 /** What a kind of service is for, in the order of the page. The first capability a type has names its group. */
 const GROUPS: [capability: string, title: string, what: string][] = [
-  ['dns', 'DNS server', 'Proxer keeps the names of your machines and apps on it, and leaves every other record alone.'],
-  ['proxy', 'Reverse proxy', 'Proxer publishes your apps on it, with their certificates. Existing proxy hosts can be taken over.'],
-  ['nas', 'NAS', 'See pools, disks and alerts, and share folders with your machines.'],
+  ['dns', 'DNS server', 'Names for your machines and apps. Other records are left alone.'],
+  ['proxy', 'Reverse proxy', 'Addresses for your apps, with their certificates.'],
+  ['nas', 'NAS', 'Pools, disks and alerts, and folders for your machines.'],
   ['backup', 'Backup server', 'The backups of your machines, their retention and their checks.'],
-  ['watch', 'Anything else', 'An app on the NAS, an NFS server, a printer: Proxer asks whether it answers and says when it stops. No credentials.'],
+  ['watch', 'Anything else', 'Proxer asks whether it answers and says when it stops. No credentials.'],
 ]
 
 /** The first step of connecting something that runs already: what is it? */
@@ -28,7 +29,7 @@ export function PickService() {
         <div>
           <p className="muted small"><a href="#/integrations">External services</a> /</p>
           <h1>Connect a service</h1>
-          <p className="muted">What runs already? It does not matter where: on your NAS, on another computer or in the cloud. Nothing is installed or changed on it by connecting.</p>
+          <p className="muted">What runs already, here or in the cloud? Connecting changes nothing on it. <DocsLink to="services" /></p>
         </div>
       </header>
       <ErrorBox error={error} />

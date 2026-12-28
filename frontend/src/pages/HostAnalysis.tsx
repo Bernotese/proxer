@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import DocsLink from '../components/DocsLink'
 import NeedsModule from '../components/NeedsModule'
 import { api } from '../api'
 import { Icon } from '../components/icons'
@@ -67,7 +68,7 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
       {canWrite && <button disabled={busy || !connected} title={blocked ?? 'Read installed packages, services and containers over SSH; changes nothing on the host'} onClick={analyze}>
         <Icon name="search" />{busy ? 'Analysing…' : data ? 'Analyse again' : 'Analyse applications'}</button>}
     </>}>
-      <p className="muted small">Finds software that is already there and that Proxer has a module for, and Docker Compose stacks. It only reads, and it runs only when you press the button: adding, checking or updating a host never starts it.</p>
+      <p className="muted small">Finds software Proxer has a module for, and Docker Compose stacks. It only reads. <DocsLink to="hostAnalysis" /></p>
       {busy && <p role="status"><Led tone="busy" /> Reading the host. This can take up to a minute.</p>}
       <ErrorBox error={error} />
       {!connected && !data && <p className="muted small">Available once the connection check has worked.</p>}
@@ -75,7 +76,7 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
         <div className="host-done" role="status">
           <span className="row gap center wrap"><Led tone="ok" /><strong>Written to the spec: {[...done.modules, ...done.stacks].join(', ') || 'nothing'}.</strong><span>Nothing has changed on {name} yet.</span></span>
           {done.secrets.length > 0 && <span className="small">Moved to the secret store: {done.secrets.map((s, i) => <span key={s}>{i > 0 && ', '}<a href={`#/secrets/${s}`}>{s}</a></span>)}</span>}
-          <span className="small">Run a check next: it lists what each module would change. A module can replace an existing configuration, so set its inputs above until the check shows what you want, then configure.</span>
+          <span className="small">Run a check next: a module can replace an existing configuration. Set its inputs above until the check shows what you want, then roll out.</span>
           {canWrite && <div className="row gap"><button className="primary" disabled={dirty} title={dirty ? 'Save your changes first' : undefined} onClick={() => run('check')}><Icon name="eye" />Run a check</button></div>}
         </div>
       )}
@@ -107,7 +108,7 @@ export default function HostAnalysis({ name, connected, saved, dirty, onImported
           <div className="host-import">
             {needsCompose
               ? <span className="warn-text small" id="import-locked">Stacks cannot be imported yet: the module <code>compose-app</code> is not in the workspace. Install it above, or untick the stacks.</span>
-              : <span className="muted small">An import only writes the spec. Nothing changes on the host until you roll out its software.</span>}
+              : <span className="muted small">Nothing changes on the host until you roll out its software.</span>}
             <button className="primary" disabled={!count || dirty || needsCompose} aria-describedby={needsCompose ? 'import-locked' : undefined}
               title={needsCompose ? 'Install the module compose-app first: imported stacks run through it' : dirty ? 'Save your changes first: the import adds to the saved host' : undefined} onClick={() => setConfirm(true)}>
               {count ? `Import ${[mods.size && plural(mods.size, 'module'), stacks.size && plural(stacks.size, 'stack')].filter(Boolean).join(' and ')}…` : 'Import…'}</button>
@@ -131,7 +132,7 @@ function StackRow({ s, canWrite, picked, onToggle }: { s: AnalysisStack; canWrit
         <span className="muted mono host-path">{s.files.join(', ') || s.folder}</span>
         {s.services.map((c) => <Container key={c.name} c={c} />)}
         {!s.in_spec && s.importable && <span className="muted">becomes the module <code>{s.module}</code>{s.env_file && <>; its <code>.env</code> file goes to the secret store</>}</span>}
-        {!s.in_spec && !s.importable && s.conflicts.length === 0 && <span className="muted">Imported before as the module <code>{s.module}</code>. Select it under Modules above to run it here again.</span>}
+        {!s.in_spec && !s.importable && s.conflicts.length === 0 && <span className="muted">Imported before as <code>{s.module}</code>. Select it under Modules above.</span>}
         {s.conflicts.map((c) => <span key={c} className={s.importable ? 'warn-text' : 'bad-text'}>{c}</span>)}
       </div>
       {s.in_spec ? <Badge tone="ok">in the spec</Badge> : !s.importable && <Badge tone="warn">cannot be imported</Badge>}
@@ -183,7 +184,7 @@ function ImportDialog({ name, modules, stacks, onClose, onDone }: {
         {stacks.length > 0 && <div><div className="field-label">Stacks turned into modules of your own</div><div className="chips">{stacks.map((s) => <span key={s.name} className="chip">{s.name} → {s.module}</span>)}</div>
           <p className="muted small">{stacks.some((s) => s.env_file) && <>Each <code>.env</code> file goes to the secret store, not into git. </>}After the software is rolled out the stacks run from <code>/opt/stacks/&lt;name&gt;</code>; the old folders stay.</p></div>}
         <p><strong>This only writes the spec.</strong> Nothing changes on {name} until you roll out its software.</p>
-        <div className="warn small" role="note">Run “Check software” before the first rollout. A module brings its own configuration and can replace the one that is on the machine now.</div>
+        <div className="warn small" role="note">Run “Check software” before the first rollout. A module can replace the configuration that is on the machine now.</div>
       </div>
       <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
         <button onClick={onClose}>Cancel</button>

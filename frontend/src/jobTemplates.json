@@ -1,7 +1,7 @@
 [
   {
     "title": "Nightly update check",
-    "text": "Looks for pending packages, newer container images and known vulnerabilities on every machine. Installs nothing.",
+    "text": "Looks for updates and known vulnerabilities every night. Installs nothing.",
     "main": "updates",
     "told_by": ["updates"],
     "job": {
@@ -14,7 +14,7 @@
   },
   {
     "title": "Weekly upgrade with a pilot machine",
-    "text": "Installs updates every Sunday: one machine first, the others one by one once it is healthy. A disk that is almost full stops it before.",
+    "text": "Installs updates every Sunday: one machine first, then the others one by one.",
     "main": "upgrade",
     "told_by": ["run_failed"],
     "job": {
@@ -31,7 +31,7 @@
   },
   {
     "title": "Backup of all machines with a restore test",
-    "text": "Backs up every machine each night, then restores one backup as an isolated copy to see that it works: the machine that has waited longest.",
+    "text": "Backs up every machine each night, then tests one of the backups.",
     "main": "vm-backup",
     "told_by": ["backup_failed", "run_failed"],
     "job": {
@@ -47,7 +47,7 @@
   },
   {
     "title": "Renew certificates and roll them out",
-    "text": "Renews the certificates that are due, then brings them to the machines that use them and to the reverse proxy.",
+    "text": "Renews what is due and brings it to the machines and the reverse proxy.",
     "main": "certificate",
     "told_by": ["certificate_failed", "run_failed"],
     "machines_with": "ssl",
@@ -67,7 +67,7 @@
   },
   {
     "title": "Disk space",
-    "text": "Looks every hour how full the disks of the machines and the storages of Proxmox are, and fails from 85%.",
+    "text": "Looks every hour how full disks and storages are, and fails from 85%.",
     "main": "space-check",
     "told_by": ["space_low", "run_failed"],
     "job": {

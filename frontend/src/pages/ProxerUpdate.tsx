@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Icon } from '../components/icons'
 import { headline, updateRows } from '../components/updateCheck'
 import { Card, ErrorBox, Led, Modal, PageSkeleton, ReadOnlyNote } from '../components/ui'
@@ -101,7 +102,7 @@ export default function ProxerUpdate() {
               </div></li>
             ))}
           </ul>
-          <p className="small"><a href={st.procedure.docs} target="_blank" rel="noreferrer">Updating Proxer in the user guide</a></p>
+          <p className="small"><DocsLink href={st.procedure.docs} about="updating Proxer" /></p>
         </details></section>
       </div>
       {asking && <Confirm onClose={() => setAsking(false)} load={load} onStarted={(r) => { setAsking(false); setRun(r) }} />}
@@ -249,7 +250,7 @@ function Progress({ first, onEnd }: { first: UpdateRun; onEnd: (r: UpdateRun) =>
       <Card title={<><Led tone="busy" /> Updating {run.from} to {run.to}</>}>
         <p role="status"><strong>{step}</strong></p>
         {away === 'long'
-          ? <p className="warn-text">Proxer has not answered for more than five minutes. In the container, <code>journalctl -u proxer-self-update</code> says how the update goes. If it does not go on, restart the container and open this page again. If Proxer does not start any more, <code>proxer-rollback</code> goes back to the newest rollback point: it names the version and the date and asks first.</p>
+          ? <p className="warn-text">Proxer has not answered for more than five minutes. In the container, <code>journalctl -u proxer-self-update</code> says how the update goes. If it is stuck, restart the container and open this page again. If Proxer does not start any more, run <code>proxer-rollback</code> there to go back.</p>
           : <p className="muted">{away === 'yes' ? 'It does not answer for a moment. This page goes on by itself.' : 'You can close this page: the update goes on without it.'}</p>}
         {run.log && <pre ref={log} className="code log" tabIndex={0} aria-label="Log of the update">{run.log}</pre>}
       </Card>

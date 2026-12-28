@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'reac
 import { seen } from '../answers'
 import { api } from '../api'
 import { plural } from '../hub'
+import DocsLink from '../components/DocsLink'
 import GoodToKnow from '../components/GoodToKnow'
 import { copyText } from '../copy'
 import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
@@ -118,7 +119,7 @@ export default function Backups() {
           : (
             <Card>
               <Empty title="No backup server yet" action={canWrite ? <button className="primary" onClick={() => setForm(true)}>Set up a backup server…</button> : <ReadOnlyNote role={role} />}>
-                Proxer can set up Proxmox Backup Server on a small virtual machine, with the backups on your NAS. Updates of apps need one. Runs already? <a href="#/integrations/new/pbs">Connect it</a> instead.
+                Proxer can set one up on a small VM, with the backups on your NAS. Updates of apps need one. Runs already? <a href="#/integrations/new/pbs">Connect it</a> instead. <DocsLink to="backupServer" />
               </Empty>
             </Card>
           ))}
@@ -135,7 +136,7 @@ export default function Backups() {
       <header className="page-head">
         <div>
           <h1>Backups</h1>
-          <p>Whole machines, backed up by Proxmox, best to a Proxmox Backup Server.</p>
+          <p>Whole machines, backed up by Proxmox. <DocsLink to="backups" /></p>
         </div>
         <div className="row gap">
           <button disabled={loading} onClick={() => { setLoading(true); setAsked((n) => n + 1); void load(true) }}>{loading ? 'Reading…' : 'Refresh'}</button>
@@ -219,24 +220,24 @@ function PlainStorages({ storages, place, all, commands, jobs, unscheduled, onPl
   return (
     <Card title="Without a backup server" actions={onRun && place && all && <button title={`Back up every machine to ${place.name} now, one after the other`} onClick={onRun}><Icon name="play" />Back up all now</button>}>
       <div className="stack">
-        <p>Proxmox can also write whole archives to one of its storages. They need more space, and nothing verifies them.</p>
+        <p>Archives on a storage of Proxmox need more space, and nothing verifies them. <DocsLink to="backupWithoutServer" /></p>
         {place ? <>
           {storages.length > 1
             ? <Field label="Storage" hint="Where “Back up all now” and “Back up now” on this page write to"><select value={place.name} onChange={(e) => onPlace(e.target.value)}>{storages.map((s) => <option key={s.name}>{s.name}</option>)}</select></Field>
-            : <p>The storage <strong>{place.name}</strong> may hold backups. The backups started on this page go there.</p>}
-          {!all && <p className="warn small"><Icon name="alert" size={13} /><span>Only {place.nodes.join(', ')} can use {place.name}, and some machines run on other nodes. They cannot be backed up there, so this page offers no backup of all machines at once.</span></p>}
+            : <p>Backups started on this page go to <strong>{place.name}</strong>.</p>}
+          {!all && <p className="warn small"><Icon name="alert" size={13} /><span>Only {place.nodes.join(', ')} can use {place.name}. Machines on other nodes cannot be backed up there, so there is no backup of all at once.</span></p>}
           {jobs.length > 0 && <p><Led tone={unscheduled ? 'warn' : 'ok'} /> On a schedule: {jobs.map((j, i) => <span key={j.id}>{i > 0 && ', '}<a href={`#/jobs/def/${encodeURIComponent(j.id)}`}>{j.name}</a></span>)}{unscheduled > 0 && `, but not for ${plural(unscheduled, 'machine')} (the column Schedule below says which)`}.</p>}
           {(jobs.length === 0 || unscheduled > 0) && all && onNightly && (
               <div className="row gap center wrap">
                 <button onClick={onNightly}><Icon name="clock" />Back up every night to {place.name}</button>
-                <span className="muted small">Creates the job “Nightly backup” for all machines, at 01:00. It can be changed like every other job.</span>
+                <span className="muted small">Creates the job “Nightly backup” for all machines, at 01:00.</span>
               </div>
             )}
           {command && <details><summary>Proxmox refuses the backup?</summary><GrantCommand storage={place.name} command={command} /></details>}
           <details><summary>Another storage?</summary><StorageSteps /></details>
           <details><summary>Another schedule, and old backups</summary><ul className="plain-list">
             <li><strong>Another time or only some machines:</strong> <a href="#/jobs/new">create a job</a> with the step “Machine backup”, <strong>{place.name}</strong> as its storage in Proxmox, and a time.</li>
-            <li><strong>Old backups:</strong> Proxer deletes none, and a full storage stops the next backup. Thin them out in Proxmox, for example with <code>pvesm prune-backups {place.name} --keep-last 7</code> as a cron job of root on the Proxmox host. It covers every backup on this storage, also those of machines Proxer does not manage.</li>
+            <li><strong>Old backups:</strong> Proxer deletes none, and a full storage stops the next backup. Thin them out on the Proxmox host, for example with <code>pvesm prune-backups {place.name} --keep-last 7</code>. It covers every backup on this storage, also those of machines Proxer does not manage.</li>
           </ul></details>
         </> : <NoStorage />}
       </div>
@@ -247,8 +248,8 @@ function PlainStorages({ storages, place, all, commands, jobs, unscheduled, onPl
 function GrantCommand({ storage, command }: { storage: string; command: string }) {
   return (
     <div className="stack tight">
-      <p className="muted small">Proxer needs the right to make backups and to write to {storage}. Run this once as root on the Proxmox host.
-        {command.includes(' /vms ') ? <> <strong>It covers every machine on Proxmox</strong>, because no pool is set under Settings. With a pool it would cover only the machines in it.</> : ' It covers the machines in Proxer’s pool and this one storage.'}</p>
+      <p className="muted small">Run this once as root on the Proxmox host. It lets Proxer make backups and write to {storage}.
+        {command.includes(' /vms ') ? <> <strong>It covers every machine on Proxmox</strong>, because no pool is set under Settings.</> : ' It covers the machines in Proxer’s pool and this one storage.'}</p>
       <pre className="code">{command}</pre>
     </div>
   )
@@ -341,8 +342,8 @@ function Guide({ guide, canWrite, onRun, onJob }: { guide: BackupGuide; canWrite
   const auto = guide.steps.filter((s) => ['nas', 'machine', 'server'].includes(s.id) && s.state !== 'done')
   const next = guide.steps.find((s) => s.state !== 'done')
   return (
-    <Card title={`Setup of ${guide.name}`} actions={canWrite && guide.job && auto.length > 0 && <button className="primary" title="Runs the job that builds everything Proxer can build itself. It can run again at any time." onClick={() => onJob(guide.job!)}><Icon name="play" />Build it</button>}>
-      <p className="muted small">{guide.job && <>What Proxer builds is in the job <a href={`#/jobs/def/${encodeURIComponent(guide.job)}`}>{guide.job}</a>. </>}Every step is checked again every {POLL_MS / 1000} seconds. The first run takes a while: a new datastore starts with 65536 folders, which can take up to an hour on hard disks.</p>
+    <Card title={`Setup of ${guide.name}`} actions={canWrite && guide.job && auto.length > 0 && <button className="primary" title="Runs the job. It can run again at any time." onClick={() => onJob(guide.job!)}><Icon name="play" />Build it</button>}>
+      <p className="muted small">{guide.job && <>Built by the job <a href={`#/jobs/def/${encodeURIComponent(guide.job)}`}>{guide.job}</a>. </>}The first run can take up to an hour on hard disks. This page asks again every {POLL_MS / 1000} seconds. <DocsLink to="backupServer" /></p>
       <ol className="guide">
         {guide.steps.map((s) => (
           <li key={s.id}>
@@ -381,7 +382,7 @@ function HostCommand({ command, secret, canWrite }: { command: string; secret: s
       <div className="row gap center wrap">
         <button type="button" className="small" onClick={() => copyText(command).then(() => done('command')).catch((e) => setError((e as Error).message))}><Icon name={copied === 'command' ? 'check' : 'copy'} size={13} />{copied === 'command' ? 'Copied' : '1. Copy the command'}</button>
         {secret && canWrite && <button type="button" className="small" title={`The value of the secret ${secret}. The command asks for it.`} onClick={password}><Icon name={copied === 'password' ? 'check' : 'copy'} size={13} />{copied === 'password' ? 'Copied' : '2. Copy the password'}</button>}
-        <span className="muted small">It creates a role that may only make backups, gives it to Proxer for its own machines, and adds the backup server as a storage.</span>
+        <span className="muted small">It lets Proxer back up its own machines and adds the backup server as a storage.</span>
       </div>
       {error && <span className="bad-text small" role="alert">{error}</span>}
     </div>
@@ -435,15 +436,15 @@ export function SetupForm({ nas, place, onCancel, onDone }: { nas: BackupSetup['
     <Card title="Set up a backup server">
       <form className="form setup-form" onSubmit={(e) => { e.preventDefault(); void save(true) }}>
         <ErrorBox error={error} />
-        <p className="muted">Two things work together: your <strong>NAS</strong> only holds the files. The <strong>backup server</strong> is a new virtual machine on Proxmox that takes the backups and writes them there.</p>
+        <p className="muted">The <strong>backup server</strong> is a new VM on Proxmox. It writes the backups to your <strong>NAS</strong>. <DocsLink to="backupServer" /></p>
         <div className="setup-cols">
           <div className="stack">
             <section className="stack tight" aria-labelledby="setup-1">
               <h3 id="setup-1">1. On the NAS: a share for the backups</h3>
               <label className="setup-choice"><input type="radio" name="where" checked={where === 'nas'} disabled={!nas.length} onChange={() => setWhere('nas')} />
-                <span><strong>Create a new share on TrueNAS</strong><span className="muted small">It does not have to exist. Proxer creates the dataset and the NFS share, and lets only the backup server in.{!nas.length && <> For this, <a href="#/integrations/new/truenas">connect TrueNAS</a> first.</>}</span></span></label>
+                <span><strong>Create a new share on TrueNAS</strong><span className="muted small">Proxer creates the dataset and a share only the backup server may mount.{!nas.length && <> For this, <a href="#/integrations/new/truenas">connect TrueNAS</a> first.</>}</span></span></label>
               <label className="setup-choice"><input type="radio" name="where" checked={where === 'nfs'} onChange={() => setWhere('nfs')} />
-                <span><strong>Use an NFS share that exists</strong><span className="muted small">You have created it on the NAS already. Proxer changes nothing there.</span></span></label>
+                <span><strong>Use an NFS share that exists</strong><span className="muted small">Proxer changes nothing on the NAS.</span></span></label>
               {where === 'nas' ? (
                 <div className="row gap wrap">
                   {nas.length > 1 && <Field label="NAS"><select value={conn} onChange={(e) => pickNas(e.target.value)}>{nas.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</select></Field>}
@@ -458,7 +459,7 @@ export function SetupForm({ nas, place, onCancel, onDone }: { nas: BackupSetup['
             </section>
             <section className="stack tight" aria-labelledby="setup-2">
               <h3 id="setup-2">2. On Proxmox: the machine of the backup server</h3>
-              <p className="muted small">Proxer creates it: {MACHINE.cores} cores, {MACHINE.memory} GB memory, {MACHINE.disk} GB disk, Debian 13 with Proxmox Backup Server.</p>
+              <p className="muted small">{MACHINE.cores} cores, {MACHINE.memory} GB memory, {MACHINE.disk} GB disk, Debian 13.</p>
               <div className="row gap wrap">
                 <Field label="Name"><input className="mono" value={name} onChange={(e) => setName(e.target.value.trim().toLowerCase())} /></Field>
                 <Field label="Fixed address" hint="A free one, with the prefix length"><input className="mono" value={address} placeholder="192.168.1.50/24" onChange={(e) => setAddress(e.target.value.trim())} /></Field>
@@ -493,12 +494,12 @@ export function SetupForm({ nas, place, onCancel, onDone }: { nas: BackupSetup['
             <PlanPart title="Job backup-machines" when={describeCron(schedule)}>
               <PlanLine where="Proxmox">Backs up all machines to {name || 'pbs'}</PlanLine>
             </PlanPart>
-            <p className="muted small">Both jobs are under Jobs afterwards. The share and the numbers above are in them: change them there and run the job again.</p>
+            <p className="muted small">To change it later, edit the two jobs under Jobs.</p>
           </aside>
         </div>
         <div className="row gap wrap center">
           <button className="primary" disabled={!ready || !!saving}>{saving === 'build' ? 'Starting…' : 'Create and start now'}</button>
-          <button type="button" disabled={!ready || !!saving} title="Writes the jobs and shows them. Nothing is created on Proxmox or the NAS until you run the job." onClick={() => save(false)}>{saving === 'save' ? 'Saving…' : 'Create the jobs only'}</button>
+          <button type="button" disabled={!ready || !!saving} title="Nothing is created on Proxmox or the NAS until you run the job." onClick={() => save(false)}>{saving === 'save' ? 'Saving…' : 'Create the jobs only'}</button>
           <button type="button" onClick={onCancel}>Cancel</button>
         </div>
       </form>

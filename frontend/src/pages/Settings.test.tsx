@@ -123,7 +123,7 @@ describe('Settings: the form', () => {
       node.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(select('Storage')).toBeFalsy()  // the lists are those of pve
-    expect(document.body.textContent).toContain('the lists are those of pve')
+    expect(document.body.textContent).toContain('Type storage and bridge by hand')
     await act(async () => { button('Discard')!.click() })
     expect(select('Storage')).toBeTruthy()
   })

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ask } from './Confirm'
+import DocsLink from './DocsLink'
 import { api } from '../api'
 import type { EnvSubjects, MachineAccess, MachineGroup, MachineRight, MachineRef } from '../types'
 import { Icon } from './icons'
@@ -32,7 +33,7 @@ export function MachineGroups() {
   return (
     <Card title="Machine groups" actions={<button onClick={() => setEdit('new')}><Icon name="plus" />Add group</button>}>
       <ErrorBox error={error} />
-      <p className="muted small">Users and API tokens reach every machine, within their role. Whoever is in a group reaches only the machines of their groups. Admins are never limited.</p>
+      <p className="muted small">Whoever is in a group reaches only its machines. Everyone else reaches all. <DocsLink to="machineGroups" /></p>
       {!data ? !error && <p className="muted">Loading…</p> : data.groups.length === 0 ? <p className="muted">No groups yet.</p> : (
         <table className="table fold">
           <thead><tr><th>Group</th><th>Machines</th><th>Access</th><th><span className="sr-only">Actions</span></th></tr></thead>
@@ -93,7 +94,7 @@ function GroupEditor({ initial, taken, machines, subjects, onClose, onDone }: {
         </div>
         <div>
           <span className="field-label">Access</span>
-          <p className="muted small"><strong>read</strong> sees the machine, <strong>run</strong> also changes its size and software and starts runs, <strong>delete</strong> destroys or replaces it and takes it out of the spec. The role still applies: a viewer only reads.</p>
+          <p className="muted small"><strong>read</strong> sees the machine, <strong>run</strong> also changes its size and software and starts runs, <strong>delete</strong> also destroys or replaces it. The role still applies: a viewer only reads.</p>
           {g.access.length === 0 && <p className="small">Nobody yet.</p>}
           <table className="table small"><tbody>
             {g.access.map((a) => (

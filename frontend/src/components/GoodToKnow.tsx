@@ -1,5 +1,6 @@
 import { blocker, missing, useNeeds } from '../needs'
 import type { Feature, Need } from '../types'
+import DocsLink from './DocsLink'
 import { Led } from './ui'
 
 const lamp = (n: Need) => (n.state === 'ok' ? 'ok' : n.state === 'unknown' ? 'none' : n.required ? 'warn' : 'off')
@@ -27,7 +28,7 @@ export function FeatureFacts({ f }: { f: Feature }) {
     <div className="need-facts">
       <div><h4>What it needs</h4><NeedList needs={f.needs} />{f.without && <p className="muted small">Without it: {f.without}</p>}</div>
       <div><h4>Good to know</h4><ul className="need-notes">{f.notes.map((n) => <li key={n}>{n}</li>)}</ul>
-        <p className="small"><a href={f.doc} target="_blank" rel="noreferrer">Read more in the user guide</a></p></div>
+                <p className="small"><DocsLink href={f.doc} about={f.title} /></p></div>
     </div>
   )
 }

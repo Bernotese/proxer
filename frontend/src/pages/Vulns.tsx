@@ -1,5 +1,6 @@
 import { Fragment, useMemo, useState } from 'react'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Badge, Card, ErrorBox, Led, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
 import { go } from '../router'
@@ -78,7 +79,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
   if (list.length === 0) {
     return (
       <Card title="Known vulnerabilities">
-        <p className="muted">No scan yet. <strong>Check all for updates</strong> reads the installed packages and the images of running containers and matches them against OSV.dev (Debian, Ubuntu and Alpine security trackers).</p>
+        <p className="muted">No scan yet. <strong>Check all for updates</strong> compares packages and container images with OSV.dev. <DocsLink to="vulnerabilities" /></p>
       </Card>
     )
   }
@@ -99,8 +100,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
       </Card>
 
       <Card title="Proposed updates" actions={<span className="muted small">nothing is installed until you confirm</span>}>
-        <p className="muted small">Like a dependency bot: each row is an update that closes known vulnerabilities. Packages are upgraded one by one
-          (<code>apt-get install --only-upgrade</code>), container images through their compose stack (<code>pull</code> + <code>up -d</code>).</p>
+        <p className="muted small">Each row is an update that closes known vulnerabilities. <DocsLink to="vulnerabilities" /></p>
         {list.every((r) => proposals(r).length === 0) && <p className="muted">No update available that fixes a known vulnerability.</p>}
         {list.map((r) => {
           const props = proposals(r)
@@ -139,7 +139,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
 
       {kernels.length > 0 && (
         <Card title="Linux kernel" actions={<span className="muted small">only the running kernel counts</span>}>
-          <p className="muted small">A kernel is fixed by installing a newer one and rebooting into it. Proxer compares the running kernel with what the kernel meta package would install; older kernels that are still installed are ignored.</p>
+          <p className="muted small">Fixed by installing a newer kernel and rebooting into it.</p>
           {kernels.map((r) => <KernelRow key={r.vm} vm={r.vm} kernel={r.kernel!} findings={r.findings.filter((f) => f.kernel)} minSev={minSev} />)}
         </Card>
       )}
@@ -220,7 +220,7 @@ function KernelRow({ vm, kernel, findings, minSev }: { vm: string; kernel: VulnK
         {pending > 0 && <Badge tone="warn">{pending} fix released, not installable yet</Badge>}
         {none > 0 && <Badge tone="off">{none} no fix yet</Badge>}
       </button>
-      {kernel.meta.length === 0 && <div className="warn small vul-kernel-note">No kernel meta package (such as <code>linux-image-generic</code> or <code>linux-image-amd64</code>) is installed, so new kernels never arrive with an upgrade. Install one to get kernel fixes.</div>}
+      {kernel.meta.length === 0 && <div className="warn small vul-kernel-note">No kernel meta package (such as <code>linux-image-generic</code> or <code>linux-image-amd64</code>) is installed, so upgrades bring no new kernel. Install one to get fixes.</div>}
       {kernel.reboot && <div className="warn small vul-kernel-note">Kernel {kernel.newest} is installed, but {kernel.version} is still running: reboot the machine.</div>}
       {open && (
         <div className="vul-kernel-list">

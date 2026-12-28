@@ -180,6 +180,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/answers.ts         The last answers of the lists: `seen(url)` is what a page starts with, forgotten with every write
   src/motion.ts          The sliding marker of tabs and side bar, the fade of a new page
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
+  src/docTargets.json    Every page of the documentation the UI links to; docs.ts reads it, components/DocsLink.tsx is the link.
+                         A text that explains belongs there, not on the page (docs/ui-design.md, "Texts and the documentation")
   src/hub.ts             Hub helpers (state of a module, version compare, useHub); the hub UI is pages/Hub.tsx
                          (catalog view, preview/update/remove/upload dialogs) and components/Setup.tsx (first login)
   src/jobActions.json    The actions of a job step in groups, one line each; src/jobTemplates.json: the templates of "New job"
@@ -239,6 +241,7 @@ npm run lint                           # oxlint
 npx tsc -b                             # type check
 npm test                               # Vitest (src/**/*.test.ts(x), happy-dom); npx vitest = watch mode
 npm run build                          # tsc + vite build into backend/proxer/static
+npm run docs:check                     # do the linked pages of the documentation exist (network, or a path to its dist)
 
 # dev servers (repo root)
 make passwd                            # admin password for the dev backend (./dev-config)

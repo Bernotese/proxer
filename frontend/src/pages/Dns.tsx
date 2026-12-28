@@ -5,6 +5,7 @@ import { Badge, Card, ErrorBox, Field, Led, Modal, type Tone } from '../componen
 import { Icon } from '../components/icons'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { DnsMachinesFields, DnsRecordFields } from '../components/DnsFields'
+import DocsLink from '../components/DocsLink'
 import { HostPicker } from '../components/HostPicker'
 import { MoveToJob } from '../components/MoveToJob'
 import { hrefOf } from '../machines'
@@ -19,11 +20,11 @@ import { when } from './jobUtils'
 
 /** What the diff calls a record, in the words and lamps of the UI. */
 const STATUS: Record<DnsRowStatus, { tone: Tone | 'none'; word: string; help: string }> = {
-  conflict: { tone: 'bad', word: 'conflict', help: 'A record with this name exists, has another value and is not Proxer’s. It is left alone until you take it over.' },
+  conflict: { tone: 'bad', word: 'conflict', help: 'It exists with another value and is not Proxer’s. It is left alone until you take it over.' },
   create: { tone: 'warn', word: 'missing', help: 'Not on the server yet. An apply creates it.' },
   update: { tone: 'drift', word: 'different', help: 'Proxer’s record has another value. An apply updates it.' },
   delete: { tone: 'warn', word: 'to remove', help: 'Proxer created it and nothing wants it any more. An apply removes it.' },
-  unchecked: { tone: 'none', word: 'not checked', help: 'Saved since the last check, so not compared with the server yet. “Apply” puts it there; “Check” only compares.' },
+  unchecked: { tone: 'none', word: 'not checked', help: 'Not compared with the server yet. “Apply” puts it there; “Check” only compares.' },
   ok: { tone: 'ok', word: 'ok', help: 'On the server as wanted.' },
   foreign: { tone: 'off', word: 'foreign', help: 'Another record in the zone. Proxer never touches it.' },
 }
@@ -86,8 +87,8 @@ export default function Dns({ only }: { only?: string }) {
   return (
     <>
       <ConnectionPage title="DNS records" path="dns" only={only} data={data} kind="dns"
-        intro="The names of your machines and apps on your DNS servers."
-        empty={{ title: 'No DNS server connected', text: 'Connect Pi-hole, AdGuard Home, Technitium, UniFi or Cloudflare, and Proxer keeps a record for every machine up to date.' }}
+        intro={<>The names of your machines and apps on your DNS servers. <DocsLink to="dns" /></>}
+        empty={{ title: 'No DNS server connected', text: 'Pi-hole, AdGuard Home, Technitium, UniFi or Cloudflare: Proxer keeps a record for every machine up to date.' }}
         help={{ check: 'Compare the records on the server with what Proxer wants. Changes nothing.', apply: 'Create and update the records; remove Proxer’s own that are no longer wanted. Conflicts are left alone.' }}
         primary={<button className="primary" onClick={() => setEditing({ conn: first, index: -1, record: { name: '' } })}><Icon name="plus" />New record</button>}>
         {(d) => <Zone detail={d} machines={machines} onEdit={(r) => edit(d, r)} onRule={() => setRule(d)} onMoved={replace} onRemove={(r) => remove(d, r)} onAdopt={(r) => adopt(d, r)} />}

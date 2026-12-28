@@ -286,7 +286,7 @@ describe('Machines: several at once', () => {
     await tick('web-01'); await tick('web-02')
     await press('Remove…'); await flush()
     expect(dialog().textContent).toContain('Still used by: job nightly (hosts)')
-    expect(dialog().textContent).toContain('stay on Proxmox until a rollout of the infrastructure')
+    expect(dialog().textContent).toContain('stay on Proxmox until a rollout with “Allow destroying” ticked')
     await press('Remove from the spec', dialog())
     expect(gone.mock.calls.map((c) => c[0])).toEqual(['web-01', 'web-02'])
     expect(window.location.hash).not.toBe('#/rollout')  // the list stays

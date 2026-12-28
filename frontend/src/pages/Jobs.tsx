@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useReducer } from 'react'
 import { plural } from '../hub'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Badge, Card, Empty, ErrorBox, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
 import UsageCard from '../components/UsageCard'
@@ -76,7 +77,7 @@ function JobsHome() {
       <header className="page-head">
         <div>
           <h1>Jobs</h1>
-          <p className="muted">Steps that run by hand, on a schedule or from a webhook. What they did is under <a href="#/runs">Runs</a>.</p>
+          <p className="muted">Steps that run by hand, on a schedule or from a webhook. <DocsLink to="jobs" /></p>
         </div>
         {canWrite && <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button>}
       </header>
@@ -88,7 +89,7 @@ function JobsHome() {
         <Card title="Job definitions" actions={busy ? <Badge tone="busy">a run is in progress</Badge> : undefined}>
           {defs && defs.jobs.length === 0 && (
             <Empty title="No jobs yet" action={canWrite ? <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button> : undefined}>
-              A job is a list of steps that runs by hand, on a schedule or from outside: a nightly update check, a weekly upgrade, a backup with a restore test, the renewal of certificates, a look at the disks. “New job” starts with a template for each of these, or with an empty job.
+              “New job” starts with a template, such as a nightly backup or a weekly upgrade, or with an empty job.
             </Empty>
           )}
           <div className="jobdef-list">
@@ -221,7 +222,7 @@ function JobDetail({ id }: { id: string }) {
               </div>
               <div>
                 <h3 className="muted">API trigger</h3>
-                {!j.triggers.api ? <p className="muted small">Off. Turn it on in the editor to start this job from scripts or CI with its own token.</p> : (
+                {!j.triggers.api ? <p className="muted small">Off. Turn it on in the editor.</p> : (
                   <>
                     <p className="small">{out.token ? <>Token created {when(out.token.created)}, last used {when(out.token.last_used)}.</> : <span className="bad-text">No token yet: create one in the editor.</span>}</p>
                     <pre className="code small">{curlFor(j.id)}</pre>
@@ -236,7 +237,7 @@ function JobDetail({ id }: { id: string }) {
             </div>
           </Card>
           <Card title="Parameters">
-            {Object.keys(j.params).length === 0 ? <p className="muted small">None. Parameters are variables a run can set (UI, API, webhook); use them as <code>{'${name}'}</code> in module inputs and step options.</p> : (
+            {Object.keys(j.params).length === 0 ? <p className="muted small">None. <DocsLink to="jobParameters" /></p> : (
               <table className="table">
                 <thead><tr><th>Name</th><th>Default</th><th>Description</th></tr></thead>
                 <tbody>{Object.entries(j.params).map(([k, p]) => <tr key={k}><td><code>{k}</code></td><td>{String(p.default ?? '—')}</td><td className="small muted">{p.description}</td></tr>)}</tbody>
