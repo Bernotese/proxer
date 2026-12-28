@@ -144,3 +144,29 @@ def test_variables_secret_scope_follows_the_module_origin(env):  # noqa: F811
     # The machine lists mariadb itself: the baseline's stored password is not used for it.
     mine = _inp(_mod(machines["own"], "mariadb"), "db_password")
     assert not mine["set"] and mine["source"] == "unset" and mine["missing"]
+
+
+def test_a_reference_in_a_secret_input_is_no_value_in_the_file(env):  # noqa: F811
+    c = env
+    assert c.post("/api/secrets", json={"name": "db/main", "kind": "password", "value": "pw-12345"}).status_code < 300
+
+    def password(value: str) -> dict:
+        r = c.put("/api/vms/db02", json={"name": "db02", "modules": [
+            {"id": "postgresql", "inputs": {"db_name": "shop", "db_password": value}}]})
+        assert r.status_code == 200, r.text
+        machine = next(m for m in c.get("/api/variables").json()["machines"] if m["name"] == "db02")
+        return _inp(_mod(machine, "postgresql"), "db_password")
+
+    pw = password("${secret:db/main}")
+    assert (pw["set"], pw["source"], pw["stored"], pw["vault_entry"]) == (True, "machine", "vault: db/main", "db/main")
+    pw = password("${secret:db/new|generate}")
+    assert pw["set"] and pw["vault_entry"] == ""
+    assert pw["stored"] == "vault: db/new (the first run generates it)"
+
+
+def test_the_kind_of_a_container_is_the_one_a_run_sees(env):  # noqa: F811
+    c = env
+    r = c.put("/api/vms/ct01", json={"name": "ct01", "type": "container"})
+    assert r.status_code == 200, r.text
+    machine = next(m for m in c.get("/api/variables").json()["machines"] if m["name"] == "ct01")
+    assert {p["key"]: p["value"] for p in machine["vm"]}["vm.kind"] == "container"
