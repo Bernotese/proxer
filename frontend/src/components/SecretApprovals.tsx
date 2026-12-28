@@ -15,6 +15,7 @@ const key = (a: SecretApproval) => `${a.place} ${a.module} ${a.secret}`
 function Place({ place, host }: SecretApproval) {
   if (place === '_baseline') return <a href="#/modules">baseline</a>
   if (place.startsWith('_job.')) return <a href={`#/jobs/def/${place.slice(5)}`}>job {place.slice(5)}</a>
+  if (place.startsWith('_app.')) return <a href={`#/apps/${place.slice(5)}`}>app {place.slice(5)}</a>
   return <a href={machineHref(place, host ? 'host' : 'vm')}>{place}</a>
 }
 

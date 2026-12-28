@@ -48,3 +48,11 @@ it('keeps the reason when an approval is refused, and offers nothing to those wh
   expect(box.querySelector('[role=alert]')?.textContent).toContain('changed since the list')
   expect(buttons('Approve')[0].disabled).toBe(false)
 })
+
+it('leads to where a secret is used: a machine, a host, a job, an app or the baseline', async () => {
+  calls.list.mockResolvedValue([use({ state: 'missing' }), ...['_job.nightly', '_app.paperless', '_baseline'].map((place) => use({ place, state: 'missing' })),
+    use({ place: 'nas01', host: true, state: 'missing' })])
+  await show()
+  const links = [...box.querySelectorAll('tbody tr')].map((tr) => { const a = tr.querySelectorAll('td')[2].querySelector('a')!; return [a.textContent, a.getAttribute('href')] })
+  expect(links).toEqual([['web01', '#/vms/web01'], ['job nightly', '#/jobs/def/nightly'], ['app paperless', '#/apps/paperless'], ['baseline', '#/modules'], ['nas01', '#/hosts/nas01']])
+})

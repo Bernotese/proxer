@@ -665,7 +665,7 @@ machines of the run, or cannot be updated now, fails the run before any machine 
 
 ### Proxer itself (`updatecheck.py`, `releasenotes.py`, `selfupdate.py`)
 
-The service cannot become root (no capabilities, no sudo, a read-only system), and the update from the web UI does not
+The service cannot become root (no capability but the one to bind a port below 1024, no sudo, a read-only system), and the update from the web UI does not
 change that. It writes one file, `/run/proxer/update-request`, with a version. `proxer-self-update.path` sees it and starts a
 oneshot of root's, `proxer-self-update.py`, in a unit of its own, because the update stops `proxer.service`.
 

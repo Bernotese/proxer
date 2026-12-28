@@ -13,6 +13,11 @@ import { when } from './jobUtils'
 
 /** Drift rows that are not a setting to put back: a VM without a spec, or a spec without its VM. */
 const ORPHAN = ['destroy', 'missing']
+/** What the API never adopts, and what to do about it instead. */
+const NOT_ADOPTED: Record<string, string> = {
+  sshkeys: 'Proxer cannot adopt keys. To keep one, add it to “SSH public keys” of the machine; revert takes it off.',
+  name: 'Proxer cannot adopt a name. To keep it, rename the machine on the page Machines; revert puts the old one back.',
+}
 
 /** The last drift check: what differs between the spec and reality, and what to do about each. `only`: the machine in the address. */
 export default function DriftPage({ only }: { only?: string }) {
@@ -71,11 +76,11 @@ export default function DriftPage({ only }: { only?: string }) {
                   <tr key={i}>
                     <td className="token">{machines.some((m) => m.name === it.vm) ? <a href={hrefOf(machines, it.vm)}><strong>{it.vm}</strong></a> : <strong>{it.vm}</strong>}</td>
                     <td><Badge tone="drift">{it.level}</Badge> <span className="muted small">{it.kind}</span></td>
-                    <td className="small">{it.level === 'guest' ? `${it.module} / ${it.step}` : it.spec_field ?? ''}<div className="muted small" style={{ whiteSpace: 'pre-wrap' }}>{it.note}</div></td>
+                    <td className="small">{it.level === 'guest' ? `${it.module} / ${it.step}` : it.spec_field ?? ''}<div className="muted small" style={{ whiteSpace: 'pre-wrap' }}>{it.note}</div>{it.level === 'infra' && it.field && NOT_ADOPTED[it.field] && <div className="muted small">{NOT_ADOPTED[it.field]}</div>}</td>
                     <td className="small mono token">{it.field ? <><strong>{show(it.current)}</strong> → {show(it.desired)}</> : ''}</td>
                     <td className="fold-end">
                       <div className="vm-actions">
-                        {can(it.vm) && it.level === 'infra' && it.field && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!, it.current)}>Adopt</button>}
+                        {can(it.vm) && it.level === 'infra' && it.field && !NOT_ADOPTED[it.field] && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!, it.current)}>Adopt</button>}
                         {it.level === 'infra' && !ORPHAN.includes(it.kind) && <button title="Revert: open the rollout page for this machine, review the plan, then apply the spec to Proxmox" onClick={() => go(`/rollout/${encodeURIComponent(it.vm)}`)}>Revert…</button>}
                         {it.level === 'infra' && ORPHAN.includes(it.kind) && <button title={it.kind === 'destroy' ? 'This VM is on Proxmox but no longer in the spec: destroy it from the rollout page, or add it to the spec again' : 'This VM is in the spec but not on Proxmox: see the plan on the rollout page'} onClick={() => go('/rollout')}>Open rollout</button>}
                         {can(it.vm) && it.level === 'guest' && <button title={`Fix: roll out the software on ${it.vm} (runs all its modules)`} onClick={() => fix(it.vm)}>Fix</button>}

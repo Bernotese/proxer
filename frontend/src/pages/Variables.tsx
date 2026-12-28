@@ -114,7 +114,7 @@ export default function Variables({ view: initial }: { view?: string }) {
 
   const rows = useMemo(() => (data ? flatten(data) : []), [data])
   const keep = (i: VarInput, ...context: unknown[]) =>
-    (!sources.size || sources.has(i.source)) && (!onlyOverrides || i.source === 'machine' || i.source === 'baseline')
+    (!sources.size || sources.has(i.source)) && (!onlyOverrides || (i.source !== 'default' && i.source !== 'unset'))
     && (!secretsOnly || i.secret) && matches(query, i.key, i.label, i.secret ? '' : i.value, ...context)
 
   const counts = useMemo(() => {
