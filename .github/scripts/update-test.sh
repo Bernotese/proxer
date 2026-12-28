@@ -167,6 +167,16 @@ login() {
   api POST /api/auth/login "$(jq -cn --arg p "$pw" '{username: "admin", password: $p}')" >/dev/null
 }
 login
+updates() { in_ct journalctl -u proxer-self-update.service -o cat --no-pager | grep -c '^updating Proxer' || true; }
+start() { # start VERSION ORDER: the request is accepted, and a second one is not
+  local got
+  UPDATES="$(updates)"
+  got="$(api POST /api/update/start "$2")"
+  # root takes the request at once: the answer can be from before that or from after it
+  check "started" "yes $1" "$(get '(if .state == "requested" or .state == "running" then "yes" else .state // .detail end) + " " + (.to // "")' "$got")"
+  check "a second time is refused" null "$(get .state "$(api POST /api/update/start "$2")")"
+}
+ran_once() { check "exactly one update ran" $((UPDATES + 1)) "$(updates)"; }
 
 echo
 echo "After the install"
@@ -224,7 +234,7 @@ check "its breaking changes" "some The first thing works differently" "$(get '.c
 order="$(jq -c '{version: .target.version, seen: .changes.breaking.mark}' <<<"$st")"
 [[ "$(api POST /api/update/start "$order")" == *"Confirm the breaking changes"* ]] || check "without the confirmation" refused started
 order="$(jq -c '. + {accept_breaking: true}' <<<"$order")"
-check "started" requested "$(get .state "$(api POST /api/update/start "$order")")"
+start "$GOOD" "$order"
 sleep 3
 check "no run starts meanwhile" 409 "$(in_ct curl -sk -o /dev/null -w '%{http_code}' -b /root/jar -X POST -H 'Content-Type: application/json' -d '{"action":"plan"}' https://127.0.0.1:8443/api/jobs)"
 for _ in $(seq 1 120); do [[ "$(get .step "$(api GET /api/update/run)")" == Building* ]] && break; sleep 1; done
@@ -242,10 +252,11 @@ check "and does not start again" inactive "$(in_ct systemctl is-active proxer-se
 check "the old version runs" "$BASE" "$(get .installed "$got")"
 check "with its web UI" "of $BASE" "$(ui)"
 [[ "$(get .error "$got")" == *"before it changed anything"* ]] || check "it says that nothing was changed" yes "$(get .error "$got")"
+ran_once
 
 echo "One that is cut off while it saves the rollback point"
 in_ct runuser -u proxer -- sh -c 'head -c 400M /dev/urandom >/var/lib/proxer/large' # that takes a while then
-check "started" requested "$(get .state "$(api POST /api/update/start "$order")")"
+start "$GOOD" "$order"
 # shellcheck disable=SC2016  # for the shell in the container
 in_ct sh -c 'for _ in $(seq 1 6000); do ls -d /var/lib/proxer-rollback/.new-*/files.tar.gz >/dev/null 2>&1 && exit; sleep 0.1; done; exit 1'
 docker kill -s KILL "$NAME" >/dev/null
@@ -256,23 +267,25 @@ login
 check "it is reported" interrupted "$(get .state "$(api GET /api/update/run)")"
 check "the old version runs with its web UI" "$BASE of $BASE" "$(version) $(ui)"
 check "half a rollback point is none" "No rollback points" "$(in_ct bash /opt/proxer/src/install/proxer-rollback.sh --list | cut -d ' ' -f 1-3)"
+ran_once
 
 echo "One without room for the rollback point"
 in_ct mount -t tmpfs -o size=20m tmpfs /var/lib/proxer-rollback
-check "started" requested "$(get .state "$(api POST /api/update/start "$order")")"
+start "$GOOD" "$order"
 got="$(settled)"
 up
 check "it says that nothing was changed" "failed none" "$(get '.state + " " + .rollback' "$got")"
 [[ "$(get .error "$got")" == *"could not save the rollback point"* ]] || check "why" "could not save" "$(get .error "$got")"
 check "the old version runs with its web UI" "$BASE of $BASE" "$(version) $(ui)"
 check "and its source" "Release $BASE" "$(source_at)"
+ran_once
 in_ct umount /var/lib/proxer-rollback
 in_ct rm -f /var/lib/proxer/large
 in_ct systemctl restart proxer.service # it started with that file system and would keep seeing it
 up
 
 echo "One that is cut off after its rollback point"
-check "started" requested "$(get '.state // .detail' "$(api POST /api/update/start "$order")")"
+start "$GOOD" "$order"
 # shellcheck disable=SC2016  # for the shell in the container
 in_ct sh -c 'for _ in $(seq 1 6000); do [ -s /var/lib/proxer-update/point ] && exit; sleep 0.1; done; exit 1'
 docker kill -s KILL "$NAME" >/dev/null
@@ -286,10 +299,11 @@ login
 got="$(api GET /api/update/run)"
 check "gone back by hand" "interrupted $BASE of $BASE" "$(get .state "$got") $(version) $(ui)"
 [[ "$(get .error "$got")" == *"was put back"* ]] || check "it says so" yes "$(get .error "$got")"
+ran_once
 
 echo "An update that works"
 before="$(get .instance "$(api GET /api/health)")"
-check "started" requested "$(get '.state // .detail' "$(api POST /api/update/start "$order")")"
+start "$GOOD" "$order"
 settled >/dev/null
 up
 got="$(api GET /api/update/run)"
@@ -303,6 +317,7 @@ check "waits for the next request" active "$(in_ct systemctl is-active proxer-se
 check "a rollback point" "$BASE" "$(get '.rollback.points[0].version' "$(api GET /api/update)")"
 sleep 25 # the scheduler writes it with its next tick
 check "in the audit log" "Updated Proxer" "$(get '[.entries[] | select(.via == "system")][0].what' "$(api GET /api/audit)")"
+ran_once
 
 echo "An update that does not start"
 mark_ui "of $GOOD"
@@ -311,12 +326,13 @@ in_ct systemctl restart proxer.service
 up
 st="$(api GET '/api/update?lookup=true')"
 check "the release is found" "$BAD none" "$(get '.target.version + " " + .changes.breaking.state' "$st")"
-check "started" requested "$(get .state "$(api POST /api/update/start "$(jq -c '{version: .target.version, seen: .changes.breaking.mark}' <<<"$st")")")"
+start "$BAD" "$(jq -c '{version: .target.version, seen: .changes.breaking.mark}' <<<"$st")"
 settled >/dev/null
 up
 got="$(api GET /api/update/run)"
 check "the page reads" "failed done $GOOD" "$(get '.state + " " + .rollback + " " + .installed' "$got")"
 echo "       it says: $(get .error "$got")"
+ran_once
 check "the version before runs" "$GOOD active" "$(version) $(in_ct systemctl is-active proxer.service || true)"
 check "with its web UI" "of $GOOD" "$(ui)"
 check "and still follows the latest release" PROXER_VERSION=latest "$(follows)"
