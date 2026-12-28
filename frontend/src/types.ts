@@ -816,6 +816,8 @@ export type IntegrationOut = Integration & {
 /** What depends on a connection: how many records, proxy hosts and folders are wanted there, and who names it. */
 export type IntegrationUses = {
   dns: number; proxy: number; nas: number; machines: string[]; backups: boolean
+  /** why the numbers are not known */
+  unread: string | null
   jobs: { id: string; name: string }[]; apps: { id: string; name: string }[]; certificates: { id: string; name: string }[]
 }
 export type IntegrationDetail = IntegrationOut & {

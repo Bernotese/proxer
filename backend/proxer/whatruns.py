@@ -32,7 +32,8 @@ def _by(kind: str, ident: str = "", name: str = "") -> dict[str, str]:
 
 
 class WhatRuns:
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, connections: list[Integration] | None = None):
+        """``connections``: the ones a caller has read already, so that both talk about the same."""
         self.store = store
         self.machines = store.list_machines()
         self.jobs = {j.id: j for j in store.list_jobdefs()}
@@ -53,7 +54,7 @@ class WhatRuns:
             self._job(jd)
         for file, error in store.broken_integrations().items():
             self.unread.append({"id": Path(file).stem, "name": Path(file).stem, "error": error})
-        for integ in store.list_integrations():
+        for integ in store.list_integrations() if connections is None else connections:
             if integ.enabled:
                 self._connection(integ)
 

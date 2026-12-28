@@ -3111,8 +3111,9 @@ def list_integrations(uses: bool = False) -> dict:
     ``stale`` = not asked for too long, next), the alerts of a NAS (``alerts``;
     ``alerts_error``: why they could not be read last time), and the counts of the last comparison.
     ``status``: how the last run or connection test ended. ``?uses=true`` adds what depends on each (``uses``: how many
-    dns records, proxy hosts and nas folders Proxer wants there, machines, jobs, apps, certificates, backups)."""
-    from .connectionuse import uses as depending
+    dns records, proxy hosts and nas folders Proxer wants there, machines, jobs, apps, certificates, backups;
+    ``unread`` = why the numbers are not known; null when it could not be worked out)."""
+    from .connectionuse import uses_or_none as depending
 
     state, on = store.load_integration_state(), depending(store) if uses else {}
     return {"integrations": [{**_integration_out(i, state.get(i.id) or {}), **({"uses": on.get(i.id)} if uses else {})}

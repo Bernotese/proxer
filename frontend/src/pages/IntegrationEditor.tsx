@@ -62,7 +62,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
       const t = all.find((x) => x.type === kind)
       if (id) return
       if (!t) { setError(`Proxer cannot connect "${kind}".`); return }
-      const start = started(t, [...(there?.integrations ?? []).map((i) => i.id), ...Object.keys(there?.broken ?? {}).map((f) => f.replace(/\.yaml$/, ''))])
+      const start = started(t, [...(there?.integrations ?? []).map((i) => i.id), ...Object.keys(there?.broken ?? {}).map((f) => f.replace(/^.*\//, '').replace(/\.yaml$/, ''))])
       setDraft(start); setClean(JSON.stringify(start))
     }).catch((e) => setError(e.message))
     api.machines().then(setVms).catch(() => {})

@@ -56,13 +56,15 @@ function Named({ what, rows, href }: { what: string; rows: { id: string; name: s
 /** What hangs on a service, and the page where it is worked with. */
 function Depends({ i }: { i: IntegrationOut }) {
   const u = i.uses, id = encodeURIComponent(i.id), can = (c: string) => i.capabilities.includes(c as never)
-  // nothing is wanted of a service that is switched off: a zero would read as "nobody uses it"
-  const n = (count: number | undefined, one: string) => i.enabled ? plural(count ?? 0, one) : `${one}s`
+  // nothing is wanted of a service that is switched off, and settings that do not load say nothing: a zero would read as "nobody uses it"
+  const n = (count: number | undefined, one: string) => i.enabled && u && !u.unread ? plural(count ?? 0, one) : `${one}s`
   const page: ReactNode = can('dns') ? <a href={`#/dns/${id}`}>{n(u?.dns, 'DNS record')}</a> : can('proxy') ? <a href={`#/proxy/${id}`}>{n(u?.proxy, 'proxy host')}</a>
     : can('nas') ? <a href={`#/storage/${id}`}>{n(u?.nas, 'folder')}</a> : can('backup') ? <a href="#/backups">Machine backups</a> : null
   return (
     <ul className="depends small">
       {page && <li>{page}{!!u?.machines.length && !can('backup') && <span className="muted" title={u.machines.join(', ')}> for {plural(u.machines.length, 'machine')}</span>}</li>}
+      {u?.unread && <li className="warn-text">How many is not known: {u.unread}</li>}
+      {!u && <li className="muted">What depends on it could not be worked out.</li>}
       {u?.backups && <li><a href="#/backups">Proxer's own backups</a></li>}
       {u && <><Named what="app" rows={u.apps} href="#/apps/" /><Named what="certificate" rows={u.certificates} href="#/certificates/" /><Named what="job" rows={u.jobs} href="#/jobs/def/" /></>}
     </ul>

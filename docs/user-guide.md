@@ -3676,7 +3676,8 @@ the addresses `#/integrations` and `#/integrations/<id>` are the same as before.
 | Asked | When Proxer looked last |
 
 What depends on a service is worked out from the workspace, so it is there while the service is down. For a service that is
-switched off Proxer wants nothing, so only the apps, certificates and jobs are left.
+switched off Proxer wants nothing, so the numbers are gone and what names it is left:
+apps, certificates, jobs, and Proxer's own backups on a NAS.
 
 **It runs already? Connect it instead of installing it.** Some of this software can also be installed from the
 hub (AdGuard Home, Nginx Proxy Manager, Proxmox Backup Server). Beside the install button, and on the page of the module,

@@ -22,7 +22,7 @@ const service = (id: string, capability: string, over: Record<string, unknown> =
   status: null, health: { state: 'ok', kind: null, message: 'answers', checked: Date.now() / 1000, since: 1, last_ok: 1, stale: false, next: null }, alerts: [],
   dns_counts: null, proxy_counts: null, nas_counts: null, pbs_counts: null, ...over,
 })
-const NOTHING = { dns: 0, proxy: 0, nas: 0, machines: [], jobs: [], apps: [], certificates: [], backups: false }
+const NOTHING = { dns: 0, proxy: 0, nas: 0, machines: [], jobs: [], apps: [], certificates: [], backups: false, unread: null }
 
 let root: Root, host: HTMLDivElement
 const show = (page: React.ReactNode, me: Partial<Me> = { scope: 'write', admin: true } as Partial<Me>) => act(async () => { root.render(<MeContext.Provider value={me as Me}>{page}</MeContext.Provider>) })
@@ -44,8 +44,16 @@ describe('external services', () => {
     expect(host.textContent).toContain('does not answer. no route')
   })
 
+  it('never show a number that is not known', async () => {
+    calls.integrationUses = async () => ({ broken: {}, integrations: [service('a', 'dns', { uses: { ...NOTHING, unread: 'zone: not a name' } }), service('b', 'proxy', { uses: null })] })
+    await show(<Integrations />)
+    expect(links()).toEqual(expect.arrayContaining(['DNS records #/dns/a', 'proxy hosts #/proxy/b']))
+    expect(host.textContent).toContain('How many is not known: zone: not a name')
+    expect(host.textContent).toContain('What depends on it could not be worked out')
+  })
+
   it('start with what runs already, then ask for its address', async () => {
-    calls.integrations = async () => ({ integrations: [service('npm', 'proxy')], broken: { 'npm-2.yaml': 'x' } })
+    calls.integrations = async () => ({ integrations: [service('npm', 'proxy')], broken: { 'integrations/npm-2.yaml': 'x' } })
     await show(<IntegrationEditor />)
     expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).toEqual(['DNS server', 'Reverse proxy', 'NAS'])
     expect(links()).toContain('Nginx Proxy Manager #/integrations/new/npm')

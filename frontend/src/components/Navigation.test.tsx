@@ -84,6 +84,7 @@ describe('navigation', () => {
     expect(found('log level')).toEqual(['/settings', '/settings/proxer'])
     expect(found('baseline')).toEqual(['/modules', '/modules/~baseline'])
     expect(found('vault')).toEqual(['/secrets'])
+    expect(found('connections')).toEqual(['/integrations', '/integrations/new'])
     // what an account has no page for is not offered inside one either
     expect(found('log level', { admin: false, limited: true })).toEqual([])
   })
