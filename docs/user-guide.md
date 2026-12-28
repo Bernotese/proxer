@@ -3436,13 +3436,17 @@ follows releases from then on, also when it was pinned to one before). Then it
    mount points, or anything else. A container installed until 0.12.0 has the shared storage as the
    bind mount `mp0`, which alone rules a snapshot out; the script first rewrites it as an
    `lxc.mount.entry` line (same mount, no restart),
-2. fetches and builds the new version while the old one keeps running,
+2. fetches and builds the new version while the old one keeps running; the new web UI is built beside
+   the installed one,
 3. stops Proxer and saves a **rollback point** inside the container: the installed program and web
    UI, `/etc/proxer` (settings, secrets, keys), `/var/lib/proxer` (workspace, secret store, run
    history; not the backup archives), the systemd units and the wrappers,
 4. installs the new version and starts it. Proxer is offline for about a minute.
 
-If any step after the rollback point fails, or the new version does not answer, the installer puts
+If a step before the rollback point fails, or the update is interrupted there (also by a power loss), the
+installed Proxer stays as it is. (After a power loss in the short moment in which `proxer.sh --source` exchanges the
+source folder, the web UI is missing until you run the update again.) If the power fails after the rollback point,
+nothing goes back by itself: run `proxer-rollback`, or the update again. If any step after the rollback point fails, or the new version does not answer, the installer puts
 the rollback point back by itself and the old version runs again. Nothing is left half-updated.
 
 To go back by hand after an update that went through:
@@ -3457,7 +3461,8 @@ pct rollback <CTID> proxer-pre-update-<date>  # the whole container, also the sy
 with the saved state; before it does, it adds the current state to the normal backups
 (`/var/lib/proxer/backups`), which a rollback never touches. VMs on Proxmox are not changed by a
 rollback. The rollback points are in `/var/lib/proxer-rollback` (root only, because they hold the
-secrets and keys of the install, like `/etc/proxer` itself).
+secrets and keys of the install, like `/etc/proxer` itself). An update and a rollback never run at the
+same time: the second one stops with "is running already" and changes nothing.
 
 The same update, with the same rollback point, runs from inside the container when it cloned the
 repository itself (installation variant a or b):

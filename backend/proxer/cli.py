@@ -942,7 +942,7 @@ def _restore_file(archive: str, force: bool, passphrase_file: str | None, backup
     from pathlib import Path
 
     from .backup import PassphraseRequired, WrongPassphrase, is_encrypted, restore_backup
-    from .config import BACKUP_PASSPHRASE_FILE, CONFIG_DIR, WORKSPACE
+    from .config import BACKUP_PASSPHRASE_FILE, CONFIG_DIR, VAULT_KEY_FILE, WORKSPACE
 
     try:
         encrypted = is_encrypted(Path(archive))
@@ -973,6 +973,10 @@ def _restore_file(archive: str, force: bool, passphrase_file: str | None, backup
     problem = Vault(WORKSPACE / ".proxer" / "vault.enc", CONFIG_DIR / "vault.key").check()
     if problem:
         print(f"Warning: the secret store does not open: {problem}", file=sys.stderr)
+    elif Vault(WORKSPACE / ".proxer" / "vault.enc", VAULT_KEY_FILE).check():
+        print(f"Warning: this machine reads the key of the secret store from {VAULT_KEY_FILE} (PROXER_VAULT_KEY_FILE), "
+              f"and that one does not open the restored store. The right key is {CONFIG_DIR / 'vault.key'}: copy it "
+              "there before you start Proxer.", file=sys.stderr)
     print(f"Restored {archive} into {WORKSPACE} and {CONFIG_DIR}. Start Proxer again: systemctl start proxer")
     if kept_token:
         print(f"Kept this machine's Proxmox API token in {CONFIG_DIR / 'secrets.env'}: the one in the archive differs, "

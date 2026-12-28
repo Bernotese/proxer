@@ -224,6 +224,8 @@ class Vault:
             return key
         except OSError as e:
             raise VaultError(f"cannot read the vault key {self.key_file}: {e.strerror}") from None
+        except UnicodeDecodeError:
+            raw = ""
         try:
             key = base64.b64decode(raw, validate=True)
         except ValueError:

@@ -7,7 +7,8 @@
 #   .github/scripts/update-test.sh        needs docker; about fifteen minutes. KEEP=1 leaves the container
 #
 # It checks: requests a broken-in service could make are refused; an update that is cut off by a power
-# loss does not start again; an update that works, with breaking changes to confirm; one that does not start
+# loss, or finds no room for its rollback point, changes nothing and does not start again; no rollback starts
+# meanwhile; an update that works, with breaking changes to confirm; one that does not start
 # is rolled back and says so.
 set -Eeuo pipefail
 
@@ -155,6 +156,11 @@ settled() { # the state once nothing is going on any more
   return 1
 }
 up
+# Every release has the same web UI: a file in it tells whether the installed one was replaced.
+STATIC=/opt/proxer/src/backend/proxer/static
+mark_ui() { in_ct sh -c "echo '$1' >$STATIC/marked"; }
+ui() { in_ct sh -c "[ -s $STATIC/index.html ] || echo broken; cat $STATIC/marked 2>/dev/null || echo new"; }
+source_at() { in_ct git -C /opt/proxer/src show -s --format=%s HEAD; }
 login() {
   local pw
   pw="$(in_ct sed -n 's/^Proxer admin password: //p' /root/proxer.creds)"
@@ -204,6 +210,7 @@ check "nothing changed" "$BASE none" "$(version) $(get .rollback "$got")"
 in_ct git -C /srv/www/test/proxer update-ref -d "refs/tags/v$UNSIGNED"
 
 echo "An update that is cut off by a power loss"
+mark_ui "of $BASE"
 publish "$GOOD" "## Breaking changes
 - The first thing <b>works</b> differently
 
@@ -221,6 +228,9 @@ check "started" requested "$(get .state "$(api POST /api/update/start "$order")"
 sleep 3
 check "no run starts meanwhile" 409 "$(in_ct curl -sk -o /dev/null -w '%{http_code}' -b /root/jar -X POST -H 'Content-Type: application/json' -d '{"action":"plan"}' https://127.0.0.1:8443/api/jobs)"
 for _ in $(seq 1 120); do [[ "$(get .step "$(api GET /api/update/run)")" == Building* ]] && break; sleep 1; done
+# the program itself comes with the first rollback point
+got="$(in_ct bash /opt/proxer/src/install/proxer-rollback.sh --yes 2>&1 || true)"
+[[ "$got" == *"is running already"* ]] || check "no rollback starts meanwhile" "is running already" "$got"
 docker kill -s KILL "$NAME" >/dev/null
 docker start "$NAME" >/dev/null
 wait_for_systemd "$NAME"
@@ -230,16 +240,46 @@ got="$(api GET /api/update/run)"
 check "it is reported" interrupted "$(get .state "$got")"
 check "and does not start again" inactive "$(in_ct systemctl is-active proxer-self-update.service || true)"
 check "the old version runs" "$BASE" "$(get .installed "$got")"
+check "with its web UI" "of $BASE" "$(ui)"
+
+echo "One that is cut off while it saves the rollback point"
+in_ct runuser -u proxer -- sh -c 'head -c 400M /dev/urandom >/var/lib/proxer/large' # that takes a while then
+check "started" requested "$(get .state "$(api POST /api/update/start "$order")")"
+# shellcheck disable=SC2016  # for the shell in the container
+in_ct sh -c 'for _ in $(seq 1 6000); do ls -d /var/lib/proxer-rollback/.new-*/files.tar.gz >/dev/null 2>&1 && exit; sleep 0.1; done; exit 1'
+docker kill -s KILL "$NAME" >/dev/null
+docker start "$NAME" >/dev/null
+wait_for_systemd "$NAME"
+up
+login
+check "it is reported" interrupted "$(get .state "$(api GET /api/update/run)")"
+check "the old version runs with its web UI" "$BASE of $BASE" "$(version) $(ui)"
+check "half a rollback point is none" "No rollback points" "$(in_ct bash /opt/proxer/src/install/proxer-rollback.sh --list | cut -d ' ' -f 1-3)"
+
+echo "One without room for the rollback point"
+in_ct mount -t tmpfs -o size=20m tmpfs /var/lib/proxer-rollback
+check "started" requested "$(get .state "$(api POST /api/update/start "$order")")"
+got="$(settled)"
+up
+check "it says that nothing was changed" "failed none" "$(get '.state + " " + .rollback' "$got")"
+[[ "$(get .error "$got")" == *"could not save the rollback point"* ]] || check "why" "could not save" "$(get .error "$got")"
+check "the old version runs with its web UI" "$BASE of $BASE" "$(version) $(ui)"
+check "and its source" "Release $BASE" "$(source_at)"
+in_ct umount /var/lib/proxer-rollback
+in_ct rm -f /var/lib/proxer/large
+in_ct systemctl restart proxer.service # it started with that file system and would keep seeing it
+up
 
 echo "An update that works"
 before="$(get .instance "$(api GET /api/health)")"
-check "started" requested "$(get .state "$(api POST /api/update/start "$order")")"
+check "started" requested "$(get '.state // .detail' "$(api POST /api/update/start "$order")")"
 settled >/dev/null
 up
 got="$(api GET /api/update/run)"
 check "the page reads" "succeeded $GOOD $GOOD" "$(get '.state + " " + .to + " " + .installed' "$got")"
 [[ "$before" != "$(get .instance "$(api GET /api/health)")" ]] || check "another process answers" yes no
 [[ "$(get .log "$got")" == *"signed by a release key"* ]] || check "the log says that it is signed" yes no
+check "its web UI" new "$(ui)"
 check "it still follows the latest release" PROXER_VERSION=latest "$(follows)"
 check "the service" active "$(in_ct systemctl is-active proxer.service || true)"
 check "waits for the next request" active "$(in_ct systemctl is-active proxer-self-update.path || true)"
@@ -248,6 +288,7 @@ sleep 25 # the scheduler writes it with its next tick
 check "in the audit log" "Updated Proxer" "$(get '[.entries[] | select(.via == "system")][0].what' "$(api GET /api/audit)")"
 
 echo "An update that does not start"
+mark_ui "of $GOOD"
 publish "$BAD" "Nothing special"
 in_ct systemctl restart proxer.service
 up
@@ -260,6 +301,7 @@ got="$(api GET /api/update/run)"
 check "the page reads" "failed done $GOOD" "$(get '.state + " " + .rollback + " " + .installed' "$got")"
 echo "       it says: $(get .error "$got")"
 check "the version before runs" "$GOOD active" "$(version) $(in_ct systemctl is-active proxer.service || true)"
+check "with its web UI" "of $GOOD" "$(ui)"
 check "and still follows the latest release" PROXER_VERSION=latest "$(follows)"
 check "a run starts again" 200 "$(in_ct curl -sk -o /dev/null -w '%{http_code}' -b /root/jar -X POST -H 'Content-Type: application/json' -d '{"action":"plan"}' https://127.0.0.1:8443/api/jobs)"
 echo "Update from the web UI: fine"

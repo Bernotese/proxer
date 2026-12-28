@@ -490,11 +490,12 @@ def _staged_upgrade(rep: StepReporter, engine: Engine, hosts: list[str], opts: d
 
 
 def run_backup(workspace: Path) -> dict:
-    from .config import BACKUP_PASSPHRASE_FILE, CONFIG_DIR
+    from .config import BACKUP_PASSPHRASE_FILE, CONFIG_DIR, VAULT_KEY_FILE
     from .nasbackup import back_up
 
     try:
-        out, copy = back_up(workspace, CONFIG_DIR, passphrase_file=BACKUP_PASSPHRASE_FILE)
+        out, copy = back_up(workspace, CONFIG_DIR, vault_key=VAULT_KEY_FILE,
+                            passphrase_file=BACKUP_PASSPHRASE_FILE)
     except (OSError, ValueError) as e:
         return {"status": "failed", "error": str(e)}
     return {"status": "succeeded", "file": str(out), "copy": copy, "finished": time.time()}

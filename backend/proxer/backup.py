@@ -272,7 +272,8 @@ def create_backup(workspace: Path, config_dir: Path, dest: Path, keep: int = 14,
         # restore refuses links and special files, so an archive with one could never be restored
         shown = ", ".join(str(p) for p in bad[:5]) + (f" and {len(bad) - 5} more" if len(bad) > 5 else "")
         raise ValueError(f"cannot back up symbolic links or special files (a restore would refuse them): {shown}")
-    extra_key = vault_key is not None and vault_key.exists() and config_dir not in vault_key.resolve().parents
+    extra_key = vault_key is not None and vault_key.exists() and \
+        vault_key.absolute() != (config_dir / "vault.key").absolute()
     dest.mkdir(parents=True, exist_ok=True)
     os.chmod(dest, 0o700)
     name = f"proxer-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz" + (ENC_SUFFIX if passphrase else "")
@@ -281,6 +282,8 @@ def create_backup(workspace: Path, config_dir: Path, dest: Path, keep: int = 14,
 
     def skip_cfg(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
         parts = Path(info.name).parts
+        if extra_key and parts[1:] == ("vault.key",):  # one from before: the archive holds the right one there
+            return None
         if len(parts) > 1 and (parts[1] in SKIP_CONFIG or config_dir.joinpath(*parts[1:]).absolute() in skip_paths):
             return None
         return info
