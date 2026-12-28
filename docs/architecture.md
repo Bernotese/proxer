@@ -63,6 +63,7 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       attempt, result, error, expiry, pending deploy job), subnet-scans.json
                       (addresses that answered the last scan), hub/ (cached indexes), restore-tests/ (reports),
                       apps.json (published addresses), apps-running.json, survey.json, analysis.json, git-sync.json, notify.json,
+                      documentation.json (hashes of the pages in the folder on a machine, and what waits there),
                       own-backup.json (how the last copy on the NAS went), deletions.json (deletions that wait
                       for a person, and the last 100 decided ones; the stored request is encrypted),
                       pending-commits.json (saved, but not committed yet), releases.json and self-update.json
@@ -643,6 +644,23 @@ DNS record or proxy host set to such an address leads to its machine, so a new n
   hit is held back, and other pages do not repeat its texts. Free text is compared strictly; an id that happens to be a
   plain word is not a leak. Without a readable store nothing is given out. The log names the page and never the secret.
 
+**The folder on a machine** (`notesfolder.py`, setting `documentation`). `NotesFolderWriter` is a thread like the one of the git remote: woken by a commit, a changed
+secret and the end of a run, 5 seconds of quiet, then one SSH call with what differs, or none. It waits for a run that changes the machine
+(`ServiceMonitor.worked_on`). `.proxer/documentation.json` has per machine and path the hash of each page as written, up to ten earlier ones (`older`: such
+a version is Proxer's own as well, and can be back after a power cut or with a backup of the machine), what waits for a person, and what a person keeps. The file is in Proxer's backup; an older one leads to conflicts, never to an overwritten page.
+
+On the machine `notesfolder_remote.py` runs under `python3 -I`; program and data travel in base64, so no name or text is shell. The rules
+it holds:
+
+- It opens every folder of the path one after the other with `O_NOFOLLOW` and works relative to the open folders, so a swap for a link leads nowhere.
+- It gives up root before it reads or writes in the vault and becomes the owner of the folder. A folder of root is written as root
+  only when it and all folders above it can be changed by root alone.
+- A page is replaced only when its hash is a known one, and when its inode, size and times are the same right before the `rename`. A
+  new page and a move to the archive use `RENAME_NOREPLACE`; a file system without that gets an empty file created with `O_EXCL` first. Between the
+  last look and the `rename` microseconds remain in which a change by somebody else is lost.
+- None of the pages that were there before exists: it stops (`gone`).
+- The answer has only paths and one word for each. Text from the machine is not logged and not shown.
+
 ### Watching the connections
 
 `ConnectionMonitor` (`connectionchecks.py`, its own thread, not a run) asks every enabled connection each
@@ -813,6 +831,11 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/map` | The lab as a map (`labmap.py`): `parts` (nodes, machines, apps, database servers, external services), `connections` between them (`from` needs `to`; `kind` runs-on, database, proxy, dns, nas, backup; `reason`) and `states` per part. The connections come from the workspace alone (`labmap.connections(store)`, always in the same order). The states come from what is known already: the list of Proxmox (kept for 3 seconds; when it does not answer, for 10), the service checks, the connection checks and the last run of an app. No check is started, and what is not known or too old is `none`, never `ok`. `unread`: files that do not load. The page Map asks every 10 seconds, every 5 while a part is `busy` |
 | GET | `/api/documentation` | The homelab as notes for Obsidian (`documentation.py`): `pages` (`path`, `kind`, `id`, `title`; with `?text=true` the `text` too, `?page=` = one page with its text), `folder`, `own_folder`, `held` (pages that are not given out: `path`, `kind`, `id`, `leak`, and the names of the `secrets` if the caller may see them), `unread`. From the workspace alone, not for accounts limited to machines |
 | GET | `/api/documentation/zip` | The same pages as a ZIP. The same workspace and noted DHCP addresses give the same bytes |
+| GET | `/api/documentation/folder` | The folder on a machine the pages are written to: `enabled`, `machine`, `path`, `last` (`at`, `ok`, `kind`, `message`, `written`, `archived`, `errors`), `next` attempt, `writing`, `pending`, `waiting` (`path`, `why`: changed, there, deleted, gone), `mine`, `left` (older versions of held pages), `machines` (admins only) |
+| PUT | `/api/documentation/folder` | Set `enabled`, `machine`, `path`; 422 for a machine Proxer leaves alone (admin) |
+| POST | `/api/documentation/folder/test` | Look at `machine` and `path`, write nothing: `ok`, `message`, `owner`, `obsidian`, `empty`, `homelab` (admin) |
+| POST | `/api/documentation/folder/write` | Compare and write now; `again`: also what is gone. 502 with the reason, 409 while a run works there (admin) |
+| POST | `/api/documentation/folder/choice` | `paths` and `keep`: leave the user's version, or write Proxer's and archive the other (admin) |
 | GET | `/api/needs` | What each function needs (`needs.py`): `state` (ready, partly, missing, unused, unknown), `needs` with their state and where to set them up, `without`, `notes`, `doc`. From the workspace and one look at Proxmox, kept for 15 seconds (`?fresh=true` asks again); other applications are not asked |
 | GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |
 | GET | `/api/machine-groups` | Machine groups and the accounts and tokens they limit (admin) |

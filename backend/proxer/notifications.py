@@ -501,6 +501,12 @@ class Notifier:
             f"Reason: {kind.replace('_', ' ')}", "The workspace is not mirrored until a push works again."],
             "settings", "bad", data={"reason": kind}))
 
+    def documentation_failed(self, machine: str, reason: str) -> None:
+        """The first time the documentation cannot be written to its folder (NotesFolderWriter.on_failure)."""
+        self.emit("documentation_failed", Message(f"Documentation: not written on {machine}", [
+            f"Reason: {reason}", "Proxer tries again by itself."],
+            "documentation", "bad", data={"machine": machine, "reason": reason}))
+
     def services_changed(self, changes: list[dict]) -> None:
         """Service checks whose answer changed (Engine.on_services, ServiceMonitor.on_changes): one message for
         what does not answer any more, one for what is back. A machine that cannot be asked counts as one."""

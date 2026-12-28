@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import NotesFolder from '../components/NotesFolder'
 import { Icon } from '../components/icons'
 import { Markdown } from '../components/Markdown'
 import { Card, ErrorBox, PageSkeleton } from '../components/ui'
@@ -85,6 +86,7 @@ export default function Documentation({ at }: { at: string }) {
       </header>
       <ErrorBox error={error} />
       {data.held.length > 0 && <Held held={data.held} />}
+      <NotesFolder />
       {only && <p className="muted">There is nothing to write about yet. <a href="#/vms/new">Create the first machine</a></p>}
       <div className="split code-split doc-split">
         <Card>

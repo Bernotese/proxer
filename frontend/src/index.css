@@ -1623,6 +1623,15 @@ a.tree-file { text-decoration: none; }
 .doc-page:focus { outline: none; }
 .doc-path { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; margin: 0 0 12px; overflow-wrap: anywhere; }
 .doc-held a { color: inherit; text-decoration: underline; } .doc-held ul { margin: 6px 0 0; padding-left: 18px; } .doc-held li { overflow-wrap: anywhere; }
+.notes-folder { margin-bottom: 16px; }
+.notes-folder-head { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; } .notes-folder-head > div { min-width: 0; }
+.notes-folder-place { overflow-wrap: anywhere; }
+.notes-folder-state { display: flex; gap: 8px; align-items: baseline; margin-top: 4px; }
+.notes-folder .error { margin: 14px 0 0; }
+.notes-folder-list { margin-top: 14px; border-top: 1px solid var(--rule); padding-top: 12px; }
+.notes-folder-list h4 { margin: 0; } .notes-folder-list ul { list-style: none; margin: 0; padding: 0; }
+.notes-folder-list li { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; padding: 8px 0; }
+.notes-folder-list li > span:first-child { min-width: 0; overflow-wrap: anywhere; display: grid; gap: 2px; }
 .md { overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
 .md h2 { font-size: var(--fs-xl); margin: 14px 0 10px; } .md h3 { margin: 26px 0 8px; }

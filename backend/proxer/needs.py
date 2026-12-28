@@ -158,6 +158,11 @@ FEATURES: dict[str, Feature] = {
         ("The mirror holds no secrets, so it does not replace Proxer's own backup.",
          "Changes made in the repository do not come back."),
         "setup/git-remote/"),
+    "documentation_folder": Feature(
+        "Documentation in a folder", "Activity", "Keeps the notes about your homelab up to date in an Obsidian vault.",
+        "#/documentation", "You download the notes as a ZIP and unpack them yourself.",
+        ("Something else brings the folder to your own devices, for example Syncthing.",),
+        "start/tour/#requirements"),
 }
 
 # What an account that is limited to some machines reads: the functions it can use, without details of the rest.
@@ -454,6 +459,14 @@ class Checker:
                      "#/notifications", action="Add a channel"),
                 need(bool(self.settings.public_url), "The public URL of Proxer, for links in the messages",
                      self.settings.public_url or "", "#/settings/proxer", optional=True, action="Set it")], False
+
+    def needs_documentation_folder(self) -> tuple[list, bool]:
+        conf = self.settings.documentation
+        known = conf.machine in {m.name for m in self.store.list_machines()}
+        return [need(conf.enabled and known, "A machine with the folder of the vault",
+                     "" if not conf.enabled else f"{conf.path} on {conf.machine}" if known else
+                     f"{conf.machine} is not in Proxer any more", "#/documentation", action="Choose it"),
+                self.told("documentation_failed", what="when it cannot be written")], conf.enabled
 
     def needs_drift(self) -> tuple[list, bool]:
         every, jobs = self.settings.drift_interval_min, self.scheduled("drift")
