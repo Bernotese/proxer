@@ -1,5 +1,63 @@
 {
   "app_sets": {
+    "ai-host": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "app-sets/ai-host/ai-host-1.0.0.tar.gz",
+          "category": "AI",
+          "database": null,
+          "description": "One machine for AI coding projects - each with its own sandbox (Claude Code and Codex in it) and its own Hermes agent, all in one web app.",
+          "homepage": "https://docs.docker.com/ai/sandboxes/",
+          "icon": "layers",
+          "images": [],
+          "machine": {
+            "cores": 8,
+            "memory_mb": 16384,
+            "root_gb": 100
+          },
+          "min_proxer": "0.16.0",
+          "modules": [
+            "docker-sandboxes",
+            "hermes-agent",
+            "ai-projects"
+          ],
+          "name": "AI host",
+          "sha256": "0b161aec1a15c3390bc4158e7091d220c862790225f03bd337c6efb37a24e4e8",
+          "size": 3147,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "gitlab": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "app-sets/gitlab/gitlab-1.0.0.tar.gz",
+          "category": "Development",
+          "database": null,
+          "description": "Git, issues, merge requests and CI/CD on a machine of its own, with a runner that registers itself.",
+          "homepage": "https://docs.gitlab.com",
+          "icon": "code",
+          "images": [],
+          "machine": {
+            "cores": 4,
+            "memory_mb": 8192,
+            "root_gb": 40
+          },
+          "min_proxer": "0.16.0",
+          "modules": [
+            "docker",
+            "gitlab-ce",
+            "gitlab-runner"
+          ],
+          "name": "GitLab",
+          "sha256": "cdc3160ab8e9b33df03c90fea75e18452feaee9cc19fee90251590362e38b56c",
+          "size": 2344,
+          "version": "1.0.0"
+        }
+      ]
+    },
     "immich": {
       "latest": "1.0.0",
       "versions": [
@@ -204,11 +262,11 @@
       "version": "1.0.0"
     },
     "ubuntu-24.04-ai-host": {
-      "description": "Ubuntu 24.04 with the CPU type host, so the machine can run Docker's sandboxes (small VMs) itself. For the module set AI host.",
+      "description": "Ubuntu 24.04 with the CPU type host, so the machine can run Docker's sandboxes (small VMs) itself. For the app AI host.",
       "image": {
         "checksum_url": "https://cloud-images.ubuntu.com/noble/current/SHA256SUMS",
         "cpu": "host",
-        "description": "Ubuntu 24.04 with the CPU type host, so the machine can run Docker's sandboxes (small VMs) itself. For the module set AI host.",
+        "description": "Ubuntu 24.04 with the CPU type host, so the machine can run Docker's sandboxes (small VMs) itself. For the app AI host.",
         "id": "ubuntu-24.04-ai-host",
         "name": "Ubuntu 24.04 for AI hosts",
         "os": "ubuntu",
@@ -216,18 +274,13 @@
         "vm_defaults": {
           "cores": 8,
           "disk_gb": 100,
-          "memory_mb": 16384,
-          "modules": [
-            "docker-sandboxes",
-            "hermes-agent",
-            "ai-projects"
-          ]
+          "memory_mb": 16384
         }
       },
       "min_proxer": "0.13.0",
       "name": "Ubuntu 24.04 for AI hosts",
       "os": "ubuntu",
-      "version": "1.0.0"
+      "version": "1.1.0"
     },
     "ubuntu-26.04": {
       "description": "The official Ubuntu Server cloud image, amd64. Supported by Canonical until 2031.",
@@ -272,16 +325,16 @@
       ]
     },
     "ai-projects": {
-      "latest": "1.1.0",
+      "latest": "1.1.1",
       "versions": [
         {
-          "archive": "modules/ai-projects/ai-projects-1.1.0.tar.gz",
+          "archive": "modules/ai-projects/ai-projects-1.1.1.tar.gz",
           "category": "AI",
           "conflicts": [],
           "description": "A list of projects, each with a sandbox of its own that keeps running, Claude Code and Codex in it, and a Hermes agent tied to it.",
           "homepage": "https://docs.docker.com/ai/sandboxes/",
           "icon": "layers",
-          "min_proxer": "0.13.0",
+          "min_proxer": "0.16.0",
           "name": "AI projects",
           "os": [
             "ubuntu"
@@ -290,9 +343,9 @@
             "docker-sandboxes",
             "hermes-agent"
           ],
-          "sha256": "71af1de1531a6033893feda4d7a7bed6b45543143873b43de44de89580b563aa",
-          "size": 14629,
-          "version": "1.1.0"
+          "sha256": "1c40bd81412c8cc96cff0aa3d8d64351c1d261d635d46e698e3a723cfcdd0901",
+          "size": 14627,
+          "version": "1.1.1"
         }
       ]
     },
@@ -698,10 +751,10 @@
       ]
     },
     "gitlab-ce": {
-      "latest": "1.0.0",
+      "latest": "1.1.0",
       "versions": [
         {
-          "archive": "modules/gitlab-ce/gitlab-ce-1.0.0.tar.gz",
+          "archive": "modules/gitlab-ce/gitlab-ce-1.1.0.tar.gz",
           "category": "Development",
           "conflicts": [],
           "description": "GitLab Community Edition from GitLab's own repository - git, issues, merge requests, CI/CD and an optional container registry.",
@@ -714,32 +767,32 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "26bd81a77aba770550a31b2da300f8f72faa23ebc5b4aec27fb663227ba4e848",
-          "size": 7754,
-          "version": "1.0.0"
+          "sha256": "0f472a7309ee75e53e5128293f8daa04a622d5501a306e03cf15fe6a1f35bd42",
+          "size": 7883,
+          "version": "1.1.0"
         }
       ]
     },
     "gitlab-runner": {
-      "latest": "1.0.0",
+      "latest": "1.0.1",
       "versions": [
         {
-          "archive": "modules/gitlab-runner/gitlab-runner-1.0.0.tar.gz",
+          "archive": "modules/gitlab-runner/gitlab-runner-1.0.1.tar.gz",
           "category": "Development",
           "conflicts": [],
           "description": "Runs the CI/CD jobs of a GitLab - in Docker containers or a shell. Next to the module gitlab-ce it registers itself.",
           "homepage": "https://docs.gitlab.com/runner/",
           "icon": "activity",
-          "min_proxer": "0.13.0",
+          "min_proxer": "0.16.0",
           "name": "GitLab Runner",
           "os": [
             "ubuntu",
             "debian"
           ],
           "requires": [],
-          "sha256": "05fbd0907f0801709eebaa660818d2f4428d4c111ba6c5c3a40f66b9f5ed7ca7",
-          "size": 6140,
-          "version": "1.0.0"
+          "sha256": "43ed361638e96db5d1ddd4fc34c4b8ed41673a74e6a4d913eee1bbc2ce533259",
+          "size": 6139,
+          "version": "1.0.1"
         }
       ]
     },
@@ -1306,10 +1359,10 @@
       ]
     },
     "ssh": {
-      "latest": "1.1.2",
+      "latest": "1.1.3",
       "versions": [
         {
-          "archive": "modules/ssh/ssh-1.1.2.tar.gz",
+          "archive": "modules/ssh/ssh-1.1.3.tar.gz",
           "category": "Security",
           "conflicts": [],
           "description": "Configures the OpenSSH server (port, logins, forwarding, modern crypto, banner, extra keys) without locking Proxer out.",
@@ -1322,9 +1375,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "e9d76cd98dc3e511277f19292c6dfa8194c9a5128a28947fd6561bf699d6ff74",
-          "size": 4621,
-          "version": "1.1.2"
+          "sha256": "3687429aa3458804764b5d66e533d476597daaa3fbf8440d52895c083cc5734a",
+          "size": 4622,
+          "version": "1.1.3"
         }
       ]
     },
@@ -1519,18 +1572,6 @@
     }
   },
   "sets": {
-    "ai-host": {
-      "description": "One machine for AI coding projects - each with its own sandbox (Claude Code and Codex in it) and its own Hermes agent, all in one web app. Needs the CPU type host (the image brings it), 16 GB of memory for two or three projects, and a free Docker account.",
-      "images": [
-        "ubuntu-24.04-ai-host"
-      ],
-      "modules": [
-        "docker-sandboxes",
-        "hermes-agent",
-        "ai-projects"
-      ],
-      "name": "AI host"
-    },
     "base": {
       "description": "What every machine should have - disks, guest agent, time zone, package sources, security updates, SSH hardening and a bounded journal. A good baseline.",
       "images": [],
@@ -1544,16 +1585,6 @@
         "journald"
       ],
       "name": "Base setup"
-    },
-    "gitlab": {
-      "description": "GitLab with a runner of its own on one machine - GitLab CE, Docker and a runner that registers itself. Needs 8 GB of memory (4 GB at least) and 40 GB of disk.",
-      "images": [],
-      "modules": [
-        "docker",
-        "gitlab-ce",
-        "gitlab-runner"
-      ],
-      "name": "GitLab"
     },
     "monitoring": {
       "description": "One machine that collects the metrics and logs of all others and shows them - Prometheus, Loki and Grafana, with Alloy for the machine itself. Every further machine only needs the module Alloy with the two URLs of this one. 2 cores, 2 GB of memory and 20 GB of disk are enough to start with a few machines; more machines, more logs and a longer time to keep them need more.",

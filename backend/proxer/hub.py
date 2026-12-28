@@ -268,14 +268,14 @@ def unpack_app_set(data: bytes, dest: Path, set_id: str | None = None) -> Loaded
         try:
             top = _extract(data, Path(tmp), set_id, appsets.SET_FILE)
         except (tarfile.TarError, EOFError, OSError, ValueError) as e:
-            raise HubError(f"not a readable app set archive ({type(e).__name__})", 422) from None
+            raise HubError(f"not a readable archive of an app ({type(e).__name__})", 422) from None
         try:
             head = yaml.safe_load((Path(tmp) / top / appsets.SET_FILE).read_text())
             version = str(head.get("version"))
         except (yaml.YAMLError, OSError, UnicodeDecodeError, AttributeError) as e:
-            raise HubError(f"app set {top}: {appsets.SET_FILE} does not read ({type(e).__name__})", 422) from None
+            raise HubError(f"app {top}: {appsets.SET_FILE} does not read ({type(e).__name__})", 422) from None
         if not INSTANCE_RE.match(top) or not SEMVER_RE.match(version):
-            raise HubError(f"app set {top[:60]!r}: not a usable id or version", 422)
+            raise HubError(f"app {top[:60]!r}: not a usable id or version", 422)
         folder = dest / top / version
         folder.parent.mkdir(parents=True, exist_ok=True)
         if folder.exists():
@@ -284,7 +284,7 @@ def unpack_app_set(data: bytes, dest: Path, set_id: str | None = None) -> Loaded
     found = load_set(folder)
     if found.errors or found.spec is None:
         shutil.rmtree(folder, ignore_errors=True)
-        raise HubError(f"app set {top} does not load: {'; '.join(found.errors)[:600]}", 422)
+        raise HubError(f"app {top} does not load: {'; '.join(found.errors)[:600]}", 422)
     return found
 
 
@@ -345,7 +345,7 @@ def _extract(data: bytes, dest: Path, module_id: str | None, meta_file: str = "m
             if not _allowed(rel, member, meta_file):
                 what = "only module.yaml, README.md, templates/ and files/ belong in a module" \
                     if meta_file == "module.yaml" else \
-                    f"an app set has plain files of up to {appsets.MAX_FILE // 1024} KiB next to its set.yaml"
+                    f"an app has plain files of up to {appsets.MAX_FILE // 1024} KiB next to its set.yaml"
                 raise HubError(f"archive entry {name[:80]!r}: {what}", 422)
             if member.isdir():
                 continue
@@ -651,7 +651,7 @@ class Hub:
         return next((v for v in rec["versions"] if self.compatible(v.get("min_proxer"))), None)
 
     def _version(self, module_id: str, version: str | None, kind: str = "modules") -> tuple[Source, dict]:
-        what = f"{'app set' if kind == 'app_sets' else 'module'} {module_id}"
+        what = f"{'app' if kind == 'app_sets' else 'module'} {module_id}"
         hit = self._find(kind, module_id)
         if hit is None:
             raise HubError(f"{what} is not in the hub", 404)
@@ -963,9 +963,9 @@ class Hub:
         return out
 
     def _stage_set(self, tmp: Path, src: Source, set_id: str, entry: dict) -> LoadedSet:
-        found = unpack_app_set(self._archive(src, set_id, entry, "app set"), tmp, set_id)
+        found = unpack_app_set(self._archive(src, set_id, entry, "app"), tmp, set_id)
         if found.version != entry["version"]:
-            raise HubError(f"app set {set_id}: the archive holds version {found.version}, the index says "
+            raise HubError(f"app {set_id}: the archive holds version {found.version}, the index says "
                            f"{entry['version']}", 422)
         return found
 
@@ -995,13 +995,13 @@ class Hub:
                         author: str | None = None) -> dict:
         """Write one version into ``sets/<id>/<version>/``. Other versions stay, and so do the apps on them.
         ``replace`` puts back what was changed here. Its modules come when an app is saved."""
-        with self.store.change(f"proxer: add app set {set_id} from the hub", author) as ch:
+        with self.store.change(f"proxer: get the app {set_id} from the hub", author) as ch:
             src, entry = self._version(set_id, version, "app_sets")
             version = entry["version"]
             lock = read_lock(self.store.root)
             st = self.app_set_state(set_id, version, lock)
             if st and (st["state"] == "hub" or not replace):
-                raise HubError(f"app set {set_id} {version} is in the workspace already" + (
+                raise HubError(f"the app {set_id} {version} is in the workspace already" + (
                     "" if st["state"] == "hub" else ", with changes made here; replace puts the hub's version there"),
                     state=st["state"])
             with self._tmp() as tmp:
@@ -1014,8 +1014,8 @@ class Hub:
             lock["app_sets"][f"{set_id}/{version}"] = {"source": src.name, "version": version,
                                                        "sha256": tree_hash(target)}
             self._save_lock(lock)
-            log.info("hub: added app set %s %s", set_id, version)
-            ch.message = f"proxer: add app set {set_id} {version} from the hub"
+            log.info("hub: got the app %s %s", set_id, version)
+            ch.message = f"proxer: get the app {set_id} {version} from the hub"
         return {"id": set_id, "version": version, "commit": ch.commit or ""}
 
     # --- changing the workspace -----------------------------------------------------------------
@@ -1168,11 +1168,11 @@ class Hub:
 
     def _upload_app_set(self, data: bytes, replace: bool, author: str | None) -> dict:
         """It is the workspace's own set afterwards: no hub has news for it."""
-        with self.store.change("proxer: add an app set from an upload", author) as ch, self._tmp() as tmp:
+        with self.store.change("proxer: add an app from an upload", author) as ch, self._tmp() as tmp:
             found = unpack_app_set(data, Path(tmp))
             target = self._set_folder(found.id, found.version)
             if target.exists() and not replace:
-                raise HubError(f"app set {found.id} {found.version} is in the workspace already (upload with replace "
+                raise HubError(f"the app {found.id} {found.version} is in the workspace already (upload with replace "
                                "to overwrite it)")
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists():
@@ -1181,8 +1181,8 @@ class Hub:
             lock = read_lock(self.store.root)
             if lock["app_sets"].pop(f"{found.id}/{found.version}", None):
                 self._save_lock(lock)
-            log.info("hub: added app set %s %s from an upload", found.id, found.version)
-            ch.message = f"proxer: add app set {found.id} {found.version} from an upload"
+            log.info("hub: got the app %s %s from an upload", found.id, found.version)
+            ch.message = f"proxer: add the app {found.id} {found.version} from an upload"
         return {"installed": [{"id": found.id, "version": found.version}], "kind": "app-set",
                 "commit": ch.commit or ""}
 
@@ -1254,7 +1254,7 @@ class Hub:
         """Install what is missing of a set; what is in the workspace already is skipped. ``baseline``: also
         put the set's modules into baseline.yaml (entries that are there stay as they are), in the same
         commit."""
-        with self.store.change(f"proxer: install the set {set_id} from the hub", author) as ch:
+        with self.store.change(f"proxer: install the modules of {set_id} from the hub", author) as ch:
             rec = next((s for s in self.catalog()["sets"] if s["id"] == set_id), None)
             if rec is None:
                 raise HubError(f"set {set_id} is not in the hub", 404)
@@ -1352,10 +1352,10 @@ def build_snapshot(dest: Path, url: str = HUB_INDEX, fetch: Fetch = http_fetch) 
             entry = dict(rec["versions"][0])
             archive = entry["archive"]
             data = _verified(fetch(archive if archive.startswith("https://") else urljoin(url, archive),
-                                   MAX_ARCHIVE), entry, f"app set {sid}")
+                                   MAX_ARCHIVE), entry, f"app {sid}")
             with tempfile.TemporaryDirectory(dir=tmp) as scratch:
                 if unpack_app_set(data, Path(scratch), sid).version != entry["version"]:
-                    raise HubError(f"app set {sid}: the archive does not hold {entry['version']}", 422)
+                    raise HubError(f"app {sid}: the archive does not hold {entry['version']}", 422)
             entry["archive"] = f"app-sets/{sid}/{sid}-{entry['version']}.tar.gz"
             (out / entry["archive"]).parent.mkdir(parents=True)
             (out / entry["archive"]).write_bytes(data)

@@ -181,7 +181,7 @@ FEATURES: dict[str, Feature] = {
     "service_checks": Feature(
         "Service checks", "Activity", "Asks every few minutes whether the services on your machines answer.",
         "#/machines", "Services are asked only during runs, so a failure in between goes unnoticed.",
-        ("The checks come with the modules and app sets. A module without checks is not watched.",
+        ("The checks come with the modules and apps. A module without checks is not watched.",
          "A new check counts after the next run on the machine."),
         "service-checks-does-it-really-answer"),
     "connection_checks": Feature(

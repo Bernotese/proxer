@@ -17,7 +17,7 @@ import { go } from '../router'
 import { useRole } from '../me'
 import AddToMachine from '../components/AddToMachine'
 import type { Baseline, InputUse, Module, ModuleDetail, ModuleSelection, Variables } from '../types'
-import { HubModuleDialog, HubView, RemoveModuleDialog } from './Hub'
+import { BaseSetup, HubModuleDialog, HubView, RemoveModuleDialog } from './Hub'
 import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns, varMachineHref } from './Variables'
 
 /** Modules: the workspace's modules (baseline, cards, dependency map), the hub, and one module's page. */
@@ -101,7 +101,7 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
       {mods && !list.length && (
         <Card>
           <Empty title="No modules yet" action={!limited && <button onClick={() => go('/modules/~hub')}><Icon name="cloud" /> Browse the hub</button>}>
-            A new workspace starts without modules. Install them from the hub, for example the set "Base setup" with what every machine should have, or write your own.
+            A new workspace starts without modules. Install them from the hub or write your own. The base setup below is what every machine should have.
           </Empty>
         </Card>
       )}
@@ -319,13 +319,14 @@ function DependencyMap({ mods }: { mods: Module[] }) {
 
 // --- baseline -------------------------------------------------------------------------------
 function BaselineCard({ mods, ready, onSaved, startEditing }: { mods: Module[]; ready: boolean; onSaved: () => void; startEditing?: boolean }) {
-  const { canWrite } = useRole()
+  const { canWrite, limited } = useRole()
   const [b, setB] = useState<Baseline | null>(null)
+  const [note, setNote] = useState<string | null>(null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
   const [editing, setEditing] = useState(!!startEditing)
   const load = () => api.baseline().then((r) => { setB(r.baseline); setSecretsSet(r.secrets_set) }).catch(() => {})
   useEffect(() => { load() }, [])
-  if (!b || !ready || (!mods.length && !b.modules.length && !editing)) return null
+  if (!b || !ready || (!mods.length && !b.modules.length && !editing && (!canWrite || limited))) return null
   const byId = new Map(mods.map((m) => [m.id, m]))
   const ordered = [...b.modules].sort((x, y) => (byId.get(x.id)?.order ?? 50) - (byId.get(y.id)?.order ?? 50))
   return (
@@ -349,8 +350,10 @@ function BaselineCard({ mods, ready, onSaved, startEditing }: { mods: Module[]; 
               : 'No modules yet: those every machine should have, such as Timezone or Unattended upgrades.'}
             {b.exclude.length > 0 && <> Not on: {b.exclude.join(', ')}.</>}</span>
         </div>
+        {canWrite && !limited && <BaseSetup inBaseline={b.modules.map((m) => m.id)} onDone={(m) => { setNote(m); load(); onSaved() }} />}
         {canWrite && <button className="small" onClick={() => setEditing(true)}><Icon name="edit" size={14} /> Edit baseline</button>}
       </div>
+      {note && <p className="status-line ok-text" role="status"><Led tone="ok" /><span>{note}</span></p>}
       {editing && <BaselineEditor initial={b} mods={mods} secretsSet={secretsSet} onClose={() => { setEditing(false); if (startEditing) window.history.replaceState(null, '', '#/modules') }}
         onSaved={(nb, ss) => { setB(nb); setSecretsSet(ss); setEditing(false); if (startEditing) window.history.replaceState(null, '', '#/modules'); onSaved() }} />}
     </section>

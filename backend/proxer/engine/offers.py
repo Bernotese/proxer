@@ -98,7 +98,9 @@ def docker_note(found: dict[str, Any]) -> str:
 
 
 def places(aset: AppSet, machines: list[Machine], survey: Survey) -> list[dict[str, Any]]:
-    """Machines for the app, the best first: those that fit, then VMs before containers when it needs Docker."""
+    """Machines for the app, the best first: one that runs it already (a new app can take that over), those
+    that fit, then VMs before containers when it needs Docker."""
+    own = {m.id for m in aset.modules if m.once and not m.shared}
     docker = any(m.id in ("docker", "compose-app", "container") for m in aset.modules)
     want = aset.machine
     # The set names the size of a new machine. On one of exactly that size a part is taken by the system and Docker.
@@ -118,17 +120,22 @@ def places(aset: AppSet, machines: list[Machine], survey: Survey) -> list[dict[s
             notes.append("Docker will be installed")
         if docker and (why := docker_note(s)):
             notes.append(why)
-        if want and free is not None and free < want.root_gb * room:
+        have_own = sorted(own & {x.id for x in m.modules})
+        runs = bool(own) and len(have_own) * 2 >= len(own)  # one small part of it does not make it the place
+        if have_own:
+            notes.insert(0, f"Has {', '.join(have_own)} already, the app can take that over")
+        if want and not runs and free is not None and free < want.root_gb * room:
             fits = False
             notes.append(f"{free} GB free, the app should have {want.root_gb}")
-        if want and s.get("memory_free_mb") is not None and s["memory_free_mb"] < want.memory_mb * room:
+        if want and not runs and s.get("memory_free_mb") is not None and s["memory_free_mb"] < want.memory_mb * room:
             fits = False
             notes.append(f"{s['memory_free_mb']} MB of memory free, the app should have {want.memory_mb}")
         if docker and kind == "container":
             notes.append("An LXC container: for Docker, Proxmox recommends a VM")
         out.append({"machine": m.name, "kind": kind, "docker": have["version"] if have else None, "free_gb": free,
-                    "memory_free_mb": s.get("memory_free_mb"), "asked": s.get("asked"), "fits": fits, "notes": notes})
-    return sorted(out, key=lambda p: (not p["fits"], not p["asked"], docker and not p["docker"],
+                    "memory_free_mb": s.get("memory_free_mb"), "asked": s.get("asked"), "fits": fits,
+                    "runs": runs, "notes": notes})
+    return sorted(out, key=lambda p: (not p["runs"], not p["fits"], not p["asked"], docker and not p["docker"],
                                       docker and p["kind"] == "container", -(p["free_gb"] or 0), p["machine"]))
 
 

@@ -259,7 +259,7 @@ The "State" column is brought up to date as of 0.16; the version numbers the pla
 | DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under External services (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
 | LXC guests | many homelab services run better as containers | done: `type: container` |
 | Multi-node and HA | node picker, migrate, shared storage awareness | not planned (one list per node is shown; a node change replaces the VM) |
-| Dependencies between VMs | DB before app; outputs of one module as inputs of another | decided against (2026-12): app sets declare what they need |
+| Dependencies between VMs | DB before app; outputs of one module as inputs of another | decided against (2026-12): apps declare what they need |
 | Audit log | who changed what, through UI/API/token | done: the audit log on the page History and `GET /api/audit`, besides the git author per commit, the audit trail of the secret store and the system log |
 | Health checks per module | "is nginx answering on :80?" shown in the UI | done: service checks of modules |
 | Patch management | `apt upgrade` window with reboot policy | done: update status, upgrade runs with an optional reboot, `upgrade` steps in scheduled jobs, and the automatic update and vulnerability check (`updates_interval_hours`, 0.8) |
@@ -330,7 +330,7 @@ setup). Folders and shares on a NAS (`nas-share`), DNS records (`dns-record`, `d
 in place (`vm-restore`), after a backup of the current state. Steps of your own in a job (`command`, `http`, `wait`).
 A page that shows what runs where and which job is behind it.
 Also since then, from the earlier open list: a git mirror of the workspace, service checks of modules, IP address
-management (subnets), the caddy module in the hub, signed release manifests, and app sets with their apps and the pages for them.
+management (subnets), the caddy module in the hub, signed release manifests, and apps with the pages for them.
 
 Done in 0.20 to 0.23: the page Requirements, space checks and newer versions of container images, appliances (Home Assistant OS),
 capacity warnings, a queue and runs at the same time, deletions of API tokens that wait for approval, renaming and duplicating
@@ -346,5 +346,5 @@ Decided against for now (2026-12):
 
 - Snapshots before apply: settings are put back through the configuration in git. That does not undo what a module did on a
   guest (remove the module, or restore a backup).
-- Dependencies between VMs: app sets declare what they need; for your own jobs, the order of the steps does.
+- Dependencies between VMs: apps declare what they need; for your own jobs, the order of the steps does.
 - Migration between nodes and failover of several nodes.

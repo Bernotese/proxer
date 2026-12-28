@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import copy
 import fcntl
 import json
 import logging
@@ -639,6 +640,31 @@ class Vault:
         for n in gone:
             self.audit("delete", n, source)
         return len(gone)
+
+    def part(self, prefixes: list[str], places: list[str]) -> dict[str, Any]:
+        """The entries below these prefixes and the approvals of these places, for ``put_back``."""
+        with self._lock:
+            state = self._load_state()
+        grants, heads = state.get("grants"), tuple(prefixes)
+        return copy.deepcopy({
+            "prefixes": heads, "entries": {n: e for n, e in state["entries"].items() if n.startswith(heads)},
+            "places": places,
+            "grants": {p: grants[p] for p in places if p in grants} if isinstance(grants, dict) else None})
+
+    def put_back(self, part: dict[str, Any]) -> None:
+        """Undo what happened to a ``part`` since then (a save that failed halfway)."""
+        now = self.part(list(part["prefixes"]), part["places"])
+        if now == part:
+            return
+        with self._edit_state() as state:
+            for name in now["entries"]:
+                del state["entries"][name]
+            state["entries"].update(part["entries"])
+            if part["grants"] is not None and isinstance(state.get("grants"), dict):
+                for place in part["places"]:
+                    state["grants"].pop(place, None)
+                state["grants"].update(part["grants"])
+        self.audit("restore", part["prefixes"][0], "proxer")
 
     def put_many(self, items: dict[str, str], kind: str = "password", source: str = "user",
                  description: str = "") -> None:

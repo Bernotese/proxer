@@ -21,7 +21,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | `integrations/<id>.yaml` | Connections to external applications (DNS servers, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server), see below; `/api/schema/integration`, provider configs: `GET /api/integrations/types` | yes (or `PUT /api/integrations/<id>`) |
 | `certificates/<id>.yaml` | Let's Encrypt certificates (Certbot, DNS-01), see below; `/api/schema/certificate` | yes (or `PUT /api/certificates/<id>`) |
 | `subnets/<id>.yaml` | Networks and the address ranges Proxer assigns from, see below; `/api/schema/subnet` | yes (or `PUT /api/subnets/<id>`) |
-| `apps/<id>.yaml` | Apps: an app set on a machine (`set`, `version`, `machine`, `values`), see below; `/api/schema/app` | yes (or `POST/PUT /api/apps`) |
+| `apps/<id>.yaml` | Apps: finished applications on a machine (`set`, `version`, `machine`, `values`), see below; `/api/schema/app` | yes (or `POST/PUT /api/apps`) |
 | `sets/<id>/<version>/` | App sets: `set.yaml` and its files; `/api/schema/app-set`. From the hub: `POST /api/hub/app-sets/<id>/install` | yes (or `PUT /api/app-sets/<id>`; give a changed set a higher version) |
 | `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), deletions that wait for approval (`deletions.json`), SSH known hosts | **no** |
 
@@ -459,26 +459,27 @@ through the API with `subnet` on the card; do not pick a free address by reading
 the network and guests outside Proxer are only checked by the API. For anything that is not a machine:
 `POST /api/subnets/<id>/reservations {"note": "..."}`. `GET /api/subnets` shows every address in use and conflicts.
 
-## App file (`apps/<id>.yaml`) and app sets (`sets/<id>/<version>/`)
+## App file (`apps/<id>.yaml`) and its template (`sets/<id>/<version>/`)
 
 ```yaml
 id: notes                   # = file name; its modules run as compose-app@notes
 set: notes
 version: 1.0.0
 machine: docker01           # fixed; a VM, container or physical host
-values: {port: 8000, files: "nas:truenas:/mnt/tank/notes"}   # answers to the questions (`ask`) of the set; secret ones as
+values: {port: 8000, files: "nas:truenas:/mnt/tank/notes"}   # answers to the questions (`ask`) of the app; secret ones as
                             # vault:<name>; storage: a folder, nas:<connection>:<NFS path>, or empty = with the app
-needs:                      # only when the set asks for it; fixed after the first save
+needs:                      # only when the template asks for it; fixed after the first save
   database: {use: existing, machine: db01, engine: postgresql, port: 5432}   # or {use: bundled}, {use: new, machine: ...}
 address: {name: notes.example.com, dns: cf, proxy: npm, certificate: certs/wildcard}   # optional; dns, proxy = connection ids
-images: {ghcr.io/example/notes: v1.2.0}   # optional: image versions newer than the set's; ignored once the set caught up
+images: {ghcr.io/example/notes: v1.2.0}   # optional: image versions newer than the template's; ignored once it caught up
 ```
 
-The app's modules come from the set on every run: do not add them to the machine. Shared modules of the set (docker)
-do belong into the machine's list; the API adds them, by hand you do. `POST /api/apps/preview` shows what an app sets up
-and what is wrong. `address` gives the app a DNS record and a proxy host with the next `app-install`: do not write them
-into the connections. Through the API `certificate: new` has one issued. Runs: `app-install` and `app-remove` (target = app id). Deleting the file only makes Proxer forget
-the app; what runs keeps running. A set:
+The app's modules come from the template on every run: do not add them to the machine. Shared modules (docker) belong
+into its list; the API adds them. See `POST /api/apps/preview`. `address` gives the app a DNS record and a proxy host with the next `app-install`: do not write them
+into the connections. Through the API `certificate: new` has one issued. Runs: `app-install` and `app-remove` (target = app id). Deleting the file only makes Proxer
+forget the app.
+Modules the machine has already: `takes_over` in the preview, then `POST /api/apps` with `take_over_modules: true` and
+`drop_values` (each name in `confirm`; ask the user). A template:
 
 ```yaml
 id: notes
@@ -493,9 +494,9 @@ modules:
   - {id: compose-app, inputs: {compose: {template: compose.yaml}, env: "DB_PASSWORD={{ needs.database.password }}"}}
 ```
 
-Templates know `app.id`, `app.name`, `app.machine`, `values.<question>`, `secrets.<key>`, `address.{url,host,name}` and
+Its strings know `app.id`, `app.name`, `app.machine`, `values.<question>`, `secrets.<key>`, `address.{url,host,name}` and
 `needs.database.{use,engine,host,port,name,user,password}` (`host` is `database` when it is bundled). No commands, no `secret()`, no names
-of other secrets; fixed image versions. Raise the version for a change that apps should not get by themselves.
+of other secrets; fixed image versions. Raise the version for a change apps should not get by themselves.
 
 ## Certificate file (`certificates/<id>.yaml`)
 
@@ -617,14 +618,12 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
 ```bash
 P=https://<proxer>:8443; H="Authorization: Bearer $PROXER_TOKEN"; J='Content-Type: application/json'  # curl -k: self-signed
 curl -s -H "$H" $P/api/vms                                   # VMs with address and drift count
-curl -s -H "$H" $P/api/plan                                  # what an apply would change
 curl -s -H "$H" -H "$J" -X POST $P/api/vms -d @web01.json       # create (409 if the name exists)
 curl -s -H "$H" -H "$J" -X PUT $P/api/vms/web01 -d @web01.json   # update (JSON of the VM file)
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"deploy","target":"web01"}'
 curl -s -H "$H" $P/api/jobs/<id>                             # log + structured events
-curl -s -H "$H" $P/api/drift                                 # last drift report
 curl -s -H "$H" "$P/api/hub/search?q=postgres&kind=modules"  # find something in the hub: short hits, and the categories counted; also category=, installed=true|false, limit=, offset=
-curl -s -H "$H" $P/api/hub                                   # the whole hub at once: modules, images and sets, what is installed, updates
+curl -s -H "$H" $P/api/hub                                   # the whole hub at once: modules, apps and images, what is installed, updates
 curl -s -H "$H" $P/api/hub/modules/docker                    # preview: inputs, shell lines, diff against the workspace
 curl -s -H "$H" -X POST $P/api/hub/modules/docker/install    # into modules/docker/ (with its requirements), one commit
 curl -s -H "$H" -H "$J" -X POST $P/api/hub/modules/docker/update -d '{"mode":"keep"}'   # mode only for a module changed here: keep | replace
@@ -639,9 +638,7 @@ curl -s -H "$H" $P/api/variables                             # every input value
 curl -s -H "$H" -H "$J" -X POST $P/api/drift/adopt -d '{"vm":"web01","field":"memory","expected":4096}'   # expected = the item's `current`; 409 if Proxmox changed
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"image-build","target":"ubuntu-24.04"}'
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"updates"}'            # check pending updates
-curl -s -H "$H" $P/api/updates                               # apt packages, reboot, docker images per VM
 curl -s -H "$H" -H "$J" -X POST $P/api/jobs -d '{"action":"upgrade","target":"web01","options":{"apt":true,"docker":true,"reboot":false}}'
-curl -s -H "$H" $P/api/job-defs                              # job definitions, last runs, next run
 curl -s -H "$H" -H "$J" -X PUT $P/api/job-defs/nightly -d @nightly.json   # create/update a job
 curl -s -H "$H" -H "$J" -X POST $P/api/job-defs/nightly/run -d '{"params":{}}'
 curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webhook (job's own token)
@@ -673,7 +670,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET/POST /api/users`, `PUT/DELETE /api/users/{name}` | logins and roles (admin) |
 | `GET /api/auth/me` | who this token is, its scope, and whether its deletions need approval |
 | `GET /api/deletions`, `GET /api/deletions/{id}` | what this token asked to delete and what a person decided |
-| `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run; read-only, a schedule is a `triggers.schedules` entry of a job (there is no `schedules.yaml` any more: Proxer moves an old one into `jobs/` on start and removes it) |
+| `GET /api/schedules` | every cron trigger (jobs, image rebuilds, drift) with next/last run; read-only, a schedule is a `triggers.schedules` entry of a job |
 | `GET/PUT/DELETE /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | job definitions and runs (`{"params": {...}}`) |
 | `POST /api/job-defs/{id}/step` | change or remove one step like `dns-record` or `proxy-host`: `{step, options}`, `step` as it is now, `options: null` removes it |
 | `POST/DELETE /api/job-defs/{id}/token` | the job's trigger token (shown once) for `POST /api/hooks/jobs/{id}` |
@@ -687,7 +684,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/doctor` | readiness checks |
 | `GET /api/integrations/{id}/nas`, `GET .../nas/overview`, `POST .../nas/adopt` | NAS connection: last check (`report.items`); live state (pools, disks, alerts, load); take over a dataset or share |
 | `POST .../nas/folder`, `POST .../nas/to-job` | a folder as a new step of the job `nas-shares`; move the entries of the connection there |
-| `GET/POST /api/apps`, `GET/PUT/DELETE /api/apps/{id}`, `POST /api/apps/preview`, `GET /api/app-sets`, `GET/PUT/DELETE /api/app-sets/{id}`, `POST /api/app-sets/check`, `/api/app-sets/draft` (a set from a compose file or a running app) | apps and app sets |
+| `GET/POST /api/apps`, `GET/PUT/DELETE /api/apps/{id}`, `POST /api/apps/preview`, `GET /api/app-sets`, `GET/PUT/DELETE /api/app-sets/{id}`, `POST /api/app-sets/check`, `/api/app-sets/draft` (a template from a compose file or a running app) | apps and their templates |
 | `GET /api/backups`, `GET /api/backups/servers/{id}`, `GET/POST /api/backups/setup` | backups per machine with a state; a backup server read now; the guided setup |
 | `GET /api/restore-tests`, `GET /api/restore-tests/{id}`, `POST .../look`, `.../notes`, `.../finish` | restore tests with their reports; a kept copy: look (read-only), note, delete |
 | `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `space-check` (how full are disks and storages; options `max_used` percent, `storages`), `service-check` (ask the service checks of a machine, empty = all), `module-remove` (target machine, `options.module` = id or `<id>@<instance>`: runs the module's `remove` steps, then takes it out of the spec), `app-install` (option `backup`: an update of the app backs up its machines first, false = without), `app-remove` (target = app id), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`), `restore-test` (target machine; options see Backup connection), `certificate` (target certificate id, empty = every due one; option `force`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace`; `configure`, `check`, `power` and `updates` take `options.machines` (a list) instead of a target |

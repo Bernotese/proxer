@@ -193,7 +193,7 @@ approvals:
     "mcp__proxer__revoke_*": ask
     "mcp__proxer__hub_remove": ask
     "mcp__proxer__hub_update*(mode=replace)": ask             # drops your own changes to a module or image
-    "mcp__proxer__hub_install_app_set(replace=true)": ask     # the same for an app set
+    "mcp__proxer__hub_install_app_set(replace=true)": ask     # the same for an app
     "mcp__proxer__change_job_step(options=)": ask             # without options it removes the step
 ```
 

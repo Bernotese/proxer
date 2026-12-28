@@ -47,8 +47,8 @@ jobs/<id>.yaml        job definitions: stages of steps (action + host scope + mo
 integrations/<id>.yaml  connections to external applications: endpoint, secret reference, TLS, provider config
 certificates/<id>.yaml  Let's Encrypt certificates: domains, DNS connection, target secret, deploy job
 subnets/<id>.yaml     networks: ranges Proxer assigns from, DHCP ranges, reservations
-apps/<id>.yaml        apps: an app set on a machine with the answers to its questions (docs/app-sets.md)
-sets/<id>/<version>/  the app sets of the workspace: set.yaml and its files
+apps/<id>.yaml        apps: finished applications on a machine, with the answers to their questions (docs/app-sets.md)
+sets/<id>/<version>/  the templates apps are made from: set.yaml and its files
 hub.lock.yaml         what was installed from the hub: version, source, checksums (docs/hub.md)
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, space.json, service-checks/,
@@ -116,7 +116,7 @@ Rules:
   certificate is verified against the pinned cluster CA (`pve-ca.pem`); API tokens have scopes
   (read, write, admin, secrets). Users, API tokens, the system log, the audit log, notifications, machine groups, the
   login provider, the service's own configuration, starting an update of Proxer, writing settings and the git remote,
-  the target of Proxer's own backups, handing over an imported VM, submitting an app set
+  the target of Proxer's own backups, handing over an imported VM, submitting an app
   and managing secret environments need the admin role or an admin token. Revealing a vault value does not
   depend on the role alone: it needs read access to the entry's environment, for a user and for
   a token alike (admins have it in every environment).
@@ -230,7 +230,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `restore.py`, `restoretest.py`, `restore-net.sh` | Restore of a machine in place, restore tests and the network for them (see Integrations). |
 | `servicechecks.py`, `explain.py` | The service checks of a module (see [Service checks](#service-checks)); what a module does in words, read from its steps. |
 | `hosts.py`, `analyze.py`, `bootstrap.sh` | Physical hosts: bootstrap package, connection check, application analysis and its import. |
-| `appsets.py`, `appupdate.py`, `setdraft.py`, `setshare.py`, `survey.py`, `offers.py`, `publish.py` | App sets and apps: format and derived modules, updates, a draft from a compose file, sharing, what is on the machines and what of it fits, the address of an app. |
+| `appsets.py`, `appupdate.py`, `setdraft.py`, `setshare.py`, `survey.py`, `offers.py`, `publish.py`, `takeover.py` | Apps: format of their templates and derived modules, updates, a draft from a compose file, sharing, what is on the machines and what of it fits, the address of an app, taking over modules a machine has. |
 | `declared.py` | Job steps whose options are the desired state (see Integrations): find, add, move. |
 | `space.py` | Space check: disks of the machines and storages of Proxmox. |
 | `ssh.py` | The OpenSSH client wrapper, one shared connection per guest. |
@@ -608,11 +608,12 @@ A job definition cannot run it.
 ### Apps (`engine/appsets.py`, `apps_api.py`)
 
 `Store.selections` adds the modules of a machine's apps to its own (origin `app:<id>`), worked out by `appsets.derive`
-from the set and the answers. Everything that asks for a machine's modules so knows them: runs, drift, checks, the
+from its template and the answers. Everything that asks for a machine's modules so knows them: runs, drift, checks, the
 rollout, variables. Their secrets are references into the scope `inputs/_app.<id>/`, which is also the place of their
 approvals; whoever saves the app approves its own secrets, others need the usual rights. `Engine.install_app` and
 `remove_app` run a part of the machine's modules (`configure(only=...)`); the service checks of the rest are kept.
-The format and the rules are in [app-sets.md](app-sets.md).
+A new app can take modules over from the machine's own list (`takeover.py`): it works out answers, secrets and what would
+change, and the save writes app, list and secrets together or not at all. The format and the rules are in [app-sets.md](app-sets.md).
 
 ### Service checks
 
@@ -801,11 +802,11 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/images/catalog` | The hub's images to add or start from (each a full image definition plus `version`, `source`, `added`) |
 | GET, PUT, DELETE | `/api/subnets`, `/api/subnets/{id}` | Subnets (`ipam.py`): ranges, reservations, and every address in use, worked out from the machines, Proxmox and the last scan. There is no lease list. `subnet` on a network card of `POST/PUT /api/vms` becomes a concrete address under one lock; it is never stored. |
 | GET, POST, DELETE | `/api/subnets/{id}/next`, `.../reservations`, `.../scan` | Next free address (probed), reserve and release, look for unknown devices |
-| GET | `/api/hub`, `/api/hub/search`, `/api/hub/updates` | The hub ([hub.md](hub.md)): modules, images and sets of the configured sources, what is installed and in which state (`hub`, `modified`, `own`), available updates; `search` narrows the catalog down (`q`, `kind`, `category`, `installed`) and answers in a short form with the categories counted. Reads the cached indexes (`.proxer/hub/`) or the bundled snapshot; no network |
+| GET | `/api/hub`, `/api/hub/search`, `/api/hub/updates` | The hub ([hub.md](hub.md)): modules, apps and images of the configured sources, what is installed and in which state (`hub`, `modified`, `own`), available updates; `search` narrows the catalog down (`q`, `kind`, `category`, `installed`) and answers in a short form with the categories counted. Reads the cached indexes (`.proxer/hub/`) or the bundled snapshot; no network |
 | POST | `/api/hub/refresh` | Fetch every source's index now |
 | GET | `/api/hub/modules/{id}[?version=]`, `/api/hub/images/{id}` | Preview before installing: the module's inputs, steps and shell lines, and the diff of every file against the workspace |
-| POST | `/api/hub/modules/{id}/install`, `.../update`, `/api/hub/sets/{id}/install`, `/api/hub/images/{id}/add`, `.../update`, `/api/hub/upload` | Install (with requirements), update (`mode: replace` or `keep` for a module changed here), a whole set, an image, an uploaded archive. Checksum and archive rules apply; each action is one commit and updates `hub.lock.yaml` |
-| GET, POST | `/api/hub/app-sets/{id}[?version=]`, `.../install` | Preview an app set of the hub before installing; write a version of it into the workspace |
+| POST | `/api/hub/modules/{id}/install`, `.../update`, `/api/hub/sets/{id}/install`, `/api/hub/images/{id}/add`, `.../update`, `/api/hub/upload` | Install (with requirements), update (`mode: replace` or `keep` for a module changed here), modules that belong together, an image, an uploaded archive. Checksum and archive rules apply; each action is one commit and updates `hub.lock.yaml` |
+| GET, POST | `/api/hub/app-sets/{id}[?version=]`, `.../install` | Preview an app of the hub before installing; write a version of it into the workspace |
 | DELETE | `/api/hub/modules/{id}` | Remove a hub module; 409 with `used_by` while a machine, host, the baseline, a job definition or an image's defaults names it |
 | POST | `/api/images/preview` | The cloud-init vendor data a build of the posted image would use (empty for an appliance) |
 | GET | `/api/docs`, `/api/openapi.json` | Swagger UI and the OpenAPI schema (login required) |
@@ -854,11 +855,11 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/restore-tests/{id}` | One report with steps, checks, notes and `markdown` |
 | POST | `/api/restore-tests/{id}/look` `{what, name, lines}`, `.../notes` `{text}`, `.../finish` | A kept copy: ask one of a fixed list of read-only questions; add a note; delete it now |
 | GET, POST | `/api/backups/setup` | The guided setup: each step with `state` and `action`, and without a backup connection `storage_commands` (what lets Proxer write to a plain storage; `?storage=` asks for one Proxer cannot see); POST writes everything for a new backup server into the workspace (409 when a name is taken) and starts nothing |
-| GET, POST | `/api/apps`, `/api/apps/{id}`, `/api/apps/preview` | Apps with status, problem, update and last run; save a new one (`{app, install_modules, take_over}`); what it would set up. PUT changes, DELETE only forgets ([app-sets.md](app-sets.md)). Limited accounts: those on their machines |
+| GET, POST | `/api/apps`, `/api/apps/{id}`, `/api/apps/preview` | Apps with status, problem, update and last run; save a new one (`{app, install_modules, take_over, take_over_modules, drop_values}`); what it would set up. PUT changes, DELETE only forgets ([app-sets.md](app-sets.md)). Limited accounts: those on their machines |
 | GET, POST | `/api/survey` | What the last look at the machines found (Docker, database servers, storage); POST looks now, at a physical host only when it is named |
-| POST | `/api/apps/offers` `{set, version, machine, name}` | What of it an app of this set can use, the suggestion first; with a DNS `name` also what the connections have for it |
-| GET, PUT, DELETE | `/api/app-sets`, `/api/app-sets/{id}`; POST `/api/app-sets/check` | The app sets of the workspace, one folder per version |
-| POST | `/api/app-sets/running`, `/api/app-sets/draft` | What runs in Docker on a machine; a set made from it or from a compose file, saved nowhere and without its passwords |
+| POST | `/api/apps/offers` `{set, version, machine, name}` | What of it an app can use, the suggestion first; with a DNS `name` also what the connections have for it |
+| GET, PUT, DELETE | `/api/app-sets`, `/api/app-sets/{id}`; POST `/api/app-sets/check` | The templates of apps in the workspace, one folder per version |
+| POST | `/api/app-sets/running`, `/api/app-sets/draft` | What runs in Docker on a machine; a template made from it or from a compose file, saved nowhere and without its passwords |
 | GET, POST | `/api/app-sets/{id}/share`, `.../archive`, `.../submit` | What others would get, the archive for another Proxer, the pull request to the hub (admins) |
 | POST | `/api/jobs` `{action, target, options, queue}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `restore-test` (target = machine, or `options.count` machines), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the `job` that is in the way when it cannot start now. `configure`, `check`, `power` and `updates` take several machines as `options.machines` instead of a target; `vm-rename` (target = the new name, `options.old`) is started by the rename |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE. A waiting run has `position`, `waits_for` and `waits_why` |

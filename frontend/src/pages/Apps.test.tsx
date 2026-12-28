@@ -105,7 +105,7 @@ const aset = (over: Partial<AppSetDetail> = {}): AppSetDetail => ({
   set: { notes: '', ask: { port: { type: 'int', label: 'Port', help: '', default: 8000, options: [], required: false } }, needs: { database: { engine: ['postgresql'], options: ['bundled', 'existing'] } }, publish: {}, secrets: {}, machine: null } as unknown as AppSetDetail['set'],
   ...over,
 })
-const place = (machine: string, fits = true) => ({ machine, kind: 'vm' as const, docker: null, free_gb: 40, memory_free_mb: 4096, asked: NOW, fits, notes: [] })
+const place = (machine: string, fits = true) => ({ machine, kind: 'vm' as const, docker: null, free_gb: 40, memory_free_mb: 4096, asked: NOW, fits, runs: false, notes: [] })
 const offers = (over: Partial<AppOffers> = {}): AppOffers => ({
   machine: 'docker01', machines: [place('docker01'), place('small', false)], new_machine: null, storage: {},
   needs: { database: [{ choice: { use: 'bundled' }, label: 'In a container', ok: true, notes: [] }, { choice: { use: 'existing', machine: 'db-01' }, label: 'On db-01', ok: true, notes: [] }] },
@@ -121,7 +121,7 @@ beforeEach(() => {
   for (const k of Object.keys(calls)) delete calls[k]
   said.length = 0
   Object.assign(calls, {
-    apps: async () => ({ apps: [], broken: {} }), app: async () => app(), appSets: async () => ({ sets: [aset()] }), appSet: async (_: unknown, v: string) => aset(v ? { version: v } : {}), hub: async () => ({ app_sets: [] }),
+    apps: async () => ({ apps: [], broken: {} }), app: async () => app(), appSets: async () => ({ sets: [aset()] }), appSet: async (_: unknown, v: string) => aset(v ? { version: v } : {}), hub: async () => ({ sources: [], app_sets: [] }),
     appOffers: async () => offers(), previewApp: async () => preview(), saveApp: async (...a: unknown[]) => { said.push(['save', ...a]); return { ...app(), warnings: [] } },
     startJob: async (...a: unknown[]) => { said.push(['run', ...a]); return { id: 'j9' } }, jobs: async () => [],
   })
@@ -164,9 +164,35 @@ describe('the pages', () => {
     expect(said).toEqual([['run', 'app-install', 'docs', { backup: false }]])
   })
 
-  it('fetches a set from the hub before the form', async () => {
+  it('gets a newer version from the hub and goes on with the update', async () => {
+    calls.hub = async () => ({ sources: [], app_sets: [{ ...aset(), latest: '1.2.0', update: '1.2.0', compatible: true }] })
+    calls.hubInstallAppSet = async (...a) => { said.push(a); return {} }
+    calls.apps = async () => ({ apps: [app()], broken: {} })
+    await show(<Apps />)
+    expect(text()).toContain('version 1.2.0 is there')
+    await show(<AppPage id="docs" />)
+    await click('Update to 1.2.0')
+    expect(said).toEqual([['paperless', '1.2.0']])
+    expect(window.location.hash).toBe('#/apps/docs/edit/1.2.0')
+  })
+
+  it('removes a version no app uses, from the look inside', async () => {
+    vi.stubGlobal('confirm', () => true)
+    const older = aset({ version: '0.9.0' })
+    calls.appSets = async () => ({ sets: [aset({ used_by: ['docs'] }), older] })
+    calls.deleteAppSet = async (...a) => { said.push(a); return { ok: true } }
+    await show(<PickSet />)
+    await click('Look inside Paperless')
+    expect(text()).toContain('used by docs')
+    expect(button('Remove version 1.0.0')).toBeUndefined()
+    await click('Remove version 0.9.0')
+    expect(said).toEqual([['paperless', '0.9.0']])
+    expect(text()).toContain('Paperless 0.9.0 is no longer in the workspace.')
+  })
+
+  it('fetches an app from the hub before the form', async () => {
     calls.appSets = async () => ({ sets: [] })
-    calls.hub = async () => ({ app_sets: [{ ...aset(), latest: '1.0.0', compatible: true }] })
+    calls.hub = async () => ({ sources: [], app_sets: [{ ...aset(), latest: '1.0.0', compatible: true }] })
     calls.hubInstallAppSet = async (...a) => { said.push(a); return {} }
     await show(<PickSet />)
     await act(async () => { document.querySelector<HTMLButtonElement>('.app-pick button')!.click() })
@@ -211,8 +237,30 @@ describe('the form', () => {
     await wait(1500)
     expect(button('Save and install')).toBeUndefined()
     await click('Save version 1.1.0')
-    expect(said).toEqual([['save', expect.objectContaining({ id: 'docs', version: '1.1.0' }), false, false]])
+    expect(said).toEqual([['save', expect.objectContaining({ id: 'docs', version: '1.1.0' }), false, false, null]])
     expect(window.location.hash).toBe('#/apps/docs')
+  })
+
+  it('takes a module of the machine over only with a yes for each value it does not keep', async () => {
+    const takes = {
+      modules: [{ module: 'git', machine: 'docker01' }], values: { port: 8080 }, confirm: ['git/registry_url'],
+      changes: [{ name: 'git/registry_url', module: 'git', input: 'registry_url', label: 'Registry', old: 'https://reg.lab', new: '', secret: false, confirm: true },
+        { name: 'git/jobs', module: 'git', input: 'jobs', label: 'Jobs', old: 1, new: 2, secret: false, confirm: false }],
+      secrets: [{ name: 'inputs/_app.paperless/root', module: 'git', input: 'root', state: 'kept' as const }],
+    }
+    calls.previewApp = async () => preview({ takes_over: takes, modules: [{ module: 'git', machine: 'docker01', name: 'Git', state: 'app', from_hub: false, steps: [] }] })
+    await show(<AppForm set="paperless" />)
+    await wait(1500)
+    expect(text()).toContain('Git is in the module list of docker01.')
+    expect(text()).toContain('Registry, https://reg.lab becomes empty')
+    expect(text()).toContain('keeps using the password that is stored now')
+    expect(document.querySelector<HTMLInputElement>('input[type=number]')!.value).toBe('8080')  // what the machine has is filled in
+    const tick = (label: string) => act(async () => { [...document.querySelectorAll('label')].find((l) => l.textContent?.includes(label))!.querySelector('input')!.click() })
+    await tick('part of this app')
+    expect(button('Save only')!.disabled).toBe(true)
+    await tick('Registry')
+    await click('Save only')
+    expect(said[0].slice(2)).toEqual([true, false, { drop: ['git/registry_url'] }])
   })
 
   it('has no address for an account that reaches only some machines', async () => {

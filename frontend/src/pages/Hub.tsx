@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal, ReadOnlyNote } from '../components/ui'
-import { HubAppSets } from '../components/HubAppSets'
 import { DiffView, HubStateBadge, HubUpdateBadge } from '../components/HubBits'
 import { cmpVersion, moduleUse, plural, sourceLabel, onHubQuery, takeHubQuery, useHub, useHubSources, when } from '../hub'
 import { Icon, categoryLook } from '../components/icons'
@@ -44,7 +43,10 @@ const HUB_FILTERS: [HubFilter, string, (m: HubModule) => boolean][] = [
   ['updates', 'Update available', (m) => !!m.update],
 ]
 
-/** The hub's modules and sets: search, categories, a preview before anything is installed. */
+/** What every machine should have: the first setup and the baseline offer it, it is no entry of the catalog. */
+export const BASE_SETUP = 'base'
+
+/** The hub's modules: search, categories, a preview before anything is installed. Its applications are under Apps. */
 export function HubView({ onChanged }: { onChanged: () => void }) {
   const { canWrite } = useRole()
   const { hub, error, load, refresh, refreshing } = useHub()
@@ -74,9 +76,10 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
   const shown = list.filter((m) => test(m) && (!category || m.category === category)
     && (!q || `${m.name} ${m.id} ${m.description} ${m.category}`.toLowerCase().includes(q)))
   const groups = [...new Set(shown.map((m) => m.category))].sort()
-  // a state or a category is about single modules: the sets step aside
+  // a state or a category is about single modules: what belongs together steps aside
   const whole = filter === 'all' && !category
-  const sets = hub.sets.filter((s) => !q || `${s.name} ${s.id} ${s.description} ${[...s.modules, ...s.images].join(' ')}`.toLowerCase().includes(q))
+  const sets = hub.sets.filter((s) => s.id !== BASE_SETUP && (!q || `${s.name} ${s.id} ${s.description} ${[...s.modules, ...s.images].join(' ')}`.toLowerCase().includes(q)))
+  const apps = q ? (hub.app_sets ?? []).filter((a) => `${a.name} ${a.id} ${a.description}`.toLowerCase().includes(q)) : []
 
   return (
     <>
@@ -84,7 +87,7 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
       <div className="row gap center wrap hub-bar">
         <div className="grow"><HubSources hub={hub} /></div>
         <button onClick={refresh} disabled={refreshing} title="Read every hub index again now"><Icon name="loop" size={14} /> {refreshing ? 'Reading…' : 'Refresh'}</button>
-        {canWrite && <button onClick={() => setUpload(true)} title="Add a module or an app set from an archive (.tar.gz) on this computer"><Icon name="up" size={14} /> Upload archive</button>}
+        {canWrite && <button onClick={() => setUpload(true)} title="Add a module or an app from an archive (.tar.gz) on this computer"><Icon name="up" size={14} /> Upload archive</button>}
       </div>
       {note && <p ref={noteLine} className="status-line ok-text" role="status"><Led tone="ok" /><span>{note}</span>
         {added && canWrite && <button className="primary small" onClick={() => setAdding(true)}>Add to a machine…</button>}
@@ -94,10 +97,10 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
       <CatalogFilter query={query} onQuery={setQuery} label="Search the hub" placeholder="Search the hub: name, description…"
         show={filter} onShow={(f) => setFilter(f as HubFilter)} options={HUB_FILTERS.map(([f, label, fn]) => [f, label, list.filter(fn).length])}
         category={category} onCategory={setCategory} categories={categories} />
-      {whole && <HubAppSets sets={hub.app_sets ?? []} query={query} onDone={done} />}
+      {apps.length > 0 && <p className="status-line"><Icon name="grid" size={14} /><span>{apps.map((a) => a.name).join(', ')} {apps.length === 1 ? 'is an app' : 'are apps'}: set {apps.length === 1 ? 'it' : 'them'} up under <a href="#/apps/new">Apps</a>.</span></p>}
       {whole && sets.length > 0 && (
         <section className="mod-group">
-          <h3 className="mod-group-head"><Icon name="layers" size={14} /> Module sets <span className="muted">{sets.length}</span></h3>
+          <h3 className="mod-group-head"><Icon name="layers" size={14} /> Several modules at once <span className="muted">{sets.length}</span></h3>
           <div className="mod-grid compact">
             {sets.map((s) => {
               const total = s.modules.length + s.images.length
@@ -343,11 +346,12 @@ function FileList({ files, installed }: { files: HubFile[]; installed: boolean }
   )
 }
 
-// --- a set ----------------------------------------------------------------------------------------
-export function SetDialog({ set, hub, onClose, onDone }: { set: HubSet; hub: HubCatalog; onClose: () => void; onDone: (message: string) => void }) {
+// --- several modules at once ----------------------------------------------------------------------------------------
+/** `inBaseline`: for the base setup, whose modules always go into the baseline: those that are in it. */
+export function SetDialog({ set, hub, inBaseline, onClose, onDone }: { set: HubSet; hub: HubCatalog; inBaseline?: string[]; onClose: () => void; onDone: (message: string) => void }) {
   const { canWrite, role } = useRole()
-  const [withImages, setWithImages] = useState(set.images.length > 0)
-  const [baseline, setBaseline] = useState(false)
+  const [withImages, setWithImages] = useState(!inBaseline && set.images.length > 0)
+  const [baseline, setBaseline] = useState(!!inBaseline)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const mods = new Map(hub.modules.map((m) => [m.id, m]))
@@ -362,14 +366,14 @@ export function SetDialog({ set, hub, onClose, onDone }: { set: HubSet; hub: Hub
         r.images?.length ? `${plural(r.images.length, 'image')} (${r.images.join(', ')})` : ''].filter(Boolean)
       // the answer names the modules the baseline did not have yet
       const inBaseline = !baseline ? '' : r.baseline?.length ? ` Put into the baseline: ${r.baseline.join(', ')}.` : ' The baseline had its modules already.'
-      onDone((parts.length ? `Set ${set.name}: installed ${parts.join(' and ')}.` : `Set ${set.name}: everything was in the workspace already.`) + inBaseline)
+      onDone((parts.length ? `${set.name}: installed ${parts.join(' and ')}.` : `${set.name}: everything was in the workspace already.`) + inBaseline)
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   return (
-    <Modal title={`Module set: ${set.name}`} onClose={onClose}>
+    <Modal title={set.name} onClose={onClose}>
       <ErrorBox error={error} />
       <p>{set.description}</p>
-      <p className="muted small">Installing a set installs its modules in their newest version. What is in the workspace already is left as it is.</p>
+      <p className="muted small">{inBaseline ? 'Every machine that takes the baseline gets these modules with the next rollout. ' : ''}What is missing comes from the hub in its newest version. What is there stays as it is.</p>
       <ul className="hub-set-list">
         {set.modules.map((id) => {
           const m = mods.get(id)
@@ -379,11 +383,11 @@ export function SetDialog({ set, hub, onClose, onDone }: { set: HubSet; hub: Hub
               <Led tone={there ? 'ok' : 'none'} />
               <span className="grow"><strong>{m?.name ?? id}</strong> <span className="muted small mono">{id}</span>
                 {m?.description && <div className="muted small">{m.description}</div>}</span>
-              <span className="muted small">{there ? `in the workspace${m?.installed ? ` (${m.installed.version})` : ''}` : m ? `installs ${m.latest}` : 'not in the hub'}</span>
+              <span className="muted small">{inBaseline?.includes(id) ? 'in the baseline' : there ? `in the workspace${m?.installed ? ` (${m.installed.version})` : ''}` : m ? `installs ${m.latest}` : 'not in the hub'}</span>
             </li>
           )
         })}
-        {set.images.map((id) => {
+        {!inBaseline && set.images.map((id) => {
           const there = !set.missing.includes(id)
           return (
             <li key={`img-${id}`}>
@@ -394,20 +398,35 @@ export function SetDialog({ set, hub, onClose, onDone }: { set: HubSet; hub: Hub
           )
         })}
       </ul>
-      {missingImages.length > 0 && canWrite && (
-        <label className="check"><input type="checkbox" checked={withImages} onChange={(e) => setWithImages(e.target.checked)} /> Also add the set's {plural(missingImages.length, 'image')}</label>
+      {!inBaseline && missingImages.length > 0 && canWrite && (
+        <label className="check"><input type="checkbox" checked={withImages} onChange={(e) => setWithImages(e.target.checked)} /> Also add {plural(missingImages.length, 'image')}</label>
       )}
-      {canWrite && (
+      {canWrite && !inBaseline && (
         <label className="check"><input type="checkbox" checked={baseline} onChange={(e) => setBaseline(e.target.checked)} />
-          <span>Put the set's modules into the baseline <span className="muted small">Every machine that takes the baseline then gets them with the next rollout.</span></span></label>
+          <span>Put these modules into the baseline <span className="muted small">Every machine that takes the baseline then gets them with the next rollout.</span></span></label>
       )}
       <div className="row gap modal-foot center">
         {!canWrite && <ReadOnlyNote role={role} />}
         <span className="grow" />
         <button onClick={onClose}>Cancel</button>
-        {canWrite && <button className="primary" disabled={busy || (n === 0 && !baseline)} onClick={run}>{busy ? 'Installing…' : n === 0 ? (baseline ? 'Put into the baseline' : 'Nothing to install') : `Install ${plural(n, 'part')}`}</button>}
+        {canWrite && <button className="primary" disabled={busy || (n === 0 && !baseline)} onClick={run}>{busy ? 'Installing…' : n === 0 ? (baseline ? 'Put into the baseline' : 'Nothing to install') : inBaseline ? 'Install and put into the baseline' : `Install ${plural(n, 'part')}`}</button>}
       </div>
     </Modal>
+  )
+}
+
+/** The base setup for the baseline: a button while something of it is missing there, with a look before it changes anything. */
+export function BaseSetup({ inBaseline, onDone }: { inBaseline: string[]; onDone: (message: string) => void }) {
+  const [hub, setHub] = useState<HubCatalog | null>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => { api.hub().then(setHub).catch(() => { /* no hub, no offer */ }) }, [])
+  const base = hub?.sets.find((s) => s.id === BASE_SETUP)
+  if (!hub || !base || base.modules.every((id) => inBaseline.includes(id))) return null
+  return (
+    <>
+      <button className="small" onClick={() => setOpen(true)}><Icon name="plus" size={14} /> Add the base setup</button>
+      {open && <SetDialog set={base} hub={hub} inBaseline={inBaseline} onClose={() => setOpen(false)} onDone={(m) => { setOpen(false); api.hub().then(setHub).catch(() => {}); onDone(m) }} />}
+    </>
   )
 }
 
@@ -433,7 +452,7 @@ export function UploadDialog({ onClose, onDone }: { onClose: () => void; onDone:
   return (
     <Modal title="Upload an archive" onClose={onClose} className="narrow">
       <ErrorBox error={error} />
-      <p className="muted small">A <code>.tar.gz</code> with a module (<code>module.yaml</code>) or an app set (<code>set.yaml</code>) in one folder named like it: the form the hub publishes. Proxer checks everything before it writes anything.</p>
+      <p className="muted small">A <code>.tar.gz</code> with a module (<code>module.yaml</code>) or an app (<code>set.yaml</code>) in one folder named like it: the form the hub publishes. Proxer checks everything before it writes anything.</p>
       <label className="field">
         <span className="field-label">Archive</span>
         <input type="file" accept=".tar.gz,.tgz,application/gzip" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(null); setExists(false); setReplace(false) }} />

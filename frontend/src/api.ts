@@ -188,7 +188,7 @@ export const api = {
     req<HubImageAdded>('POST', `/api/hub/images/${encodeURIComponent(id)}/add`, asDefault ? { default: true } : {}),
   hubUpdateImage: (id: string, mode?: 'replace' | 'keep') =>
     req<HubUpdateResult>('POST', `/api/hub/images/${encodeURIComponent(id)}/update`, mode ? { mode } : {}),
-  /** The archive (.tar.gz) of a module or an app set from this computer; `replace` overwrites the one that is there. */
+  /** The archive (.tar.gz) of a module or an app from this computer; `replace` overwrites the one that is there. */
   hubUpload: (file: File, replace = false) => {
     const form = new FormData()
     form.append('file', file)
@@ -329,14 +329,17 @@ export const api = {
   apps: () => req<AppsReport>('GET', '/api/apps'),
   app: (id: string) => req<AppOut>('GET', `/api/apps/${encodeURIComponent(id)}`),
   previewApp: (app: AppSpec) => req<AppPreview>('POST', '/api/apps/preview', app),
-  /** Modules the set needs come from the hub. `takeOver`: a DNS record or proxy host that has the address already becomes Proxer's. */
-  saveApp: (app: AppSpec, create: boolean, takeOver = false) =>
-    req<AppOut & { warnings: string[] }>(create ? 'POST' : 'PUT', create ? '/api/apps' : `/api/apps/${encodeURIComponent(app.id)}`, { app, install_modules: true, take_over: takeOver }),
+  /** Modules the app needs come from the hub. `takeOver`: a DNS record or proxy host that has the address already becomes Proxer's. */
+  /** `modules`: a new app takes the modules in `takes_over` of its preview from the machine's list, `drop`: the values it does not keep. */
+  saveApp: (app: AppSpec, create: boolean, takeOver = false, modules: { drop: string[] } | null = null) =>
+    req<AppOut & { warnings: string[] }>(create ? 'POST' : 'PUT', create ? '/api/apps' : `/api/apps/${encodeURIComponent(app.id)}`, { app, install_modules: true, take_over: takeOver, ...(modules && { take_over_modules: true, drop_values: modules.drop }) }),
   /** Only the file goes: what the app set up keeps running. The run app-remove takes it off the machine. */
   forgetApp: (id: string) => req<{ ok: boolean; note: string }>('DELETE', `/api/apps/${encodeURIComponent(id)}`),
   appOffers: (body: { set: string; version?: string; machine?: string; name?: string }) => req<AppOffers>('POST', '/api/apps/offers', body),
   appSets: () => req<{ sets: AppSetOut[] }>('GET', '/api/app-sets'),
   appSet: (id: string, version = '') => req<AppSetDetail>('GET', `/api/app-sets/${encodeURIComponent(id)}${version ? `?version=${encodeURIComponent(version)}` : ''}`),
+  /** One version leaves the workspace; refused while an app uses it. */
+  deleteAppSet: (id: string, version: string) => req<{ ok: boolean }>('DELETE', `/api/app-sets/${encodeURIComponent(id)}?version=${encodeURIComponent(version)}`),
   /** Look at machines over SSH (reads only); null: every running VM and container. */
   survey: (machines: string[] | null) => req<{ machines: Record<string, unknown> }>('POST', '/api/survey', { machines }),
   backups: (fresh = false) => req<BackupOverview>('GET', `/api/backups${fresh ? '?fresh=true' : ''}`),

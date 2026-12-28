@@ -1129,9 +1129,16 @@ export type AppPreview = {
   certificate: object | null; install_from_hub: string[]
   services: { module: string; service: string; image: string; ports: string[]; risks: string[] }[]
   secrets: { name: string; generate: boolean; exists: boolean | null }[]; file: string
+  takes_over?: AppTakeOver | null
+}
+/** Modules the machine has in its own list and a new app would take over. `confirm`: changes that need a yes, by `name`. */
+export type AppTakeOver = {
+  modules: { module: string; machine: string }[]; values: Record<string, unknown>; confirm: string[]
+  changes: { name: string; module: string; input: string; label: string; old: unknown; new: unknown; secret: boolean; confirm: boolean }[]
+  secrets: { name: string; module: string; input: string; state: 'kept' | 'new' | 'earlier' }[]
 }
 export type AppPlace = {
-  machine: string; kind: 'vm' | 'container' | 'host'; docker: string | null; free_gb: number | null; memory_free_mb: number | null
+  machine: string; kind: 'vm' | 'container' | 'host'; runs: boolean; docker: string | null; free_gb: number | null; memory_free_mb: number | null
   asked: number | null; fits: boolean; notes: string[]
 }
 /** POST /api/apps/offers: what is there already that an app of the set can use, the suggestion first. */

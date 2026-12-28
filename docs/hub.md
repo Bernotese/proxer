@@ -18,8 +18,8 @@ modules/<id>/templates/       Jinja templates (optional)
 modules/<id>/files/           static files (optional)
 modules/<id>/README.md        what the module does, its inputs
 images/<id>.yaml              an image definition
-sets/<id>.yaml                a named bundle of modules (and images)
-app-sets/<id>/set.yaml        an app set, as in docs/app-sets.md
+sets/<id>.yaml                modules (and images) that belong together, such as the base setup
+app-sets/<id>/set.yaml        an app, as in docs/app-sets.md
 app-sets/<id>/README.md       what the application is and how to start with it
 app-sets/<id>/<file>          the files set.yaml names, for example compose.yaml (no folders)
 tools/hub.py                  a new module to start from, validate, version check, build of index and archives
@@ -43,15 +43,15 @@ modules: [disks, qemu-guest-agent, timezone, apt, unattended-upgrades, ssh-harde
 images: []            # optional
 ```
 
-The official hub has at least the sets `base` (the seven modules above) and `router`
-(`router`, `router-firewall`, `port-forward`, `dhcp-server`, `dns-forwarder`).
+The web UI shows `base` as the *Base setup*, at the first login and at the baseline. Any other file here appears in the Hub
+view under *Several modules at once*. A finished application is an app, not such a list.
 
-How a module or an app set of your own gets into the official hub is in that repository's
+How a module or an app of your own gets into the official hub is in that repository's
 [AGENTS.md](https://github.com/Bernotese/proxer-hub/blob/main/AGENTS.md) (`python tools/hub.py new <id>` writes one to
 start from); an AI agent on Proxer's MCP server reads `guide('contribute')`.
 
-A **set** is a plain list of modules. An **app set** is a whole application with questions, secrets and files
-([app-sets.md](app-sets.md)); it has versions like a module, and in the hub it needs `min_proxer`, `description` and
+The folder `app-sets/` holds the **apps**: whole applications with questions, secrets and files
+([app-sets.md](app-sets.md)). An app has versions like a module, and in the hub it needs `min_proxer`, `description` and
 `category`.
 
 ## 2. Additions to module.yaml
@@ -73,7 +73,7 @@ The branch `gh-pages` of the hub repository, written by its CI on every merge to
 index.json
 modules/<id>/<id>-<version>.tar.gz     one per published version, never changed or removed
 modules/<id>/<version>.json            the hub's own record of that version (not read by Proxer)
-app-sets/<id>/<id>-<version>.tar.gz    the same for app sets, with <version>.json next to it
+app-sets/<id>/<id>-<version>.tar.gz    the same for apps, with <version>.json next to it
 ```
 
 Stable URLs (no token needed):
@@ -148,7 +148,7 @@ Stable URLs (no token needed):
 - `image` is what goes into `images/<id>.yaml` (fields of the `Image` model only). Images have one
   version in the index, the current one.
 - `app_sets` came later and is optional: a Proxer from before it does not look at the key. `images` there are the
-  container images with the default answers, `database` is `needs.database` of the set or null.
+  container images with the default answers, `database` is `needs.database` of the app or null.
 - Proxer refuses an index whose `format` is higher than it knows (1).
 
 **Archive:** a gzip-compressed tar with one top folder `<id>/` holding the module's files. Proxer
@@ -160,7 +160,7 @@ a dot and `__pycache__` (the tree hash leaves them out, so they would be content
 more than 2000 entries, and an archive above 6 MiB compressed. After unpacking, the module must load
 without errors (`load_module`) and carry the version the index names. An `archive` that is neither
 a relative path nor an `https://` URL is not followed. Nothing reaches the workspace before every
-archive of an action passed all of this. The archive of an app set follows the same rules, but its folder holds
+archive of an action passed all of this. The archive of an app follows the same rules, but its folder holds
 `set.yaml` and plain files of up to 256 KiB, no folders.
 
 ## 4. hub.lock.yaml
@@ -210,7 +210,7 @@ For an image the fields that belong to an installation (`node`, `storage`, `sche
 count: they are left out of the hash that is compared with the lock, so a rebuild schedule does not
 make a hub image `modified`, and an update keeps them.
 
-A lock entry whose module, image or app set is gone from the workspace is dropped with the next hub action
+A lock entry whose module, image or app is gone from the workspace is dropped with the next hub action
 (and by `DELETE /api/modules/{id}`, `DELETE /api/images/{id}` and `DELETE /api/app-sets/{id}`).
 An **update is available** when the index of a source has a version higher than the lock's
 `version` (for images: the index version) that this Proxer can run (`min_proxer`).
@@ -254,7 +254,7 @@ All routes need a login; the ones that change the workspace need write access (`
 | GET | `/api/hub/images/{id}` | | `{id, version, image, installed, update, diff}` (`installed` and `update` as in the catalog; `diff`: unified diff of the YAML, `""` when not installed) |
 | POST | `/api/hub/images/{id}/add` | `{default?: false}` | `{id, version, default, commit}`; 409 when the image exists |
 | POST | `/api/hub/images/{id}/update` | `{mode?: "replace" \| "keep"}` | `{id, version, state, commit}` |
-| POST | `/api/hub/upload` | multipart `file` (the archive of a module or an app set), `?replace=true` | `{installed: [{id, version}], commit}`, for an app set also `kind: app-set`; lock source `upload` for a module, an uploaded app set counts as your own; 409 when it exists (without `replace`), 422 for a refused archive |
+| POST | `/api/hub/upload` | multipart `file` (the archive of a module or an app), `?replace=true` | `{installed: [{id, version}], commit}`, for an app also `kind: app-set`; lock source `upload` for a module, an uploaded app counts as your own; 409 when it exists (without `replace`), 422 for a refused archive |
 | GET | `/api/images/catalog` | | as before, from the hub: `[{...image, version, source, added}]` |
 
 **Catalog** (`GET /api/hub`):
@@ -292,7 +292,7 @@ All routes need a login; the ones that change the workspace need write access (`
 - `latest`, `min_proxer` and `compatible` describe the newest version this Proxer can run;
   `compatible: false` means there is none, and install answers 409.
 - `update` is the version an update would install, or null. `updates` counts modules and images
-  with one. An app set has every installed version in `installed`, newest first; its `update` is not counted in
+  with one. An app has every installed version in `installed`, newest first; its `update` is not counted in
   `updates`, because installing it changes no app. `sets[].missing` lists the modules and images of the set that are not in the workspace.
 
 **Search** (`GET /api/hub/search`): the same catalog for a caller that cannot take all of it at once, such as an AI
@@ -315,8 +315,8 @@ agent. No parameter is needed.
  "categories": [{"category": "Databases", "count": 2}, {"category": "Documents", "count": 1}]}
 ```
 
-Every hit has the keys of the example, whatever its kind. `installed` and `update` are as in the catalog (an app set: its newest version in the
-workspace; a set of modules: `null`). `requires` are the modules a module needs, or the modules of an app set or a set.
+Every hit has the keys of the example, whatever its kind. `installed` and `update` are as in the catalog (an app: its newest version in the
+workspace; a set of modules: `null`). `requires` are the modules a module needs, or the modules of an app or a set.
 A set of modules also has `images` and `missing`, and is `compatible` when all its modules are; a helper module has
 `helper_for`. An image has no category. The best hits
 come first: the id itself, then what has every word in its id or name, then the rest. `total` and `kinds` count every
@@ -360,7 +360,7 @@ Requirements the new version brings are installed in the same commit.
 written. The module's version comes from its `module.yaml`. The body may also be the archive itself
 (any other content type than multipart).
 
-**App sets** are never updated in place: installing a newer version writes it next to the others, and an app moves
+**Apps** (`app-sets/`) are never updated in place: installing a newer version writes it next to the others, and an app moves
 to it when it is saved with that version. Their modules are installed when an app is saved. `services` in the
 preview are the containers with the default answers and what is risky about them; `files` compares with the same
 version in the workspace, else with the newest there (`compared_with`).
@@ -373,7 +373,7 @@ belong to the same commit.
 
 **Remove** is for modules that came from a hub (state `hub` or `modified`); one written here is
 deleted with `DELETE /api/modules/{id}`. It is refused while a machine, a physical host, the
-baseline, a job definition, an image's `vm_defaults` or the set of an app names the module; `used_by` lists them as
+baseline, a job definition, an image's `vm_defaults` or an app names the module; `used_by` lists them as
 strings: `vm:<name>`, `host:<name>`, `baseline`, `job:<id>`, `image:<id>`, `app:<id>`.
 A module that another one has in its `requires` can be removed: `warnings` names each module that needs it, the dialog says so
 before, and `proxer hub remove` prints it.
@@ -401,7 +401,7 @@ Every Proxer build carries a copy of the official hub for installs without netwo
 ```
 backend/proxer/hub_snapshot/index.json
 backend/proxer/hub_snapshot/modules/<id>/<id>-<version>.tar.gz     the latest version of every module
-backend/proxer/hub_snapshot/app-sets/<id>/<id>-<version>.tar.gz    the latest version of every app set
+backend/proxer/hub_snapshot/app-sets/<id>/<id>-<version>.tar.gz    the latest version of every app
 ```
 
 It is the published layout of section 3, cut down to the latest versions, with relative `archive`
@@ -418,7 +418,7 @@ what the catalog shows when a source cannot be reached and has no cached index.
 Up to 0.12 the modules shipped inside Proxer (`backend/proxer/modules/`) and five images were
 seeded into the workspace. With the hub they are gone from the package: `load_modules()` reads the
 workspace only, a new workspace starts with no modules, no images, an empty baseline and no default
-image, and the first login offers the set `base` and an image.
+image, and the first login offers the base setup and an image.
 
 A workspace from 0.12 or older is migrated once on start (`Store.migrate_hub()`), without network,
 from the bundled snapshot, in one commit. It runs after the older migrations that change which modules

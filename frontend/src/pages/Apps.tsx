@@ -29,7 +29,8 @@ const quiet = <T,>(p: Promise<T>, set: (v: T) => void) => {
 
 /** Every app Proxer looks after. */
 export default function Apps() {
-  const { writes } = useRole()
+  const { writes, limited } = useRole()
+  const [offered, setOffered] = useState<Record<string, string>>({})  // the hub's newer versions, by what the app is
   const [apps, setApps] = useState(() => seen<AppsReport>('/api/apps')?.apps ?? null)
   const [broken, setBroken] = useState(() => seen<{ broken: Record<string, string> }>('/api/apps')?.broken ?? {})
   const [sets, setSets] = useState(() => seen<{ sets: AppSetOut[] }>('/api/app-sets')?.sets ?? [])
@@ -47,9 +48,10 @@ export default function Apps() {
     }
     load()
     quiet(api.appSets(), (r) => setSets(r.sets)); quiet(api.backups(), setBackups); quiet(api.restoreTests(), (r) => setTests(r.tests))
+    if (!limited) quiet(api.hub(), (h) => setOffered(Object.fromEntries((h.app_sets ?? []).filter((s) => s.update).map((s) => [s.id, s.update!]))))
     const t = window.setInterval(load, POLL_MS)
     return () => { gone = true; window.clearInterval(t) }
-  }, [])
+  }, [limited])
   const count = (tone: string) => (apps ?? []).filter((a) => appState(a).tone === tone).length
   return (
     <>
@@ -61,7 +63,7 @@ export default function Apps() {
             {count('ok') > 0 && <span className="fact"><Led tone="ok" /><strong>{count('ok')}</strong> {count('ok') === 1 ? 'answers' : 'answer'}</span>}
             {count('bad') > 0 && <span className="fact"><Led tone="bad" /><strong>{count('bad')}</strong> with a problem</span>}
           </div>}
-          <p>Finished applications on your machines. Each is made from an app set, with its database, its address and its passwords.</p>
+          <p>Finished applications on your machines. Each comes with its database, its address and its passwords.</p>
         </div>
         {writes && apps && apps.length > 0 && <button className="primary" onClick={() => go('/apps/new')}><Icon name="plus" />Add app</button>}
       </header>
@@ -71,15 +73,16 @@ export default function Apps() {
       {Object.entries(broken).map(([id, why]) => <p key={id} className="bad-text small" role="alert"><Led tone="bad" /> <a href={`#/code/apps/${id}.yaml`}>apps/{id}.yaml</a> cannot be read: {why}</p>)}
       {apps?.length === 0 && <Card><Empty title="No apps yet"
         action={writes ? <button className="primary" onClick={() => go('/apps/new')}><Icon name="plus" />Add the first app</button> : undefined}>
-        Pick an app set, for example Paperless-ngx or Immich, and say where it should run. Proxer sets up the rest.</Empty></Card>}
-      {apps && apps.length > 0 && <Card><AppTable apps={apps} sets={sets} services={services} backups={backups} tests={tests} /></Card>}
+        Pick one, for example Paperless-ngx or Immich, and say where it should run. Proxer sets up the rest.</Empty></Card>}
+      {apps && apps.length > 0 && <Card><AppTable apps={apps} offered={offered} sets={sets} services={services} backups={backups} tests={tests} /></Card>}
     </>
   )
 }
 
 /** One app: how it is, how it is connected, and what can be done with it. */
 export function AppPage({ id }: { id: string }) {
-  const { canOn, limited } = useRole()
+  const { canOn, canWrite, limited } = useRole()
+  const [offered, setOffered] = useState<string | null>(null)  // a newer version that is only in the hub
   const live = useLiveStatus()
   const [a, setA] = useState(() => seen<AppsReport>('/api/apps')?.apps.find((x) => x.app.id === id) ?? null)
   const [error, setError] = useState<string | null>(null)
@@ -105,6 +108,7 @@ export function AppPage({ id }: { id: string }) {
   }, [load])
   const spec = a?.app, setId = spec?.set, version = spec?.version
   useEffect(() => { if (setId) return quiet(api.appSet(setId, version), setSet) }, [setId, version])
+  useEffect(() => { if (setId && !limited) return quiet(api.hub(), (h) => setOffered(h.app_sets?.find((s) => s.id === setId)?.update ?? null)) }, [setId, limited])
   // whether the record and the proxy host are there: asks both connections, so once per address and not with every poll
   const asks = !limited && spec?.address.name && (spec.address.dns || spec.address.proxy) ? JSON.stringify(spec) : ''
   useEffect(() => { if (asks) return quiet(api.previewApp(JSON.parse(asks)), (p) => setLook(p.address)) }, [asks])
@@ -112,6 +116,10 @@ export function AppPage({ id }: { id: string }) {
   const start = async (action: 'app-install' | 'app-remove', options: Record<string, unknown> = {}) => {
     setError(null)
     try { const job = await api.startJob(action, id, options); go(`/jobs/${job.id}`) } catch (e) { setError((e as Error).message); setDialog(null) }
+  }
+  const getAndUpdate = async (v: string) => {
+    setError(null)
+    try { await api.hubInstallAppSet(setId!, v); go(`/apps/${id}/edit/${v}`) } catch (e) { setError((e as Error).message) }
   }
   const back = <a className="muted small" href="#/apps">← Apps</a>
   if (!a || !spec) return <>{back}{error ? <ErrorBox error={error} /> : <p className="muted" role="status">Loading the app…</p>}</>
@@ -144,6 +152,7 @@ export function AppPage({ id }: { id: string }) {
           {may && !a.running && <button className="primary" disabled={busy || !!a.problem} onClick={() => start('app-install')}><Icon name="play" />Install</button>}
           {may && waiting && <button className="primary" disabled={busy} onClick={() => setDialog('update')}><Icon name="updates" />Install {waiting}</button>}
           {may && a.running && !waiting && a.update && <button className="primary" disabled={busy} onClick={() => go(`/apps/${id}/edit/${a.update}`)}><Icon name="updates" />Update to {a.update}</button>}
+          {may && canWrite && a.running && !waiting && !a.update && offered && <button className="primary" disabled={busy} onClick={() => void getAndUpdate(offered)}><Icon name="updates" />Update to {offered}</button>}
           {may && <RowMenu of={a.name} entries={menu} />}
         </div>
       </header>
@@ -162,8 +171,8 @@ export function AppPage({ id }: { id: string }) {
           </Card>
           <Card title="What it is made of">
             <dl className="app-facts">
-              <dt>App set</dt><dd>{set?.name ?? spec.set} {a.running ?? spec.version}{set?.homepage && <> · <a href={set.homepage} target="_blank" rel="noreferrer">website</a></>}</dd>
-              {!!a.own_images?.length && <><dt>Own versions</dt><dd title="Newer than those of the app set, taken over on the Updates page">{a.own_images.map((image) => <div key={image}><code>{image}</code></div>)}</dd></>}
+              <dt>App</dt><dd>{set?.name ?? spec.set} {a.running ?? spec.version}{set?.homepage && <> · <a href={set.homepage} target="_blank" rel="noreferrer">website</a></>}</dd>
+              {!!a.own_images?.length && <><dt>Own versions</dt><dd title="Newer than those the app came with, taken over on the Updates page">{a.own_images.map((image) => <div key={image}><code>{image}</code></div>)}</dd></>}
               <dt>Machine</dt><dd><a href={hosts.includes(spec.machine) ? `#/hosts/${spec.machine}` : `#/vms/${spec.machine}`}>{spec.machine}</a></dd>
               {db && <><dt>Database</dt><dd>{db.machine ? `${db.engine ?? 'server'} on ${db.machine}, ` : ''}{DATABASE[db.use]}</dd></>}
               {spec.address.certificate && <><dt>Certificate</dt><dd className="break">{spec.address.certificate}</dd></>}

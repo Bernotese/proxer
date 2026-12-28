@@ -124,8 +124,8 @@ deploy?**. The same checks run on the CLI with `pct exec <CTID> -- proxer doctor
 
 ## 4. Build the Ubuntu 24.04 image
 
-A new Proxer has no modules and no images: both come from the hub ([hub.md](hub.md)). Install the set
-`base` (the base setup, which becomes your baseline) and add the image `ubuntu-24.04` from the hub first.
+A new Proxer has no modules and no images: both come from the hub ([hub.md](hub.md)). Install the
+base setup (it becomes your baseline) and add the image `ubuntu-24.04` from the hub first.
 Pick it as the default image under Settings, so a new machine starts with it.
 
 **Images > Ubuntu 24.04 > Build now** (or `POST /api/jobs {"action": "image-build", "target":

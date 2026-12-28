@@ -3,7 +3,7 @@ import type { HubState } from '../types'
 import { Badge } from './ui'
 
 /** The state mark: "hub", "modified" or "own module"; `what` names an image's own state ("own image"). */
-export function HubStateBadge({ state, what = 'module' }: { state: HubState; what?: 'module' | 'image' | 'app set' }) {
+export function HubStateBadge({ state, what = 'module' }: { state: HubState; what?: 'module' | 'image' }) {
   const s = HUB_STATES[state]
   return <Badge tone={s.tone} title={s.title.replace('module', what)}>{state === 'own' ? `own ${what}` : s.label}</Badge>
 }

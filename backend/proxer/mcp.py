@@ -185,7 +185,7 @@ ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it
     "module-remove": ("a machine (required)", "Take a module off the machine: run its `remove` steps, then drop it "
                       "from the spec. Data usually stays (get_module says what the steps do)."),
     "app-install": ("an app id (required)", "Set the app up on its machine, or bring it to its spec again. Runs the "
-                    "app's modules and those they need, not the machine's others. A new version of the set or of an "
+                    "app's modules and those they need, not the machine's others. A new version of the app or of an "
                     "image is an update: it backs up the app's machines first and stops when that fails. backup=false "
                     "goes without; ask the user before. Result: get_app."),
     "app-remove": ("an app id (required)", "Take the app off its machine and out of the workspace. Its data, generated "
@@ -372,20 +372,20 @@ TOOLS: list[Tool] = [
     Tool("get_module", "One module: inputs, steps, templates.", "GET", lambda a: f"/api/modules/{_q(a['id'])}",
          {"id": S}, ["id"], sample="/api/modules/x"),
     # --- hub ---------------------------------------------------------------------------------
-    Tool("hub_search", "Find something in the hub without loading all of it: modules, images, sets of modules and app "
-                       "sets whose id, name, description or category has every word of q. Filters: kind, category, "
-                       "installed (true: in the workspace, false: not yet). A hit has id, kind, name, description, "
-                       "category, latest, installed {version, state}, update, compatible and requires (a set: its "
-                       "modules). categories counts the matches per category: without q it shows what the hub has. "
-                       "total above the number of hits: narrow down, or go on with offset. For one hit: hub_preview "
-                       "(a module), hub_app_set_preview, hub_image_preview. A set of modules has no preview: look "
-                       "at the modules in its requires with hub_preview.",
+    Tool("hub_search", "Find something in the hub without loading all of it: modules, apps (kind app_sets), images "
+                       "and sets of modules whose id, name, description or category has every word of q. Filters: "
+                       "kind, category, installed (true: in the workspace, false: not yet). A hit has id, kind, name, "
+                       "description, category, latest, installed {version, state}, update, compatible and requires (a "
+                       "set: its modules). categories counts the matches per category: without q it shows what the "
+                       "hub has. total above the number of hits: narrow down, or go on with offset. For one hit: "
+                       "hub_preview (a module), hub_app_set_preview, hub_image_preview. A set of modules has no "
+                       "preview: look at the modules in its requires with hub_preview.",
          "GET", lambda a: "/api/hub/search",
          {"q": S, "kind": {"type": "string", "enum": ["modules", "images", "sets", "app_sets"]}, "category": S,
           "installed": B, "limit": {"type": "integer", "description": "hits per call, 1 to 100 (default 25)"},
           "offset": INT},
          query=_pick("q", "kind", "category", "installed", "limit", "offset"), sample="/api/hub/search"),
-    Tool("hub_list", "The whole hub at once: every module, image, set of modules and app set (app_sets) with all its "
+    Tool("hub_list", "The whole hub at once: every module, app (app_sets), image and set of modules with all its "
                      "details, what is installed here (state hub, modified or own) and which updates are available, "
                      "and the hub sources. A long answer: to find something, use hub_search.",
          "GET", lambda a: "/api/hub", sample="/api/hub"),
@@ -407,13 +407,13 @@ TOOLS: list[Tool] = [
          body=lambda a: {k: a[k] for k in ("version", "mode") if a.get(k) is not None},
          sample="/api/hub/modules/x/update", read_only=False, destructive=True),
     Tool("hub_remove", "Remove a module from the workspace. Refused while a machine, a physical host, the baseline, a "
-                       "job definition, an image's defaults or the set of an app uses it (the answer lists them). "
+                       "job definition, an image's defaults or an app uses it (the answer lists them). "
                        "`warnings` names the modules that need it: tell the user.",
          "DELETE", lambda a: f"/api/hub/modules/{_q(a['id'])}", {"id": S}, ["id"],
          sample="/api/hub/modules/x", read_only=False, destructive=True),
     # --- apps -----------------------------------------------------------------------------------
-    Tool("list_apps", "The apps (an app set on a machine): their file, modules, status of their service checks (ok, "
-                      "failed, unknown, none), problem, update (a newer version of the set here), last run.",
+    Tool("list_apps", "The apps on the machines: their file, modules, status of their service checks (ok, "
+                      "failed, unknown, none), problem, update (a newer version that is here), last run.",
          "GET", lambda a: "/api/apps", sample="/api/apps"),
     Tool("get_app", "One app, as in list_apps.", "GET", lambda a: f"/api/apps/{_q(a['id'])}", {"id": S}, ["id"],
          sample="/api/apps/x"),
@@ -424,74 +424,82 @@ TOOLS: list[Tool] = [
                         "VM and container. A physical host only when the user agreed to it: name it.",
          "POST", lambda a: "/api/survey", {"machines": _names("machine names")}, body=_pick("machines"),
          sample="/api/survey", read_only=False),
-    Tool("app_offers", "What an app of this set can use of what is there: machines (the best first), database servers, "
-                       "places for its data, each with ok and notes. From the last survey: make_survey first. "
-                       "With a DNS name also what the DNS and proxy connections and certificates have for it.",
+    Tool("app_offers", "What an app (set: the id of its template) can use of what is there: machines (the best "
+                       "first), database servers, places for its data, each with ok and notes. From the last survey: "
+                       "make_survey first. With a DNS name also what the DNS and proxy connections and certificates "
+                       "have for it.",
          "POST", lambda a: "/api/apps/offers", {"set": S, "version": S, "machine": S, "name": S}, ["set"],
          body=_pick("set", "version", "machine", "name"), sample="/api/apps/offers"),
     Tool("preview_app", "What saving and installing an app means, without changing anything: modules with their steps, "
                         "what comes from the hub, containers with their risks, secrets, and the errors that would "
-                        "refuse it. Show the risks to the user.",
+                        "refuse it. Show the risks to the user. takes_over: modules of the machine's own list the "
+                        "app can take over, with the values that change.",
          "POST", lambda a: "/api/apps/preview", {"app": _obj("see get_schema('app'); values = answers "
-                                                             "to the questions of the set (get_app_set, set.ask)")},
+                                                             "to the questions of the app (get_app_set, set.ask)")},
          ["app"],
          body=lambda a: a["app"], sample="/api/apps/preview"),
     Tool("save_app", "Create or change an app (apps/<id>.yaml, committed). Installs missing modules from the hub and "
                      "adds shared ones to the machine's list. Nothing happens on the machine before "
-                     "start_job('app-install', id). The machine of an app is fixed; a new version of its set is a "
+                     "start_job('app-install', id). The machine of an app is fixed; a new version is a "
                      "save with that version.",
          "PUT", lambda a: "/api/apps" if a.get("create") else f"/api/apps/{_q(a['app'].get('id', ''))}",
          {"app": _obj("the whole app, see get_schema('app')"), "install_modules": B,
           "take_over": {"type": "boolean", "description": "make a DNS record or proxy host under the app's address "
                                                           "Proxer's own; ask the user first"},
+          "take_over_modules": {"type": "boolean", "description": "a new app: move the modules in takes_over of "
+                                "preview_app from the machine's list into it; ask the user first"},
+          "drop_values": _names("takes_over.confirm of preview_app: values the app does not keep, each agreed to by "
+                                "the user"),
           "create": {"type": "boolean", "description": "true for a new app"}}, ["app"],
-         body=lambda a: {"app": a["app"], **_pick("install_modules", "take_over")(a)},
+         body=lambda a: {"app": a["app"], **_pick("install_modules", "take_over", "take_over_modules",
+                                                  "drop_values")(a)},
          method_for=lambda a: "POST" if a.get("create") else "PUT", also=[("POST", "/api/apps")],
          sample="/api/apps/x", read_only=False, destructive=True),
     Tool("forget_app", "Take an app out of the workspace only: what it set up keeps running and Proxer no longer looks "
                        "after it. Usually wanted instead: start_job('app-remove', id).",
          "DELETE", lambda a: f"/api/apps/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/apps/x",
          read_only=False, destructive=True),
-    Tool("list_app_sets", "The app sets of the workspace, every version, with the apps made from each.",
+    Tool("list_app_sets", "The templates of apps in the workspace, every version, with the apps set up from each.",
          "GET", lambda a: "/api/app-sets", sample="/api/app-sets"),
-    Tool("get_app_set", "One app set: its questions (set.ask), modules, files and versions.",
+    Tool("get_app_set", "The template of an app: its questions (set.ask), modules, files and versions.",
          "GET", lambda a: f"/api/app-sets/{_q(a['id'])}", {"id": S, "version": S}, ["id"], query=_pick("version"),
          sample="/api/app-sets/x"),
-    Tool("check_app_set", "Check a set you wrote; saves nothing. `warnings`: keys nothing reads, mostly typing errors. "
-                          "guide('apps') has the format.",
+    Tool("check_app_set", "Check a template you wrote; saves nothing. `warnings`: keys nothing reads, mostly typing "
+                          "errors. guide('apps') has the format.",
          "POST", lambda a: "/api/app-sets/check", {"yaml": S, "spec": OBJ, "files": OBJ},
          body=_pick("yaml", "spec", "files"), sample="/api/app-sets/check"),
-    Tool("save_app_set", "Write a version of a set (sets/<id>/<version>/, committed): set.yaml as yaml text or as "
-                         "spec, and its other files {name: text}. Apps on that version follow with their next run; for "
-                         "a change they should not get yet, raise the version.",
+    Tool("save_app_set", "Write a version of an app's template (sets/<id>/<version>/, committed): set.yaml as yaml "
+                         "text or as spec, and its other files {name: text}. Apps on that version follow with their "
+                         "next run; for a change they should not get yet, raise the version.",
          "PUT", lambda a: f"/api/app-sets/{_q(a['id'])}",
          {"id": S, "yaml": S, "spec": OBJ, "files": OBJ, "create": CREATE}, ["id"],
          body=_pick("yaml", "spec", "files"), query=_create, sample="/api/app-sets/x", read_only=False,
          destructive=True),
     Tool("list_running_apps", "What runs in Docker on a machine Proxer manages (compose projects, single containers), "
-                              "to make a set from it. Reads only.",
+                              "to make a template from it. Reads only.",
          "POST", lambda a: "/api/app-sets/running", {"machine": S}, ["machine"], body=_pick("machine"),
          sample="/api/app-sets/running", read_only=False),
-    Tool("draft_app_set", "Make a set from a compose file (compose, env), or from what runs on a machine (machine, "
-                          "app). Saves nothing. Answers with set.yaml, the files, what became of each variable and "
-                          "notes; passwords are left out. ask/keep: variables that become questions / stay fixed.",
+    Tool("draft_app_set", "Make the template of an app from a compose file (compose, env), or from what runs on a "
+                          "machine (machine, app). Saves nothing. Answers with set.yaml, the files, what became of "
+                          "each variable and notes; passwords are left out. ask/keep: variables that become questions "
+                          "/ stay fixed.",
          "POST", lambda a: "/api/app-sets/draft",
          {"id": S, "name": S, "compose": S, "env": S, "machine": S, "app": S, "ask": _names("variables"),
           "keep": _names("variables")}, ["id"],
          body=_pick("id", "name", "compose", "env", "machine", "app", "ask", "keep"),
          sample="/api/app-sets/draft", read_only=False),
-    Tool("share_app_set", "What would become public if this set was given to others: the cleaned files, what was "
+    Tool("share_app_set", "What would become public if this template was given to others: the cleaned files, what was "
                           "replaced (changes), what a person has to look at (check), what the hub refuses (problems).",
          "GET", lambda a: f"/api/app-sets/{_q(a['id'])}/share", {"id": S, "version": S}, ["id"],
          query=_pick("version"), sample="/api/app-sets/x/share"),
-    Tool("submit_app_set", "Open a public pull request with the set at the hub on GitHub. Only after the user has seen "
+    Tool("submit_app_set", "Open a public pull request with the app at the hub on GitHub. Only after the user has seen "
                            "the files of share_app_set and said yes: it cannot be taken back. digest: from "
                            "share_app_set. token_secret: the store entry with a GitHub token.",
          "POST", lambda a: f"/api/app-sets/{_q(a['id'])}/submit",
          {"id": S, "version": S, "digest": S, "token_secret": S, "repository": S, "text": S},
          ["id", "digest", "token_secret"], body=_pick("version", "digest", "token_secret", "repository", "text"),
          sample="/api/app-sets/x/submit", read_only=False, destructive=True),
-    Tool("delete_app_set", "Remove one version of a set; refused while an app uses it.",
+    Tool("delete_app_set", "Remove one version of an app's template; refused while an app uses it.",
          "DELETE", lambda a: f"/api/app-sets/{_q(a['id'])}", {"id": S, "version": S}, ["id", "version"],
          query=_pick("version"), sample="/api/app-sets/x", read_only=False, destructive=True),
     # --- subnets ------------------------------------------------------------------------------
@@ -1077,13 +1085,13 @@ TOOLS: list[Tool] = [
          lambda a: f"/api/hub/images/{_q(a['id'])}/update",
          {"id": S, "mode": {"type": "string", "enum": ["replace", "keep"]}}, ["id"], body=_pick("mode"),
          sample="/api/hub/images/x/update", read_only=False, destructive=True),
-    Tool("hub_app_set_preview", "An app set of the hub before installing it: questions, modules, files, the containers "
+    Tool("hub_app_set_preview", "An app of the hub before setting it up: questions, modules, files, the containers "
                                 "it starts with their risks. Show the risks to the user.",
          "GET", lambda a: f"/api/hub/app-sets/{_q(a['id'])}", {"id": S, "version": S}, ["id"], query=_pick("version"),
          sample="/api/hub/app-sets/x"),
-    Tool("hub_install_app_set", "Put a version of an app set (default: the newest) into the workspace, next to the "
-                                "versions there. An app moves to it with save_app and that version. replace=true "
-                                "drops changes made here to the same version; ask the user first.",
+    Tool("hub_install_app_set", "Get a version of an app (default: the newest) from the hub into the workspace, next "
+                                "to the versions there. An app moves to it with save_app and that version. "
+                                "replace=true drops changes made here to the same version; ask the user first.",
          "POST", lambda a: f"/api/hub/app-sets/{_q(a['id'])}/install", {"id": S, "version": S, "replace": B}, ["id"],
          body=_pick("version", "replace"), sample="/api/hub/app-sets/x/install", read_only=False, destructive=True),
     # --- modules and hub: more -------------------------------------------------------------------
@@ -1110,7 +1118,7 @@ TOOLS: list[Tool] = [
          destructive=True),
     Tool("hub_refresh", "Fetch the index of every hub source now (network), then return the catalog like hub_list.",
          "POST", lambda a: "/api/hub/refresh", body=lambda a: None, sample="/api/hub/refresh"),
-    Tool("hub_updates", "Installed modules, images and app sets the hub has a newer version of.", "GET",
+    Tool("hub_updates", "Installed modules, images and apps the hub has a newer version of.", "GET",
          lambda a: "/api/hub/updates", sample="/api/hub/updates"),
     Tool("hub_install_set", "Install a set of the hub: all of its modules (one commit). images=true also adds its "
                             "images, baseline=true also puts its modules into the baseline, so every machine gets "

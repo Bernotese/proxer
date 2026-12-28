@@ -890,6 +890,27 @@ class Store:
         with self.lock:
             _write_yaml(self.apps_dir / f"{app.id}.yaml", app.model_dump(mode="json", exclude_defaults=True))
 
+    @contextmanager
+    def all_or_nothing(self, app: App, machines: list[str]) -> Iterator[None]:
+        """Around the write of an app with changes to machines: when one step fails, the files, their secrets and the
+        approvals are as they were before."""
+        files = [self.apps_dir / f"{app.id}.yaml", self.certificates_dir / f"{app.id}.yaml",
+                 *(d / f"{name}.yaml" for name in machines for d in (self.vms_dir, self.hosts_dir))]
+        scopes = [appsets.APP_SECRETS + app.id, *machines]
+        with self.lock:
+            before = {f: f.read_bytes() if f.exists() else None for f in files}
+            secrets = self.vault.part([f"{INPUTS_PREFIX}{s}/" for s in scopes], scopes)
+            try:
+                yield
+            except BaseException:
+                for f, data in before.items():
+                    if data is None:
+                        f.unlink(missing_ok=True)
+                    elif not f.exists() or f.read_bytes() != data:
+                        f.write_bytes(data)
+                self.vault.put_back(secrets)
+                raise
+
     def delete_app(self, app_id: str, actor: str = "user") -> bool:
         """Take the app out of the spec, with the secrets a person typed in. Those Proxer generated stay in the
         vault: the data on the machine may need them (the password of a database), and an app with the same id gets
@@ -938,9 +959,9 @@ class Store:
         """Its own modules and the shared ones it needs, each with its machine. Raises AppSetError with the reason."""
         found = self.get_set(app.set, app.version)
         if found is None:
-            raise AppSetError(f"the set {app.set} {app.version} is not in the workspace")
+            raise AppSetError(f"{app.set} {app.version} is not in the workspace")
         if found.spec is None or found.errors:
-            raise AppSetError(f"the set {app.set} {app.version}: {'; '.join(found.errors)}")
+            raise AppSetError(f"{app.set} {app.version}: {'; '.join(found.errors)}")
         prefix = secret_name(app.id, "")
         stored = {e["name"][len(prefix):] for e in self.vault.list(prefix)} \
             if any(s.type == "secret" for s in found.spec.ask.values()) else set()
@@ -950,7 +971,7 @@ class Store:
         """The port the app answers on, and what its set says about it. Raises AppSetError."""
         found = self.get_set(app.set, app.version)
         if found is None or found.spec is None or found.errors:
-            raise AppSetError(f"the set {app.set} {app.version} does not load")
+            raise AppSetError(f"{app.set} {app.version} does not load")
         if found.spec.publish is None:
             raise AppSetError("address: this set does not say what to publish")
         return appsets.port_of(found.spec, appsets.answers(found.spec, app)), found.spec.publish

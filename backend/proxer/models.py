@@ -493,7 +493,7 @@ class DatabaseChoice(BaseModel):
                                                        "set up on `machine`.")
     machine: str = Field("", description="existing, new: the machine of the server; new without one: the app's.")
     container: str = Field("", max_length=128, description="existing: the container of the server, if it is in one.")
-    engine: DatabaseEngine | None = Field(None, description="Left out: the first one the set works with.")
+    engine: DatabaseEngine | None = Field(None, description="Left out: the first one the app works with.")
     port: int | None = Field(None, ge=1, le=65535, description="Filled in when the app is saved.")
 
     @field_validator("machine")
@@ -584,17 +584,17 @@ class App(BaseModel):
     each time they are needed (engine/appsets.py); nothing of them is written into the machine's file."""
     model_config = ConfigDict(extra="forbid")
     id: str = Field(description="Also the name of the app's module copies, e.g. compose-app@<id>.")
-    name: str = Field("", max_length=80, description="Shown name; empty = the name of the set.")
-    set: str = Field(description="Id of the app set (sets/<set>/<version>/).")
-    version: str = Field("", description="Version of the set. Left out in an API request: the newest one here.")
+    name: str = Field("", max_length=80, description="Shown name; empty = the name of what it was made from.")
+    set: str = Field(description="What it is made from: sets/<set>/<version>/.")
+    version: str = Field("", description="The version of that. Left out in an API request: the newest one here.")
     machine: str = Field(description="VM, container or physical host the app runs on. Fixed once it is saved.")
-    values: dict[str, Any] = Field(default_factory=dict, description="Answers to the questions of the set (`ask`). A "
+    values: dict[str, Any] = Field(default_factory=dict, description="Answers to its questions (`ask` in set.yaml). A "
                                    "secret one goes to the secret store, or names an entry there (vault:<name>).")
     needs: AppNeeds = Field(default_factory=AppNeeds, description="What the app uses of what is there already, when "
                             "its set asks for it (`needs`). Left out: the set's default.")
     images: dict[str, str] = Field(default_factory=dict, max_length=50, description="Newer image versions than those "
-                                   "of the set, {image without its tag: tag}. An entry counts only while it is "
-                                   "newer than what the set says.")
+                                   "it comes with, {image without its tag: tag}. An entry counts only while it is "
+                                   "newer than what the app comes with.")
     address: AppAddress = Field(default_factory=AppAddress, description="The app's DNS name, proxy host and "
                                 "certificate. For a set that says what to publish (`publish`).")
 
