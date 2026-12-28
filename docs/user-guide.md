@@ -1000,7 +1000,24 @@ pveum acl modify /pool --tokens 'proxer@pve!proxer' --roles ProxerRead
 ```
 
 `PROXER_READ_ALL=yes bash proxer.sh --fix-permissions <CTID>` does the same. The role lets Proxer read the
-configuration and the state of a VM and which pool it is in, nothing else. To take it back: `pveum role delete ProxerRead`.
+configuration and the state of a VM and which pool it is in, nothing else. What Proxer may do with the machines of its
+own pool stays as it was.
+
+A role that somebody gave Proxer by hand on `/` is the exception: on `/vms` Proxmox then takes the closer `ProxerRead`
+instead of it, so machines outside the pool can only be read. Such an instance sees every machine already and needs no
+command; the list shows none.
+
+To take it back:
+
+```bash
+pveum acl delete /vms --users proxer@pve --roles ProxerRead
+pveum acl delete /vms --tokens 'proxer@pve!proxer' --roles ProxerRead
+pveum acl delete /pool --users proxer@pve --roles ProxerRead
+pveum acl delete /pool --tokens 'proxer@pve!proxer' --roles ProxerRead
+pveum role delete ProxerRead
+```
+
+Deleting only the role ends the right as well, but leaves entries without a role, and `pveum` warns about them.
 
 #### Link one as an appliance
 
