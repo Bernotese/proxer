@@ -267,10 +267,12 @@ check "the old version runs with its web UI" "$BASE of $BASE" "$(version) $(ui)"
 check "and its source" "Release $BASE" "$(source_at)"
 in_ct umount /var/lib/proxer-rollback
 in_ct rm -f /var/lib/proxer/large
+in_ct systemctl restart proxer.service # it started with that file system and would keep seeing it
+up
 
 echo "An update that works"
 before="$(get .instance "$(api GET /api/health)")"
-check "started" requested "$(get .state "$(api POST /api/update/start "$order")")"
+check "started" requested "$(get '.state // .detail' "$(api POST /api/update/start "$order")")"
 settled >/dev/null
 up
 got="$(api GET /api/update/run)"
