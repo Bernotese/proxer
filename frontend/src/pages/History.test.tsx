@@ -4,10 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Commit, CommitDetail, PendingCommit } from '../types'
 import History from './History'
 
-const data = vi.hoisted(() => ({ commits: [] as unknown[], pending: [] as unknown[], details: {} as Record<string, unknown>, asked: [] as string[] }))
+const data = vi.hoisted(() => ({ commits: [] as unknown[], pending: [] as unknown[], details: {} as Record<string, unknown>, asked: [] as string[], paths: [] as string[], files: undefined as string[] | undefined }))
 vi.mock('../api', () => ({
   api: {
-    history: async () => data.commits, historyPending: async () => data.pending,
+    history: async (path?: string) => { data.paths.push(path ?? ''); return data.commits }, historyPending: async () => data.pending,
+    files: async () => data.files ?? ['vms/db01.yaml'],
     commit: async (hash: string) => { data.asked.push(hash); if (!data.details[hash]) throw new Error('no such commit in the workspace'); return data.details[hash] },
   },
 }))
@@ -25,7 +26,7 @@ const click = async (b: HTMLElement) => { await act(async () => { b.click() }); 
 const COMMIT: Commit = { hash: 'abc1234', author: 'user-admin', date: '2026-12-20T10:00:00+00:00', subject: 'proxer: add vm db01' }
 
 beforeEach(() => {
-  Object.assign(data, { details: {}, asked: [] })
+  Object.assign(data, { details: {}, asked: [], paths: [] })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   box = document.createElement('div')
   document.body.append(box)
@@ -109,4 +110,31 @@ it('shows a linked commit that is older than the list on its own, and says when 
   await act(async () => root.render(<History open="0000000" />))
   await flush()
   expect(box.querySelector('.error')!.textContent).toContain('no such commit')
+})
+
+it('leads from a file of a commit to its editor, to the file and to its own history', async () => {
+  data.details.abc1234 = DETAIL
+  await render([COMMIT], [])
+  await click(hashButton('abc1234'))
+  const links = [...box.querySelectorAll('.commit-file-links')[0].querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])
+  expect(links).toEqual([['Open machine db01', '#/vms/db01'], ['The file as it is now', '#/code/vms/db01.yaml'], ['History of this file', '#/history/file/vms/db01.yaml']])
+})
+
+it('shows the commits of one file only, and says so', async () => {
+  Object.assign(data, { commits: [COMMIT], pending: [{ message: 'x', author: 'a', paths: ['vms/web01.yaml'] }] })
+  await act(async () => root.render(<History file="vms/db01.yaml" />))
+  await flush()
+  expect(data.paths).toEqual(['vms/db01.yaml'])
+  expect(box.textContent).toContain('Only the commits that changed vms/db01.yaml')
+  expect(box.querySelector('.pending-commit')).toBeNull()
+  expect(box.querySelector('.commit-log')!.textContent).toContain('proxer: add vm db01')
+  expect(box.querySelector('.commit-file-links')!.textContent).toContain('The file as it is now')
+})
+
+it('offers nothing to open for a file that is gone', async () => {
+  Object.assign(data, { commits: [COMMIT], pending: [], files: [] })
+  await act(async () => root.render(<History file="vms/db01.yaml" />))
+  await flush()
+  expect(box.querySelector('.commit-file-links')!.textContent).toBe('')
+  data.files = undefined
 })

@@ -126,14 +126,14 @@ describe('saving an existing machine', () => {
     // the API layer takes the result from the answer's X-Proxer-Commit header (see api.test.ts)
     calls.saveVm = async () => { setLastSave({ commit: 'abc1234', pending: false }); return out(web01()) }
     await render('web01')
-    expect(box.querySelector('a[href="#/history"]')).toBeNull()
+    expect(box.querySelector('a[href^="#/history"]')).toBeNull()
     await type(field('Description'), 'second')
     await click(button('Save & commit'))
     await flush()
     expect(button('Save').textContent).toBe('Saved ✓')
-    expect(box.querySelector('a[href="#/history"]')!.textContent).toBe('abc1234')
+    expect(box.querySelector('a[href^="#/history"]')!.textContent).toBe('abc1234')
     await type(field('Description'), 'third')  // edited again: the commit is not the one of this draft
-    expect(box.querySelector('a[href="#/history"]')).toBeNull()
+    expect(box.querySelector('a[href^="#/history"]')).toBeNull()
   })
 
   it('says "Saved locally" and names no commit while git could not commit the save', async () => {
@@ -143,14 +143,14 @@ describe('saving an existing machine', () => {
     await click(button('Save & commit'))
     await flush()
     expect(button('Save').textContent).toBe('Saved locally')
-    expect(box.querySelector('a[href="#/history"]')).toBeNull()
+    expect(box.querySelector('a[href^="#/history"]')).toBeNull()
     expect(hasUnsavedChanges()).toBe(false)  // it is saved: leaving the page loses nothing
     // the same save again (PUT, never a second create) once git works: now there is a commit
     calls.saveVm = async () => { setLastSave({ commit: 'abc1234', pending: false }); return out(web01()) }
     await click(button('Saved locally'))
     await flush()
     expect(button('Save').textContent).toBe('Saved ✓')
-    expect(box.querySelector('a[href="#/history"]')!.textContent).toBe('abc1234')
+    expect(box.querySelector('a[href^="#/history"]')!.textContent).toBe('abc1234')
   })
 
   it('keeps the input and the unsaved mark when the save fails', async () => {

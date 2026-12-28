@@ -1708,8 +1708,11 @@ class Store:
             args += ["--author", f"{author} <{author}@proxer>"]
         return args
 
-    def history(self, limit: int = 30) -> list[dict]:
-        out = self._git("log", f"-{limit}", "--pretty=format:%h%x1f%an%x1f%aI%x1f%s")
+    def history(self, limit: int = 30, path: str | None = None) -> list[dict]:
+        """The last commits, newest first; with ``path`` only those that changed that file (a path the file
+        browser shows; a deleted file still has its commits)."""
+        only = ["--", f":(literal){path}"] if path else []
+        out = self._git("log", f"-{limit}", "--pretty=format:%h%x1f%an%x1f%aI%x1f%s", *only)
         rows = []
         for line in out.splitlines():
             h, author, date, subject = line.split("\x1f", 3)

@@ -393,6 +393,9 @@ function RunView({ id }: { id: string }) {
         </span></p>
       )}
       <div className="stack">
+        {status === 'succeeded' && job?.action === 'image-build' && (
+          <p className="status-line ok-text"><Led tone="ok" /><span>The template is on Proxmox. Next: <a href="#/vms/new">create a machine</a> from this image.</span></p>
+        )}
         {status === 'failed' && <WhatFailed events={events} lines={lines} pipeline={pipeline} onOpen={(at) => { setSel(at); setFilter(''); document.getElementById('run-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />}
         {pipeline && (
           <Card title="Pipeline" actions={sel ? <button className="link small" onClick={() => setSel(null)}>show all</button> : <span className="muted small">click a step or a host to see its log</span>}>

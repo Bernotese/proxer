@@ -86,3 +86,11 @@ export function useHub() {
   useEffect(() => { load() }, [])
   return { hub, error, load, refresh, refreshing }
 }
+
+// The search found nothing in the workspace and sends its words on: the hub page opens with them in its filter.
+let asked = ''
+const waiting = new Set<() => void>()
+export const askHub = (query: string) => { asked = query; waiting.forEach((f) => f()) }
+export const takeHubQuery = () => { const q = asked; asked = ''; return q }
+/** For the hub page that is open already: the address does not change then, so the page is told. */
+export const onHubQuery = (f: () => void) => { waiting.add(f); return () => { waiting.delete(f) } }

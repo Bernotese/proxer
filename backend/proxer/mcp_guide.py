@@ -93,7 +93,8 @@ The guest takes its new host name after a reboot. If the run failed, start_job('
 
 Remove a VM
 delete_vm(name) only removes the file; the VM keeps running. The plan then shows `destroy`. It is destroyed by
-start_job('apply', options={allow_destroy: true, destroy_vmids: [ids from the plan]}) or by
+start_job('apply', options={allow_destroy: true, destroy_vmids: [ids from the plan],
+destroy_vms: [{vmid, loses} from the plan]}) or by
 start_job('destroy', name). Ask the user before either.
 
 Replace (destroy and rebuild, data lost): only in an ad-hoc run with options.allow_replace: true and

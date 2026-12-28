@@ -98,7 +98,7 @@ export default function SettingsPage({ section }: { section?: string }) {
             <Field label="Default image" hint="A new machine starts with this image; a spec file or API request without an image uses it. Existing machines keep theirs.">
               <select value={s.default_image} onChange={(e) => set({ default_image: e.target.value })}>
                 <option value="">none (each machine picks its own)</option>
-                {(images ?? []).map((i) => <option key={i.id} value={i.id}>{i.name}{i.versions.length ? '' : ' (not built yet)'}</option>)}
+                {(images ?? []).filter((i) => !i.appliance || i.id === s.default_image).map((i) => <option key={i.id} value={i.id}>{i.name}{i.appliance ? ' (appliance)' : i.versions.length ? '' : ' (not built yet)'}</option>)}
                 {Object.entries(s.templates).map(([k, t]) => <option key={`t:${k}`} value={k}>{t.label || k} (static #{t.vmid})</option>)}
                 {s.default_image && !(images ?? []).some((i) => i.id === s.default_image) && !(s.default_image in s.templates) && <option value={s.default_image}>{s.default_image}{images ? ' (unknown)' : ''}</option>}
               </select>

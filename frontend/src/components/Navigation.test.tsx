@@ -66,6 +66,17 @@ describe('navigation', () => {
     expect(tabs()).toEqual(expect.arrayContaining(['Rollout', 'Drift']))
   })
 
+  it('finds pages by other words, and the places inside them', () => {
+    const found = (word: string, access: NavAccess = { admin: true, limited: false }) =>
+      searchPages(navFor(access), access.admin).filter((p) => `${p.label} ${p.hint} ${p.also ?? ''}`.toLowerCase().includes(word)).map((p) => p.path)
+    expect(found('subnet')).toEqual(['/subnets'])
+    expect(found('log level')).toEqual(['/settings', '/settings/proxer'])
+    expect(found('baseline')).toEqual(['/modules', '/modules/~baseline'])
+    expect(found('vault')).toEqual(['/secrets'])
+    // what an account has no page for is not offered inside one either
+    expect(found('log level', { admin: false, limited: true })).toEqual([])
+  })
+
   it('finds the audit log in the search, for admins only', () => {
     const labels = (access: NavAccess) => searchPages(navFor(access), access.admin).map((p) => `${p.label} ${p.path}`)
     expect(labels({ admin: true, limited: false })).toContain('Audit log /audit')

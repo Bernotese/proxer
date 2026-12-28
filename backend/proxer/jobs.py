@@ -661,12 +661,15 @@ class JobRunner:
             elif job.action in ("apply", "deploy"):
                 ids = o.get("destroy_vmids")
                 seen = o.get("replace_vms")
+                disks = o.get("destroy_vms")
                 mark = len(job.events)
                 failed: list[str] = []
                 ok = e.apply(job, ApplyOptions(allow_destroy=bool(o.get("allow_destroy")),
                                                allow_replace=bool(o.get("allow_replace")),
                                                only=set(names) if names else None,
                                                destroy_vmids={int(x) for x in ids} if isinstance(ids, list) else None,
+                                               destroy_disks={int(d["vmid"]): set(d.get("loses") or []) for d in disks}
+                                               if isinstance(disks, list) else None,
                                                replace=confirmed_replaces(seen) if isinstance(seen, list) else None),
                              failed)
                 not_replaced = skipped_replacements(job, job.events[mark:])

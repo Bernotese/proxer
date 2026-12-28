@@ -56,11 +56,16 @@ describe('Dashboard', () => {
     vi.spyOn(api, 'images').mockResolvedValue({ error: null, images: [{ id: 'debian-13', versions: [] }] } as never)
     await render(admin)
     expect(main()).toBe('Build an image first')
+    // the way as a list: what is done is ticked, the next step is the link
+    const steps = () => [...box.querySelectorAll('.first-steps li:not(.first-steps-also)')].map((li) => `${li.className || 'later'}: ${li.querySelector('strong')!.textContent}`)
+    expect(steps()).toEqual(['done: Add an OS image', 'next: Build it once', 'later: Create the first machine'])
+    expect(box.querySelector('.first-steps li.next a')!.getAttribute('href')).toBe('#/images')
     await act(async () => root.unmount())
     root = createRoot(box)
     vi.spyOn(api, 'images').mockResolvedValue({ error: null, images: [{ id: 'debian-13', versions: [{ vmid: 9000 }] }] } as never)
     await render(admin)
     expect(main()).toBe('Create a machine')
+    expect(steps()).toEqual(['done: Add an OS image', 'done: Build it once', 'next: Create the first machine'])
   })
 
   it('shows the first steps on an empty instance, the create button only to who may write', async () => {

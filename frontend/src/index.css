@@ -1599,3 +1599,8 @@ details.tl-body > summary:hover .tl-open { color: var(--text); }
 .form > .own-note { margin: -10px 0 0; }
 .own-pair > .field { flex: 1 1 220px; }
 @media (max-width: 640px) { .own-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; } .own-facts dd { margin-bottom: 10px; } .own-pair { flex-wrap: wrap; } }
+.commit-file-links { display: flex; gap: 14px; flex-wrap: wrap; margin: 6px 0; }
+.first-steps { list-style: none; margin: 4px 0 12px; padding: 0; display: grid; gap: 6px; text-align: left; }
+.first-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.first-steps li.done strong { font-weight: 500; color: var(--muted); }
+.first-steps .first-steps-also { display: block; margin-top: 4px; }

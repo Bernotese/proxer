@@ -11,6 +11,7 @@ import ModuleSelector from './ModuleSelector'
 import { moduleKey, moduleLabel } from '../modules'
 import { addModuleDraft } from '../machines'
 import { go, replaceAddress, setFlash, useDirtyGuard } from '../router'
+import { noteRemoval } from './rolloutHints'
 import { dialogOpen, MOD } from '../shortcuts'
 import { useRole } from '../me'
 import { machineText, useOpenChanges } from '../openChanges'
@@ -273,7 +274,8 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
     try {
       const r = await api.deleteVm(name)
       // the VM is still on Proxmox: the rollout page shows it as "destroy" and is where it gets removed
-      setFlash(`${name} was removed from the spec. ${r.note || 'Proxer found nothing for it on Proxmox; if one exists after all, it is listed below as “destroy”.'}`)
+      setFlash(`${name} was removed from the spec. ${r.note || 'Proxer found nothing for it on Proxmox; if one exists after all, it is listed below as “destroy”.'} “Infrastructure only” is chosen, so no software runs on the other machines.`)
+      noteRemoval()
       leave(); go('/rollout')
     } catch (e) { setError((e as Error).message) }
   }
@@ -587,7 +589,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
           {step === 'modules' && (
             <div className="form">
               <ModuleSelector name={vm.name} modules={vm.modules} getsBaseline={vm.baseline !== false} baseline={baseline} catalog={catalog} secretsSet={secretsSet}
-                saved={name && canWrite ? vm.modules : undefined} dirty={dirty} onError={setError} onChange={set} />
+                saved={name && canWrite ? vm.modules : undefined} dirty={dirty} fromApps={effective} onError={setError} onChange={set} />
               <label className="check"><input type="checkbox" checked={vm.guest_drift} onChange={(e) => set({ guest_drift: e.target.checked })} /> Check the modules on the guest during drift checks</label>
             </div>
           )}

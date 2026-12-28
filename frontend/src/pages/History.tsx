@@ -3,6 +3,7 @@ import { seen } from '../answers'
 import { api } from '../api'
 import { Badge, Card, Empty, ErrorBox } from '../components/ui'
 import type { Commit, CommitDetail, CommitFile, PendingCommit } from '../types'
+import { codeHref, editorOf, fileHistoryHref } from '../workspacePaths'
 
 const day = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
 const STATUS_TONE = { added: 'ok', modified: 'neutral', deleted: 'bad' } as const
@@ -19,6 +20,7 @@ function FileDiff({ file }: { file: CommitFile }) {
         <Badge tone={STATUS_TONE[file.status]}>{file.status}</Badge>
         {!file.binary && <span className="muted small">+{file.added} −{file.deleted}</span>}
       </summary>
+      <FileLinks path={file.path} gone={file.status === 'deleted'} />
       {lines.length > 0 && (
         <pre className="diff">
           {lines.map((l, i) => <span key={i} className={l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : undefined}>{l || ' '}</span>)}
@@ -26,6 +28,18 @@ function FileDiff({ file }: { file: CommitFile }) {
       )}
       {why && <p className="muted small">{why}</p>}
     </details>
+  )
+}
+
+/** Where a file of a commit leads: the page that edits it, the file as it is now, the commits that changed it. */
+function FileLinks({ path, gone, history = true }: { path: string; gone?: boolean; history?: boolean }) {
+  const editor = editorOf(path)
+  return (
+    <p className="small commit-file-links">
+      {!gone && editor && <a href={editor.href}>Open {editor.label}</a>}
+      {!gone && <a href={codeHref(path)}>The file as it is now</a>}
+      {history && <a href={fileHistoryHref(path)}>History of this file</a>}
+    </p>
   )
 }
 
@@ -54,16 +68,20 @@ function Detail({ hash }: { hash: string }) {
   )
 }
 
-/** `open`: the hash (short or full) of a commit to show opened, from `#/history/<hash>`. */
-export default function History({ open }: { open?: string }) {
-  const [commits, setCommits] = useState(() => seen<Commit[]>('/api/history'))
+/** `open`: the hash (short or full) of a commit to show opened, from `#/history/<hash>`. `file`: only the commits that
+ *  changed this file, from `#/history/file/<path>`. */
+export default function History({ open, file }: { open?: string; file?: string }) {
+  const [commits, setCommits] = useState(() => (file ? null : seen<Commit[]>('/api/history')))
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState<PendingCommit[]>([])
   const [opened, setOpened] = useState<Set<string>>(new Set())
+  const [gone, setGone] = useState(false)
   useEffect(() => {
-    api.history().then(setCommits).catch((e) => setError(e.message))
-    api.historyPending().then(setPending).catch(() => {})  // the log below still stands without it
-  }, [])
+    api.history(file).then(setCommits).catch((e) => setError(e.message))
+    // a file that was deleted has a history and nothing to open
+    if (file) api.files().then((all) => setGone(!all.includes(file))).catch(() => {})
+    if (!file) api.historyPending().then(setPending).catch(() => {})  // the log below still stands without it
+  }, [file])
   const linked = (c: Commit) => !!open && open.startsWith(c.hash)
   const toggle = (hash: string) => setOpened((s) => { const n = new Set(s); if (n.has(hash)) n.delete(hash); else n.add(hash); return n })
   // a linked commit that is older than the list below is shown on its own
@@ -89,9 +107,14 @@ export default function History({ open }: { open?: string }) {
           </ul>
         </div>
       )}
+      {file && (
+        <p className="status-line">Only the commits that changed <code>{file}</code>, the last 30 of them. <a href="#/history">Show all changes</a></p>
+      )}
+      {file && <FileLinks path={file} history={false} gone={gone} />}
       {older && open && <Card title={`Commit ${open.slice(0, 7)}`}><Detail hash={open} /></Card>}
       <Card>
-        {commits && commits.length === 0 && <Empty title="No commits yet">The first change you save becomes the first commit.</Empty>}
+        {commits && commits.length === 0 && (file ? <Empty title="No commit changed this file">It may be new and not saved yet, or its name is another one.</Empty>
+          : <Empty title="No commits yet">The first change you save becomes the first commit.</Empty>)}
         {days.map(([d, list]) => (
           <section key={d}>
             <h2 className="day-head">{d}</h2>

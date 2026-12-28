@@ -4,7 +4,7 @@ import { useLastSave } from '../saveState'
  *  the commit is pending there is no commit to point to: <PendingCommitBar> says so on every page. */
 export function SaveNote() {
   const last = useLastSave()
-  if (last?.commit && !last.pending) return <span className="muted small" role="status">Commit <a href="#/history"><code>{last.commit}</code></a></span>
+  if (last?.commit && !last.pending) return <span className="muted small" role="status">Commit <a href={`#/history/${last.commit}`} title="What this save changed"><code>{last.commit}</code></a></span>
   return null
 }
 

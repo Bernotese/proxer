@@ -1083,10 +1083,20 @@ class ReplaceConfirm(_Opts):
     changes: list[ReplaceValues] | None = Field(None, max_length=8)
 
 
+class DestroyConfirm(_Opts):
+    """A destroy a person confirmed: the machine that is no longer in the spec, and the disks the plan showed
+    for it (``loses`` of its destroy change)."""
+    vmid: StrictInt
+    loses: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=64)
+
+
 class ApplyOpts(_Opts):
     allow_destroy: StrictBool = False
     allow_replace: StrictBool = False
     destroy_vmids: list[StrictInt] | None = None  # the VM IDs from the reviewed plan
+    # The disks the reviewed plan showed for those machines. One that has another disk by the time the run
+    # gets to it is kept, and the run fails. A machine without an entry is destroyed by its VM ID alone.
+    destroy_vms: list[DestroyConfirm] | None = Field(None, max_length=500)
     # With allow_replace: the replacements from the reviewed plan. The run stops before it changes
     # anything when the plan it makes at the start replaces another VM, or one of these for another
     # reason or with other disks. Without the list a replace needs a target machine.
@@ -1538,7 +1548,7 @@ class PipelineStep(BaseModel):
         if self.action == "upgrade" and "pilot" in self.options and "pilot" not in fixed:
             fixed["pilot"] = "param"  # the pilot comes from a ${param}: the other staged options still count
         check_options(self.action, fixed)
-        if "allow_destroy" in self.options or "destroy_vmids" in self.options:
+        if "allow_destroy" in self.options or "destroy_vmids" in self.options or "destroy_vms" in self.options:
             raise ValueError("options: a job never destroys VMs (allow_destroy, destroy_vmids); destroy from "
                              "the Rollout page or with an ad-hoc run")
         if "allow_replace" in self.options:

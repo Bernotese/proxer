@@ -68,11 +68,13 @@ it('Change starts from what is set', async () => {
   expect(ran[3]).toEqual(['target', { nfs: 'nas.lab:/mnt/tank/proxer', keep: 30 }])
 })
 
-it('offers no copy while backups are not encrypted', async () => {
+it('offers no copy while backups are not encrypted, and says why', async () => {
   calls.ownBackup = async () => data({ encrypted: false })
   await show()
   expect(text()).toContain('Not encrypted')
-  expect(button('Copy to the NAS…')).toBeUndefined()
+  expect(button('Copy to the NAS…')!.disabled).toBe(true)
+  expect(button('Copy to the NAS…')!.title).toContain('set a passphrase first')
+  expect(document.querySelector('a[href="#/settings/git"]')).not.toBeNull()
 })
 
 it('says why the last copy failed, and stops copying', async () => {

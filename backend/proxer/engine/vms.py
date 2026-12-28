@@ -67,9 +67,9 @@ class Change:
     note: str = ""
     destructive: bool = False
     vmid: int | None = None
-    # replace only: the disks of the VM as it is now, all of which go with it (lost_disks())
+    # replace and destroy: the disks of the VM as it is now, all of which go with it (lost_disks())
     loses: list[str] | None = None
-    # replace only, unless settings.replace_backup is "off": the newest backup of the VM (last_backup())
+    # replace and destroy, unless settings.replace_backup is "off": the newest backup of the VM (last_backup())
     backup: dict | None = None
     machine: str = "vm"  # vm | container
 
@@ -589,7 +589,26 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
             out.orphans.append(Change(str(r.get("name")), "destroy", vmid=int(r["vmid"]), destructive=True,
                                       current=r.get("node"), machine="container" if r.get("type") == "lxc" else "vm",
                                       note="tagged 'proxer' on Proxmox but no longer in the spec"))
+    # what a person confirms before a destroy: the disks that go and the newest backup, as for a replace.
+    # Each costs requests and every plan asks, so only the first ones: that many at once are rare
+    for c in out.orphans[:ORPHANS_DESCRIBED]:
+        _what_goes(client, s, c)
     return out
+
+
+ORPHANS_DESCRIBED = 10
+
+
+def _what_goes(client: ProxmoxClient, s: Settings, c: Change) -> None:
+    """The disks and the newest backup of a machine that is no longer in the spec. What cannot be read stays empty."""
+    node, kind = str(c.current or ""), "lxc" if c.machine == "container" else "qemu"
+    if not node or c.vmid is None:
+        return
+    try:
+        c.loses = lost_disks(client.get(f"/nodes/{node}/{kind}/{c.vmid}/config") or {})
+    except ProxmoxError as e:
+        log.debug("plan: config of %s %s not readable (%s)", kind, c.vmid, type(e).__name__)
+    c.backup = backup_of(client, s, node, c.vmid)
 
 
 def _source(client: ProxmoxClient, vm: VM, s: Settings, qemu: list[dict],
@@ -754,6 +773,9 @@ class ApplyOptions:
     # at most MAX_ORPHAN_DESTROY orphans go, and none when the spec is empty (a wrong or empty workspace
     # must not wipe the cluster; security review #9).
     destroy_vmids: set[int] | None = None
+    # The disks a person saw in the plan for a machine that is destroyed, by VM ID. A machine that has another
+    # disk when the run gets to it is kept: the confirmation was for what the plan showed.
+    destroy_disks: dict[int, set[str]] | None = None
     # With allow_replace: the replacements a person confirmed, VM ID -> the plan values they saw
     # (confirmed_values(); None = the ID alone, as the CLI passes it). The run plans again when it starts,
     # and a replacement that was not confirmed like this stops it before anything is written. Without
@@ -920,6 +942,13 @@ class VMApplier:
                     stopped = True
                 self.r.event("change", **c.to_dict(), status="skipped")
                 continue
+            more = self._unconfirmed_disks(c)
+            if more:
+                self.r.log(f"✘ {c.vm} (VM {c.vmid}) is kept: {more}. "
+                           f"Look at the plan again and confirm what it shows now")
+                self.r.event("change", **c.to_dict(), status="skipped")
+                self.failed.append(c.vm)
+                continue
             try:
                 self.destroy(c.vmid or 0, str(c.current), c.vm, container=c.machine == "container")
                 self.destroyed.append((c.vm, c.vmid or 0))
@@ -927,6 +956,20 @@ class VMApplier:
                 self.r.log(f"✘ destroy {c.vm}: {e}")
                 self.failed.append(c.vm)
         return not self.failed
+
+    def _unconfirmed_disks(self, c: Change) -> str:
+        """Why a machine that is no longer in the spec must not be destroyed with the confirmation it has: a
+        disk it has now that was not in the list a person saw. Empty: go on. Read right before the destroy."""
+        seen = (self.opts.destroy_disks or {}).get(c.vmid or 0)
+        if seen is None:
+            return ""
+        kind = "lxc" if c.machine == "container" else "qemu"
+        try:
+            now = lost_disks(self.c.get(f"/nodes/{c.current}/{kind}/{c.vmid}/config") or {})
+        except ProxmoxError as e:
+            return f"its disks could not be read again ({e})"
+        new = [d for d in now if d not in seen]
+        return f"it now has {', '.join(new)}, which was not confirmed" if new else ""
 
     def _one(self, vp: VMPlan) -> None:
         vm = vp.vm

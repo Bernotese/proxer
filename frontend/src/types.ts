@@ -337,9 +337,9 @@ export interface ReplaceBackup {
 export type Change = {
   vm: string; kind: string; machine?: 'vm' | 'container'; field: string | null; spec_field: string | null; current: unknown; desired: unknown
   note: string; destructive: boolean; vmid: number | null; status?: string
-  /** replace only: every disk of the VM as it is now; all of them go with it */
+  /** replace and destroy: every disk of the VM as it is now; all of them go with it */
   loses?: string[] | null
-  /** replace only, unless the check is off: the newest backup of the VM on Proxmox's backup storages */
+  /** replace and destroy, unless the check is off: the newest backup of the VM on Proxmox's backup storages */
   backup?: ReplaceBackup | null
 }
 /** What of a plan does not fit on Proxmox (proxer/capacity.py). `unknown`: Proxmox does not say whether it does. It stops nothing. */

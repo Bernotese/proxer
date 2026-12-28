@@ -1,4 +1,5 @@
 import { act } from 'react'
+import { noteRemoval } from './rolloutHints'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Change, Rollout } from '../types'
@@ -89,6 +90,38 @@ describe('what does not fit for several machines', () => {
   })
   it('names a taken address as that', async () => {
     expect((await shown([{ vm: 'db01', kind: 'address', unknown: false, text: '10.0.0.30 belongs to web01' }]))[0]).toBe('An address is taken')
+  })
+})
+
+describe('destroying a machine that left the spec', () => {
+  it('asks once more with the disks and the last backup, and starts nothing on a no', async () => {
+    const asked: string[] = []
+    let answer = false
+    vi.stubGlobal('confirm', (q: string) => { asked.push(q); return answer })
+    rollout.mockResolvedValueOnce(plan([{ ...change('old01', 'destroy', 101), loses: ['scsi0: 20 GB on local-lvm'],
+      backup: { state: 'missing', time: null, storage: null, volid: null, text: 'none found' } }]))
+    await render()
+    expect(host.textContent).toContain('Deleted with it: scsi0: 20 GB on local-lvm')
+    expect(host.textContent).toContain('Last backup: none found')
+    await click(ticks()[0])
+    await click(button('Roll out'))
+    expect(asked[0]).toContain('old01 (#101)')
+    expect(asked[0]).toContain('deleted with it: scsi0: 20 GB on local-lvm')
+    expect(asked[0]).toContain('last backup: none found')
+    expect(startJob).not.toHaveBeenCalled()
+    answer = true
+    await click(button('Roll out'))
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('deploy', null, { allow_destroy: true, allow_replace: false, destroy_vmids: [101],
+      destroy_vms: [{ vmid: 101, loses: ['scsi0: 20 GB on local-lvm'] }] })
+  })
+
+  it('opens on “Infrastructure only” right after a removal', async () => {
+    noteRemoval()
+    rollout.mockResolvedValueOnce(plan([change('old01', 'destroy', 101)]))
+    await render()
+    expect(host.querySelector<HTMLDetailsElement>('details.ro-more')!.open).toBe(true)
+    await click(button('Roll out'))
+    expect(startJob).toHaveBeenCalledExactlyOnceWith('apply', null, expect.objectContaining({ destroy_vmids: [101] }))
   })
 })
 

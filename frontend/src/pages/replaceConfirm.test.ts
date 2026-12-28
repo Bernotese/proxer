@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Change } from '../types'
-import { replaceConfirms, replaceLines } from './replaceConfirm'
+import { destroyConfirms, destroyLines, NOT_READ, replaceConfirms, replaceLines } from './replaceConfirm'
 
 const change = (over: Partial<Change>): Change => ({
   vm: 'web01', kind: 'replace', field: 'image', spec_field: 'image', current: 'ubuntu-24.04', desired: 'debian-13',
@@ -45,5 +45,11 @@ describe('replaceLines', () => {
       '   last backup: 2026-12-01 03:00 UTC on pbs (19 days old, older than 24 h)',
       '• web01 (#100): disk.storage local-lvm → fast',
     ])
+  })
+
+  it('says that the disks were not read instead of naming none, and confirms no disks then', () => {
+    const gone = [{ ...change({}), kind: 'destroy' as const, vm: 'old', vmid: 7, loses: null }, { ...change({}), kind: 'destroy' as const, vm: 'older', vmid: 8, loses: [] }]
+    expect(destroyLines(gone)).toEqual(['• old (#7)', `   ${NOT_READ}`, '• older (#8)'])
+    expect(destroyConfirms(gone)).toEqual([{ vmid: 8, loses: [] }])
   })
 })
