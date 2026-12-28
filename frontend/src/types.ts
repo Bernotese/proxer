@@ -154,6 +154,8 @@ export type VM = {
   imported?: boolean
   /** a finished system that Proxer runs but does not configure; its image decides, by hand only for an imported VM */
   appliance?: boolean | null
+  /** the rule "backup before a replace" for this machine alone; left out = the setting */
+  replace_backup?: 'off' | 'warn' | 'block' | null
   /** further DNS names next to the one a DNS connection builds from its pattern */
   dns_names?: string[]
 }
@@ -332,6 +334,8 @@ export interface AuditPage { entries: AuditEntry[]; more: boolean; actors: strin
 export interface ReplaceBackup {
   state: 'current' | 'stale' | 'missing' | 'unknown'
   time: number | null; storage: string | null; volid: string | null; text: string
+  /** the rule that holds for this machine: its own, else the setting */
+  rule?: 'warn' | 'block'
 }
 
 // kind: create | update | resize | start | stop | replace | destroy | unmanaged | error (engine/vms.py)

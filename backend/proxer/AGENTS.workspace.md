@@ -98,11 +98,11 @@ started: true
 on_boot: true
 guest_drift: false          # also check modules on the guest during drift runs
 baseline: true              # also run the modules from baseline.yaml (first)
-imported: false             # true: taken over from Proxmox (POST /api/import/vms), not built by Proxer.
-                            #   `image` is unused, the VM is never replaced, and Proxer leaves it alone
-                            #   until it carries the `proxer` tag (POST /api/vms/<name>/manage)
+imported: false             # true: taken over from Proxmox (POST /api/import/vms): `image` unused, never replaced,
+                            #   left alone until it carries the `proxer` tag (POST /api/vms/<name>/manage)
 appliance: null             # true: a finished system Proxer runs but does not configure (no modules, no login, no
                             #   updates, DHCP, no `disks`). Follows the image; set it by hand only with `imported`
+replace_backup: null        # block | warn | off for this machine alone instead of the setting of the same name
 dns_names: []               # further DNS names next to the one a DNS connection builds ({name}.{zone}):
                             #   "git" = git.<zone> on every DNS connection that covers this VM,
                             #   "git.lab.example" = only on the connection whose zone it lies in

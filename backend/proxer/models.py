@@ -672,6 +672,9 @@ class VM(BaseModel):
     # modules, no updates. The image decides (Image.appliance) and the store fills it in; an imported VM has no
     # image, there it is set by hand. Left out = false.
     appliance: bool | None = None
+    # The rule "backup before a replace" for this machine alone, instead of Settings.replace_backup: block (never
+    # replaced without a current backup), warn, off. Left out = the setting.
+    replace_backup: Literal["off", "warn", "block"] | None = None
     # Further DNS names of this machine, next to the one a DNS connection builds from its pattern
     # (integrations/*.yaml, config.machines). A single label ("git") gets the connection's zone; a full
     # name ("git.lab.example") is used by the connection whose zone it lies in.
