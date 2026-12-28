@@ -569,6 +569,24 @@ export type WhatRuns = {
   machines: RunsMachine[]; elsewhere: { dns: RunsRecord[]; proxy: RunsProxy[]; nas: RunsFolder[] }
   unread: { id: string; name: string; error: string }[]
 }
+/** GET /api/map: what is deployed, what depends on what, and how each part is. */
+export type MapPart = {
+  id: string; kind: 'node' | 'machine' | 'app' | 'database' | 'service'; name: string
+  /** of a machine: vm, container or host; of a service: its provider */
+  type?: string; address?: string | null; node?: string | null
+  /** of an app or a database: where it runs; null when Proxer does not have that machine */
+  machine?: string | null; set?: string; category?: string; icon?: string; engine?: string; container?: string
+  label?: string; capabilities?: string[]; role?: 'proxy' | 'dns' | 'nas' | 'backup' | 'other'
+}
+export type MapLink = { from: string; to: string; kind: 'runs-on' | 'database' | 'proxy' | 'dns' | 'nas' | 'backup'; reason: string }
+export type MapState = {
+  state: 'ok' | 'busy' | 'warn' | 'bad' | 'off' | 'none'; text: string
+  since?: number; checked?: number; ms?: number; uptime?: number; run?: string; detail?: string
+}
+export type MapReport = {
+  checked: number; proxmox: { ok: boolean; error: string | null }; parts: MapPart[]; connections: MapLink[]; states: Record<string, MapState>
+  unread: { kind: 'service' | 'machine' | 'app' | 'job' | 'baseline'; id: string; name: string; error: string }[]
+}
 /** What a function of Proxer needs (GET /api/needs). `missing`: in use and cannot work; `unused`: not set up, nothing waits for it. */
 export type Need = { text: string; state: 'ok' | 'missing' | 'unknown'; required: boolean; detail: string; href: string; action: string }
 export type Feature = {
