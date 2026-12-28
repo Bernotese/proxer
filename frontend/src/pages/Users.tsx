@@ -14,7 +14,7 @@ import type { SecretEnv, User, UserRole } from '../types'
 
 const ROLE_TEXT: Record<UserRole, string> = {
   admin: 'Everything, also users, settings and every secret.',
-  operator: 'Changes and runs. Secrets only where an environment grants it.',
+  operator: 'Changes and runs machines, modules and jobs. Secrets only where an environment grants it.',
   viewer: 'Only looks. Secrets only where an environment grants it.',
 }
 const when = (t: number | null) => (t ? new Date(t * 1000).toLocaleString() : 'never')

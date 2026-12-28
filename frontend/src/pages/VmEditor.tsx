@@ -522,7 +522,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
                   <div className="field">
                     <span className="field-label">Volumes</span>
                     <span className="field-hint">
-                                            Further disks, each mounted at one path such as /srv.{exists ? ' They only grow. One you remove here stays on the container.' : ''} <DocsLink to="volumes" />
+                      Further disks, each mounted at one path such as /srv.{exists ? ' They only grow. One you remove here stays on the container.' : ''} <DocsLink to="volumes" />
                     </span>
                     <VolumesEditor volumes={options.volumes} onChange={(volumes) => setOptions({ volumes })} defaultStorage={settings.default_storage}
                       saved={exists ? savedVolumes : {}} />
@@ -537,7 +537,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
                 <div className="field">
                   <span className="field-label">Data disks</span>
                   <span className="field-hint">
-                                        Set up on the guest by the module <a href="#/modules/disks">disks</a>, which the machine or the baseline needs.{exists ? ' Disks only grow. What you remove here stays with its data.' : ''} <DocsLink to="dataDisks" />
+                    Set up on the guest by the module <a href="#/modules/disks">disks</a>, which the machine or the baseline needs.{exists ? ' Disks only grow. What you remove here stays with its data.' : ''} <DocsLink to="dataDisks" />
                   </span>
                   <NeedsModule id="disks" onInstalled={() => api.modules().then(setCatalog).catch(() => {})}>Data disks are partitioned, formatted and mounted on the guest by the module disks.</NeedsModule>
                   <DataDisksEditor disks={vm.disks ?? []} onChange={(disks) => set({ disks })} defaultStorage={settings.default_storage}

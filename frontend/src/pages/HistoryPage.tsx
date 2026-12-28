@@ -18,7 +18,7 @@ export default function HistoryPage({ side, open, file }: { side: 'changes' | 'a
       <header className="page-head">
         <div>
           <h1>History</h1>
-                    {!unknown && <p>{audit ? 'Who changed or started what, newest first.' : 'Every change is a git commit in the workspace.'} <DocsLink to={audit ? 'audit' : 'history'} /></p>}
+          {!unknown && <p>{audit ? 'Who changed or started what, newest first.' : 'Every change is a git commit in the workspace.'} <DocsLink to={audit ? 'audit' : 'history'} /></p>}
         </div>
         {admin && (
           <div className="segmented" role="group" aria-label="What to show">

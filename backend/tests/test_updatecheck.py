@@ -97,7 +97,7 @@ def test_update_available(tmp_path: Path):
     assert changes["compare_url"] == "https://github.com/Bernotese/proxer/compare/v0.12.0...v0.13.0"
     assert [p["command"] for p in s["procedure"]["steps"]][1:] == ["proxer-update", "proxer-rollback"]
     assert "install/proxer.sh" in s["procedure"]["steps"][0]["command"]
-    assert s["procedure"]["docs"]== DOCS_SITE + "operate/update/"
+    assert s["procedure"]["docs"] == DOCS_SITE + "operate/update/"
 
 
 def test_the_answer_of_the_repository_is_kept_for_a_while(tmp_path: Path):

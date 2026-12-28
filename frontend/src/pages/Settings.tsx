@@ -107,7 +107,7 @@ export default function SettingsPage({ section }: { section?: string }) {
             <div className="field">
               <span className="field-label">Default disk layout</span>
               <span className="field-hint">
-                              What a new machine starts with. Existing machines keep theirs. <DocsLink to="dataDisks" />
+                What a new machine starts with. Existing machines keep theirs. <DocsLink to="dataDisks" />
               </span>
               <div className="row gap">
                 <Field label="Boot disk (GB)">
