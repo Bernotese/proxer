@@ -10,6 +10,7 @@ import secrets
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from typing import Any
 
@@ -98,6 +99,7 @@ from .engine.vms import adopt, desired_state, spec_field
 from .gitsync import GitSync
 from .gitsync_api import register as register_gitsync
 from .grants import ANY, names_in_inputs, secret_calls
+from .history_api import register as register_history
 from .hosts_api import register as register_hosts
 from .hub import Hub, needed_by
 from .hub_api import register as register_hub
@@ -971,6 +973,10 @@ def _actor(request: Request | None) -> str:
 COMMIT_HEADER = "X-Proxer-Commit"
 
 
+# Another message for the commit of a save that happens inside the block (history_api: a restored version).
+COMMIT_AS: ContextVar[str | None] = ContextVar("proxer_commit_as", default=None)
+
+
 @contextmanager
 def _commit(request: Request | None, message: str) -> Iterator[Change]:
     """Write and commit what a request saves: ``with _commit(request, "proxer: ..."): store.save_...``.
@@ -979,6 +985,7 @@ def _commit(request: Request | None, message: str) -> Iterator[Change]:
     git's message by the store) is not an error of the request: the files are written and the change is
     committed, still under that name, before the next commit."""
     actor = getattr(request.state, "actor", None) if request else None
+    message = COMMIT_AS.get() or message
     with store.change(message, author=actor.replace(":", "-") if actor else None) as change:
         if request is not None:
             request.state.change = change  # the answer says what became of the commit: COMMIT_HEADER
@@ -3531,6 +3538,13 @@ register_backups(app, store=store, engine=engine, machines=_machines, actor=_act
                  put_integration=put_integration, create_vm=create_vm, put_jobdef=put_jobdef,
                  install=_install_for_setup, new_secret=_setup_secret, token=status.token)
 register_restore(app, store=store, engine=engine, machines=_machines, actor=_actor)
+register_history(app, store=store, vault=vault, commit_as=COMMIT_AS, scrub=_scrub_diff, principal=_principal,
+                 savers={"machine": put_vm, "host": put_host, "job": put_jobdef,
+                         "baseline": lambda _id, spec, request: put_baseline(spec, request)},
+                 check={"machine": _validate_vm, "job": lambda _id, spec: _validate_jobdef(spec),
+                        "baseline": lambda _id, spec: _validate_selections(
+                            spec.modules, set(store.secret_keys(BASELINE_SECRETS)))},
+                 secret_names=_secret_names)
 
 
 # --- before an update of Proxer itself (proxer/updatecheck.py) ----------------------------------

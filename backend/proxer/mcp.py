@@ -981,6 +981,18 @@ TOOLS: list[Tool] = [
     Tool("get_commit", "One commit of the workspace (id from history): its files with a diff each and the runs that "
                        "started from this state.", "GET", lambda a: f"/api/history/{_q(a['commit'])}",
          {"commit": S}, ["commit"], sample="/api/history/abc"),
+    Tool("preview_restore", "What bringing one file back to its version of a commit would do, without doing it: "
+                            "change (create, modify, same), the diff from now to then, problems that stop it and "
+                            "warnings that do not. Only the file of a machine (vms/x.yaml), a host, a job or the "
+                            "baseline.", "GET", lambda a: f"/api/history/{_q(a['commit'])}/restore",
+         {"commit": S, "path": S}, ["commit", "path"], query=lambda a: {"path": a["path"]},
+         sample="/api/history/abc/restore"),
+    Tool("restore_file", "Bring one file back to its version of a commit (ids from history; look at preview_restore "
+                         "first). It is a save of today with the older content: one new commit, the history is not "
+                         "rewritten, nothing is removed and nothing is rolled out (open_changes, then a rollout). "
+                         "Secrets and data are not part of the history.", "POST",
+         lambda a: f"/api/history/{_q(a['commit'])}/restore", {"commit": S, "path": S}, ["commit", "path"],
+         body=lambda a: {"path": a["path"]}, sample="/api/history/abc/restore", read_only=False, destructive=True),
     Tool("pending_commits", "Changes saved in the workspace that git could not commit yet (normally empty).", "GET",
          lambda a: "/api/history/pending", sample="/api/history/pending"),
     Tool("get_git_remote", "The mirror of the workspace in a private git repository: address, Proxer's public key, "

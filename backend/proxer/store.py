@@ -1695,6 +1695,26 @@ class Store:
         return {"id": full, "hash": short, "author": author, "date": date, "subject": subject, "files": files,
                 "hidden": hidden}
 
+    def file_at(self, ref: str, path: str) -> tuple[str, str | None] | None:
+        """A file as one commit left it: (the commit's short hash, its text). The text is None when the commit has no
+        such file, or one that is no text of at most 256 KiB. None: ``ref`` is no commit of this workspace, or the
+        path is one the file browser does not show. Read-only."""
+        if not COMMIT_RE.match(ref) or not visible_path(path) or path.startswith(("/", "-")) \
+                or ".." in path.split("/"):
+            return None
+        try:
+            short = self._git("rev-parse", "--short", "--verify", "--quiet", f"{ref}^{{commit}}", warn=False).strip()
+            if not short:
+                return None
+            kind = self._git("ls-tree", short, "--", f":(literal){path}", warn=False).split()
+            if len(kind) < 3 or kind[0] != "100644" or kind[1] != "blob":
+                return short, None  # not there, or a link, a folder, a program
+            if int(self._git("cat-file", "-s", kind[2], warn=False).strip() or 0) > 256 * 1024:
+                return short, None
+            return short, self._git("cat-file", "blob", kind[2], warn=False)
+        except (subprocess.CalledProcessError, OSError, ValueError):
+            return None
+
     def _git(self, *args: str, warn: bool = True) -> str:
         env = {
             **os.environ,

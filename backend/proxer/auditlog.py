@@ -62,6 +62,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "DELETE /api/git-remote/host-keys": ("settings", "Forgot the host keys of the git remote"),
     "POST /api/vms": ("machine", "Added machine"),
     "PUT /api/vms/{name}": ("machine", "Saved machine"),
+    "POST /api/history/{commit}/restore": ("settings", "Brought back an older version of"),
     "DELETE /api/vms/{name}": ("machine", "Removed machine from the spec:"),
     "POST /api/machines/{name}/rename": ("machine", "Renamed machine"),
     "POST /api/machines/tags": ("machine", "Changed the tags of"),

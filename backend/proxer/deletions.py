@@ -120,6 +120,7 @@ KEEPS = {
     "POST /api/discord/webhooks", "POST /api/image-updates", "POST /api/backups/setup", "POST /api/own-backup/run",
     "POST /api/own-backup/target", "POST /api/restore-tests/{test_id}/notes",
     "POST /api/restore-tests/{test_id}/finish",
+    "POST /api/history/{commit}/restore",  # an older version as a save of today: it removes no file
     # these refuse every token themselves
     "PUT /api/own-config", "POST /api/own-config/certificate", "POST /api/own-config/restart",
     "POST /api/update/start",
