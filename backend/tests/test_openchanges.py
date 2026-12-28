@@ -40,7 +40,7 @@ def test_new_machine_until_it_is_deployed(env):  # noqa: F811
     assert open_changes(env) == {"count": 0, "machines": [], "baseline": {"machines": [], "outdated": []}}
     env.put("/api/vms/web01", json=WEB)
     assert open_changes(env) == {"count": 1, "machines": [
-        {"name": "web01", "kind": "new", "type": "vm", "changes": []}]}
+        {"name": "web01", "kind": "new", "type": "vm", "changes": []}], "baseline": {"machines": [], "outdated": []}}
     deploy(env)
     assert open_changes(env)["count"] == 0
 
@@ -171,7 +171,8 @@ def test_hosts_an_import_and_a_limited_account(web):
     assert of(web, "web01") is None  # not handed over: no run touches it
     engine.open.managed("web01")
     assert {x["what"] for x in of(web, "web01")["changes"]} == {"added"}
-    assert engine.open.report({"other": {"read"}}) == {"count": 0, "machines": []}
+    assert engine.open.report({"other": {"read"}}) == {
+        "count": 0, "machines": [], "baseline": {"machines": [], "outdated": []}}
     assert engine.open.report({"web01": {"read"}})["machines"][0]["name"] == "web01"
 
 
