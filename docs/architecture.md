@@ -289,6 +289,14 @@ that is going nor with an earlier one that waits. So a run that needs everything
 claim is worked out when a run is about to start and holds until it ends; a job definition whose machines are others by the
 time it begins stops with an error.
 
+Two checks look at every machine and are started by their own schedule all day: `drift` and `updates`
+(`jobs.BACKGROUND`, source `schedule`, not a job definition with such a step). They go in the background: they take no
+room of `parallel_runs`, and while one waits, a later run may start although the two are in conflict. What a claim allows
+is not changed by it: a check and a change of the same machine never go at once, and a check that is going holds up every
+change until it ends. When it has waited for 15 minutes (`BACKGROUND_WAIT`) it has its place in the queue like any run, so
+it is not passed for ever. The same goes from the moment somebody asks for the same check and is answered with the one that
+waits. With one run at a time there is no background.
+
 What runs share has a lock: the state files and the git commits (`Store.lock`), the notes of `openchanges.py`, the
 notifications (`Engine._telling`), a free VM ID from the question to the request that takes it (`vms._NEW_VMID`), the
 download of a container template. A rename still needs a moment without any run (`JobRunner.quiet`). The commit at the end

@@ -13,7 +13,7 @@ from proxer import claims
 from proxer.claims import ALONE, Claim, conflict, of_run
 from proxer.engine import EngineError, containers, service, vms
 from proxer.engine.modules import RunResult
-from proxer.jobs import DONE, Action, Job, JobBusy, JobRunner
+from proxer.jobs import BACKGROUND_WAIT, DONE, Action, Job, JobBusy, JobRunner
 from proxer.models import JobDef, ModuleSelection, PipelineStep
 from proxer.pipelines import run_pipeline
 from proxer.proxmox import ProxmoxClient, ProxmoxError
@@ -351,6 +351,122 @@ def test_quiet_means_no_run_at_all(held):
     assert c.post("/api/machines/db01/rename", json={"name": "db02"}).status_code == 409
     c.go["web01"].set()
     until(lambda: job(c, a["id"])["status"] in DONE)
+
+
+# --- the checks a schedule starts: in the background --------------------------------------------------------
+@pytest.fixture
+def quietly(held, monkeypatch):
+    """``c.scheduled(action)`` starts a check like its schedule does; it takes until ``c.go[action]`` is set."""
+    c = held
+    c.go |= {"drift": threading.Event(), "updates": threading.Event()}
+
+    def check(name, result):
+        def work(*a, **kw):
+            c.order.append(name)
+            c.inside.add(name)
+            assert c.go[name].wait(20)
+            c.inside.discard(name)
+            return result
+        return work
+
+    monkeypatch.setattr(c.main.engine, "drift", check("drift", {"ok": True}))
+    monkeypatch.setattr(c.main.engine, "updates_check", check("updates", []))
+    monkeypatch.setattr(c.main.runner, "still_due", lambda job: None)  # their intervals are 0 in these tests
+    no_schedules(c, parallel_runs=2)
+    c.scheduled = lambda action, **options: c.main.runner.submit(action, None, options, source="schedule",
+                                                                 actor="scheduler", queue=True)
+    return c
+
+
+def test_a_scheduled_check_that_waits_does_not_hold_up_other_machines(quietly):
+    c = quietly
+    a = start(c, "configure", "web01")
+    drift, updates = c.scheduled("drift"), c.scheduled("updates")
+    assert drift.waiting and updates.waiting
+    b = start(c, "configure", "web02")  # goes with the first, whatever waits in between
+    assert not b["waiting"]
+    late = start(c, "configure", "db01")  # waits for room, not for the checks
+    assert late["waiting"] and late["waits_for"] is None and "at most 2 runs" in late["waits_why"]
+    same = start(c, "configure", "web01")
+    assert same["waiting"] and same["waits_for"]["id"] == a["id"]
+    c.go["web02"].set()
+    until(lambda: "db01" in c.inside)
+    assert drift.waiting and updates.waiting  # never beside a change
+    assert not {"drift", "updates"} & set(c.order)
+
+
+def test_scheduled_checks_take_no_room(quietly):
+    c = quietly
+    drift, updates = c.scheduled("drift"), c.scheduled("updates")
+    until(lambda: c.inside == {"drift", "updates"})
+    a, b, third = start(c, "check", "web01"), start(c, "check", "web02"), start(c, "check", "db01")
+    assert not a["waiting"] and not b["waiting"] and third["waiting"]
+    change = start(c, "configure", "ns01")
+    assert change["waiting"] and "looks at all of them" in change["waits_why"]  # a check that goes is in the way
+    assert drift.status == updates.status == "running"
+
+
+def test_a_scheduled_check_does_not_wait_for_ever(quietly):
+    c = quietly
+    start(c, "configure", "web01")
+    drift = c.scheduled("drift")
+    drift.created -= BACKGROUND_WAIT - 60
+    assert not start(c, "configure", "web02")["waiting"]
+    drift.created -= 61
+    c.go["web02"].set()
+    until(lambda: "web02" not in c.inside and len(c.main.runner._going()) == 1)
+    late = start(c, "configure", "db01")  # there is room, but now it is the turn of the check
+    assert late["waiting"] and late["waits_for"]["id"] == drift.id
+    c.go["web01"].set()
+    until(lambda: "drift" in c.inside)
+    assert job(c, late["id"])["waiting"]
+    c.go["drift"].set()
+    until(lambda: "db01" in c.inside)
+
+
+def test_a_check_somebody_asked_for_keeps_its_place(quietly):
+    c = quietly
+    start(c, "configure", "web01")
+    mine = start(c, "updates")
+    late = start(c, "configure", "web02")
+    assert mine["waiting"] and late["waiting"] and late["waits_for"]["id"] == mine["id"]
+
+
+def test_a_scheduled_check_somebody_asks_for_as_well_is_theirs(quietly):
+    c = quietly
+    start(c, "configure", "web01")
+    waiting = c.scheduled("updates")
+    assert not start(c, "configure", "web02")["waiting"]
+    c.scheduled("updates")  # due again: still in the background
+    assert waiting.background
+    assert start(c, "updates")["id"] == waiting.id and not waiting.background
+    c.go["web02"].set()
+    until(lambda: len(c.main.runner._going()) == 1)
+    late = start(c, "configure", "db01")
+    assert late["waiting"] and late["waits_for"]["id"] == waiting.id
+
+
+def test_a_job_with_a_check_is_not_in_the_background(quietly):
+    c = quietly
+    start(c, "configure", "web01")
+    nightly(c, action="updates")
+    c.main.scheduler.run_due(datetime.now())
+    waiting, = c.main.runner.waiting()
+    assert not waiting.background and start(c, "configure", "web02")["waits_for"]["id"] == waiting.id
+
+
+def test_with_one_at_a_time_a_scheduled_check_is_a_run_like_any_other(quietly):
+    c = quietly
+    no_schedules(c, parallel_runs=1)
+    first = start(c, "check", "web01")
+    drift = c.scheduled("drift")
+    late = start(c, "check", "web02")
+    assert drift.waiting and late["waits_for"]["id"] == drift.id
+    c.go["web01"].set()
+    until(lambda: "drift" in c.inside)
+    assert job(c, first["id"])["status"] in DONE and job(c, late["id"])["waiting"]
+    c.go["drift"].set()
+    until(lambda: "web02" in c.inside)
 
 
 # --- schedules and certificates ---------------------------------------------------------------------------

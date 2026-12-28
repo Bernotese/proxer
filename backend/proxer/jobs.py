@@ -1,6 +1,7 @@
 """Background jobs: engine runs with a live log and structured events for the UI. Up to ``parallel_runs`` of them go at
 the same time, and only those that cannot get in each other's way (claims.py). A run that cannot start now is refused
-(``JobBusy``) or, when the caller asks for it, waits in a queue. No run passes an earlier one it is in conflict with.
+(``JobBusy``) or, when the caller asks for it, waits in a queue. No run passes an earlier one it is in conflict with,
+except a check of a schedule that still waits (``BACKGROUND``).
 
 A job is either an ad-hoc action (``POST /api/jobs``: plan, deploy, configure, ...) or a run of a
 job definition (``action = "pipeline"``, ``job_def`` = its id, see pipelines.py). Finished jobs are
@@ -48,6 +49,11 @@ KEEP_JOBS = 200
 # Of the runs a schedule started that succeeded, this many per schedule (same action, target and job) are kept: a
 # check every 15 minutes is 96 runs a day and must not push the last rollout out of the list.
 KEEP_ROUTINE = 10
+# Checks that look at every machine. Started by their own schedule they go in the background: they take no room, and
+# while one waits, later runs may pass it, for this many seconds. Then it has its place in the queue like any run.
+# Not with one run at a time.
+BACKGROUND = {"drift", "updates"}
+BACKGROUND_WAIT = 15 * 60
 MAX_WAITING = 20  # runs in the queue; one more is refused like any run that does not want to wait
 
 
@@ -71,6 +77,7 @@ class Job:
     started: float | None = None
     commit: str | None = None  # the workspace commit (full hash) the run started from
     waiting: bool = False  # queued behind other runs, not started yet
+    background: bool = field(default=False, repr=False)  # a check of a schedule nobody else asked for (BACKGROUND)
     never_started: bool = False  # it ended while it waited: taken back, or Proxer stopped
     cancel_requested: bool = False
     end_now: bool = False  # "End now": the step that is going is ended as well
@@ -412,21 +419,29 @@ class JobRunner:
 
     def _ready(self, new: tuple[Job, JobDef | None] | None = None) -> list[tuple[Job, JobDef | None, Claim]]:
         """The waiting runs that may start now, with ``new`` at the end of the queue: there is room, and none is in
-        conflict with a run that is going or with an earlier one that still has to wait. With one run at a time, what
-        is started in the turn of ``idle`` does not look at the queue."""
+        conflict with a run that is going or with an earlier one that still has to wait (`_passable`: except with
+        that). With one run at a time, what is started in the turn of ``idle`` does not look at the queue."""
         limit, going = self.limit(), self._going()
         taken = [j.claim for j in going]
+        room = limit - sum(limit == 1 or not j.background for j in going)
         ahead: list[Claim] = []
         out = []
         mine = new is not None and limit == 1 and self._turn == threading.get_ident()
         for job, jobdef in [*([] if mine else self._queue), *([new] if new else [])]:
             claim = self._claim(job, jobdef, limit)
-            if len(taken) < limit and not any(claims.conflict(claim, c) for c in (*taken, *ahead)):
+            aside = limit > 1 and job.background
+            if (aside or room > 0) and not any(claims.conflict(claim, c) for c in (*taken, *ahead)):
                 taken.append(claim)
+                room -= not aside
                 out.append((job, jobdef, claim))
-            else:
+            elif not self._passable(job, limit):
                 ahead.append(claim)
         return out
+
+    @staticmethod
+    def _passable(job: Job, limit: int) -> bool:
+        """Whether later runs may start before this waiting one although they are in conflict with it."""
+        return limit > 1 and job.background and time.time() - job.created < BACKGROUND_WAIT
 
     def _in_the_way(self, job: Job, jobdef: JobDef | None, ahead: list[tuple[Job, JobDef | None]]
                     ) -> tuple[Job | None, str | None]:
@@ -444,7 +459,7 @@ class JobRunner:
             return j.wants[1]
 
         claim = wants(job, jobdef)
-        for other, theirs in [*((j, wants(j, jd)) for j, jd in reversed(ahead)),
+        for other, theirs in [*((j, wants(j, jd)) for j, jd in reversed(ahead) if not self._passable(j, limit)),
                               *((j, j.claim) for j in reversed(going))]:
             if why := claims.conflict(claim, theirs):
                 return other, why
@@ -538,13 +553,15 @@ class JobRunner:
                 raise JobHeld(why)
             job = Job(id=uuid.uuid4().hex[:12], action=action, target=target, options=options or {}, source=source,
                       actor=actor, job_def=jobdef.id if jobdef else None, params=params or {}, rerun_of=rerun_of,
-                      machines=machines, limited_to=reach)
+                      machines=machines, limited_to=reach,
+                      background=source == "schedule" and action in BACKGROUND)
             now = next((c for j, _, c in self._ready((job, jobdef)) if j is job), None)
             waits = now is None
             if waits:
                 same = self._same_waiting(action, target, options or {}, params or {}, jobdef, reach) \
                     if queue else None
                 if same is not None:
+                    same.background = same.background and job.background  # now somebody waits for it
                     return same
                 if not queue or len(self._queue) >= MAX_WAITING:
                     going = self._going()

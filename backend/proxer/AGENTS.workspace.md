@@ -704,5 +704,6 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 
 Runs that only read, and changes to different machines, go at the same time (up to `parallel_runs`). When another run is
 in the way, `POST /api/jobs` (or a job run, or a rerun) answers 409 until that has ended. With `"queue": true` in the body
-it waits for its turn instead (status `queued`, `waiting: true`, `position`, `waits_for`, `waits_why`); cancelling takes it out of the queue. A full queue
-(20 runs) still answers 409. Its body names the run in the way (`job`: `{id, action, target}`).
+it waits for its turn instead (status `queued`, `waiting: true`, `position`, `waits_for`, `waits_why`); cancelling takes it out of the queue. The drift
+and update checks of the settings' intervals do not count towards `parallel_runs`, and later runs may pass one that waits
+(for 15 minutes at most). A full queue (20 runs) still answers 409. Its body names the run in the way (`job`: `{id, action, target}`).

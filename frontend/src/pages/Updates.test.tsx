@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api'
+import { forget, keep, age } from '../answers'
 import type { Job } from '../types'
 import { attention } from './dashboardUtils'
 import Updates, { NasUpdatesCard } from './Updates'
@@ -12,7 +13,8 @@ vi.mock('../api', async (original) => ({
   ...(await original<typeof import('../api')>()),
   api: new Proxy({}, { get: (_, method: string) => (...args: unknown[]) => (calls[method] ? calls[method](...args) : new Promise(() => {})) }),
 }))
-vi.mock('../me', () => ({ useRole: () => ({ canWrite: true, can: () => true, limited: false, admin: true, role: 'admin' }) }))
+const who = vi.hoisted(() => ({ limited: false, admin: true }))
+vi.mock('../me', () => ({ useRole: () => ({ canWrite: true, can: () => true, role: 'admin', ...who }) }))
 
 const run = (status: string) => ({ id: '0a1b2c3d4e5f', action: 'updates', target: null, status }) as unknown as Job
 
@@ -33,6 +35,8 @@ const offline = () => Promise.reject(new TypeError('Failed to fetch'))
 
 beforeEach(async () => {
   vi.useFakeTimers()
+  forget()
+  Object.assign(who, { limited: false, admin: true })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   for (const k of Object.keys(calls)) delete calls[k]
   answers = [async () => run('running')]
@@ -63,13 +67,106 @@ describe('whether anything looks for updates by itself', () => {
     await act(async () => root.render(<Updates key={String(on)} />))
     await wait(0)
   }
-  it('is said on the page when the check is switched off, with the way to Checks', async () => {
+  it('is said on the page when the check is switched off, with the way to Checks for who may not change it', async () => {
+    who.admin = false
     expect(box.textContent).not.toContain('Nothing looks for updates by itself')
     await again(false)
     expect(box.textContent).toContain('Nothing looks for updates by itself')
     expect(box.querySelector('.page-head a[href="#/checks"]')).not.toBeNull()
+    expect(button('Check every')).toBeUndefined()
     await again(true)
     expect(box.textContent).not.toContain('Nothing looks for updates by itself')
+  })
+
+  it('is switched on with one press, which also starts a check', async () => {
+    await again(false)
+    let saved: Record<string, unknown> | undefined
+    Object.assign(calls, {
+      settings: async () => ({ updates_interval_hours: 0, parallel_runs: 3 }),
+      saveSettings: async (s: unknown) => { saved = s as Record<string, unknown>; return s },
+      checks: async () => ({ checks: [{ id: 'updates', on: true, setting: { value: 6 }, next: 1_800_000_000 }] }),
+    })
+    await act(async () => { button('Check every 6 hours').click() })
+    await wait(0)
+    expect(saved).toEqual({ updates_interval_hours: 6, parallel_runs: 3 })
+    expect(started).toBe(1)
+    expect(link()).not.toBeNull()
+    expect(box.textContent).toContain(`Checked every 6 hours, next ${new Date(1_800_000_000_000).toLocaleString()}`)
+    expect(button('Check every')).toBeUndefined()
+  })
+
+  it('stays off when it could not be saved, and starts nothing', async () => {
+    await again(false)
+    Object.assign(calls, { settings: async () => ({ updates_interval_hours: 0 }), saveSettings: () => Promise.reject(new Error('git is locked')) })
+    await act(async () => { button('Check every 6 hours').click() })
+    await wait(0)
+    expect(box.querySelector('[role="alert"]')!.textContent).toContain('git is locked')
+    expect(started).toBe(0)
+    expect(button('Check every 6 hours').disabled).toBe(false)
+  })
+
+  it('says when a job does it', async () => {
+    calls.checks = async () => ({ checks: [{ id: 'updates', on: true, setting: { value: 0 }, next: null }] })
+    await act(async () => root.render(<Updates key="job" />))
+    await wait(0)
+    expect(box.textContent).toContain('Checked by a job.')
+  })
+})
+
+describe('a check that ends in the background', () => {
+  const report = (packages: number) => ({ vm: 'web01', checked: 1, apt_supported: true, stacks: [{ name: 'app', outdated: 0, containers: [] }],
+    summary: { packages, security: 0, reboot: false, images_outdated: 0, images_unknown: 0 } })
+  /** The side bar has asked for the runs. */
+  const runs = (...all: [string, string, string][]) => act(async () => {
+    keep('/api/jobs', JSON.stringify(all.map(([id, action, status]) => ({ id, action, status }))), age())
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  const show = async () => {
+    calls.updates = async () => ({ vms: { web01: report(2) } })
+    await act(async () => root.render(<Updates key="background" />))
+    await wait(0)
+    loads = 0
+  }
+
+  it('brings its numbers without a reload, once', async () => {
+    await runs(['old', 'updates', 'succeeded'])
+    await show()
+    await runs(['old', 'updates', 'succeeded'], ['b', 'updates', 'running'])
+    await runs(['old', 'updates', 'succeeded'], ['b', 'updates', 'running'], ['c', 'drift', 'succeeded'])
+    expect(loads).toBe(0)
+    calls.updates = async () => ({ vms: { web01: report(7) } })
+    for (let i = 0; i < 2; i++) await runs(['b', 'updates', 'succeeded'], ['c', 'drift', 'succeeded'])
+    expect(loads).toBe(1)
+    expect(box.querySelector('.page-facts')!.textContent).toContain('7 packages')
+  })
+
+  it('leaves an open dialog and an open row as they are, and says nothing when it fails', async () => {
+    await runs()
+    await show()
+    await act(async () => { box.querySelector<HTMLButtonElement>('[aria-label="Show details for web01"]')!.click() })
+    await act(async () => { button('Update…').click() })
+    const boxes = () => [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input')]
+    await act(async () => { boxes()[0].click(); boxes()[1].click() })
+    const chosen = boxes().map((b) => b.checked)
+    calls.updates = async () => ({ vms: { web01: report(7) } })
+    await runs(['b', 'pipeline', 'succeeded'])
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('7 pending')
+    expect(boxes().map((b) => b.checked)).toEqual(chosen)
+    expect(box.querySelector('[aria-label="Hide details for web01"]')).not.toBeNull()
+    calls.updates = offline
+    await runs(['b', 'pipeline', 'succeeded'], ['c', 'updates', 'failed'])
+    expect(box.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('is asked for now and then by who does not see such runs, not in a hidden tab', async () => {
+    who.limited = true
+    await show()
+    await wait(60000)
+    expect(loads).toBe(1)
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    await wait(120000)
+    expect(loads).toBe(1)
+    hidden.mockRestore()
   })
 })
 
