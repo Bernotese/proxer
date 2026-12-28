@@ -204,10 +204,10 @@
       ]
     },
     "router": {
-      "latest": "1.0.0",
+      "latest": "1.0.1",
       "versions": [
         {
-          "archive": "app-sets/router/router-1.0.0.tar.gz",
+          "archive": "app-sets/router/router-1.0.1.tar.gz",
           "category": "Network",
           "database": null,
           "description": "A small router between your home network and a network of your own, with NAT, a firewall, port forwarding, DHCP and DNS.",
@@ -228,9 +228,9 @@
             "dhcp-server"
           ],
           "name": "Router",
-          "sha256": "9b3c6aa15545a083f7383573a6d6f232fb24273eab7adcd325d3aea3afe602e0",
-          "size": 2674,
-          "version": "1.0.0"
+          "sha256": "dbfa3407ca769d949ae65531193c0152a04afe6d2e35aa0a33f68201e330c34c",
+          "size": 2680,
+          "version": "1.0.1"
         }
       ]
     }
@@ -675,10 +675,10 @@
       ]
     },
     "dhcp-server": {
-      "latest": "1.2.0",
+      "latest": "1.2.1",
       "versions": [
         {
-          "archive": "modules/dhcp-server/dhcp-server-1.2.0.tar.gz",
+          "archive": "modules/dhcp-server/dhcp-server-1.2.1.tar.gz",
           "category": "Network",
           "conflicts": [],
           "description": "Hands out addresses, gateway and DNS servers on one network of the machine (dnsmasq), e.g. the LAN of a router.",
@@ -691,20 +691,20 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "6a97a6bdd247258cb3fc0143a9d1849fc168c801ec9c5fabe0bb7734fda65790",
-          "size": 3193,
-          "version": "1.2.0"
+          "sha256": "bc4b89d9eea5d3d616f6cbd86eb6e277317b6a118b7be4efb56a6fe26767c684",
+          "size": 3199,
+          "version": "1.2.1"
         }
       ]
     },
     "disks": {
-      "latest": "1.0.1",
+      "latest": "1.0.2",
       "versions": [
         {
-          "archive": "modules/disks/disks-1.0.1.tar.gz",
+          "archive": "modules/disks/disks-1.0.2.tar.gz",
           "category": "System",
           "conflicts": [],
-          "description": "Partitions, formats and mounts the data disks of a VM as its disk layout says (Hardware tab of the machine).",
+          "description": "Partitions, formats and mounts the data disks of a VM as its disk layout says (tab Basics of the machine).",
           "homepage": "",
           "icon": "database",
           "min_proxer": "0.13.0",
@@ -714,9 +714,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "b95fdc535ca1bd1e0c1432d523c46e948f47fa4d77e78ee036063109264bdf88",
-          "size": 4068,
-          "version": "1.0.1"
+          "sha256": "db14d07979c3283209b80f96aaed81b5cc3c6f7afddd70ec8d96dc6e06703346",
+          "size": 4077,
+          "version": "1.0.2"
         }
       ]
     },
@@ -1372,10 +1372,10 @@
       ]
     },
     "router": {
-      "latest": "1.2.0",
+      "latest": "1.2.1",
       "versions": [
         {
-          "archive": "modules/router/router-1.2.0.tar.gz",
+          "archive": "modules/router/router-1.2.1.tar.gz",
           "category": "Network",
           "conflicts": [],
           "description": "Turns the machine into a small router between two networks, e.g. an internal Proxmox bridge and your home network.",
@@ -1388,9 +1388,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "e059eebee94a7c83a2ee8ba6bdfc50e6d4268fc7a3037bd01277ff033e2a1ad3",
-          "size": 3292,
-          "version": "1.2.0"
+          "sha256": "9ce0e47fb57cec6cf97d1bc39ec58734dc6f9f50ba92910de9218745b56d255a",
+          "size": 3298,
+          "version": "1.2.1"
         }
       ]
     },
