@@ -154,6 +154,8 @@ export type VM = {
   imported?: boolean
   /** a finished system that Proxer runs but does not configure; its image decides, by hand only for an imported VM */
   appliance?: boolean | null
+  /** the rule "backup before a replace" for this machine alone; left out = the setting */
+  replace_backup?: 'off' | 'warn' | 'block' | null
   /** further DNS names next to the one a DNS connection builds from its pattern */
   dns_names?: string[]
 }
@@ -332,6 +334,8 @@ export interface AuditPage { entries: AuditEntry[]; more: boolean; actors: strin
 export interface ReplaceBackup {
   state: 'current' | 'stale' | 'missing' | 'unknown'
   time: number | null; storage: string | null; volid: string | null; text: string
+  /** the rule that holds for this machine: its own, else the setting */
+  rule?: 'warn' | 'block'
 }
 
 // kind: create | update | resize | start | stop | replace | destroy | unmanaged | error (engine/vms.py)
@@ -570,6 +574,24 @@ export type DocPage = { path: string; kind: 'overview' | 'machine' | 'host' | 'a
 /** A page that is not given out. `leak`: a text on it holds a value of the secret store, `secrets`: of these entries, as far as this account may list them. */
 export type DocHeld = { path: string; kind: DocPage['kind']; id: string; leak: boolean; secrets: string[] }
 export type Documentation = { folder: string; own_folder: string; pages: DocPage[]; held: DocHeld[]; unread: string[] }
+/** GET /api/map: what is deployed, what depends on what, and how each part is. */
+export type MapPart = {
+  id: string; kind: 'node' | 'machine' | 'app' | 'database' | 'service'; name: string
+  /** of a machine: vm, container or host; of a service: its provider */
+  type?: string; address?: string | null; node?: string | null
+  /** of an app or a database: where it runs; null when Proxer does not have that machine */
+  machine?: string | null; set?: string; category?: string; icon?: string; engine?: string; container?: string
+  label?: string; capabilities?: string[]; role?: 'proxy' | 'dns' | 'nas' | 'backup' | 'other'
+}
+export type MapLink = { from: string; to: string; kind: 'runs-on' | 'database' | 'proxy' | 'dns' | 'nas' | 'backup'; reason: string }
+export type MapState = {
+  state: 'ok' | 'busy' | 'warn' | 'bad' | 'off' | 'none'; text: string
+  since?: number; checked?: number; ms?: number; uptime?: number; run?: string; detail?: string
+}
+export type MapReport = {
+  checked: number; proxmox: { ok: boolean; error: string | null }; parts: MapPart[]; connections: MapLink[]; states: Record<string, MapState>
+  unread: { kind: 'service' | 'machine' | 'app' | 'job' | 'baseline'; id: string; name: string; error: string }[]
+}
 /** What a function of Proxer needs (GET /api/needs). `missing`: in use and cannot work; `unused`: not set up, nothing waits for it. */
 export type Need = { text: string; state: 'ok' | 'missing' | 'unknown'; required: boolean; detail: string; href: string; action: string }
 export type Feature = {

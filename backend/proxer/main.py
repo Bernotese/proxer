@@ -411,7 +411,7 @@ def _admin_only(method: str, path: str) -> bool:
         (path.startswith("/api/git-remote") and method not in SAFE_METHODS) or \
         path == "/api/own-backup/target" or \
         (path.startswith("/api/app-sets/") and path.endswith("/submit")) or \
-        (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith("/subjects")))
+        (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith(("/subjects", "/uses"))))
 
 
 # The secret store decides itself, per environment, who may list, read or write (see vault.access_level). Only a
@@ -2575,6 +2575,48 @@ def update_env(env_id: str, body: EnvIn, request: Request) -> dict:
                            jobs=body.jobs, access=body.access, source=_actor(request))
     except KeyError:
         raise HTTPException(404, "environment not found") from None
+
+
+SECRET_CALL_ENV_RE = re.compile(r"""\benv\s*=\s*(['"])([a-z][a-z0-9-]*)\1""")
+
+
+def env_uses(env_id: str) -> list[dict]:
+    """What names this environment as the place a secret is generated in: ``${secret:...|generate,env=<id>}`` in the
+    inputs of machines, the baseline and apps and anywhere in a job, and ``secret(..., env='<id>')`` in a module.
+    [{kind, id}], kinds as in secret_usage. Its entries are not meant: those are counted with the environment."""
+    from .engine.modules import secret_refs
+    from .grants import _sources
+
+    out: list[dict] = []
+
+    def scan(value: Any, kind: str, ident: str) -> None:
+        if any(r["env"] == env_id for r in secret_refs(value)) and {"kind": kind, "id": ident} not in out:
+            out.append({"kind": kind, "id": ident})
+
+    for vm in store.list_machines():
+        scan([m.inputs for m in vm.modules], "host" if isinstance(vm, Host) else "vm", vm.name)
+    scan([m.inputs for m in store.load_baseline().modules], "baseline", "baseline")
+    for app_ in store.list_apps():
+        try:
+            scan([app_.values, [m.inputs for m in store.app_modules(app_).modules]], "app", app_.id)
+        except AppSetError:
+            scan(app_.values, "app", app_.id)
+    for jd in store.list_jobdefs():
+        scan(jd.model_dump(mode="json"), "job", jd.id)
+    for m in store.modules().values():
+        if any(hit.group(2) == env_id for text in _sources(m) if "secret" in text
+               for hit in SECRET_CALL_ENV_RE.finditer(text)):
+            out.append({"kind": "module", "id": m.id})
+    return out
+
+
+@app.get("/api/secret-envs/{env_id}/uses")
+def get_env_uses(env_id: str) -> dict:
+    """Before an environment is removed: what still names it as the place to generate a secret in (machines, the
+    baseline, apps, jobs, modules: [{kind, id}]). Without it those runs fail. Admins only, like the removal."""
+    if _vault_call(vault.env, env_id) is None:
+        raise HTTPException(404, "environment not found")
+    return {"uses": env_uses(env_id)}
 
 
 @app.delete("/api/secret-envs/{env_id}")

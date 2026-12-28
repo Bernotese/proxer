@@ -20,7 +20,7 @@ describe('navigation', () => {
   it('has one place for every page', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
-    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'deletions', 'dns', 'documentation', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines',
+    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'deletions', 'dns', 'documentation', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines', 'map',
       'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'schedules', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables', 'what-runs'])
   })
 
@@ -32,10 +32,25 @@ describe('navigation', () => {
 
   it('shows the pages of the open area as tabs and marks both', async () => {
     await show(['updates'])
-    expect(tabs()).toEqual(['Machines', 'Rollout', 'Drift', 'What runs where', 'Updates', 'Images'])
+    expect(tabs()).toEqual(['Machines', 'Rollout', 'Drift', 'Updates', 'Images'])
     expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe('Updates')
     expect(marked()?.textContent).toBe('Machines')
     expect(marked()?.getAttribute('aria-current')).toBe('true')
+  })
+
+  it('has the map right after the start page, and What runs where at its old address beside it', async () => {
+    for (const [route, label] of [[['map'], 'Map'], [['what-runs'], 'What runs where'], [[], 'Overview']] as const) {
+      await show([...route])
+      expect(tabs().slice(0, 4)).toEqual(['Overview', 'Map', 'What runs where', 'Requirements'])
+      expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe(label)
+      expect(marked()?.textContent).toBe('Overview')
+    }
+    const icons = navFor({ admin: true, limited: false }).home.pages.map((p) => p.icon)
+    expect(new Set(icons).size).toBe(icons.length)
+    // it shows a limited account its own machines
+    expect(navFor({ admin: false, limited: true }).home.pages.map((p) => p.path)).toContain('map')
+    const found = (word: string) => searchPages(navFor({ admin: true, limited: false }), true).filter((p) => p.also?.includes(word)).map((p) => p.path)
+    expect(found('topology')).toEqual(['/map'])
   })
 
   it('keeps the area marked on a page about one thing, without tabs', async () => {

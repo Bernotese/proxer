@@ -15,6 +15,8 @@ const page = (path: string, label: string, icon: string): NavPage => ({ path, la
 
 const HOME: NavArea = { id: 'overview', label: 'Overview', icon: 'dashboard', pages: [
   page('', 'Overview', 'dashboard'),
+  page('map', 'Map', 'map'),
+  page('what-runs', 'What runs where', 'machines'),
   page('requirements', 'Requirements', 'list'),
   page('documentation', 'Documentation', 'file'),
 ] }
@@ -25,7 +27,6 @@ const AREAS: NavArea[] = [
     page('machines', 'Machines', 'machines'),
     page('rollout', 'Rollout', 'play'),
     page('drift', 'Drift', 'eye'),
-    page('what-runs', 'What runs where', 'map'),
     page('updates', 'Updates', 'updates'),
     page('images', 'Images', 'image'),
   ] },
@@ -87,7 +88,7 @@ export const pageOf = (route: string[]) => PART_OF[route[0]] ?? route[0] ?? ''
 
 /** Other words a page is found by in the search: what people call it, and what is on it. */
 const ALSO: Record<string, string> = {
-  '': 'dashboard start home', requirements: 'needs missing setup', documentation: 'docs obsidian markdown notes wiki export zip', machines: 'vms containers lxc hosts hardware inventory',
+  '': 'dashboard start home', map: 'topology diagram dependencies graph live status systems', requirements: 'needs missing setup', documentation: 'docs obsidian markdown notes wiki export zip', machines: 'vms containers lxc hosts hardware inventory',
   rollout: 'deploy apply plan roll out', drift: 'differences adopt revert', 'what-runs': 'services ports where',
   updates: 'apt upgrade packages container images', images: 'templates cloud image build',
   subnets: 'subnet ipam ip address network range', dns: 'records names zone', proxy: 'nginx proxy manager hosts reverse',
