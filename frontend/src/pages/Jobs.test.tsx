@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { JobFull } from '../types'
 
 const job = vi.fn<(id: string) => Promise<JobFull>>()
-const cancelJob = vi.fn<(id: string, waiting?: boolean) => Promise<{ ok: boolean }>>()
+const cancelJob = vi.fn<(id: string, how?: { waiting?: boolean; now?: boolean }) => Promise<{ ok: boolean }>>()
 const jobs = vi.fn(async () => [])
 const vms = vi.fn(async () => [{ vm: { name: 'box', type: 'container' } }, { vm: { name: 'web', type: 'vm' } }])
 const hosts = vi.fn(async () => ({ hosts: [{ host: { name: 'pi' } }] }))
 const openChanges = vi.fn(async () => ({ count: 0, machines: [] }))
-vi.mock('../api', () => ({ api: { jobs: () => jobs(), vms: () => vms(), hosts: () => hosts(), openChanges: () => openChanges(), job: (id: string) => job(id), cancelJob: (id: string, waiting?: boolean) => cancelJob(id, waiting) } }))
+vi.mock('../api', () => ({ api: { jobs: () => jobs(), vms: () => vms(), hosts: () => hosts(), openChanges: () => openChanges(), job: (id: string) => job(id), cancelJob: (id: string, how?: object) => cancelJob(id, how), states: async () => ({ proxmox: true, machines: [], apps: [] }) } }))
 
 const { default: Jobs } = await import('./Jobs')
 
@@ -81,14 +81,19 @@ describe('the state of a run that was just started', () => {
   it('says that a cancelled run stops after its current step, as soon as Cancel is clicked', async () => {
     job.mockResolvedValue(run('running'))
     await act(async () => root.render(<Jobs route={['j1']} />))
-    expect(host.textContent).not.toContain('Stops after the machine')
+    expect(host.textContent).not.toContain('step in work')
     cancelJob.mockResolvedValue({ ok: true })
     await act(async () => { button('Cancel')!.click() })
-    expect(cancelJob).toHaveBeenCalledWith('j1', false)
+    expect(cancelJob).toHaveBeenCalledWith('j1', { waiting: false })
     expect(button('Cancelling…')!.disabled).toBe(true)
-    expect(host.textContent).toContain('Stops after the machine or step in work.')
+    expect(host.textContent).toContain('Stops after the step in work.')
+    vi.stubGlobal('confirm', () => true)
+    await act(async () => { button('End now…')!.click() })
+    expect(cancelJob).toHaveBeenLastCalledWith('j1', { now: true })
+    expect(host.textContent).toContain('The step in work is being ended.')
+    expect(button('End now…')!.disabled).toBe(true)
     await act(async () => { Stream.last.dispatchEvent(new MessageEvent('done', { data: 'cancelled' })) })
-    expect(host.textContent).not.toContain('Stops after the machine')
+    expect(host.textContent).not.toContain('step in work')
   })
 
   it('says what a waiting run waits for, asks again after a failed question, and takes the run back', async () => {
@@ -110,12 +115,20 @@ describe('the state of a run that was just started', () => {
 
     cancelJob.mockResolvedValue({ ok: true })
     await act(async () => button('Take back')!.click())
-    expect(cancelJob).toHaveBeenCalledExactlyOnceWith('j1', true)
+    expect(cancelJob).toHaveBeenCalledExactlyOnceWith('j1', { waiting: true })
     job.mockResolvedValue({ ...run('cancelled'), finished: 9, never_started: true })
     await act(async () => { Stream.last.dispatchEvent(new MessageEvent('done', { data: 'cancelled' })) })
     expect(pill()).toBe('cancelled')
     expect(host.textContent).toContain('not started')
     expect(line()).toBeUndefined()
+  })
+
+  it('says when a run that worked had notes or nothing to do', async () => {
+    for (const [outcome, word] of [['notes', 'with notes'], ['nothing', 'nothing to do'], ['succeeded', 'succeeded']]) {
+      job.mockResolvedValue({ ...run('succeeded'), outcome } as JobFull)
+      await act(async () => root.render(<Jobs key={outcome} route={['j1']} />))
+      expect(pill()).toBe(word)
+    }
   })
 
   it('names the kind of a machine, not the event it comes from', async () => {

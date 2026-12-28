@@ -38,6 +38,11 @@ Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "dr
                  "space-check", "vm-rename",
                  "module-remove", "app-install", "app-remove"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
+# How a run ended, in one word for the pages: ``status`` says whether it worked, and a run that worked may have left
+# something out ("notes") or found everything as it should be ("nothing").
+Outcome = Literal["succeeded", "notes", "nothing", "cancelled", "failed"]
+# Runs that bring something to a machine: one that changed nothing there says so.
+BRINGS = {"apply", "deploy", "configure", "app-install"}
 DONE = ("succeeded", "failed", "cancelled")
 KEEP_JOBS = 200
 # Of the runs a schedule started that succeeded, this many per schedule (same action, target and job) are kept: a
@@ -68,7 +73,10 @@ class Job:
     waiting: bool = False  # queued behind other runs, not started yet
     never_started: bool = False  # it ended while it waited: taken back, or Proxer stopped
     cancel_requested: bool = False
+    end_now: bool = False  # "End now": the step that is going is ended as well
     stopped_early: bool = False  # the engine saw the cancel request and skipped work because of it
+    outcome: Outcome | None = None  # set when it has ended
+    notes: int = 0  # lines of the log that begin with "!": what somebody should look at although nothing failed
     # The machines the run works on, fixed when it starts; None: not (only) about machines it names (see
     # access.run_machines). Who may see only some machines sees a run when all of its machines are among them.
     machines: list[str] | None = None
@@ -97,6 +105,7 @@ class Job:
     def log(self, line: str) -> None:
         with self.cond:
             self.lines.append(line.rstrip("\n"))
+            self.notes += line.startswith("! ") and not line.startswith("! cancel")
             self.cond.notify_all()
 
     def event(self, etype: str, **data: Any) -> None:
@@ -108,6 +117,21 @@ class Job:
 
     def cancelled(self) -> bool:
         return self.cancel_requested
+
+    def cut_short(self) -> bool:
+        return self.end_now
+
+    def changed_something(self) -> bool:
+        with self.cond:
+            return any(ev["type"] == "change" and ev.get("status") == "applied"
+                       or ev["type"] == "task" and ev.get("status") == "changed" for ev in self.events)
+
+    def ends_as(self, status: str) -> Outcome:
+        if status != "succeeded":
+            return "cancelled" if status == "cancelled" else "failed"
+        if self.notes:
+            return "notes"
+        return "nothing" if self.action in BRINGS and not self.changed_something() else "succeeded"
 
     def mark_stopped(self) -> None:
         """Called by the engine where it stops early after a cancel request (engine.cancelled()). Only
@@ -166,6 +190,9 @@ class Job:
         job.machines = data["machines"] if "machines" in data else run_machines(job.action, job.target)
         job.lines = list(data.get("log") or [])
         job.events = list(data.get("events") or [])
+        job.notes = sum(line.startswith("! ") and not line.startswith("! cancel") for line in job.lines)
+        # a run saved before there were outcomes: only what its status says
+        job.outcome = data.get("outcome") or (job.status if job.status in DONE else None)  # type: ignore[assignment]
         return job
 
     def summary(self) -> dict:
@@ -176,7 +203,8 @@ class Job:
                 "actor": self.actor, "params": self.params, "rerun_of": self.rerun_of, "started": self.started,
                 "commit": self.commit, "machines": self.machines, "waiting": self.waiting,
                 "never_started": self.never_started,
-                "cancel_requested": self.cancel_requested, "stages": stages}
+                "cancel_requested": self.cancel_requested, "end_now": self.end_now, "outcome": self.outcome,
+                "stages": stages}
 
 
 class JobFailed(Exception):
@@ -307,7 +335,7 @@ class JobRunner:
                 log.warning("saved job %s is unreadable and was skipped: %s", p.name, type(err).__name__)
                 continue
             if job.status in ("queued", "running"):
-                job.status = "failed"
+                job.status = job.outcome = "failed"
                 job.finished = job.finished or p.stat().st_mtime
                 job.lines.append("✘ interrupted: Proxer stopped while this run was waiting, it had not started"
                                  if job.waiting else "✘ interrupted: Proxer stopped while this job was running")
@@ -503,6 +531,7 @@ class JobRunner:
             if target:
                 raise ValueError("options.machines: name one machine as the target, or several here, not both")
             self._all_there(several)
+        self._still_there(action, target, options or {})
         reach = None if limit is None else set(machines or [])
         with self._lock:
             if why := self.held():
@@ -548,6 +577,15 @@ class JobRunner:
         if gone := [n for n in names if n not in known]:
             raise ValueError(f"no machine named {', '.join(gone)} in the spec")
 
+    def _still_there(self, action: str, target: str | None, options: dict[str, Any]) -> None:
+        """A run on one machine that is not in the spec does nothing, and must not end as if it had. Only a rollout
+        that may destroy is about such a machine: it takes it off Proxmox. With a file that does not load, the run
+        itself says what is wrong with it."""
+        store = self.engine.store
+        if target and action in MACHINE_ACTIONS and not options.get("allow_destroy") and \
+                store.name_taken(target) is None and target not in {m.name for m in store.list_machines()}:
+            raise ValueError(f"{target} is not in the spec any more (or never was): there is nothing to do on it")
+
     def _app_machines(self, app_id: str) -> list[str] | None:
         app = self.engine.store.try_app(app_id)
         return app.machines if app else None
@@ -559,9 +597,10 @@ class JobRunner:
         return self.submit("pipeline", jd.id, {}, source=source, wait=wait, actor=actor, jobdef=jd,
                            params=params, rerun_of=rerun_of, queue=queue)
 
-    def cancel(self, job_id: str, waiting: bool = False) -> bool:
-        """Cooperative: the run stops at the next machine or step boundary. One that waits never starts.
-        ``waiting``: only take it out of the queue; False when it has started meanwhile."""
+    def cancel(self, job_id: str, waiting: bool = False, now: bool = False) -> bool:
+        """Cooperative: the run stops before its next step. One that waits never starts.
+        ``waiting``: only take it out of the queue; False when it has started meanwhile.
+        ``now``: end the step that is going too. What it was doing on the machine may be half done then."""
         job = self.jobs.get(job_id)
         if not job or job.status not in ("queued", "running"):
             return False
@@ -572,7 +611,7 @@ class JobRunner:
                 job.cancel_requested, job.finished = True, time.time()
                 job.log("■ cancelled while it was waiting: it had not started")
                 self.on_ended(job, "cancelled")
-                job.status = "cancelled"
+                job.status = job.outcome = "cancelled"
                 self._save(job)
                 log.info("job %s cancelled while it was waiting", job_id)
                 with job.cond:
@@ -581,9 +620,14 @@ class JobRunner:
                 return True
             if waiting:
                 return False
-        job.cancel_requested = True
-        log.info("job %s: cancel requested", job_id)
-        job.log("! cancel requested: stopping after the current machine")
+        first, job.cancel_requested = not job.cancel_requested, True
+        if now and not job.end_now:
+            job.end_now = True
+            log.info("job %s: to end at once", job_id)
+            job.log("! cancel requested: the step that is going is ended now. A task on Proxmox is still waited for")
+        elif first:
+            log.info("job %s: cancel requested", job_id)
+            job.log("! cancel requested: stopping after the current step")
         return True
 
     def look_again(self) -> None:
@@ -620,6 +664,7 @@ class JobRunner:
             raise JobFailed(f"not started: {err}") from err
         try:
             self._all_there(job.options.get("machines") or [])
+            self._still_there(job.action, job.target, job.options)
         except ValueError as err:
             raise JobFailed(f"not started: {err}") from err
         job.machines, job.limited_to = machines, None if limit is None else set(machines or [])
@@ -749,7 +794,9 @@ class JobRunner:
                 raise JobFailed(f"{job.action} finished with errors")
             else:
                 final = "succeeded"
-                job.log(f"✔ {job.action} finished")
+                job.log(f"✔ {job.action} finished" + {
+                    "nothing": ": there was nothing to do", "notes": ", with notes (the lines that begin with !)",
+                }.get(job.ends_as(final), ""))
         except (JobFailed, EngineError, ProxmoxError) as err:
             final = "cancelled" if job.stopped_early else "failed"
             job.log(f"✘ {err}")
@@ -775,6 +822,7 @@ class JobRunner:
                     job.log(f"! notification failed: {type(err).__name__}")
                     log.exception("job %s: notification failed", job.id)
             self.on_ended(job, final)
+            job.outcome = job.ends_as(final)
             job.status = final  # type: ignore[assignment]
             self._save(job)
             last = job.lines[-1] if job.lines and final == "failed" else ""

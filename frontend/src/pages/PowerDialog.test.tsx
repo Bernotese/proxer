@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyVM, type VM } from '../types'
-import { PowerDialog, type PowerAction } from './VmList'
+import { PowerDialog, type PowerAction } from '../components/PowerDialog'
 
 // Every call of the dialog. One that a test did not set never answers.
 const calls = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => Promise<unknown>>)

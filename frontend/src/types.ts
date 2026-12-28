@@ -624,6 +624,10 @@ export type Job = {
   status: JobStatus; created: number; finished: number | null; lines: number
   job_def: string | null; actor: string | null; params: Record<string, unknown>; rerun_of: string | null
   started: number | null; cancel_requested: boolean; stages: { name: string; status: string }[]
+  /** "End now" was asked for: the step in work is ended as well. */
+  end_now?: boolean
+  /** How it ended: it worked, with notes, found nothing to do, was cancelled or failed. null while it goes. */
+  outcome?: 'succeeded' | 'notes' | 'nothing' | 'cancelled' | 'failed' | null
   /** The workspace commit (full hash) the run started from; runs of older versions have none. */
   commit?: string | null
   /** The machines it works on; null: not (only) about machines it names. */
@@ -1129,6 +1133,17 @@ export type OpenChange =
   | { area: 'guest'; module: string; what: 'added' | 'inputs' | 'module' | 'secret' }
 export interface OpenMachine { name: string; kind: 'new' | 'changed' | 'removed'; type: 'vm' | 'container' | 'host'; changes: OpenChange[] }
 export interface OpenChanges { count: number; machines: OpenMachine[] }
+
+/** GET /api/states (states.py): the one state of every machine and every app. */
+export type StateId = 'new' | 'incomplete' | 'changes' | 'restart' | 'no_access' | 'ready' | 'unmanaged' | 'leftover'
+export type NextStep = 'manage' | 'rollout' | 'access' | 'continue' | 'restart' | 'remove'
+type StateOut = { state: StateId; reason: string; next: NextStep | null; busy: { run: string; action: string } | null; run: string | null }
+/** `run`: the one that did not finish, `module` and `step`: where it stopped. `power`: what Proxmox says, null when unknown or for a host. */
+export type MachineState = StateOut & {
+  name: string; kind: 'vm' | 'container' | 'host'; appliance: boolean; power: string | null; module: string | null; step: string | null; vmid?: number | null
+}
+export type AppState = StateOut & { id: string; machine: string }
+export type States = { proxmox: boolean; machines: MachineState[]; apps: AppState[] }
 
 /** Where the database of an app is; fixed with the first save. */
 export type DatabaseChoice = { use: 'bundled' | 'existing' | 'new'; machine?: string; container?: string; engine?: string | null; port?: number | null }

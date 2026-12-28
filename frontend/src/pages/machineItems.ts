@@ -2,7 +2,7 @@ import { liveState } from '../components/LiveStatus'
 import type { Tone } from '../components/ui'
 import { machineHref } from '../machines'
 import { moduleKey } from '../modules'
-import type { BackupMachine, BackupOverview, HostOut, StatusReport, UpdateReport, VMOut, VMStatus } from '../types'
+import type { BackupMachine, BackupOverview, HostOut, MachineState, StatusReport, UpdateReport, VMOut, VMStatus } from '../types'
 import { connectionState } from './hostUtils'
 import { ago } from './jobUtils'
 import { hasUpdates, type MachineFacts, type MachineKind } from './machineFilter'
@@ -14,6 +14,8 @@ export interface MachineItem extends MachineFacts {
   /** The machine's own modules, and how many the baseline adds. */
   modules: string[]; baseline: string[]
   report?: UpdateReport; st?: VMStatus; vm?: VMOut; host?: HostOut
+  /** Its one state (src/states.ts), once it is known. */
+  own?: MachineState
 }
 
 const gb = (mb: number) => (mb < 1024 ? `${mb} MB` : `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`)
@@ -23,7 +25,7 @@ function modulesOf(own: { id: string; instance?: string | null }[], effective: {
   return { modules: mine, baseline: (effective ?? []).filter((m) => m.source === 'baseline').map((m) => m.id) }
 }
 
-export function vmItem(v: VMOut, live: StatusReport | null, report?: UpdateReport): MachineItem {
+export function vmItem(v: VMOut, live: StatusReport | null, report?: UpdateReport, own?: MachineState): MachineItem {
   const { vm } = v
   const st = live?.vms[vm.name]
   const vmid = st?.vmid ?? vm.vmid ?? null
@@ -35,12 +37,12 @@ export function vmItem(v: VMOut, live: StatusReport | null, report?: UpdateRepor
     ips: [...(st?.ipv4 ?? []), ...(v.address ? [v.address] : [])], vmid, state: tone, tone, text, hint, node: st?.node ?? vm.node ?? '',
     address, addressNote: vmid ? `${container ? 'CT' : 'VM'} ${vmid}` : container ? 'container, no ID' : 'no VM ID',
     size: `${vm.cores} CPU, ${gb(vm.memory_mb)}`, sizeNote: `${vm.disk.size_gb} GB disk, ${vm.image}`,
-    ...modulesOf(vm.modules, v.modules_effective), drift: v.drift, updates: hasUpdates(report), report, st, vm: v,
+    ...modulesOf(vm.modules, v.modules_effective), drift: v.drift, updates: hasUpdates(report), report, st, vm: v, own, is: own?.state,
   }
 }
 
 /** A host has no power state: what is known about it is whether Proxer can log in. */
-export function hostItem(h: HostOut, report?: UpdateReport): MachineItem {
+export function hostItem(h: HostOut, report?: UpdateReport, own?: MachineState): MachineItem {
   const { host, connection: c } = h
   const { tone, text } = connectionState(c)
   const f = c.facts
@@ -51,7 +53,7 @@ export function hostItem(h: HostOut, report?: UpdateReport): MachineItem {
     address: host.address, addressNote: host.ssh_port !== 22 ? `port ${host.ssh_port}` : '',
     size: f ? [f.cpus ? `${f.cpus} CPU` : '', f.memory_mb ? gb(Math.round(f.memory_mb / 102.4) * 102.4) : ''].filter(Boolean).join(', ') : '',
     sizeNote: f ? [f.os_name || f.os_id, f.arch].filter(Boolean).join(', ') : 'not known yet',
-    ...modulesOf(host.modules, h.modules_effective), drift: h.drift, updates: hasUpdates(report), report, host: h,
+    ...modulesOf(host.modules, h.modules_effective), drift: h.drift, updates: hasUpdates(report), report, host: h, own, is: own?.state,
   }
 }
 

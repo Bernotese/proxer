@@ -16,7 +16,7 @@ import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, 
   BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasFolder, NasOverview, NasShareOffers, NasUpdate, OwnBackup, RestoreLook, RestoreTest, RestoreTestList, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
   HubAppSetPreview, HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
-import type { Deletion, GitRemoteStatus, GitRemoteTest, OpenChanges, OwnConfig, WebCertInfo } from './types'
+import type { Deletion, GitRemoteStatus, GitRemoteTest, OpenChanges, OwnConfig, States, WebCertInfo } from './types'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
 
@@ -275,7 +275,7 @@ export const api = {
   startJob: (action: JobAction, target?: string | null, options?: Record<string, unknown>) =>
     start('/api/jobs', { action, target: target ?? null, options: options ?? {}, queue: true }),
   /** `waiting`: only take it out of the queue; 409 when it has started meanwhile. */
-  cancelJob: (id: string, waiting = false) => req<{ ok: boolean }>('POST', `/api/jobs/${id}/cancel`, { waiting }),
+  cancelJob: (id: string, how: { waiting?: boolean; now?: boolean } = {}) => req<{ ok: boolean }>('POST', `/api/jobs/${id}/cancel`, how),
   rerunJob: (id: string) => start(`/api/jobs/${id}/rerun`, { queue: true }),
   jobDefs: () => req<{ jobs: JobDefOut[]; broken: Record<string, string> }>('GET', '/api/job-defs'),
   usage: (kind: UsageKind, id: string) => req<Usage>('GET', `/api/usage/${kind}/${encodeURIComponent(id)}`),
@@ -289,6 +289,7 @@ export const api = {
   cronPreview: (cron: string) => req<{ error: string | null; next: number[] }>('POST', '/api/cron/preview', { cron }),
   webhooks: () => req<{ name: string; description: string }[]>('GET', '/api/discord/webhooks'),
   saveWebhook: (name: string, url: string) => req<{ ok: boolean; name: string }>('POST', '/api/discord/webhooks', { name, url }),
+  states: () => req<States>('GET', '/api/states'),
   openChanges: () => req<OpenChanges>('GET', '/api/open-changes'),
   rollout: (vm?: string) => req<Rollout>('GET', `/api/rollout${vm ? `?vm=${encodeURIComponent(vm)}` : ''}`),
   serviceChecks: (history = false) => req<ServiceReport>('GET', `/api/service-checks${history ? '?history=true' : ''}`),

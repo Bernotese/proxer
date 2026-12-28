@@ -20,6 +20,9 @@ from .ssh import Connection, Result
 APT_ENV = ("export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1\n"
            "APT_OPTS='-y -q -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef "
            "-o Dpkg::Options::=--force-confold'\n")
+# A run that was ended in the middle of apt leaves packages half set up, and apt refuses everything until that is done.
+DPKG_REPAIR = ("if [ -n \"$(dpkg --audit 2>/dev/null)$(ls -A /var/lib/dpkg/updates 2>/dev/null)\" ]; then "
+               "dpkg --force-confdef --force-confold --configure -a; fi\n")
 
 
 class StepError(Exception):
@@ -103,13 +106,13 @@ class Package(Step):
     def fix(self, conn: Connection) -> str:
         names = " ".join(q(n) for n in self.names())
         if self.p("state", "present") == "absent":
-            run(conn, APT_ENV + f"apt-get $APT_OPTS remove {names}", "apt-get remove")
+            run(conn, APT_ENV + DPKG_REPAIR + f"apt-get $APT_OPTS remove {names}", "apt-get remove")
             return f"removed {', '.join(self.names())}"
         update = ""
         if self.p("update", True):
             update = ("if [ -z \"$(find /var/lib/apt/lists -maxdepth 1 -name '*_Packages*' -mmin -60 "
                       "2>/dev/null | head -n1)\" ]; then apt-get -q -o DPkg::Lock::Timeout=600 update; fi\n")
-        run(conn, APT_ENV + update + f"apt-get $APT_OPTS install {names}", "apt-get install")
+        run(conn, APT_ENV + DPKG_REPAIR + update + f"apt-get $APT_OPTS install {names}", "apt-get install")
         return f"installed {', '.join(self.names())}"
 
 

@@ -598,7 +598,7 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   instead of working around it.
 - **Words.** A *job* is a job definition (`jobs/<id>.yaml`, `/api/job-defs`); a *run* is one
   execution (`/api/jobs`, which also lists ad-hoc runs of single actions). Run statuses: `queued`,
-  `running`, `succeeded`, `failed`, `cancelled`.
+  `running`, `succeeded`, `failed`, `cancelled`; `outcome` says how it ended (`notes`, `nothing` to do).
 - **A job (job definition) can never destroy or replace VMs.** The options `allow_destroy`,
   `destroy_vmids` and `allow_replace` are refused in job steps, and there is no `destroy` step; only
   an ad-hoc `apply`/`deploy`/`destroy` run (`POST /api/jobs`, the Rollout page) can. Options are strict: `"false"` as
@@ -690,6 +690,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/backups`, `GET /api/backups/servers/{id}`, `GET/POST /api/backups/setup` | backups per machine with a state; a backup server read now; the guided setup |
 | `GET /api/restore-tests`, `GET /api/restore-tests/{id}`, `POST .../look`, `.../notes`, `.../finish` | restore tests with their reports; a kept copy: look (read-only), note, delete |
 | `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `space-check` (how full are disks and storages; options `max_used` percent, `storages`), `service-check` (ask the service checks of a machine, empty = all), `module-remove` (target machine, `options.module` = id or `<id>@<instance>`: runs the module's `remove` steps, then takes it out of the spec), `app-install` (option `backup`: an update of the app backs up its machines first, false = without), `app-remove` (target = app id), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`), `restore-test` (target machine; options see Backup connection), `certificate` (target certificate id, empty = every due one; option `force`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace`; `configure`, `check`, `power` and `updates` take `options.machines` (a list) instead of a target |
+| `GET /api/states` | the one state of every machine and app, with `reason` and `next` (what to do about it) |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
 | `GET /api/files`, `GET /api/history`, `GET /api/history/{hash}` | workspace files, git log, one commit (files, a bounded diff each, the runs started from it) |
 | `GET`, `POST /api/history/{hash}/restore` | `?path=`: preview; POST `{path}`: a machine, host, job or baseline file as it was then, as a new commit |
@@ -698,5 +699,5 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 
 Runs that only read, and changes to different machines, go at the same time (up to `parallel_runs`). When another run is
 in the way, `POST /api/jobs` (or a job run, or a rerun) answers 409 until that has ended. With `"queue": true` in the body
-it waits for its turn instead (status `queued`, `waiting: true`, `position`, `waits_for`, `waits_why`); `POST /api/jobs/{id}/cancel` takes it out of the queue. A full queue (20 runs)
-still answers 409: try again later. The 409 body names the run in the way (`job`: `{id, action, target}`).
+it waits for its turn instead (status `queued`, `waiting: true`, `position`, `waits_for`, `waits_why`); cancelling takes it out of the queue. A full queue
+(20 runs) still answers 409. Its body names the run in the way (`job`: `{id, action, target}`).

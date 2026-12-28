@@ -78,7 +78,7 @@ describe('the list of runs', () => {
     expect(row.querySelector('.run-took')!.textContent).toBe('')
     expect([...box.querySelectorAll('.run-list button')].length).toBe(1)
     await click('Take back')
-    expect(said).toEqual([['w', true]])  // only out of the queue: a run that has started goes on
+    expect(said).toEqual([['w', { waiting: true }]])  // only out of the queue: a run that has started goes on
     expect(box.querySelector('.run-list button')).toBeNull()
     expect(box.querySelector('.run-took')!.textContent).toBe('')
 

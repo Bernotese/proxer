@@ -7,6 +7,8 @@ import { useRole } from '../me'
 import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
 import RenameMachine from '../components/RenameMachine'
+import StateLine, { NextStep } from '../components/StateLine'
+import { machineState, useStates } from '../states'
 import ServiceChecks from '../components/ServiceChecks'
 import UsageCard from '../components/UsageCard'
 import { usageQuestion } from '../usage'
@@ -38,6 +40,7 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
   const lastSave = useLastSave()
   const loginFixed = !!out?.login_fixed && out.host.address === host?.address
   const [renaming, setRenaming] = useState(false)
+  const states = useStates(), own = name ? machineState(states, name) : undefined
   const { can, canWrite: canRename, limited, role } = useRole()
   const canWrite = can(name)
   const dirty = !!host && JSON.stringify(host) !== clean
@@ -111,9 +114,10 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
       <header className="page-head">
         <div>
           <a className="muted small" href="#/machines">← Machines</a>
-          <h1>{isNew ? 'New host' : name}</h1>
+          <div className="title-row"><h1>{isNew ? 'New host' : name}</h1>{own && <span className="page-facts" role="status"><StateLine s={own} /></span>}</div>
         </div>
         <div className="row gap wrap">
+          {own && !dirty && own.state !== 'no_access' && own.state !== 'new' && <NextStep s={own} />}
           {name && canRename && <button disabled={dirty} title={dirty ? 'Save or drop your changes first' : 'Another name, everywhere at once'} onClick={() => setRenaming(true)}>Rename…</button>}
           {can(name, 'delete') && !isNew && <button className="danger" title="Remove the host from the inventory. The machine itself is not touched." onClick={remove}>Remove</button>}
           {canWrite

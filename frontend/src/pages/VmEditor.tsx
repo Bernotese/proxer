@@ -22,6 +22,8 @@ import UsageCard from '../components/UsageCard'
 import { usageQuestion } from '../usage'
 import ServiceChecks from '../components/ServiceChecks'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
+import StateLine, { NextStep } from '../components/StateLine'
+import { machineState, useStates } from '../states'
 import GlideTabs from '../components/GlideTabs'
 import { DataDisksEditor } from '../components/DiskLayout'
 import DocsLink from '../components/DocsLink'
@@ -96,6 +98,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
   const [impact, setImpact] = useState<PlanPreview | null>(null)
   const [impactTick, setImpactTick] = useState(0)
   const live = useLiveStatus(name)
+  const states = useStates(), own = name ? machineState(states, name) : undefined
   const { can, canWrite: allMachines, limited, admin, role } = useRole()
   const canWrite = can(name)
   const leave = useDirtyGuard(dirty && canWrite)
@@ -352,10 +355,12 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
           <a className="muted small" href="#/machines">← Machines</a>
           <div className="title-row">
             <h1>{!isNew ? vm.name : from ? `Copy of ${from}` : 'New machine'}</h1>
+            {own && <span className="page-facts" role="status"><StateLine s={own} /></span>}
             {isNew && <span className="page-facts">Step {at + 1} of {steps.length}: {steps[at][1]}</span>}
           </div>
         </div>
         <div className="row gap wrap">
+          {own && own.next !== 'rollout' && !dirty && <NextStep s={own} spec={vm} />}
           {!isNew && <RunButtons target={vm.name} />}
           {!isNew && allMachines && <button title="A new machine with the same settings, without its data" onClick={() => go(`/vms/new/${encodeURIComponent(vm.name)}`)}>Duplicate</button>}
           {!isNew && allMachines && <button disabled={dirty} title={dirty ? 'Save or drop your changes first' : 'Another name, everywhere at once'} onClick={() => setRenaming(true)}>Rename…</button>}

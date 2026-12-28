@@ -35,6 +35,8 @@ describe('matches', () => {
     expect(matches(m({ state: 'ok' }), { ...NO_FILTER, state: 'off' })).toBe(false)
     expect(matches(m({ updates: true }), { ...NO_FILTER, updates: true })).toBe(true)
     expect(matches(m(), { ...NO_FILTER, updates: true })).toBe(false)
+    expect(matches(m({ is: 'incomplete' }), { ...NO_FILTER, is: 'incomplete' })).toBe(true)
+    expect(matches(m({ is: 'ready' }), { ...NO_FILTER, is: 'incomplete' })).toBe(false)
     expect(matches(m(), NO_FILTER)).toBe(true)
     expect(matches(m({ kind: 'host' }), { ...NO_FILTER, kind: 'host' })).toBe(true)
     expect(matches(m(), { ...NO_FILTER, kind: 'host' })).toBe(false)
@@ -57,7 +59,7 @@ describe('the stored filter', () => {
 
   it('comes back as it was saved', () => {
     expect(loadFilter()).toEqual(NO_FILTER)
-    const f = { q: 'web', kind: 'container' as const, state: 'ok', drift: true, updates: false }
+    const f = { q: 'web', kind: 'container' as const, state: 'ok', is: 'incomplete' as const, drift: true, updates: false }
     saveFilter(f)
     expect(loadFilter()).toEqual(f)
     expect(isFiltered(loadFilter())).toBe(true)

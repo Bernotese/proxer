@@ -23,9 +23,9 @@ from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..restoretests import RestoreTests
 from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
-from . import EngineError, Reporter, appupdate, cancelled, imageversions, publish, space
+from . import EngineError, Reporter, appupdate, cancelled, cut_short, imageversions, publish, space
 from .appsets import APP_SECRETS, AppSetError, Derived, Placed, with_requires
-from .containers import ensure_login
+from .containers import CONTAINER_TAG, ensure_login
 from .images import ImageBuilder
 from .modules import RunResult, base_id, run_modules, vm_context, with_checks
 from .parallel import each
@@ -45,6 +45,7 @@ from .updates import (
     wait_healthy,
 )
 from .vms import (
+    MANAGED_TAG,
     ApplyOptions,
     Change,
     Plan,
@@ -52,6 +53,7 @@ from .vms import (
     VMPlan,
     api_of,
     is_managed,
+    is_ours,
     needed_tags,
     nic_mac,
     plan,
@@ -122,6 +124,8 @@ class Engine:
         """The connection to a machine for a run. A container gets its login here when it has none yet
         (``change``: not in a run that only looks)."""
         conn = self.connect(vm, host)
+        if isinstance(conn, SSHConnection):
+            conn.stop = lambda: cut_short(r)
         if change and not isinstance(vm, Host) and vm.is_container:
             key = self.proxer_key()
             ensure_login(conn, lambda: self.connect(vm.model_copy(update={"user": "root"}), host), vm, host, key,
@@ -185,7 +189,8 @@ class Engine:
             specs = self.store.vm_files()
             s = self.store.load_settings()
             p = plan(c, s, [vm for _, vm in specs], self.proxer_key(),
-                     self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs])
+                     self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs],
+                     half_made=self.open.half_made())
             self.open.planned(p, s)
             return p
         finally:
@@ -197,6 +202,7 @@ class Engine:
         (``replace``, ``cancelled``, ``destroy``), for a deploy that goes on with the other machines."""
         c = self.client()
         try:
+            self.tag_half_made(c, r)
             p = self.plan(c)
             self._report_plan(r, p, opts.only)
             created: list[str] = []
@@ -206,7 +212,7 @@ class Engine:
                 self.forget_host_key(name, vmid)
                 self.service_state.forget(name)  # nothing of what was checked is installed there yet
                 self.space_state.forget(name)
-                self.open.created(name, vmid)
+                self.open.created(name, vmid, getattr(r, "id", None))
                 self.store.record_address(name, vmid, [])
                 self.store.set_vmid(name, vmid)
                 created.append(name)
@@ -232,7 +238,8 @@ class Engine:
                 self.guest(self.store.get_vm(vm.name) or vm, host, r, wait=90)
 
             s = self.store.load_settings()
-            applier = VMApplier(c, s, self.proxer_key(), r, on_vmid, on_address, opts, on_login, self.template_http)
+            applier = VMApplier(c, s, self.proxer_key(), r, on_vmid, on_address, opts, on_login, self.template_http,
+                                self.open.making, self.open.tagged)
             ok = applier.run(p)
             if failed is not None:
                 failed.extend(applier.failed)
@@ -240,6 +247,10 @@ class Engine:
             for vp in p.vms:
                 if vp.exists and vp.new_cloudinit and vp.vm.name not in applier.failed:
                     self.expect_new_host_key(vp.vm.name, vp.vmid)
+            for vp in applier.done:
+                if vp.exists and vp.status == "running" and \
+                        (due := [ch.field for ch in vp.changes if ch.field and "after a reboot" in ch.note]):
+                    self.open.reboot_due(vp.vm.name, due)
             if applier.destroyed:  # VMs removed from the spec: forget their address and host key too
                 with self.store.lock:
                     out = self.store.load_outputs()
@@ -261,6 +272,43 @@ class Engine:
             return ok
         finally:
             c.close()
+
+    def tag_half_made(self, c: ProxmoxClient, r: Reporter) -> None:
+        """Machines an interrupted run made and that no spec stands for any more get Proxer's tag: from then on they
+        are listed as no longer in the spec, instead of being lost on Proxmox. One that has its spec is finished
+        by the next rollout (vms.plan)."""
+        for name, note in self.open.half_made().items():
+            vm = self.store.try_vm(name)
+            if vm is not None and vm.vmid in (None, note["vmid"]) or f"vms/{name}.yaml" in self.store.broken_vms():
+                continue
+            row = next((x for x in (c.get("/cluster/resources", type="vm") or []) if x.get("vmid") == note["vmid"]
+                        and not x.get("template")), None)
+            if row is None:
+                self.open.tagged(name)
+                continue
+            base = f"/nodes/{row.get('node')}/{row.get('type')}/{row['vmid']}/config"
+            config = c.get(base) or {}
+            if config.get("lock"):
+                continue
+            if is_ours(config, note["mark"]):
+                tags = [MANAGED_TAG, *([CONTAINER_TAG] if row.get("type") == "lxc" else [])]
+                if row.get("type") == "lxc":
+                    c.put(base, tags=";".join(tags))
+                else:
+                    c.wait_task(str(row.get("node")), c.post(base, tags=";".join(tags)))
+                r.log(f"! {name} (VM {row['vmid']}): made by a run that was interrupted, and no longer in the spec")
+            self.open.tagged(name)
+
+    def tidy_half_made(self) -> None:
+        """The same after Proxer has started. Without an answer from Proxmox the next rollout does it."""
+        try:
+            c = self.client()
+            try:
+                self.tag_half_made(c, _Quiet())
+            finally:
+                c.close()
+        except (ProxmoxError, EngineError) as e:
+            log.warning("a machine an interrupted run has made is not looked at yet: %s", e)
 
     def _report_plan(self, r: Reporter, p: Plan, only: set[str] | None = None) -> None:
         plan = p.to_dict(only)
@@ -482,6 +530,7 @@ class Engine:
             if modules is None:
                 chosen = self.store.selections(vm, baseline)
                 for problem in self.store.app_problems(vm.name):
+                self.open.access(vm.name, False, "no address yet")
                     r.log(f"! {vm.name}: {problem}")
                 if only is None and not check_only:
                     waiting, ran_apps = self._app_updates(r, vm)
@@ -510,20 +559,31 @@ class Engine:
                 res = run_modules(conn, ctx, sels, asked,
                                   run_secrets, r, check_only=check_only, vault=self.store.vault,
                                   actor=_actor(r), check=self.store.grants.checker(places, mods),
+            keys = [i for i, _ in sels if i in mods]
+            note = modules is None and not check_only and not remove
+            run_id = getattr(r, "id", None)
+            if note:
+                self.open.begins(vm.name, run_id, keys)
                                   stored=stored, sleep=self.health_sleep, remove=remove,
-                                  stop=stop)
+                                  stop=stop, owed=self.open.owed(vm.name) if modules is None else None)
             except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others
                 # run_modules raises a masked StepError for anything unexpected; other types stay unnamed
                 msg = str(e) if isinstance(e, StepError) else f"unexpected {type(e).__name__}"
                 log.warning("configure %s: %s", vm.name, msg)
                 r.log(f"✘ {vm.name}: {msg}")
                 r.event("host", vm=vm.name, status="failed", error=msg)
-                return RunResult(vm=vm.name, error=msg)
+                res = RunResult(vm=vm.name, error=msg)
+                if note:
+                    self.open.ended(vm.name, run_id, res)
+                return res
+            self.open.access(vm.name, res.reached, res.error)
+            if note:
+                self.open.ended(vm.name, run_id, res)
             if not check_only and not remove and not res.error:
                 source = "" if modules is None else "job:" + (place or "").removeprefix(JOB_SECRETS)
-                self._services_applied(vm, source, res, [i for i in assigned if i not in only] if only
+                self._services_applied(vm, source, res, [i for i in assigned if i not in only or i in waiting] if only
                                        else sorted(waiting))
-                if not res.failed and not cancelled(r):
+                if not res.failed and not res.cancelled:
                     for app, found, new in ran_apps:
                         left = self.store.app_leftovers(app, found)
                         self.store.save_app_running(app.id, appupdate.record(app, found, left) if new else {
@@ -534,7 +594,7 @@ class Engine:
                 self.open.configured(vm.name, was, self.open.guest_of(vm, mods, baseline), res, check_only)
             counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
             if not res.error:
-                r.log(f"{'✘' if res.failed else '✔'} {vm.name}: {counts}")
+                r.log(f"{'✘' if res.failed else '■' if res.cancelled else '✔'} {vm.name}: {counts}")
             return res
 
         try:
@@ -925,7 +985,8 @@ class Engine:
             found = ask_all(self.connect(vm, str(host)), [ch for _, _, ch in checks], wait=wait,
                             sleep=self.health_sleep, stop=lambda: cancelled(r))
             results = {k: res for (k, _, _), res in zip(checks, found, strict=True)}
-            if all(x["status"] == "unknown" for x in found):
+            lost = all(x["status"] == "unknown" for x in found)
+            if lost:
                 down = found[0]["reason"]
         if not keep():
             return None
@@ -967,6 +1028,7 @@ class Engine:
             raise EngineError(f"no machine named {', '.join(unknown)} in the spec")
         c = self._client_or_none()
 
+            self.open.access(name, not lost, str(down or ""))
         def one(r: Reporter, name: str) -> bool:
             vm = machines[name]
             left_alone, down = self._not_now(vm, c)
@@ -1020,6 +1082,7 @@ class Engine:
             r.log(f"✘ {what}: {error}")
             r.event("space", vm=name, disk=None, status="error", new=found["new_error"], error=error[:300])
             return False
+                self.open.access(name, bool(disks) or "not reachable" not in str(down), str(down or ""))
         for d in found["disks"]:
             r.log(f"{'✘' if d['full'] else '✔'} {what} · {d['name']}: {d['percent']}% used, "
                   f"{d['free'] / 2**30:.1f} of {d['size'] / 2**30:.1f} GiB free"

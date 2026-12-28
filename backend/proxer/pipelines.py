@@ -143,6 +143,10 @@ class StepReporter:
         return self.job.cancelled()
 
     def mark_stopped(self) -> None:
+    def cut_short(self) -> bool:
+        fn = getattr(self.job, "cut_short", None)
+        return bool(callable(fn) and fn())
+
         _mark_stopped(self.job)
 
 

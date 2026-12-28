@@ -341,6 +341,8 @@ class FakePVE:
                     raise ValueError("source is not a template")
                 new = {k: v for k, v in cfg.items() if k not in ("template", "tags")}
                 new["name"] = data.get("name", f"Copy-of-VM-{vmid}")
+                if data.get("description"):
+                    new["description"] = data["description"]
                 new["net0"] = re.sub(r"=([0-9A-F:]{17})", f"=BC:24:11:AA:00:{next(self._mac):02X}",
                                      cfg.get("net0", "virtio=BC:24:11:AA:00:01,bridge=vmbr0"), count=1)
                 new["scsi0"] = re.sub(r"vm-\d+", f"vm-{newid}", cfg.get("scsi0", ""))

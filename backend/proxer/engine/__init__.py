@@ -44,3 +44,12 @@ def cancelled(r: Reporter) -> bool:
     if callable(mark):
         mark()
     return True
+
+
+def cut_short(r: Reporter) -> bool:
+    """Whether the run is to end at once, in the middle of a step ("End now"). Only what a command on a machine is doing
+    is ended like that; a task on Proxmox is always waited for, a clone that is cut leaves a broken VM."""
+    fn = getattr(r, "cut_short", None)
+    if not (callable(fn) and fn()):
+        return False
+    return cancelled(r)

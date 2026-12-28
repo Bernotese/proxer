@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
@@ -164,6 +165,7 @@ from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
 from .selfupdate import CannotUpdate, ReleaseWatch, SelfUpdate
 from .servicechecks import ServiceMonitor
+from .states import States
 from .store import (
     BASELINE_SECRETS,
     FILE_NAME_RE,
@@ -349,6 +351,8 @@ async def lifespan(_: FastAPI):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     _resume_restores()
+    if engine.open.half_made():  # a run was interrupted while Proxmox made a machine
+        threading.Thread(target=engine.tidy_half_made, daemon=True).start()
     for job in runner.all():  # by the run the certificate waits for, whoever started that first
         if job.interrupted_in_queue:
             deploy_again(store, job)
@@ -1633,6 +1637,25 @@ def get_open_changes(request: Request) -> dict:
     return engine.open.report(_machines(request))
 
 
+def _app_states(found: States) -> list[dict]:
+    return [found.app(a, describe_app(a)) for a in store.list_apps() if found.only is None or a.machine in found.only]
+
+
+def _states(request: Request) -> States:
+    return States(store, engine, status.cluster(store.load_settings()),
+                  [j for j in runner.all() if _shows_run(request, j)], _machines(request))
+
+
+@app.get("/api/states")
+def get_states(request: Request) -> dict:
+    """The one state of every machine and every app, as each page shows it (states.py): ``state`` (new, incomplete,
+    changes, restart, no_access, ready, unmanaged, leftover), ``reason``, ``next`` (what to do about it), ``power``,
+    ``busy`` (the run that works on it) and ``run`` (the one that did not finish). Asks no machine. ``proxmox``: whether
+    Proxmox answered, without it nothing is said about ``power``."""
+    found = _states(request)
+    return {"proxmox": found.live.ok, "machines": found.report(), "apps": _app_states(found)}
+
+
 @app.get("/api/drift")
 def get_drift(request: Request) -> dict:
     d = store.load_drift() or {"checked": None, "items": [], "ok": True}
@@ -2838,18 +2861,21 @@ async def stream_job(job_id: str, request: Request) -> StreamingResponse:
 
 class CancelIn(BaseModel):
     waiting: bool = False  # only take it out of the queue
+    now: bool = False  # end the step that is going too
 
 
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel_job(job_id: str, request: Request, body: CancelIn | None = None) -> dict:
-    """Stop a running job at the next machine or step boundary (the current one finishes). A run that waits in the
-    queue is taken back: it never starts. With ``waiting: true`` only that: 409 when it has started meanwhile."""
+    """Stop a running job before its next step (the current one finishes). A run that waits in the
+    queue is taken back: it never starts. With ``waiting: true`` only that: 409 when it has started meanwhile.
+    ``now: true`` also ends the command that is running on the machine, which may leave it half done; a task on
+    Proxmox is always waited for. Can be asked for after a plain cancel. The next rollout goes on where it stopped."""
     waiting = bool(body and body.waiting)
     if job_id in runner.jobs:
         run = _run(request, job_id)
         auditlog.note(f"{run.action} {run.target or ''}".strip(), run=job_id)
         need(_machines(request), run.machines or [], "run")
-    if not runner.cancel(job_id, waiting):
+    if not runner.cancel(job_id, waiting, bool(body and body.now)):
         raise HTTPException(409, "this run does not wait any more: it has started or ended" if waiting
                             else "the job is not running")
     return {"ok": True}

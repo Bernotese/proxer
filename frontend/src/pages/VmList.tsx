@@ -4,25 +4,27 @@ import FirstSteps from '../components/FirstSteps'
 import { seen } from '../answers'
 import { api } from '../api'
 import GoodToKnow from '../components/GoodToKnow'
-import { ErrorBox, ErrorText, Led, Modal } from '../components/ui'
+import { ErrorBox, Led } from '../components/ui'
 import { Icon } from '../components/icons'
 import { IconTile, KIND_LOOK, ModIcon, OsLogo } from '../components/looks'
 import { NodeMemory } from '../components/NodeMemory'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import RenameMachine from '../components/RenameMachine'
+import { PowerDialog, type PowerAction } from '../components/PowerDialog'
+import StateLine, { NextStep } from '../components/StateLine'
 import { MiniUsage, fmtUptime, useLiveStatus } from '../components/LiveStatus'
 import { moduleLabel } from '../modules'
 import { proxmoxLinks } from '../proxmoxLinks'
 import { useOpenChanges } from '../openChanges'
 import { go, takeFlash } from '../router'
+import { machineState, STATE, useStates } from '../states'
 import { useRole } from '../me'
-import type { BackupOverview, Check, HostList, Module, NodesInfo, UpdateReport, VM, VMOut } from '../types'
+import type { BackupOverview, Check, HostList, Module, NodesInfo, StateId, UpdateReport, VM, VMOut } from '../types'
 import { nodeUsage } from './dashboardUtils'
 import HostIntro from './HostIntro'
 import { BulkBar } from './MachineBulk'
 import RemoveMachines, { notRemovable } from './RemoveMachines'
 import { UpdateBadges } from './Updates'
-import { nounOf } from './machineSteps'
 import { NO_FILTER, isFiltered, loadFilter, matches, saveFilter, type MachineFilter, type MachineKind } from './machineFilter'
 import { backupText, byNode, hostItem, vmItem, type MachineItem } from './machineItems'
 
@@ -53,6 +55,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   const [flash] = useState(takeFlash)
   const [filter, setFilterState] = useState<MachineFilter>(() => (kind ? { ...NO_FILTER, kind } : loadFilter()))
   const live = useLiveStatus()
+  const states = useStates()
   const { canWrite, can, limited } = useRole()
   const mayDelete = (name: string) => can(name, 'delete')
   const open = useOpenChanges()
@@ -86,9 +89,9 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   // both halves at once, so the list does not grow under the pointer; one that failed does not hold back the other
   const settled = (!!vms && !!hosts) || !!error
   const items = useMemo(() => (!settled ? [] : [
-    ...(vms ?? []).map((v) => vmItem(v, live, updates[v.vm.name])),
-    ...(hosts?.hosts ?? []).map((h) => hostItem(h, updates[h.host.name])),
-  ]), [settled, vms, hosts, live, updates])
+    ...(vms ?? []).map((v) => vmItem(v, live, updates[v.vm.name], machineState(states, v.vm.name))),
+    ...(hosts?.hosts ?? []).map((h) => hostItem(h, updates[h.host.name], machineState(states, h.host.name))),
+  ]), [settled, vms, hosts, live, updates, states])
   const total = items.length
   const loaded = !!vms && !!hosts
   const filtered = isFiltered(filter)
@@ -137,7 +140,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   }
   const rows = (list: MachineItem[]) => (
     <div className="mlist-rows">
-      {list.map((m) => <MachineRow key={m.name} m={m} mods={mods} backups={backups} checking={checking === m.name} entries={actions(m)}
+      {list.map((m) => <MachineRow key={m.name} m={m} mods={mods} backups={backups} checking={checking === m.name} onSpecChange={load} entries={actions(m)}
         ticked={ticked.includes(m.name)} onTick={can(m.name) ? (on) => setTicked((t) => (on ? [...t, m.name] : t.filter((n) => n !== m.name))) : undefined} />)}
     </div>
   )
@@ -224,8 +227,8 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
   )
 }
 
-function MachineRow({ m, mods, backups, checking, entries, ticked, onTick }: {
-  m: MachineItem; mods: Record<string, Module>; backups: BackupOverview | null; checking: boolean; entries: MenuEntry[]; ticked: boolean; onTick?: (on: boolean) => void
+function MachineRow({ m, mods, backups, checking, entries, ticked, onTick, onSpecChange }: {
+  m: MachineItem; mods: Record<string, Module>; backups: BackupOverview | null; checking: boolean; entries: MenuEntry[]; ticked: boolean; onTick?: (on: boolean) => void; onSpecChange: () => void
 }) {
   const names = (ids: string[]) => ids.map((k) => moduleLabel(k, mods[k.split('@')[0]]?.name)).join(', ')
   const backup = backupText(backups?.machines.find((b) => b.name === m.name), backups)
@@ -247,9 +250,12 @@ function MachineRow({ m, mods, backups, checking, entries, ticked, onTick }: {
         )}
       </div>
       <div className="mrow-status">
-        <span className={`mrow-state ${m.tone}`}><Led tone={checking ? 'busy' : m.tone} />
-          <span>{checking ? 'checking…' : m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span>
-        {m.error && <span className="sub-line wrap">{m.error}</span>}
+        {m.own && <StateLine s={m.own} />}
+        {m.own && <NextStep s={m.own} spec={m.vm?.vm} onSpecChange={onSpecChange} small />}
+        {/* beside its state: is it switched on. What was never on Proxmox has nothing to say here */}
+        {(!m.own || checking || (m.own.state !== 'new' && !(m.kind === 'host' && m.own.state === 'no_access'))) && <span className={`mrow-state${m.own && m.tone === 'ok' ? '' : ` ${m.tone}`}`}><Led tone={checking ? 'busy' : m.tone} />
+          <span>{checking ? 'checking…' : m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span>}
+        {m.error && !m.own?.reason && <span className="sub-line wrap">{m.error}</span>}
         {m.drift > 0 && <a className="badge drift" href={`#/drift/${encodeURIComponent(m.name)}`} title="Differences between spec and reality: see them and decide">{m.drift} drift</a>}
         <UpdateBadges report={m.report} />
       </div>
@@ -279,90 +285,6 @@ function KindSwitch({ items, value, onChange }: { items: MachineItem[]; value: M
       <button className={value ? '' : 'active'} aria-pressed={!value} onClick={() => onChange(null)}>All {items.length}</button>
       {kinds.map(({ k, n }) => <button key={k} className={value === k ? 'active' : ''} aria-pressed={value === k} onClick={() => onChange(k)}>{KIND[k].label} {n}</button>)}
     </div>
-  )
-}
-
-export type PowerAction = 'start' | 'shutdown' | 'stop' | 'reboot'
-const POWER_WORD: Record<PowerAction, string> = { start: 'Start', shutdown: 'Shut down', stop: 'Stop', reboot: 'Reboot' }
-
-/**
- * Asks before a power action and says what it does not do: the spec stays as it is. For start and
- * shutdown/stop it offers to write `started` into the spec too (PUT /api/vms/<name>), so the next deploy agrees.
- * These are two steps and the dialog reports them apart: the spec can be saved while the run did not start
- * (409, another run is in the way). Trying again then does only the step that is missing.
- */
-export function PowerDialog({ vm, action, onClose, onSpecChange }: { vm: VM; action: PowerAction; onClose: () => void; onSpecChange: () => void }) {
-  const [act, setAct] = useState<PowerAction>(action)
-  const wantStarted = act === 'start'
-  const differs = act !== 'reboot' && vm.started !== wantStarted
-  const [alsoSpec, setAlsoSpec] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [failed, setFailed] = useState<{ step: 'save' | 'run'; message: string } | null>(null)
-  const run = async () => {
-    setBusy(true); setFailed(null)
-    if (differs && alsoSpec && !saved) {
-      // not saved means no power run either: the spec and the machine would disagree without a word
-      try { await api.saveVm({ ...vm, started: wantStarted }) } catch (e) {
-        setFailed({ step: 'save', message: (e as Error).message }); setBusy(false)
-        return
-      }
-      setSaved(true); onSpecChange()
-    }
-    try {
-      const j = await api.startJob('power', vm.name, { action: act })
-      go(`/jobs/${j.id}`)
-    } catch (e) { setFailed({ step: 'run', message: (e as Error).message }); setBusy(false) }
-  }
-  const word = POWER_WORD[act]
-  return (
-    <Modal className="narrow" title={`${word} ${vm.name}?`} onClose={onClose}>
-      <div className="stack">
-        {act !== 'start' && act !== 'reboot' && (
-          <div className="segmented" role="radiogroup" aria-label="How to stop">
-            <button className={act === 'shutdown' ? 'active' : ''} onClick={() => setAct('shutdown')} title="Ask the guest to shut down cleanly">Shut down</button>
-            <button className={act === 'stop' ? 'active' : ''} onClick={() => setAct('stop')} title="Cut the power: unsaved data in the guest is lost">Stop (hard)</button>
-          </div>
-        )}
-        <p>
-          {act === 'reboot' ? 'The guest restarts now; services on it are interrupted.'
-            : act === 'start' ? `The ${nounOf(vm)} is started on Proxmox now.`
-              : act === 'stop' ? `The ${nounOf(vm)} is switched off at once, like pulling the plug.`
-                : 'The guest is asked to shut down cleanly.'}
-          {!saved && ' This is a one-off action: the spec is not changed.'}
-        </p>
-        {differs && !saved && (
-          <>
-            <p className="warn small">
-              <Icon name="alert" size={13} />
-              <span>The spec says <code>started: {String(vm.started)}</code>, so the machine will show as “should be {vm.started ? 'running' : 'stopped'}”, count as drift,
-                and the next “Roll out” or “Infrastructure only” will {vm.started ? 'start it again' : 'stop it again'}.</span>
-            </p>
-            <label className="check">
-              <input type="checkbox" checked={alsoSpec} onChange={(e) => setAlsoSpec(e.target.checked)} />
-              <span>Also set <code>started: {String(wantStarted)}</code> in the spec (one commit)</span>
-            </label>
-          </>
-        )}
-        {(saved || failed) && (
-          <div className="stack small">
-            {saved && <p data-step="save" role="status"><Led tone="ok" label="done" /> Spec saved: it now says <code>started: {String(wantStarted)}</code> (one commit).</p>}
-            {failed?.step === 'save' && (
-              <p data-step="save" role="alert"><Led tone="bad" label="failed" /> Spec not saved: <ErrorText error={failed.message} /> No run was started, the machine is as it was.</p>
-            )}
-            {failed?.step === 'run' && (
-              <p data-step="run" role="alert"><Led tone="bad" label="failed" /> Run not started: <ErrorText error={failed.message} />
-                {saved && <> The machine itself is unchanged; “{word} again” starts only the run.</>}</p>
-            )}
-            {busy && saved && <p data-step="run"><Led tone="busy" label="in progress" /> Starting the run…</p>}
-          </div>
-        )}
-      </div>
-      <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
-        <button onClick={onClose}>{saved ? 'Close' : 'Cancel'}</button>
-        <button className={act === 'start' ? 'primary' : 'danger'} disabled={busy} onClick={run}>{failed ? `${word} again` : word}</button>
-      </div>
-    </Modal>
   )
 }
 
@@ -400,10 +322,13 @@ const STATE_WORD: Record<string, string> = { ok: 'running', off: 'stopped', busy
 /** The lamp of a state: those of a host have their own names, as "connected" is not "running". */
 const STATE_TONE: Record<string, string> = { up: 'ok', away: 'none', lost: 'bad' }
 
+/** The states that get a counter: something is to be done there. "Not rolled out" is counted as "not created" already. */
+const OPEN_STATES: StateId[] = ['incomplete', 'no_access', 'changes', 'restart', 'unmanaged']
+
 /** The filter in words, for the note when nothing matches. */
 function describe(f: MachineFilter) {
   const parts = [
-    f.kind && `“${KIND[f.kind].label}”`, f.q.trim() && `the search “${f.q.trim()}”`, f.state && `“${STATE_WORD[f.state] ?? f.state}”`, f.drift && '“with drift”', f.updates && '“with updates”',
+    f.kind && `“${KIND[f.kind].label}”`, f.q.trim() && `the search “${f.q.trim()}”`, f.state && `“${STATE_WORD[f.state] ?? f.state}”`, f.is && `“${STATE[f.is].word}”`, f.drift && '“with drift”', f.updates && '“with updates”',
   ].filter(Boolean)
   return parts.join(' and ')
 }
@@ -413,13 +338,15 @@ function describe(f: MachineFilter) {
  * filters the list to those machines. The numbers always count all machines, so a set filter does not hide what else there is.
  */
 function MachineCounters({ facts, shown, noStatus, filter, onFilter }: {
-  facts: { kind: MachineKind; state: string; drift: number; updates: boolean }[]; shown: number; noStatus: boolean; filter: MachineFilter; onFilter: (f: MachineFilter) => void
+  facts: { kind: MachineKind; state: string; is?: StateId; drift: number; updates: boolean }[]; shown: number; noStatus: boolean; filter: MachineFilter; onFilter: (f: MachineFilter) => void
 }) {
   const n = (t: string) => facts.filter((m) => m.state === t).length
   const drifting = facts.filter((m) => m.drift > 0).length
   const pending = facts.filter((m) => m.updates).length
+  const refused = facts.some((m) => m.is === 'no_access')
   const states = (['ok', 'off', 'busy', 'warn', 'bad', 'none', 'up', 'away', 'lost'] as const)
     .map((tone, i) => ({ tone, count: n(tone), label: tone === 'none' && noStatus ? 'without status' : STATE_WORD[tone], always: i === 0 && facts.some((m) => m.kind !== 'host') }))
+    .filter((s) => !(s.tone === 'lost' && refused && filter.state !== 'lost'))  // "without access" counts them
     .filter((s) => s.count > 0 || s.always || filter.state === s.tone)
   const counter = (key: string, tone: string, count: number, label: string, on: boolean, toggle: MachineFilter) => (
     <button key={key} type="button" className={`fact fact-switch${on ? ' active' : ''}`} aria-pressed={on}
@@ -431,6 +358,8 @@ function MachineCounters({ facts, shown, noStatus, filter, onFilter }: {
     <span className="page-facts" role="group" aria-label="Filter machines by state">
       <span className="fact" role="status"><strong>{isFiltered(filter) ? `${shown} of ${facts.length}` : facts.length}</strong> {facts.length === 1 ? 'machine' : 'machines'}</span>
       {states.map((s) => counter(s.tone, STATE_TONE[s.tone] ?? s.tone, s.count, s.label, filter.state === s.tone, { ...filter, state: filter.state === s.tone ? null : s.tone }))}
+      {OPEN_STATES.map((id) => ({ id, n: facts.filter((m) => m.is === id).length })).filter((x) => x.n > 0 || filter.is === x.id)
+        .map(({ id, n: many }) => counter(`is-${id}`, STATE[id].tone, many, STATE[id].count, filter.is === id, { ...filter, is: filter.is === id ? null : id }))}
       {(drifting > 0 || filter.drift) && counter('drift', 'drift', drifting, 'with drift', filter.drift, { ...filter, drift: !filter.drift })}
       {(pending > 0 || filter.updates) && counter('updates', 'warn', pending, 'with updates', filter.updates, { ...filter, updates: !filter.updates })}
     </span>

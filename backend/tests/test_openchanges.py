@@ -180,7 +180,8 @@ def test_a_check_settles_the_modules_it_finds_right(web):
     engine = web.main.engine
     engine.open.forget_modules("web01", ["timezone", "postgresql"])
     now = engine.open.guest_of(web.main.store.get_vm("web01"))
-    res = RunResult("web01", results=[StepResult("timezone", "zone", "ok"), StepResult("postgresql", "db", "drift")])
+    res = RunResult("web01", results=[StepResult("timezone", "zone", "ok"), StepResult("postgresql", "db", "drift")],
+                    done={"timezone", "postgresql"})
     engine.open.configured("web01", now, now, res, check_only=True)
     assert [x["module"] for x in of(web, "web01")["changes"]] == ["postgresql"]
     engine.open.configured("web01", now, now, RunResult("web01", error="unreachable"), check_only=False)

@@ -54,6 +54,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          /api/plan/preview and /api/rollout, they stop nothing
   proxer/openchanges.py  What is saved but not rolled out (GET /api/open-changes, the bar on every page): the note
                          .proxer/rolled-out.json, kept by runs, plans and guest checks
+  proxer/states.py       The one state of every machine and app, with the reason and the next step (GET /api/states); src/states.ts has the
+                         words. Every page takes it from there
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again
   proxer/connectionchecks.py  Do the external services behind the connections answer, are they as wanted, has the NAS an alert: the
                          thread that asks, what is known (`health` in integrations.json) and what is news. Reads only
