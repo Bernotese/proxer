@@ -2574,9 +2574,14 @@ new vulnerabilities (`alerts.discord_webhook_secret`, with `alerts.mention`). Si
 - The API, `proxer set` and the MCP tools refuse a value in them (HTTP 422) and say what to use instead. Empty or `null`
   is accepted.
 - What to do: add a Discord channel on the Notifications page with the same secret, which is still in the secret store.
-  Give it the event *New vulnerabilities*, or untick all events and tick it in the job.
+  For new vulnerabilities leave **only** the event *New vulnerabilities* ticked: a new channel comes with others, such as
+  failed runs. For a job untick all events and tick the channel in the job.
+- Do it before the next update check. Vulnerabilities found while no channel has the event are not sent later; they are
+  on the Updates page.
 
-An installation that was started once with 0.21, 0.22 or 0.23 has such channels already: those versions made them.
+An installation that was started once with 0.21, 0.22 or 0.23 has such channels already: those versions made them,
+except when the list of channels was full (20, in the settings or in the job). The warning in the system log tells:
+without one, nothing is left to do.
 
 ### Space check: warn before a disk is full
 
