@@ -567,7 +567,7 @@ def test_a_rollback_while_the_container_shuts_down(tmp_path: Path, system: str, 
     text = (INSTALL / "proxer-rollback.sh").read_text().replace('\nmain "$@"', "")
     for folder in ("/opt/proxer", "/etc/proxer", "/var/lib/proxer-rollback", "/var/lib/proxer"):
         text = text.replace(f"={folder}\n", f"={tmp_path}{folder}\n")
-    text = text.replace(" -C /\n", f" -C '{tmp_path}/empty'\n")
+    text = text.replace(" -C /\n", f" -C '{tmp_path}/empty'\n").replace("LOCK=/run", f"LOCK={tmp_path}")
     # it deletes folders: only those of this test
     assert not re.search(rf"^\w+=(?!{re.escape(str(tmp_path))})/|-C /$", text, re.M)
     point = tmp_path / "var/lib/proxer-rollback/p1"

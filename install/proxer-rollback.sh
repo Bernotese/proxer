@@ -24,6 +24,7 @@ CONF_DIR=/etc/proxer
 DATA_DIR=/var/lib/proxer
 ROLLBACK_DIR=/var/lib/proxer-rollback
 STATIC_DIR="$SRC_DIR/backend/proxer/static"
+LOCK=/run/proxer-install.lock  # the installer's
 
 if [[ -t 1 ]]; then
   GN=$'\e[1;92m' RD=$'\e[01;31m' YW=$'\e[33m' CL=$'\e[m'
@@ -43,6 +44,13 @@ trap 'msg_error "line $LINENO: \"$BASH_COMMAND\" failed (exit $?)"' ERR
 usage() {
   sed -n '2,/^set -Eeuo/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
   exit 0
+}
+
+# Not while an update runs, and no update while this one does: they would replace each other's files. The installer
+# calls this script when an update fails and holds the lock then: file descriptor 9 is inherited, and with it the lock.
+one_at_a_time() {
+  [[ "/proc/$$/fd/9" -ef "$LOCK" ]] || exec 9>"$LOCK"
+  flock -n 9 || die "An installation, update or rollback of Proxer is running already: nothing was changed."
 }
 
 points() {
@@ -137,6 +145,7 @@ main() {
     list_points
     return
   fi
+  one_at_a_time
   if [[ -z "$name" ]]; then
     name="$(points | tail -n 1)"
     [[ -n "$name" ]] || die "No rollback point in $ROLLBACK_DIR (an update saves one)."

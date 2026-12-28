@@ -3408,13 +3408,15 @@ follows releases from then on, also when it was pinned to one before). Then it
    mount points, or anything else. A container installed until 0.12.0 has the shared storage as the
    bind mount `mp0`, which alone rules a snapshot out; the script first rewrites it as an
    `lxc.mount.entry` line (same mount, no restart),
-2. fetches and builds the new version while the old one keeps running,
+2. fetches and builds the new version while the old one keeps running; the new web UI is built beside
+   the installed one,
 3. stops Proxer and saves a **rollback point** inside the container: the installed program and web
    UI, `/etc/proxer` (settings, secrets, keys), `/var/lib/proxer` (workspace, secret store, run
    history; not the backup archives), the systemd units and the wrappers,
 4. installs the new version and starts it. Proxer is offline for about a minute.
 
-If any step after the rollback point fails, or the new version does not answer, the installer puts
+If a step before the rollback point fails, or the update is interrupted there (also by a power loss), the
+installed Proxer stays as it is. If any step after the rollback point fails, or the new version does not answer, the installer puts
 the rollback point back by itself and the old version runs again. Nothing is left half-updated.
 
 To go back by hand after an update that went through:
@@ -3429,7 +3431,8 @@ pct rollback <CTID> proxer-pre-update-<date>  # the whole container, also the sy
 with the saved state; before it does, it adds the current state to the normal backups
 (`/var/lib/proxer/backups`), which a rollback never touches. VMs on Proxmox are not changed by a
 rollback. The rollback points are in `/var/lib/proxer-rollback` (root only, because they hold the
-secrets and keys of the install, like `/etc/proxer` itself).
+secrets and keys of the install, like `/etc/proxer` itself). An update and a rollback never run at the
+same time: the second one stops with "is running already" and changes nothing.
 
 The same update, with the same rollback point, runs from inside the container when it cloned the
 repository itself (installation variant a or b):
@@ -3502,7 +3505,8 @@ Proxer is built for a trusted home network. Know these points:
   storages, the node (audit only) and the bridges; it cannot see or change other VMs, and it
   cannot run commands in guests. Anyone who controls the container still controls Proxer's VMs.
   Keep the container updated and keep shell access to yourself.
-- **The service is sandboxed by systemd** (read-only system, no capabilities, private `/tmp`);
+- **The service is sandboxed by systemd** (read-only system, no capability except
+  `CAP_NET_BIND_SERVICE` for ports below 1024, private `/tmp`);
   it only writes `/var/lib/proxer`, `/etc/proxer` and the shared storage. For an [update from the web UI](#update-in-the-web-ui)
   it can ask root for one thing: a newer release with a valid signature.
 - **API tokens have scopes, users have roles.** Only an admin (role or token scope) can manage

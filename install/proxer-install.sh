@@ -86,6 +86,13 @@ BACKUP_PASS="" # the generated backup passphrase, until it has been shown
 ROLLBACK_DIR=/var/lib/proxer-rollback
 ROLLBACK_POINT=""   # name of this run's rollback point, once it exists
 SERVICE_STOPPED=no  # yes while this run holds proxer.service stopped
+STATIC_DIR="$SRC_DIR/backend/proxer/static"  # the web UI that is served
+UI_BUILD="$APP_DIR/ui-build"                 # the new one, until the rollback point exists
+BUILD_TMP=""        # Node.js, while the web UI is built
+SOURCE_MOVED=no     # yes once the source is the new one: for the fetched installer from its start
+[[ -z "${PROXER_INSTALLER_REEXEC:-}" ]] || SOURCE_MOVED=yes
+# Shared with proxer-rollback: only one of the two runs at a time.
+LOCK=/run/proxer-install.lock
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -102,14 +109,15 @@ msg_error() { printf ' %s✘%s %s\n' "$RD" "$CL" "$1" >&2; }
 trap 'msg_error "line $LINENO: \"$BASH_COMMAND\" failed (exit $?)"' ERR
 
 # A failed update does not leave a half-installed Proxer behind: once the rollback point exists,
-# any failure puts it back. Before that point nothing of the running install was changed, so the
-# service is only started again.
+# any failure puts it back. Before that point only the source has moved, which the running Proxer does not
+# use: it goes back to the installed commit, and the service is started again.
 on_exit() {
   local code=$?
   trap - EXIT ERR
   # Going back is not interrupted halfway: a signal is ignored from here on, by proxer-rollback as well.
   trap '' HUP INT TERM
   [[ $code -ne 0 ]] || return 0
+  [[ -z "$BUILD_TMP" ]] || rm -rf "$BUILD_TMP" "$UI_BUILD" "$SRC_DIR/frontend/node_modules"
   if [[ -n "$ROLLBACK_POINT" ]]; then
     msg_warn "The update failed: going back to the rollback point $ROLLBACK_POINT"
     if /usr/local/bin/proxer-rollback --yes --no-backup "$ROLLBACK_POINT"; then
@@ -117,8 +125,12 @@ on_exit() {
     else
       msg_error "The rollback failed too. Try again with: proxer-rollback $ROLLBACK_POINT"
     fi
-  elif [[ "$SERVICE_STOPPED" == yes ]]; then
-    systemctl start proxer.service || true
+  else
+    if [[ "$SOURCE_MOVED" == yes && -n "$PREV_COMMIT" ]]; then
+      git -C "$SRC_DIR" reset -q --hard "$PREV_COMMIT" 2>/dev/null ||
+        msg_warn "Could not move $SRC_DIR back to $PREV_COMMIT (the next update fetches it anyway)"
+    fi
+    [[ "$SERVICE_STOPPED" != yes ]] || systemctl start proxer.service || true
   fi
   exit "$code"
 }
@@ -129,10 +141,12 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# One installer at a time: an update from the web UI and one in a terminal would replace each other's files.
+# One installer at a time: an update from the web UI, one in a terminal and a rollback would replace each other's
+# files. File descriptor 9 holds the lock. The fetched installer and proxer-rollback, when they are started from
+# here, inherit it and go on with it.
 one_at_a_time() {
-  exec 9>/run/proxer-install.lock
-  flock -n 9 || { msg_error "An installation or update of Proxer is running already"; exit 1; }
+  [[ "/proc/$$/fd/9" -ef "$LOCK" ]] || exec 9>"$LOCK"
+  flock -n 9 || { msg_error "An installation, update or rollback of Proxer is running already"; exit 1; }
 }
 
 # Run a command quietly; show its output only when it fails.
@@ -376,9 +390,17 @@ verify_release() { # verify_release TAG COMMIT: the commit as it was fetched int
 fetch_source() {
   if [[ -n "$PROXER_SOURCE_TARBALL" ]]; then
     msg_info "Unpacking Proxer source from $PROXER_SOURCE_TARBALL"
-    rm -rf "$SRC_DIR"
-    mkdir -p "$SRC_DIR"
-    tar -xzf "$PROXER_SOURCE_TARBALL" -C "$SRC_DIR"
+    rm -rf "$SRC_DIR.new" "$SRC_DIR.old"
+    mkdir -p "$SRC_DIR.new"
+    tar -xzf "$PROXER_SOURCE_TARBALL" -C "$SRC_DIR.new"
+    # the web UI that is served stays until the new one is built and the rollback point exists
+    if [[ -d "$STATIC_DIR" ]]; then
+      rm -rf "$SRC_DIR.new${STATIC_DIR#"$SRC_DIR"}"
+      cp -a "$STATIC_DIR" "$SRC_DIR.new${STATIC_DIR#"$SRC_DIR"}"
+    fi
+    [[ ! -d "$SRC_DIR" ]] || mv "$SRC_DIR" "$SRC_DIR.old"
+    mv "$SRC_DIR.new" "$SRC_DIR"
+    rm -rf "$SRC_DIR.old"
     msg_ok "Unpacked Proxer source"
     return
   fi
@@ -393,6 +415,7 @@ fetch_source() {
   quiet git -C "$SRC_DIR" fetch --depth 1 origin "$SRC_REF"
   # Before the fetched release replaces the installed source and before its installer takes over.
   [[ "$SRC_REF" != refs/tags/v* ]] || verify_release "${SRC_REF#refs/tags/}" FETCH_HEAD
+  SOURCE_MOVED=yes
   git -C "$SRC_DIR" reset -q --hard FETCH_HEAD
   # Taken over from an installer that does not hand the previous commit on (before 0.10.1): that
   # one has already moved the source, so the commit before it is the newest other one in the reflog.
@@ -436,17 +459,6 @@ keep_settings() {
   PROXER_TLS="${PROXER_TLS:-${tls:-yes}}"
 }
 
-# The built web UI is served from the source directory, which fetch_source and build_ui replace:
-# set the installed one aside before that, for the rollback point.
-STATIC_DIR="$SRC_DIR/backend/proxer/static"
-save_previous_ui() {
-  [[ "$FRESH" != yes && -f "$STATIC_DIR/index.html" ]] || return 0
-  install -d -m 0700 "$ROLLBACK_DIR"
-  rm -rf "$ROLLBACK_DIR/.staging"
-  mkdir -p "$ROLLBACK_DIR/.staging${STATIC_DIR%/*}"
-  cp -a "$STATIC_DIR" "$ROLLBACK_DIR/.staging${STATIC_DIR%/*}/"
-}
-
 # Everything an update changes, saved before it changes: the installed program (venv and web UI),
 # settings and secrets ($CONF_DIR), the data ($DATA_DIR without the backup archives), the systemd
 # units and the wrappers. The service is stopped from here until the new version starts, so the copy is
@@ -458,12 +470,12 @@ create_rollback_point() {
     msg_warn "This source has no install/proxer-rollback.sh (before 0.10.1): updating without a rollback point"
     return 0
   fi
-  local staging="$ROLLBACK_DIR/.staging" ui=()
-  [[ ! -d "$staging$STATIC_DIR" ]] || ui=(-C "$staging" "${STATIC_DIR#/}")
+  # What a run that was cut off left behind (.staging: from an installer before 0.24).
+  rm -rf "$ROLLBACK_DIR/.staging" "$ROLLBACK_DIR"/.new-*
   version="$("$VENV/bin/python" -c 'import proxer; print(proxer.__version__)' 2>/dev/null || echo unknown)"
   [[ "$version" =~ ^[A-Za-z0-9._+-]+$ ]] || version=unknown
   name="$(date +%Y%m%d-%H%M%S)-v$version"
-  dir="$ROLLBACK_DIR/$name"
+  dir="$ROLLBACK_DIR/.new-$name" # its real name only once it is complete: a power loss leaves no half one
   msg_info "Saving a rollback point of Proxer $version (the service stops until the update is done)"
   install -m 0755 "$tool" /usr/local/bin/proxer-rollback
   [[ -e /usr/bin/proxer-rollback && ! -L /usr/bin/proxer-rollback ]] ||
@@ -471,7 +483,7 @@ create_rollback_point() {
   SERVICE_STOPPED=yes
   systemctl stop proxer.service 2>/dev/null || true
   install -d -m 0700 "$ROLLBACK_DIR" "$dir"
-  for p in "$VENV" "$CONF_DIR" "$DATA_DIR" /etc/systemd/system/proxer.service \
+  for p in "$VENV" "$STATIC_DIR" "$CONF_DIR" "$DATA_DIR" /etc/systemd/system/proxer.service \
     /etc/systemd/system/proxer-backup.service /etc/systemd/system/proxer-backup.timer \
     /usr/local/bin/proxer /usr/local/bin/proxer-update /etc/motd \
     /etc/systemd/system/proxer-self-update.path /etc/systemd/system/proxer-self-update.service \
@@ -486,9 +498,11 @@ create_rollback_point() {
       echo "created=$(date -Is)"
       echo "target=${SRC_REF#refs/tags/}"
     } >"$dir/meta"
-    tar -czpf "$dir/files.tar.gz" --numeric-owner -C / --exclude="${DATA_DIR#/}/backups" "${paths[@]}" "${ui[@]}"
+    tar -czpf "$dir/files.tar.gz" --numeric-owner -C / --exclude="${DATA_DIR#/}/backups" "${paths[@]}" &&
+      sync "$dir/meta" "$dir/files.tar.gz"
   ) || { rm -rf "$dir"; msg_error "could not save the rollback point (disk full?): nothing was changed"; exit 1; }
-  rm -rf "$staging"
+  mv "$dir" "$ROLLBACK_DIR/$name"
+  dir="$ROLLBACK_DIR/$name"
   ROLLBACK_POINT="$name"
   # Keep the newest ones (the names sort by date).
   local old
@@ -518,6 +532,8 @@ build_ui() {
   node_arch=$([[ "$a" == amd64 ]] && echo x64 || echo arm64)
   msg_info "Building the web UI (Node.js $NODE_MAJOR, temporary)"
   tmp="$(mktemp -d)"
+  BUILD_TMP="$tmp"
+  rm -rf "$UI_BUILD"
   local base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"
   curl -fsSL -o "$tmp/SHASUMS256.txt" "$base/SHASUMS256.txt"
   tarball="$(awk -v s="linux-${node_arch}.tar.xz" '$2 ~ s"$" {print $2; exit}' "$tmp/SHASUMS256.txt")"
@@ -530,11 +546,18 @@ build_ui() {
     export PATH="$tmp/node/bin:$PATH" npm_config_cache="$tmp/npm-cache" npm_config_update_notifier=false
     cd "$SRC_DIR/frontend"
     quiet npm ci --no-audit --no-fund
-    quiet npm run build
+    # beside the one that is served: until the rollback point exists, the old backend needs the old one
+    quiet npm run build -- --outDir "$UI_BUILD" --emptyOutDir
   )
+  [[ -f "$UI_BUILD/index.html" ]] || { msg_error "UI build produced no index.html"; exit 1; }
   rm -rf "$tmp" "$SRC_DIR/frontend/node_modules"
-  [[ -f "$SRC_DIR/backend/proxer/static/index.html" ]] || { msg_error "UI build produced no index.html"; exit 1; }
   msg_ok "Built the web UI"
+}
+
+install_ui() {
+  rm -rf "$STATIC_DIR"
+  mv "$UI_BUILD" "$STATIC_DIR"
+  BUILD_TMP=""
 }
 
 install_app() {
@@ -1011,7 +1034,6 @@ main() {
   [[ -e "$CONF_DIR/proxer.env" || -e "$WORKSPACE/proxer.yaml" ]] || FRESH=yes
   [[ "$PROXER_ROLLBACK_KEEP" =~ ^[1-9][0-9]*$ ]] || PROXER_ROLLBACK_KEEP=2
   keep_settings
-  save_previous_ui
   install_packages
   create_user
   resolve_version
@@ -1019,6 +1041,7 @@ main() {
   use_release_installer
   build_ui
   create_rollback_point
+  install_ui
   install_app
   configure
   set_admin_password
