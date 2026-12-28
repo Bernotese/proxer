@@ -16,7 +16,7 @@ import HostAnalysis from './HostAnalysis'
 import HostConnectionPanel from './HostConnection'
 import ModuleSelector from './ModuleSelector'
 
-const BASELINE_NOTE = 'Off by default on a host, unlike on a VM: the machine was set up before Proxer knew it, and the baseline (SSH settings, automatic updates and so on) would change that. Switch it on when you want that, and run a check first.'
+const BASELINE_NOTE = 'Off by default on a host: the baseline would change how the machine is set up (SSH settings, automatic updates). Run a check first.'
 
 /** #/hosts/new and #/hosts/<name>: the spec of a physical host, its connection, and the applications found on it. */
 export default function HostEditor({ name, addModule, modulesFirst }: { name?: string; addModule?: string; modulesFirst?: boolean }) {
@@ -92,7 +92,7 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
-    if (!name || !await ask(`Remove ${name} from the inventory?\n\nIts spec file, stored module secrets and check results are deleted. The machine itself is not touched: software stays installed, and Proxer’s login stays there until you run “sudo bash bootstrap.sh --remove” on it. Download the bootstrap package first if you no longer have it.${await usageQuestion('machine', name)}`, { action: 'Remove', danger: true })) return
+    if (!name || !await ask(`Remove ${name} from the inventory?\n\nIts spec file, stored module secrets and check results are deleted. The machine is not touched. Proxer’s login stays on it until you run “sudo bash bootstrap.sh --remove” there. Download the bootstrap package first if you no longer have it.${await usageQuestion('machine', name)}`, { action: 'Remove', danger: true })) return
     try {
       const r = await api.deleteHost(name)
       setFlash(`${name} was removed. ${r.note ?? ''}`)
@@ -123,8 +123,8 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
       <ErrorBox error={error} />
       {tickedNote && (!tickedNote.module || host.modules.some((m) => m.id === tickedNote.module)) && <p className="status-line" role="status"><Led tone="busy" />{tickedNote.text}</p>}
       {renaming && name && <RenameMachine name={name} kind="host" onClose={() => setRenaming(false)} />}
-      {limited && canWrite && <p className="muted small">You can change the description and the software. Address, login, DNS names and tags stay with somebody who has access to every machine.</p>}
-      {moved && <div className="warn" role="status">Another address, port or user counts as another machine: after saving, runs leave {name} alone until a new connection check has worked.</div>}
+      {limited && canWrite && <p className="muted small">You can change the description and the software. The rest needs access to every machine.</p>}
+      {moved && <div className="warn" role="status">After saving, runs leave {name} alone until a new connection check has worked.</div>}
       {out?.module_warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
       <div className="stack">
         {!isNew && connection}
@@ -138,25 +138,25 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
             <FormArea readOnly={!canWrite}>
               {tab === 'general' && (
                 <div className="form">
-                  <Field label="Name" hint={isNew ? 'The name in Proxer, shared with the VMs: every machine needs its own. The machine keeps its own host name.' : canRename ? 'To change it, use “Rename…” above.' : undefined}>
+                  <Field label="Name" hint={isNew ? 'The name in Proxer. The machine keeps its own host name.' : canRename ? 'To change it, use “Rename…” above.' : undefined}>
                     <input value={host.name} disabled={!isNew} placeholder="pi-kitchen" onChange={(e) => set({ name: e.target.value.toLowerCase() })} />
                   </Field>
                   <Field label="Description"><input value={host.description} onChange={(e) => set({ description: e.target.value })} /></Field>
-                  <Field label="Address" hint="IP address or DNS name, without port. Give the machine a fixed address, for example a DHCP reservation in your router.">
+                  <Field label="Address" hint="IP address or DNS name, without port. It should not change.">
                     <input className="mono" value={host.address} placeholder="192.168.1.60" onChange={(e) => set({ address: e.target.value.trim() })} />
                   </Field>
                   <div className="row gap">
-                    <Field label="User" hint="The login the bootstrap package sets up, with Proxer’s key and passwordless sudo.">
+                    <Field label="User" hint="The bootstrap package creates it.">
                       <input className="mono" value={host.user} onChange={(e) => set({ user: e.target.value.trim() })} />
                     </Field>
-                    <Field label="SSH port" hint="The port the host’s SSH server listens on.">
+                    <Field label="SSH port">
                       <input type="number" min={1} max={65535} value={host.ssh_port || ''} onChange={(e) => set({ ssh_port: Number(e.target.value) })} onBlur={() => { if (!host.ssh_port) set({ ssh_port: 22 }) }} />
                     </Field>
                   </div>
                   <Field label="Tags" hint="Comma separated. Jobs can pick machines by tag.">
                     <ListInput value={host.tags} onChange={(tags) => set({ tags })} />
                   </Field>
-                  <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). Needs an IP address above. See Network > DNS records.">
+                  <Field label="Further DNS names" hint="Comma separated. Needs an IP address above and a DNS connection.">
                     <ListInput className="mono" value={host.dns_names} placeholder="dns, print.lab.example" onChange={(dns_names) => set({ dns_names })} />
                   </Field>
                   <label className="check"><input type="checkbox" checked={host.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled: runs on all machines include this host</label>

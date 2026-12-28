@@ -1,5 +1,6 @@
 import { OsLogo } from '../components/looks'
 import { ask } from '../components/Confirm'
+import DocsLink from '../components/DocsLink'
 import { useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
@@ -104,7 +105,7 @@ export default function Images({ focus }: { focus?: string }) {
       <header className="page-head">
         <div>
           <h1>Images</h1>
-          <p>Operating systems for new machines. A build turns an image into its template on Proxmox and replaces the one before.</p>
+          <p>Operating systems for new machines, built into templates on Proxmox. <DocsLink to="images" /></p>
         </div>
         {canWrite ? (
           <div className="row gap">
@@ -123,7 +124,7 @@ export default function Images({ focus }: { focus?: string }) {
       {images && images.length === 0 && (
         <Card>
           <Empty title="No images yet" action={canWrite ? <button className="primary" onClick={() => setCatalogOpen(true)}><Icon name="cloud" />Pick one from the hub</button> : undefined}>
-            An image is an OS cloud image (Ubuntu, Debian, …) that Proxer turns into a Proxmox template. Every machine starts from one.
+            Every new VM starts from an image, such as Debian or Ubuntu.
           </Empty>
         </Card>
       )}
@@ -133,7 +134,7 @@ export default function Images({ focus }: { focus?: string }) {
             {h && <HubStateBadge state={h.state} what="image" />}{h?.update && <HubUpdateBadge version={h.update} />}</>} actions={canWrite &&
             <>
               {h?.update && <button onClick={() => setUpdating(img.id)} title="Shows what changes in the definition before anything is written"><Icon name="download" />Update to {h.update}…</button>}
-              <button title="Download the cloud image and build the template from it. An existing template is replaced once the new one is ready; machines made from it are not touched" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
+              <button title="Replaces the template once the new one is ready. Machines made from it are not touched" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
               <button disabled={!fresh} onClick={() => { setEditing(clean(img)); setIsNew(false) }}><Icon name="edit" />Edit</button>
               <button disabled={!fresh} onClick={() => startNew(img, '-custom')} title="A new image with these settings"><Icon name="copy" />Duplicate</button>
               <button className="danger" onClick={() => remove(img.id)}><Icon name="trash" />Remove</button>
@@ -198,7 +199,7 @@ function Catalog({ onClose, onAdded, onUpdate, onCopy }: {
       {!hub && !error && <p className="muted">Reading the hub…</p>}
       {hub && <>
         <HubSources hub={hub} />
-        <p className="muted small">Cloud images the hub describes, each with the version of its definition. Add one as it is, or start your own image from it (another ID, your packages and commands).</p>
+        <p className="muted small">Add one as it is, or start your own image from it.</p>
         {!hub.images.length && <p className="muted">The hub has no images.</p>}
         <div className="catalog-grid">
           {hub.images.map((c) => (
@@ -245,7 +246,7 @@ export function ImageUpdateDialog({ id, onClose, onDone }: { id: string; onClose
       <ErrorBox error={error} />
       {!d && !error && <p className="muted">Reading the hub…</p>}
       {d && <>
-        <p className="muted small">From <code>images/{id}.yaml</code> in the workspace{d.installed ? ` (version ${d.installed.version})` : ''} to the hub's version {d.version}. Node, storage and rebuild schedule are yours and stay. Templates already built are not touched until the next build.</p>
+        <p className="muted small">From <code>images/{id}.yaml</code> in the workspace{d.installed ? ` (version ${d.installed.version})` : ''} to the hub's version {d.version}. Node, storage and rebuild schedule stay yours. The template changes with the next build.</p>
         {d.diff ? <DiffView diff={d.diff} /> : <p className="muted">The definition in the workspace equals the hub's.</p>}
         {modified && (
           <fieldset className="hub-choice">
@@ -337,8 +338,8 @@ function ImageEditor({ image, isNew, taken, onClose, onSaved }: { image: Image; 
               if (!e.target.checked) { set({ appliance: false, packages: ['qemu-guest-agent'], upgrade: true }); return }
               setCloudText(''); setCloudError(null)
               set({ appliance: true, timezone: null, locale: null, remove_packages: [], files: [], commands: [], cloud_config: {}, vm_defaults: { ...d, modules: [] } })
-            }} /> <span>Appliance <span className="muted small">a finished system such as Home Assistant OS: the disk becomes the template as it is. No first boot, no cloud-init, and its machines get no modules and no login from Proxer</span></span></label>
-            <Field label="Web interface" hint="Optional, e.g. http://{address}:8123. The page of a machine then links to it."><input className="mono" value={img.web ?? ''} placeholder="http://{address}:8123" onChange={(e) => set({ web: e.target.value })} /></Field>
+            }} /> <span>Appliance <span className="muted small">a finished system such as Home Assistant OS. Its machines get no login, modules or updates from Proxer</span></span></label>
+            <Field label="Web interface" hint="Optional. The page of a machine then links to it."><input className="mono" value={img.web ?? ''} placeholder="http://{address}:8123" onChange={(e) => set({ web: e.target.value })} /></Field>
             <div className="row gap">
               <Field label="Rebuild schedule (cron)" hint="e.g. 0 4 * * 0 = Sundays 04:00. Empty = manual only."><input className="mono" value={img.schedule ?? ''} onChange={(e) => set({ schedule: e.target.value })} /></Field>
             </div>
@@ -346,14 +347,14 @@ function ImageEditor({ image, isNew, taken, onClose, onSaved }: { image: Image; 
         )}
         {tab === 'build' && (
           <>
-            <p className="muted small">{img.appliance ? 'The template is made without a first boot.' : 'The VM that boots once to build the template.'} Clones keep the machine type and firmware; CPU, memory and disk of each machine are set in its own spec.</p>
+            <p className="muted small">{img.appliance ? 'The template is made without a first boot.' : 'The VM that boots once to build the template.'} Machines keep its machine type and firmware, not its size.</p>
             {!img.appliance && <div className="row gap">
               <Field label="vCPUs"><input type="number" min={1} max={64} value={img.cores ?? 2} onChange={(e) => set({ cores: Number(e.target.value) })} /></Field>
               <Field label="Memory (MB)"><input type="number" min={512} step={512} value={img.memory_mb ?? 2048} onChange={(e) => set({ memory_mb: Number(e.target.value) })} /></Field>
               <Field label="Build disk (GB)" hint="Room for the first upgrade. VMs grow it further."><input type="number" min={2} max={1024} value={img.build_disk_gb ?? 6} onChange={(e) => set({ build_disk_gb: Number(e.target.value) })} /></Field>
             </div>}
             <div className="row gap">
-              <Field label="CPU type" hint="x86-64-v2-AES works on every host; host is fastest but ties VMs to this CPU."><input className="mono" value={img.cpu ?? 'x86-64-v2-AES'} onChange={(e) => set({ cpu: e.target.value })} /></Field>
+              <Field label="CPU type" hint="x86-64-v2-AES works everywhere; host is fastest but ties VMs to this CPU."><input className="mono" value={img.cpu ?? 'x86-64-v2-AES'} onChange={(e) => set({ cpu: e.target.value })} /></Field>
               <Field label="Machine">
                 <select value={img.machine ?? 'q35'} onChange={(e) => set({ machine: e.target.value as Image['machine'] })}><option value="q35">q35 (modern)</option><option value="pc">i440fx (legacy)</option></select>
               </Field>
@@ -379,7 +380,7 @@ function ImageEditor({ image, isNew, taken, onClose, onSaved }: { image: Image; 
               <ListInput value={img.packages} onChange={(packages) => set({ packages })} />
             </Field>
             <Field label="Packages to remove" hint="e.g. snapd, unattended-upgrades"><ListInput value={img.remove_packages ?? []} onChange={(remove_packages) => set({ remove_packages })} /></Field>
-            <Field label="Commands" hint="One shell line each, run as root after the packages. A failing command fails the build (the build VM is kept to look at).">
+            <Field label="Commands" hint="One per line, run as root after the packages. A failing command fails the build.">
               <ListInput className="mono" rows={5} value={img.commands ?? []} placeholder={'curl -fsSL https://get.docker.com | sh\nsystemctl disable --now motd-news.timer'} onChange={(commands) => set({ commands })} />
             </Field>
             <div>
@@ -398,14 +399,14 @@ function ImageEditor({ image, isNew, taken, onClose, onSaved }: { image: Image; 
                 </div>
               ))}
             </div>
-            <Field label="Extra cloud-config (JSON)" hint={cloudError ?? 'Further cloud-init keys, e.g. {"apt": {...}} or {"ntp": {"enabled": true}}. runcmd, packages and write_files are added to the ones above.'}>
+            <Field label="Extra cloud-config (JSON)" hint={cloudError ?? 'Further cloud-init keys. runcmd, packages and write_files are added to the ones above.'}>
               <textarea className="mono" rows={5} value={cloudText} spellCheck={false} placeholder='{"ntp": {"enabled": true}}' onChange={(e) => setCloudText(e.target.value)} />
             </Field>
           </>
         )}
         {tab === 'machines' && (
           <>
-            <p className="muted small">A new machine that picks this image starts with these values in the editor. Each machine can still change them.</p>
+            <p className="muted small">What a new machine with this image starts with. Each can change it.</p>
             <div className="row gap">
               <Field label="vCPUs"><input type="number" min={1} value={d.cores ?? ''} placeholder="2" onChange={(e) => setD({ cores: e.target.value ? Number(e.target.value) : null })} /></Field>
               <Field label="Memory (MB)"><input type="number" min={128} step={512} value={d.memory_mb ?? ''} placeholder="2048" onChange={(e) => setD({ memory_mb: e.target.value ? Number(e.target.value) : null })} /></Field>
@@ -423,7 +424,7 @@ function ImageEditor({ image, isNew, taken, onClose, onSaved }: { image: Image; 
         )}
         {tab === 'preview' && (
           <>
-            <p className="muted small">The cloud-init vendor data of the build, as Proxer writes it into the snippets storage. Nothing is saved.</p>
+            <p className="muted small">The cloud-init data of the build. Nothing is saved.</p>
             <ErrorBox error={previewError} />
             {preview === null && !previewError ? <p className="muted">Rendering…</p> : preview && <CodeBlock code={preview} />}
           </>

@@ -24,6 +24,7 @@ import ServiceChecks from '../components/ServiceChecks'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import GlideTabs from '../components/GlideTabs'
 import { DataDisksEditor } from '../components/DiskLayout'
+import DocsLink from '../components/DocsLink'
 import SubnetPick from '../components/SubnetPick'
 import { VolumesEditor } from '../components/VolumesEditor'
 import { describeDisk, describeVolume } from '../diskLayout'
@@ -257,8 +258,8 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
         // A field the API refuses: the save would be refused with the same words, so they are said now.
         if (invalid) throw new Error(invalid)
         // No answer: nobody knows whether this save means a replace. That is said, and the person decides.
-        if (!now && !await ask(`Proxer could not ask Proxmox what this change does to ${vm.name}, so whether it replaces the ${noun} is unknown.\n\nThe save itself changes nothing on Proxmox. If the change does mean a replace, the next rollout with “Allow replacing” ticked destroys the ${noun} and builds it again from the ${source}: all data on its disks is lost. The rollout page shows the plan before anything is applied.`, { action: 'Save anyway', title: 'Save without the check?' })) return
-        if (now?.replace.length && !await ask(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nThe save itself changes nothing on Proxmox. The next rollout with “Allow replacing” ticked destroys ${noun} ${now.vmid ?? ''} and builds it again from the ${source}: all data on its disks is lost. Without that tick, “Roll out” and “Infrastructure only” fail for this machine; “Software only” still runs.`, { action: 'Save anyway', title: `Save ${vm.name} although it is replaced?` })) return
+        if (!now && !await ask(`Proxer could not ask Proxmox what this change does to ${vm.name}, so it may replace the ${noun}.\n\nIf it does, the next rollout with “Allow replacing” ticked destroys the ${noun} and builds it again: all data on its disks is lost. Saving alone changes nothing on Proxmox, and the rollout page shows the plan first.`, { action: 'Save anyway', title: 'Save without the check?' })) return
+        if (now?.replace.length && !await ask(`Saving this means ${vm.name} is replaced: ${replaceText(now.replace)}.\n\nSaving alone changes nothing on Proxmox. The next rollout with “Allow replacing” ticked destroys ${noun} ${now.vmid ?? ''} and builds it again from the ${source}: all data on its disks is lost. Without that tick, “Roll out” and “Infrastructure only” fail for this machine; “Software only” still runs.`, { action: 'Save anyway', title: `Save ${vm.name} although it is replaced?` })) return
       }
       const r = isNew ? await api.createVm(vm) : await api.saveVm(vm)
       keepSizes(r.vm); setSecretsSet(r.secrets_set); setEffective(r.modules_effective ?? []); setImpactTick((n) => n + 1)
@@ -281,7 +282,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
     } catch (e) { setError((e as Error).message) }
   }
   const manage = async () => {
-    if (!vm.vmid || !await ask(`Let Proxer manage ${noun} ${vm.vmid} (${vm.name})?\n\nThis adds the ${ct ? 'tags “proxer” and “proxer-ct”' : 'tag “proxer”'} to the ${noun} on Proxmox, nothing else. From then on “Roll out” and “Infrastructure only” change the ${noun} to match this spec (review the plan on the rollout page first), modules and updates can run on the guest, and the ${noun} can be stopped or destroyed from Proxer.\n\nTo take it back, remove the tag in Proxmox.`, { action: 'Let Proxer manage' })) return
+    if (!vm.vmid || !await ask(`Let Proxer manage ${noun} ${vm.vmid} (${vm.name})?\n\nThis adds the ${ct ? 'tags “proxer” and “proxer-ct”' : 'tag “proxer”'} to the ${noun} on Proxmox, nothing else. From then on rollouts change the ${noun} to match this spec (review the plan first), modules and updates can run on it, and it can be stopped or destroyed from Proxer.\n\nTo take it back, remove the tag in Proxmox.`, { action: 'Let Proxer manage' })) return
     setError(null)
     try { await api.manageVm(vm.name, vm.vmid); setImpactTick((n) => n + 1) } catch (e) { setError((e as Error).message) }
   }
@@ -353,7 +354,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
           {!isNew && <RunButtons target={vm.name} />}
           {!isNew && allMachines && <button title="A new machine with the same settings, without its data" onClick={() => go(`/vms/new/${encodeURIComponent(vm.name)}`)}>Duplicate</button>}
           {!isNew && allMachines && <button disabled={dirty} title={dirty ? 'Save or drop your changes first' : 'Another name, everywhere at once'} onClick={() => setRenaming(true)}>Rename…</button>}
-          {can(name, 'delete') && !isNew && <button className="danger" title="Remove the machine from the spec. It stays on Proxmox until it is destroyed from the rollout page." onClick={remove}>Remove</button>}
+          {can(name, 'delete') && !isNew && <button className="danger" title="Out of the spec. It stays on Proxmox until a rollout destroys it." onClick={remove}>Remove</button>}
           {isNew && <button onClick={() => go('/machines')}>Cancel</button>}
           {!canWrite ? <ReadOnlyNote role={role} />
             : !isNew && <button className="primary" disabled={saving} title={`${MOD}+Enter`} onClick={() => save()}>{saving ? 'Saving…' : saved ? savedLabel(lastSave?.pending) : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
@@ -366,12 +367,11 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
       {renaming && <RenameMachine name={vm.name} kind={ct ? 'container' : 'vm'} onClose={() => setRenaming(false)} />}
       {notes.length > 0 && <div className="stack-gap"><Card title="Before you save the copy"><ul className="plain-list">{notes.map((n) => <li key={n}>{n}</li>)}</ul></Card></div>}
       {warnings.map((w) => <div key={w} className="warn small" style={{ marginBottom: 14 }}>{w}</div>)}
-      {limited && canWrite && <p className="muted small">You can change the size, the disks, the image and the software. Name, VM ID, network, login and tags stay with somebody who has access to every machine.</p>}
+      {limited && canWrite && <p className="muted small">You can change size, disks, image and software. The rest needs access to every machine.</p>}
       {planNow && (!isNew || review) && impactState === 'unknown' && (
         <div className="warn stack-tight" role="alert" style={{ marginBottom: 14 }}>
           <span>
-            <strong>Effect unknown.</strong> Proxer could not read the plan for this machine from Proxmox, so it cannot say whether
-            {dirty ? ' saving this change' : ' the saved spec'} replaces the {noun}. Nothing is ruled out until the check works.
+            <strong>Effect unknown.</strong> Proxmox did not answer, so{dirty ? ' saving this change' : ' the saved spec'} may replace the {noun}, with all data on its disks.
           </span>
           <span>{checkAgain}</span>
         </div>
@@ -390,17 +390,17 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
           <Icon name="alert" />
           <span>
             <strong>{dirty ? `Saving this change means the ${noun} is replaced` : 'This machine is waiting to be replaced'}: {replaceText(replaces)}.</strong>{' '}
-            An existing {noun} cannot change its {replaces.map((c) => c.field).join(' or ')} in place. The next rollout with “Allow replacing” ticked destroys {noun} {impact?.vmid} and builds it again from the {source}, then the modules run again. <strong>All data on its disks is lost.</strong>{' '}
-            Without that tick, “Roll out” and “Infrastructure only” fail for this machine; “Software only” still runs. To keep the {noun}, {dirty ? 'set the value back before saving' : 'set the value back, or adopt it from the drift list'}.
+            The next rollout with “Allow replacing” ticked destroys {noun} {impact?.vmid} and builds it again from the {source}. <strong>All data on its disks is lost.</strong>{' '}
+            Without that tick, “Roll out” and “Infrastructure only” fail for this machine; “Software only” still runs. To keep the {noun}, {dirty ? 'set the value back before saving' : 'set the value back, or adopt it from the drift list'}. <DocsLink to="replace" />
           </span>
         </div>
       )}
       {vm.imported && (
         <div className="warn stack-tight" role="status" style={{ marginBottom: 14 }}>
-          <span><strong>Imported from Proxmox.</strong> Proxer did not build this {noun}: it has no {source}, and Proxer never replaces or rebuilds it.</span>
+          <span><strong>Imported from Proxmox.</strong> Proxer never replaces or rebuilds this {noun}. <DocsLink to="manage" /></span>
           {impact?.unmanaged && (
             <>
-              <span><strong>Not managed yet:</strong> the {noun} does not carry the tag <code>{ct ? 'proxer-ct' : 'proxer'}</code>, so Proxer only reads it. Rollouts, modules, updates and power actions leave it alone.</span>
+              <span><strong>Not managed yet:</strong> without the tag <code>{ct ? 'proxer-ct' : 'proxer'}</code> Proxer only reads it.</span>
               {admin
                 ? <span><button onClick={manage} title="Adds Proxer’s tag on Proxmox. Nothing else changes until the next rollout.">Let Proxer manage this {noun}…</button></span>
                 : <span className="muted small">Only an admin can hand the {noun} over to Proxer.</span>}
@@ -446,8 +446,8 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
                     <button type="button" role="radio" aria-checked={ct} className={ct ? 'active' : ''} onClick={() => setType('container')}>Container (LXC)</button>
                   </div>
                   <span className="field-hint">{ct
-                    ? 'Shares the kernel of the Proxmox host: starts in seconds and needs little memory. Always unprivileged. Cannot be changed later.'
-                    : 'Has its own kernel and is fully separated from the host. Cannot be changed later.'}</span>
+                    ? 'Shares the kernel of the host, needs little memory. Cannot be changed later.'
+                    : 'Has its own kernel. Cannot be changed later.'}</span>
                 </div>
               )}
               <Field label="Name" hint={isNew ? nameError && vm.name ? nameError : 'Hostname and file name.' : allMachines ? 'To change it, use “Rename…” above.' : undefined}>
@@ -459,18 +459,18 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
               </Field>
               {ct ? (
                 <Field label="Template" hint={vm.imported ? 'Not used: this container was imported from Proxmox.' : exists
-                  ? 'Changing the template of an existing container replaces it: it is destroyed and made again (only with “Allow replacing”), and the data on its disks is lost.'
+                  ? 'Another template replaces the container: all data on its disks is lost.'
                   : templates && !templates.ok ? `Proxmox did not list its templates: ${templates.error}`
-                    : 'A system template of Proxmox. Proxer downloads it when the first container needs it.'}>
+                    : 'A system template of Proxmox, downloaded when needed.'}>
                   <select value={vm.image} disabled={!!vm.imported} onChange={(e) => set({ image: e.target.value })}>
                     {(templates?.templates ?? []).map((t) => <option key={t.id} value={t.id}>{t.id} ({t.version}{t.downloaded ? ', downloaded' : ''})</option>)}
                     {!templates?.templates.some((t) => t.id === vm.image) && <option value={vm.image}>{vm.image}{templates?.ok && !vm.imported ? ' (not offered by Proxmox)' : ''}</option>}
                   </select>
                 </Field>
               ) : <Field label="Image" hint={vm.imported ? 'Not used: this VM was imported from Proxmox, not built from an image.' : exists
-                ? 'Changing the image of an existing VM replaces it: the VM is destroyed and built again from the new image (only with “Allow replacing”), and the data on its disk is lost.'
+                ? 'Another image replaces the VM: all data on its disks is lost.'
                 : noImage ? <>There is no image yet. Add and build one under <a href="#/images">Images</a> first.</>
-                  : 'New machines are cloned from the newest template of this image. Build images under Images.'}>
+                  : 'An image has to be built once, under Images.'}>
                 <select value={vm.image} disabled={!!vm.imported} onChange={(e) => pickImage(e.target.value)}>
                   {images.map((i) => (
                     <option key={i.id} value={i.id}>{i.name}{i.versions.length ? ` (template #${i.versions[0].vmid})` : ' (not built yet)'}</option>
@@ -481,10 +481,10 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
               </Field>}
               {!ct && vm.imported && (
                 <label className="check"><input type="checkbox" checked={!!vm.appliance} onChange={(e) => set({ appliance: e.target.checked || null, ...(e.target.checked ? { modules: [] } : {}) })} />
-                  <span>Appliance <span className="muted small">a finished system such as Home Assistant OS: Proxer runs and backs it up, but never logs in to it. No modules, no updates from Proxer</span></span></label>
+                  <span>Appliance <span className="muted small">a finished system such as Home Assistant OS. Proxer never logs in to it: no modules, no updates</span></span></label>
               )}
               {appliance && !vm.imported && (
-                <p className="muted small" role="note"><strong>An appliance:</strong> Proxer creates, starts, stops, backs up and deletes this VM, and leaves the system in it alone. There is no login, no modules and no updates from Proxer; you set it up in its own web interface.</p>
+                <p className="muted small" role="note"><strong>An appliance:</strong> no login, modules or updates from Proxer. You set it up in its own web interface. <DocsLink to="appliances" /></p>
               )}
 
               <div className="field">
@@ -502,7 +502,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
                     <span className="muted small">{size ? 'Set cores, memory and disk yourself' : `${vm.cores} vCPU · ${gb(vm.memory_mb)} · ${vm.disk.size_gb} GB disk`}</span>
                   </button>
                 </div>
-                {exists && <span className="field-hint">A disk only grows. A size with a smaller disk changes cores and memory and keeps the disk; a disk set below {savedBoot} GB by hand is an error in the plan.</span>}
+                {exists && <span className="field-hint">A disk only grows: less than {savedBoot} GB is refused. A smaller size keeps the disk.</span>}
               </div>
               {!size && (
                 <>
@@ -513,7 +513,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
               )}
               <Field label="Storage" hint={exists
                 ? vm.imported ? `Where the ${ct ? 'root' : 'boot'} disk is. Not applied: an imported ${noun} is never moved or replaced.`
-                  : `Empty = the disk stays where it is (new machines: ${settings.default_storage}). Naming another storage than the one the disk is on replaces the ${noun}: destroyed and built again (only with “Allow replacing”), the data on its disk is lost.`
+                  : `Empty = stays where it is. Another storage replaces the ${noun}: all data on its disks is lost.`
                 : `Default: ${settings.default_storage}`}>
                 <input list="pve-storages" value={vm.disk.storage ?? ''} placeholder={settings.default_storage} onChange={(e) => set({ disk: { ...vm.disk, storage: e.target.value || null } })} />
               </Field>
@@ -522,25 +522,22 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
                   <div className="field">
                     <span className="field-label">Volumes</span>
                     <span className="field-hint">
-                      Further disks of the container, each mounted at one place, e.g. /var/lib/docker or /srv. Proxmox formats and mounts them; no module is needed.
-                      {exists ? ' Volumes only grow, and one you remove here stays on the container with its data.' : ''}
+                                            Further disks, each mounted at one path such as /srv.{exists ? ' They only grow. One you remove here stays on the container.' : ''} <DocsLink to="volumes" />
                     </span>
                     <VolumesEditor volumes={options.volumes} onChange={(volumes) => setOptions({ volumes })} defaultStorage={settings.default_storage}
                       saved={exists ? savedVolumes : {}} />
                   </div>
-                  <Field label="Swap (MB)" hint="Swap of the host the container may use on top of its memory. 0 = none.">
+                  <Field label="Swap (MB)" hint="On top of the memory. 0 = none.">
                     <input type="number" min={0} step={128} value={options.swap_mb} onChange={(e) => setOptions({ swap_mb: Number(e.target.value) })} />
                   </Field>
-                  <label className="check"><input type="checkbox" checked={options.nesting} onChange={(e) => setOptions({ nesting: e.target.checked })} /> <span>Nesting <span className="muted small">needed by Docker and by the systemd of current Debian and Ubuntu; a change takes effect with the next restart</span></span></label>
+                  <label className="check"><input type="checkbox" checked={options.nesting} onChange={(e) => setOptions({ nesting: e.target.checked })} /> <span>Nesting <span className="muted small">needed by Docker and current systemd; counts after the next restart</span></span></label>
                 </>
               )}
               {!ct && !vm.imported && !appliance && (
                 <div className="field">
                   <span className="field-label">Data disks</span>
                   <span className="field-hint">
-                    Further disks next to the boot disk, with their partitions, file systems and mount points, e.g. one for /var/lib/docker or /var/log.
-                    A rollout adds them on Proxmox, the module <a href="#/modules/disks">disks</a> (put it in the baseline or on the machine) sets them up on the guest.
-                    {exists ? ' Nothing is ever formatted again or deleted: disks only grow, and a disk or partition you remove here stays where it is.' : ''}
+                                        Set up on the guest by the module <a href="#/modules/disks">disks</a>, which the machine or the baseline needs.{exists ? ' Disks only grow. What you remove here stays with its data.' : ''} <DocsLink to="dataDisks" />
                   </span>
                   <NeedsModule id="disks" onInstalled={() => api.modules().then(setCatalog).catch(() => {})}>Data disks are partitioned, formatted and mounted on the guest by the module disks.</NeedsModule>
                   <DataDisksEditor disks={vm.disks ?? []} onChange={(disks) => set({ disks })} defaultStorage={settings.default_storage}
@@ -549,15 +546,15 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
               )}
               <div className="row gap">
                 <Field label="Node" hint={exists
-                  ? `Default: ${settings.default_node}. Changing the node replaces the ${noun}: it is destroyed and built again on the other node (only with “Allow replacing”, the data on its disk is lost).`
+                  ? `Default: ${settings.default_node}. Another node replaces the ${noun}: all data on its disks is lost.`
                   : `Default: ${settings.default_node}`}>
                   <input value={vm.node ?? ''} placeholder={settings.default_node} onChange={(e) => set({ node: e.target.value || null })} />
                 </Field>
-                <Field label={ct ? 'Container ID' : 'VM ID'} hint={exists ? 'Fixed: this machine exists on Proxmox. Another ID would create a second one and leave this one behind.' : 'Empty = next free ID'}>
+                <Field label={ct ? 'Container ID' : 'VM ID'} hint={exists ? 'Fixed, because the machine exists on Proxmox.' : 'Empty = next free ID'}>
                   <input type="number" value={vm.vmid ?? ''} disabled={exists} onChange={(e) => set({ vmid: e.target.value ? Number(e.target.value) : null })} />
                 </Field>
               </div>
-              <Field label="Tags" hint="Comma separated. Shown as tags in Proxmox; 'proxer' is always added (and 'proxer-ct' on a container).">
+              <Field label="Tags" hint="Comma separated. Proxmox shows them too.">
                 <ListInput value={vm.tags} onChange={(tags) => set({ tags })} />
               </Field>
               <label className="check"><input type="checkbox" checked={vm.started} onChange={(e) => set({ started: e.target.checked })} /> Running</label>
@@ -569,19 +566,19 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
             <div className="form">
               <h2>Network</h2>
               <NetworkCards nets={vm.networks} bridges={bridges} defaultBridge={settings.default_bridge} container={ct} dhcpOnly={appliance && !vm.imported} onChange={(networks) => set({ networks })} />
-              <Field label="Further DNS names" hint="Comma separated, next to the name a DNS connection builds (name.zone). “git” becomes git.<zone> on every DNS connection that covers this machine; a full name like git.lab.example is used by the connection with that zone. See Network > DNS.">
+              <Field label="Further DNS names" hint="Comma separated. “git” becomes git.<zone>; a full name works too. Needs a DNS connection.">
                 <ListInput className="mono" value={vm.dns_names ?? []} placeholder="git, shop.lab.example" onChange={(dns_names) => set({ dns_names })} />
               </Field>
               {!appliance && <><h2 className="form-section">Access</h2>
               <div className="row gap">
-                <Field label="User" hint={ct ? 'Created by Proxer over SSH after the first start; Proxer connects as this user. A later change is not applied to an existing container.' : 'Created by cloud-init; Proxer connects as this user over SSH.'}>
+                <Field label="User" hint={ct ? 'Proxer connects as this user. Not changed on an existing container.' : 'Proxer connects as this user.'}>
                   <input value={vm.user} onChange={(e) => set({ user: e.target.value })} />
                 </Field>
-                <Field label="SSH port" hint="The port Proxer connects to. Change it only after the ssh module made sshd listen there.">
+                <Field label="SSH port" hint="Change it only after the ssh module made sshd listen there.">
                   <input type="number" min={1} max={65535} value={vm.ssh_port ?? 22} onChange={(e) => set({ ssh_port: Number(e.target.value) || 22 })} />
                 </Field>
               </div>
-              <Field label="SSH public keys" hint={`${settings.default_ssh_keys.length ? 'Empty = keys from Settings.' : 'One per line. Proxer’s own key is always added.'}${ct ? ' Set when the container is created; a later change is not applied to it.' : ''}`}>
+              <Field label="SSH public keys" hint={`${settings.default_ssh_keys.length ? 'Empty = keys from Settings.' : 'One per line. Proxer’s own key is always added.'}${ct ? ' Not changed on an existing container.' : ''}`}>
                 <SshKeysInput value={vm.ssh_keys} onChange={(ssh_keys) => set({ ssh_keys })} />
               </Field></>}
             </div>
@@ -602,8 +599,8 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
               <div>
                 <h2>What happens on Proxmox</h2>
                 <p className="muted small review-note">
-                  {isNew ? 'Saving writes the spec file and commits it. Nothing changes on Proxmox until you roll out.'
-                    : 'The plan for the machine as edited here, with what is saved and not rolled out yet. Save first: the rollout works from the saved spec.'}
+                  {isNew ? 'Nothing changes on Proxmox until you roll out.'
+                    : 'The plan for the machine as edited here. Save before you roll out.'}
                 </p>
                 {nameError && isNew ? <p className="warn-text">{nameError}</p>
                   : impactState === 'invalid' ? <p className="bad-text" role="alert">Fix this first, then the plan is read: {checked?.invalid}</p>
@@ -616,7 +613,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
                 <p className="review-mods">
                   {baselineOn && baseline!.modules.map((b) => <span key={`b-${moduleKey(b)}`} className="chip">{moduleName(b)} <span className="muted">baseline</span></span>)}
                   {vm.modules.map((m) => <span key={moduleKey(m)} className="chip">{moduleName(m)}</span>)}
-                  {appliance && <span className="muted">Nothing: an appliance is started as its {vm.imported ? 'owner' : 'image'} made it. You set it up in its own interface.</span>}
+                  {appliance && <span className="muted">Nothing: you set an appliance up in its own interface.</span>}
                   {!appliance && !baselineOn && vm.modules.length === 0 && <span className="muted">No modules: the machine is created and left as the {source} made it.</span>}
                 </p>
               </div>
@@ -819,7 +816,7 @@ function NetworkCards({ nets, bridges, defaultBridge, container, dhcpOnly, onCha
               <input type="number" min={1} max={4094} value={n.vlan ?? ''} onChange={(e) => put(i, { vlan: e.target.value ? Number(e.target.value) : null })} />
             </Field>
           </div>
-          {dhcpOnly ? <p className="muted small">The address comes from DHCP. For a fixed one reserve it in your router, or set it in the system itself.</p> : <div className="segmented">
+          {dhcpOnly ? <p className="muted small">The address comes from DHCP. For a fixed one, reserve it in your router.</p> : <div className="segmented">
             {(['dhcp', 'static'] as const).map((m) => (
               <button key={m} className={n.mode === m ? 'active' : ''}
                 // switching to DHCP drops the hidden static values, so they cannot block saving

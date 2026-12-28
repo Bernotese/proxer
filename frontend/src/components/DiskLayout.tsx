@@ -81,7 +81,7 @@ export function DataDisksEditor({ disks, onChange, defaultStorage, existing = 0,
                   put(i, { partitions: [...parts, emptyPartition()] })
                 }}>Add partition</button>
               <span className="muted small">
-                {d.partitions.length === 0 ? 'Without partitions the disk is attached and left as it is: set it up yourself or with your own module.'
+                {d.partitions.length === 0 ? 'Without partitions the disk is only attached: set it up yourself.'
                   : last >= 0 && d.partitions[last].size_gb == null ? 'The last partition takes the rest and grows with the disk.'
                     : free > 0 ? `${free} GB of the disk are not used.` : 'The last partition grows with the disk.'}
               </span>

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import GoodToKnow from '../components/GoodToKnow'
 import { Badge, Card, ErrorBox, Led, Field, Modal } from '../components/ui'
 import { followJob } from '../followJob'
@@ -110,8 +111,8 @@ export default function Updates() {
               {all.length > 0 && !facts.length && !partly && <span className="fact"><Led tone="ok" />nothing pending</span>}
             </span>}
           </div>
-          <p className="muted">What is newer in the hub, and what waits on each machine. Nothing is installed until you update.</p>
-          {auto === false && <p className="muted small">Nothing looks for updates by itself: the numbers are from the last check by hand. Switch it on under <a href="#/checks">Checks</a>.</p>}
+          <p className="muted">Nothing is installed until you update. <DocsLink to="updates" /></p>
+          {auto === false && <p className="muted small">Nothing looks for updates by itself. Switch it on under <a href="#/checks">Checks</a>.</p>}
         </div>
         <div className="row gap center">
           {checking && <span className="muted small">Checking{checking.target ? ` ${checking.target}` : ''}… <a href={`#/jobs/${checking.job}`}>log</a>
@@ -211,7 +212,7 @@ export function NasUpdatesCard() {
           </tbody>
         </table></div>
       )}
-      {n > 0 && <p className="muted small">Install it in the web interface of the NAS: Proxer only shows it. Machines with shares on the NAS lose them while it restarts.</p>}
+      {n > 0 && <p className="muted small">Install it in the web interface of the NAS. Machines lose their shares while it restarts.</p>}
     </Card>
   )
 }
@@ -424,13 +425,13 @@ function StagedDialog({ pilots, machines, reports, onClose }: { pilots: string[]
     <Modal className="upd-modal" title="Update all machines, staged" onClose={onClose}>
       <ErrorBox error={error} />
       <div className="stack">
-        <p className="muted small">The pilot is updated first. Proxer then asks it until its services are up again: the system has finished starting, no unit failed that was fine before, and every container that ran before runs again. Only then the other machines follow, one by one, each with the same check. The first machine that fails stops the run, and the machines after it are not touched.</p>
-        <Field label="Pilot machine" hint="A machine whose failure hurts least, for example a test machine">
+        <p className="muted small">The pilot goes first. The others follow one by one, each once the services of the one before are up again. The first failure stops the run. <DocsLink to="stagedUpdate" /></p>
+        <Field label="Pilot machine" hint="A machine whose failure hurts least">
           <select value={pilot} onChange={(e) => setPilot(e.target.value)}>
             {pilots.map((p) => <option key={p} value={p}>{p}{pending(reports[p]) ? ` (${pending(reports[p])} pending)` : ''}</option>)}
           </select>
         </Field>
-        <Field label="Health check (seconds)" hint="How long a machine may take until its services are up again (10 to 1800)">
+        <Field label="Health check (seconds)" hint="Until its services are up again, 10 to 1800">
           <input type="number" min={10} max={1800} value={timeout} onChange={(e) => setTimeout_(Number(e.target.value))} />
         </Field>
         <div>
@@ -439,7 +440,7 @@ function StagedDialog({ pilots, machines, reports, onClose }: { pilots: string[]
         </div>
         <label className="check"><input type="checkbox" checked={apt} onChange={(e) => setApt(e.target.checked)} /> <span>apt packages <span className="muted small">(<code>apt-get upgrade --with-new-pkgs</code>)</span></span></label>
         <label className="check"><input type="checkbox" checked={docker} onChange={(e) => setDocker(e.target.checked)} /> <span>Docker compose stacks <span className="muted small">(every stack: <code>docker compose pull</code> + <code>up -d</code>)</span></span></label>
-        <label className="check"><input type="checkbox" checked={reboot} onChange={(e) => setReboot(e.target.checked)} /> <span>Reboot if required afterwards <span className="muted small">(without it a new kernel is not running yet, and the health check cannot see what it would break)</span></span></label>
+        <label className="check"><input type="checkbox" checked={reboot} onChange={(e) => setReboot(e.target.checked)} /> <span>Reboot if required afterwards <span className="muted small">(without it a new kernel is neither running nor checked)</span></span></label>
       </div>
       <div className="row gap" style={{ marginTop: 16, justifyContent: 'flex-end' }}>
         <button onClick={onClose}>Cancel</button>

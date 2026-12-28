@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { CopyCode } from '../components/CopyCode'
+import DocsLink from '../components/DocsLink'
 import { Icon } from '../components/icons'
 import SoftwareButtons from '../components/SoftwareButtons'
 import { Badge, Card, ErrorBox, Led } from '../components/ui'
@@ -55,7 +56,7 @@ export default function HostConnectionPanel({ out, dirty, support, onChange }: {
   )
   const bootstrap = host && !everywhere ? null : host
     ? <Bootstrap host={host} busy={busy === 'bootstrap'} dirty={unsaved} onDownload={download} />
-    : <p className="muted small">Available once the host is saved: a small archive with a script that sets up Proxer’s login on the machine.</p>
+    : <p className="muted small">A script that sets up Proxer’s login. Available once the host is saved.</p>
 
   return (
     <Card className="host-card" title={<span className="row gap center"><Led tone={busy === 'check' ? 'busy' : st.tone} />Connection: {busy === 'check' ? 'checking…' : st.text}</span>}
@@ -86,7 +87,7 @@ export default function HostConnectionPanel({ out, dirty, support, onChange }: {
           </Step>
           <Step n={2} title="Run the bootstrap package on the host">{bootstrap}</Step>
           <Step n={3} title="Check the connection">
-            <p className="muted small">Proxer logs in once as <code>{host?.user ?? 'proxer'}</code> and reads distribution, architecture and hardware. It changes nothing and looks at no application. Until this has worked once, runs leave the host alone.</p>
+            <p className="muted small">Logs in once as <code>{host?.user ?? 'proxer'}</code> and changes nothing. Until this has worked, runs leave the host alone.</p>
             {host && checkButton(!dirty)}
           </Step>
         </ol>
@@ -95,7 +96,7 @@ export default function HostConnectionPanel({ out, dirty, support, onChange }: {
         <div className="host-keys">
           <div className="field-label">Host key Proxer remembers</div>
           {c.fingerprints.map((f) => <code key={f} className="small">{f}</code>)}
-          <p className="muted small">Compare it with the fingerprints the bootstrap script prints at the end. If they differ, another machine is answering. To print it on the host again:</p>
+          <p className="muted small">If it differs from what the bootstrap script printed, another machine is answering. To print it again on the host:</p>
           <CopyCode text="ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" />
           {everywhere && <button className="danger" disabled={busy !== null} title="After the machine was reinstalled: trust its new key at the next login" onClick={forget}>Forget host key…</button>}
         </div>
@@ -133,9 +134,9 @@ function Bootstrap({ host, busy, dirty, onDownload }: { host: Host; busy: boolea
   const target = host.address.includes(':') ? `[${host.address}]` : host.address
   return (
     <div className="stack tight">
-      <p className="muted small">Contains a script, a README and Proxer’s public key, no secret. The script creates the user <code>{host.user}</code> with that key and passwordless sudo; it installs <code>openssh-server</code> and <code>sudo</code> only if they are missing.</p>
+      <p className="muted small">Its script creates the user <code>{host.user}</code> with Proxer’s public key and passwordless sudo. <DocsLink to="bootstrap" /></p>
       <div><button disabled={busy || !!dirty} title={dirty} onClick={onDownload}><Icon name="download" />{busy ? 'Preparing…' : 'Download bootstrap package'}</button></div>
-      <Cmd what="Copy it to the host, with a login you already have there (or use a USB stick)"><CopyCode text={`scp ${host.ssh_port !== 22 ? `-P ${host.ssh_port} ` : ''}${folder}.tar.gz YOUR-LOGIN@${target}:`} /></Cmd>
+      <Cmd what="Copy it to the host, with a login you have there"><CopyCode text={`scp ${host.ssh_port !== 22 ? `-P ${host.ssh_port} ` : ''}${folder}.tar.gz YOUR-LOGIN@${target}:`} /></Cmd>
       <Cmd what="On the host: unpack it"><CopyCode text={`tar xzf ${folder}.tar.gz && cd ${folder}`} /></Cmd>
       <Cmd what="Show what it would do, without changing anything"><CopyCode text="sudo bash bootstrap.sh --check" /></Cmd>
       <Cmd what="Set up the login (running it again is safe)"><CopyCode text="sudo bash bootstrap.sh" /></Cmd>
