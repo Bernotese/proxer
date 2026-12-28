@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ask } from '../components/Confirm'
+import LoginFixedHint from '../components/LoginFixedHint'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote, Led } from '../components/ui'
 import { useRole } from '../me'
@@ -35,6 +36,7 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const lastSave = useLastSave()
+  const loginFixed = !!out?.login_fixed && out.host.address === host?.address
   const [renaming, setRenaming] = useState(false)
   const { can, canWrite: canRename, limited, role } = useRole()
   const canWrite = can(name)
@@ -146,8 +148,8 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
                     <input className="mono" value={host.address} placeholder="192.168.1.60" onChange={(e) => set({ address: e.target.value.trim() })} />
                   </Field>
                   <div className="row gap">
-                    <Field label="User" hint="The bootstrap package creates it.">
-                      <input className="mono" value={host.user} onChange={(e) => set({ user: e.target.value.trim() })} />
+                    <Field label="User" hint={loginFixed ? <LoginFixedHint /> : 'The bootstrap package creates it.'}>
+                      <input className="mono" value={host.user} disabled={loginFixed} onChange={(e) => set({ user: e.target.value.trim() })} />
                     </Field>
                     <Field label="SSH port">
                       <input type="number" min={1} max={65535} value={host.ssh_port || ''} onChange={(e) => set({ ssh_port: Number(e.target.value) })} onBlur={() => { if (!host.ssh_port) set({ ssh_port: 22 }) }} />

@@ -244,6 +244,21 @@ class OpenChanges:
             # Not known yet, and Proxmox differs: what it has now is what was rolled out.
             e["infra"] = json.loads(json.dumps({**want, **{c.field: c.current for c in changes if c.field}}))
 
+    def login_fixed(self, m: Machine) -> tuple[bool, str | None]:
+        """Whether Proxer's login on this machine is settled, and the user name it was rolled out with where that is
+        known. Settled = the account is there and Proxer works through it: another name in the spec makes no account,
+        it only locks Proxer out. Not settled: a machine that does not exist yet, an imported one no run has worked on
+        (its user may simply be the wrong one), a host that is not connected, and an appliance, which has no login."""
+        if isinstance(m, Host):
+            return self.store.host_connected(m), None
+        with self._lock:
+            e = self._load().get(m.name) or {}
+        if m.appliance or not m.vmid or e.get("exists") is False or e.get("unmanaged"):
+            return False, None
+        if not e.get("guest") and (m.imported or not e.get("infra")):
+            return False, None
+        return True, (e.get("infra") or {}).get("ciuser")
+
     # --- read by the API --------------------------------------------------------------------------
     def report(self, only: Collection[str] | None = None) -> dict[str, Any]:
         """{count, machines: [{name, kind: new|changed|removed, type, changes: [...]}]}. A change is

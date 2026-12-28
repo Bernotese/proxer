@@ -25,6 +25,7 @@ import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import GlideTabs from '../components/GlideTabs'
 import { DataDisksEditor } from '../components/DiskLayout'
 import DocsLink from '../components/DocsLink'
+import LoginFixedHint from '../components/LoginFixedHint'
 import SubnetPick from '../components/SubnetPick'
 import { VolumesEditor } from '../components/VolumesEditor'
 import { describeDisk, describeVolume } from '../diskLayout'
@@ -62,6 +63,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
   const [address, setAddress] = useState<string | null>(null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
   const [effective, setEffective] = useState<VMOut['modules_effective']>([])
+  const [loginFixed, setLoginFixed] = useState(false)  // the machine is set up: Proxer's login stays as it is
   const [warnings, setWarnings] = useState<string[]>([])  // about its modules, as it was saved
   const [settings, setSettings] = useState<Settings | null>(null)
   const [catalog, setCatalog] = useState<Module[]>([])
@@ -140,7 +142,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
     }).catch(fail)
     api.nodes().then(setNodes).catch(() => {})
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
-    if (name) api.vm(name).then((r) => { setVm(r.vm); setAddress(r.address); keepSizes(r.vm); setSecretsSet(r.secrets_set); setEffective(r.modules_effective ?? []); setWarnings(r.module_warnings ?? []) }).catch(fail)
+    if (name) api.vm(name).then((r) => { setVm(r.vm); setAddress(r.address); keepSizes(r.vm); setSecretsSet(r.secrets_set); setEffective(r.modules_effective ?? []); setWarnings(r.module_warnings ?? []); setLoginFixed(!!r.login_fixed) }).catch(fail)
   }, [name, from])
 
   // the images may arrive after the step was opened, and an appliance has no modules
@@ -268,6 +270,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
       // Edited while the request was on its way: the draft is newer than what was saved. It stays as typed and
       // stays unsaved, so the button and the question before leaving the page still stand for it.
       setWarnings(r.module_warnings ?? [])
+      setLoginFixed(!!r.login_fixed)
       if (edits.current === sent) { setVm(r.vm); setSaved(true); setDirty(false) }
       setTickedNote((n) => (n?.module ? null : n))
       if (isNew) { leave(); go(then === 'rollout' ? `/rollout/${encodeURIComponent(r.vm.name)}` : `/vms/${r.vm.name}`) }
@@ -581,8 +584,8 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
               </Field>
               {!appliance && <><h2 className="form-section">Access</h2>
               <div className="row gap">
-                <Field label="User" hint={ct ? 'Proxer connects as this user. Not changed on an existing container.' : 'Proxer connects as this user.'}>
-                  <input value={vm.user} onChange={(e) => set({ user: e.target.value })} />
+                <Field label="User" hint={loginFixed ? <LoginFixedHint /> : 'Proxer connects as this user.'}>
+                  <input value={vm.user} disabled={loginFixed} onChange={(e) => set({ user: e.target.value })} />
                 </Field>
                 <Field label="SSH port" hint="Change it only after the ssh module made sshd listen there.">
                   <input type="number" min={1} max={65535} value={vm.ssh_port ?? 22} onChange={(e) => set({ ssh_port: Number(e.target.value) || 22 })} />

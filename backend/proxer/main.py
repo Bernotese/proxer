@@ -1350,6 +1350,7 @@ class VMOut(BaseModel):
     # in run order, plus dependency and conflict warnings for that set.
     modules_effective: list[EffectiveModule] = Field(default_factory=list)
     module_warnings: list[str] = Field(default_factory=list)
+    login_fixed: bool = False  # Proxer's login user is settled: a save with another one is refused
 
 
 def _vm_out(vm: VM, baseline: Baseline | None = None, mods: dict[str, Module] | None = None) -> VMOut:
@@ -1378,7 +1379,7 @@ def _machine_out(vm: Machine, baseline: Baseline | None = None, mods: dict[str, 
                     "not installed (install it from the hub, then add it to the machine or to the baseline)"]
     warnings = [*warnings, *_place_warnings(vm, sels), *store.app_problems(vm.name)]
     return {"secrets_set": store.secret_keys(vm.name), "drift": drift, "modules_effective": eff,
-            "module_warnings": warnings}
+            "module_warnings": warnings, "login_fixed": engine.open.login_fixed(vm)[0]}
 
 
 @app.get("/api/vms")
@@ -1405,6 +1406,19 @@ def get_vm(name: str, live: bool = False) -> VMOut:
     return _vm_out(vm)
 
 
+def _keep_login(old: Machine | None, new: Machine) -> None:
+    """The login user of a machine that is there cannot be changed in its spec: Proxer would try the new name, which
+    nobody has set up on the machine, and not get in any more. Back to the name it was rolled out with is fine."""
+    if old is None or old.user == new.user:
+        return
+    if isinstance(old, Host) and isinstance(new, Host) and old.address != new.address:
+        return  # another machine; runs leave it alone until its connection check works
+    settled, known = engine.open.login_fixed(old)
+    if settled and new.user != known:
+        raise HTTPException(422, f"user: Proxer logs in to {old.name} as '{old.user}', and that cannot be changed on a "
+                                 f"machine that is set up. For accounts of your own add the module 'users'")
+
+
 def _validate_vm(name: str, vm: VM) -> None:
     if vm.name != name:
         raise HTTPException(400, "name in path and body differ (renaming is not supported yet)")
@@ -1420,6 +1434,7 @@ def _validate_vm(name: str, vm: VM) -> None:
     if old and old.vmid and old.type != vm.type:
         raise HTTPException(422, f"type: {name} exists as a {old.type}; a machine cannot change between VM and "
                                  f"container. Make a new one")
+    _keep_login(old, vm)
     if vm.is_container:
         if not vm.imported and not containers.TEMPLATE_ID_RE.match(vm.image):
             raise HTTPException(422, f"image: '{vm.image}' is not a system template for containers (such as "
@@ -1700,6 +1715,7 @@ register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, c
 
 def _validate_host(request: Request, host: Host, old: Host | None) -> None:
     _check_changes(request, old, host)
+    _keep_login(old, host)
     _validate_selections(host.modules, set(store.secret_keys(host.name)))
     _check_secret_rights(request, _selection_secrets(host.modules), _selection_secrets(old.modules) if old else None)
 

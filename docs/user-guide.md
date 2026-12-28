@@ -4228,6 +4228,10 @@ stays until you run `bootstrap.sh --remove` there.
 The module `users` (from the hub) creates login users with SSH keys, groups and sudo, and removes the ones you
 list. It works on VMs too.
 
+The field **User** of a machine is something else: it is the login Proxer itself uses. Once the machine is set up (a
+host: once it is connected), it cannot be changed any more, because another name there creates no account on the machine
+and only locks Proxer out. The API, the CLI and the MCP server refuse it as well.
+
 ### Find and import applications
 
 **Analyse applications** looks at what runs on a connected host: software a module of the hub covers, Docker

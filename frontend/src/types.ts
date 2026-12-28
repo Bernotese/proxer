@@ -164,6 +164,8 @@ export type VMOut = {
   /** What runs on the VM in run order: baseline modules (unless excluded) and its own. */
   modules_effective: { id: string; source: 'baseline' | 'vm' | `app:${string}` }[]
   module_warnings: string[]
+  /** Proxer's login user is settled: a save with another one is refused */
+  login_fixed?: boolean
 }
 
 /** One target of modules, updates and job scopes: a VM or a physical host (names are unique across both). */
@@ -194,7 +196,7 @@ export type HostConnection = {
 }
 export type HostOut = {
   host: Host; connection: HostConnection; secrets_set: string[]; drift: number
-  modules_effective: VMOut['modules_effective']; module_warnings: string[]
+  modules_effective: VMOut['modules_effective']; module_warnings: string[]; login_fixed?: boolean
 }
 export type HostSupport = { os: { id: string; label: string; versions: string[]; note: string }[]; arch: { id: string; label: string }[] }
 export type HostList = { hosts: HostOut[]; broken: Record<string, string>; support: HostSupport }

@@ -90,7 +90,8 @@ networks:                   # 1-8 cards: net0, net1, ... (old files with one `ne
                             #   address of subnets/lan.yaml; in a file write the address itself
                             # net0 is primary (default route, Proxer connects to it); gateway only there
   # - {bridge: vmbr1, mode: static, address: 10.10.0.1/24}   # second card, e.g. the LAN of a router
-user: proxer                # cloud-init user, also used for SSH
+user: proxer                # Proxer's own login (cloud-init creates it). Fixed once the machine exists: another name
+                            #   locks Proxer out. For accounts of your own use the module `users`
 ssh_port: 22                # the port Proxer connects to (change after the ssh module listens there)
 ssh_keys: []                # Proxer's own key is always added
 tags: [web]                 # the tag `proxer` is always added
@@ -138,7 +139,7 @@ name: pi                    # = file name
 description: ""
 address: 192.168.1.60       # IP address or DNS name
 ssh_port: 22
-user: proxer                # the login the bootstrap package sets up
+user: proxer                # the login the bootstrap package sets up; fixed once the host is connected
 tags: [edge]
 enabled: true               # false: runs leave it out
 modules: []                 # like on a VM; in templates vm.kind is "host" (a VM: "vm")
