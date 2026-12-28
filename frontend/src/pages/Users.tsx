@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { saved } from '../components/Saved'
+import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Field, Led, Modal } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -33,11 +35,20 @@ export default function Users({ section, minPassword = 8 }: { section?: string; 
   useEffect(() => { load() }, [])
 
   const update = async (u: User, body: Parameters<typeof api.updateUser>[1]) => {
+    // another role takes effect at once and ends the sessions of that account
+    if (body.role && !await ask(`Make ${u.name} ${body.role === 'admin' ? 'an admin' : `${body.role === 'operator' ? 'an' : 'a'} ${body.role}`}? ${ROLE_TEXT[body.role]} They are logged out everywhere and log in again with the new role.`, { action: 'Change the role' })) return
     setError(null)
-    try { await api.updateUser(u.name, body); load() } catch (e) { setError((e as Error).message) }
+    try {
+      if (body.role) {
+        // the question was about this account as it was shown: one deleted, made again or changed meanwhile is another
+        const now = (await api.users()).find((x) => x.name === u.name)
+        if (!now || now.created !== u.created || now.role !== u.role) { load(); throw new Error(`${u.name} changed while the question was open. Nothing was changed: look at the list again.`) }
+      }
+      await api.updateUser(u.name, body); saved(); load()
+    } catch (e) { setError((e as Error).message) }
   }
   const remove = async (u: User) => {
-    if (!confirm(`Delete the user ${u.name}? Their access to secret environments is removed too.`)) return
+    if (!await ask(`Delete the user ${u.name}? Their access to secret environments is removed too.`, { action: 'Delete', danger: true })) return
     try { await api.deleteUser(u.name); load() } catch (e) { setError((e as Error).message) }
   }
   /** The environments a user reaches through a grant to them or their role (admins reach all). */

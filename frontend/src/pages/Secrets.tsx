@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { ask } from '../components/Confirm'
 import { seen } from '../answers'
 import { api } from '../api'
 import { go } from '../router'
@@ -361,7 +362,7 @@ function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?
     return field ? r.fields[field] ?? '' : r.value
   }
   const del = async () => {
-    if (!window.confirm(`Delete the secret "${meta.name}"? Modules that use it will fail until it exists again.`)) return
+    if (!await ask(`Delete the secret "${meta.name}"? Modules that use it will fail until it exists again.`, { action: 'Delete', danger: true, usedBy: (meta.used_by ?? []).map((u) => `${u.kind} ${u.id}`) })) return
     try { await api.deleteSecret(meta.name); onDeleted() } catch (e) { setError((e as Error).message) }
   }
   const exp = expiry(meta)
@@ -636,7 +637,7 @@ function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | null; o
     } catch (e) { setError((e as Error).message) }
   }
   const remove = async () => {
-    if (!initial || !confirm(`Remove the environment ${initial.name}?`)) return
+    if (!initial || !await ask(`Remove the environment ${initial.name}?`, { action: 'Remove', danger: true })) return
     try { await api.deleteEnv(initial.id); onSaved() } catch (e) { setError((e as Error).message) }
   }
   return (

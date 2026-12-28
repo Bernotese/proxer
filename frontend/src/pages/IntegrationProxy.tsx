@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ask } from '../components/Confirm'
 import { plural } from '../hub'
 import { api, type ApiError } from '../api'
 import { Badge, Card, Empty, ErrorBox, Led, Modal, type Tone } from '../components/ui'
@@ -106,13 +107,13 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
     return r.moved
   }
   const remove = async (row: Row) => {
-    if (!row.spec || !window.confirm(`Remove ${row.key} from the wanted proxy hosts? The host on the proxy stays until the next apply, which removes it if it is Proxer’s.`)) return
+    if (!row.spec || !await ask(`Remove ${row.key} from the wanted proxy hosts? The host on the proxy stays until the next apply, which removes it if it is Proxer’s.`, { action: 'Remove', danger: true })) return
     await put(row, null)
   }
   const adopt = async (it: ProxyItem) => {
     if (it.id == null) return
     const theirs = it.note.includes('belong') ? ' It holds only some of the wanted domains: the next apply changes its domains too.' : ''
-    if (!window.confirm(`Take over the proxy host #${it.id} for ${it.key}? Proxer may change it from then on: the next apply sets ${it.changes.map((c) => c.field).join(', ') || 'the wanted settings'}.${theirs} Nothing changes right now.`)) return
+    if (!await ask(`Take over the proxy host #${it.id} for ${it.key}? Proxer may change it from then on: the next apply sets ${it.changes.map((c) => c.field).join(', ') || 'the wanted settings'}.${theirs} Nothing changes right now.`, { action: 'Take over' })) return
     setError(null)
     try {
       const have = it.changes.find((c) => c.field === 'domains')?.have

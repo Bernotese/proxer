@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ask } from '../components/Confirm'
 import NeedsModule from '../components/NeedsModule'
 import { seen } from '../answers'
 import { api } from '../api'
@@ -44,7 +45,7 @@ function List() {
     return () => window.clearInterval(t)
   }, [])
   const issue = async (c: CertificateOut, force: boolean) => {
-    if (force && !confirm(`Renew ${c.id} now although it is not due? Let's Encrypt issues the same set of names at most 5 times a week${c.staging ? ' (staging: 30,000)' : ''}.`)) return
+    if (force && !await ask(`Renew ${c.id} now although it is not due? Let's Encrypt issues the same set of names at most 5 times a week${c.staging ? ' (staging: 30,000)' : ''}.`, { action: 'Renew now' })) return
     try { const j = await api.startJob('certificate', c.id, force ? { force: true } : {}); go(`/jobs/${j.id}`) } catch (e) { setError((e as Error).message) }
   }
   const renewDue = async () => {
@@ -171,7 +172,7 @@ function Editor({ id }: { id?: string }) {
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   const remove = async () => {
-    if (!id || !confirm(`Remove the certificate ${id}? It is no longer renewed. The secret ${target} stays in the secret store.`)) return
+    if (!id || !await ask(`Remove the certificate ${id}? It is no longer renewed. The secret ${target} stays in the secret store.`, { action: 'Remove', danger: true })) return
     try { await api.deleteCertificate(id); leave(); go('/certificates') } catch (e) { setError((e as Error).message) }
   }
 

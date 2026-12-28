@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { Icon } from '../components/icons'
 import { Badge, Card, ErrorBox, Field, FormArea, Led, Modal, PageSkeleton } from '../components/ui'
@@ -154,7 +155,7 @@ function RestartCard({ c, dirty, onBack }: { c: OwnConfig; dirty: boolean; onBac
   const waiting = c.pending.map((n) => LABEL[n] ?? n)
   const going = phase === 'stopping' || phase === 'away'
   const restart = async () => {
-    if (!confirm('Restart Proxer now? It is gone for a few seconds. Your machines and everybody\'s login stay as they are.')) return
+    if (!await ask('Restart Proxer now? It is gone for a few seconds. Your machines and everybody\'s login stay as they are.', { action: 'Restart' })) return
     setError(null); setPhase('stopping')
     try {
       const before = await instance()

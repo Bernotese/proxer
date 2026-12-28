@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { NfsFields, SmbFields } from '../components/NasFolder'
 import { Icon } from '../components/icons'
@@ -200,7 +201,7 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
     } catch (e) { return (e as Error).message } finally { setBusy(false) }
   }
   const move = async () => {
-    if (!window.confirm('Move the datasets and shares of this connection into the job nas-shares? What is wanted stays the same, so nothing changes on the NAS.')) return
+    if (!await ask('Move the datasets and shares of this connection into the job nas-shares? What is wanted stays the same, so nothing changes on the NAS.', { action: 'Move' })) return
     setBusy(true); setError(null)
     let moved = false
     try {
@@ -220,7 +221,7 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
     const what = r.kind === 'dataset'
       ? 'It stays on the NAS with all its data: Proxer never deletes a dataset or volume.'
       : 'The next apply removes the share from the NAS if it is Proxer’s. Its files stay.'
-    if (!r.spec || !window.confirm(`Stop managing ${r.key}? ${what}`)) return
+    if (!r.spec || !await ask(`Stop managing ${r.key}? ${what}`, { action: 'Stop managing', danger: true })) return
     setError(await save(r.kind, (lists[FIELD[r.kind]] as Spec[]).filter((_, i) => i !== r.index), r.key))
   }
   const adopt = async (r: Row) => {
@@ -229,7 +230,7 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
     const then = it.status === 'conflict'
       ? `Proxer may change it from then on: the next apply sets ${it.changes.map((c) => c.field).join(', ')}.`
       : r.kind === 'dataset' && it.type === 'volume' ? 'It is written into this connection as it is now.' : 'It becomes a step of the job nas-shares as it is now.'
-    if (!window.confirm(`Manage ${it.key} with Proxer? ${then} Nothing changes on the NAS right now.`)) return
+    if (!await ask(`Manage ${it.key} with Proxer? ${then} Nothing changes on the NAS right now.`, { action: 'Manage' })) return
     setBusy(true); setError(null)
     try {
       setDetail(await api.adoptNasItem(conn.id, { kind: r.kind, key: it.key, id: it.id }))

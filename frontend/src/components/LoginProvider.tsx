@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ask } from './Confirm'
 import { api } from '../api'
 import type { OidcConfig, OidcStatus, UserRole } from '../types'
 import { CopyCode } from './CopyCode'
@@ -18,7 +19,7 @@ export function LoginProvider({ onChanged }: { onChanged: () => void }) {
   useEffect(() => { api.oidc().then(setStatus).catch((e) => setError((e as Error).message)) }, [])
   const config = status?.config
   const remove = async () => {
-    if (!window.confirm('Remove the login provider? Its users are signed out and cannot log in any more. The local accounts keep working.')) return
+    if (!await ask('Remove the login provider? Its users are signed out and cannot log in any more. The local accounts keep working.', { action: 'Remove', danger: true })) return
     try { await api.deleteOidc(); setStatus(await api.oidc()); onChanged() } catch (e) { setError((e as Error).message) }
   }
   return (

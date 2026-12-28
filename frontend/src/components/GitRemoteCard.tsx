@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { ask } from './Confirm'
 import { api } from '../api'
 import GoodToKnow from './GoodToKnow'
 import type { GitRemote, GitRemoteStatus } from '../types'
@@ -39,13 +40,13 @@ export function GitRemoteCard({ remote, onChange, admin, savedEpoch }: {
     setBusy('test'); setError(null); setTest(null)
     try { const r = await api.testGitRemote(); setTest(r); setSt(r.status) } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
-  const newKey = () => {
-    if (st?.configured && !confirm('Create a new key? Pushes fail until the new public key is added to the repository as a deploy key. Remove the old one there.')) return
-    act('key', api.newGitRemoteKey)
+  const newKey = async () => {
+    if (st?.configured && !await ask('Create a new key? Pushes fail until the new public key is added to the repository as a deploy key. Remove the old one there.', { action: 'Create a new key', danger: true })) return
+    void act('key', api.newGitRemoteKey)
   }
-  const forget = () => {
-    if (!confirm('Forget the stored host key? The next contact trusts whatever host key the remote shows then. Do this only when you know why it changed.')) return
-    act('forget', api.forgetGitRemoteHostKeys)
+  const forget = async () => {
+    if (!await ask('Forget the stored host key? The next contact trusts whatever host key the remote shows then. Do this only when you know why it changed.', { action: 'Forget the host key', danger: true })) return
+    void act('forget', api.forgetGitRemoteHostKeys)
   }
 
   const problem = remoteUrlProblem(remote.url)

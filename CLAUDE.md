@@ -193,9 +193,12 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Deletions, Drift, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= External services) + PickService + IntegrationEditor, Variables, CodeBrowser,
                          HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login
+  src/workspacePaths.ts  From a file of the workspace to the page that edits it (the links of History and Code)
   src/components/        Shared UI (ui.tsx, icons.tsx, CatalogFilter, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired; looks.tsx: the one map of things to icon, hue and logo;
-                         ModuleWork.tsx: what a module does, and its steps)
+                         ModuleWork.tsx: what a module does, and its steps;
+                         Confirm.tsx: `ask()`, the one question before something goes; Saved.tsx: `saved()` for what is
+                         saved the moment it is chosen)
 install/                 Bash installers in the style of the Proxmox community scripts
   proxer.sh              Runs on the PVE host: storage, LXC, PVE user/role/token, then calls the next one.
                          Run again, it updates the existing container (snapshot, then `proxer-update`).

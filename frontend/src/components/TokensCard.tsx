@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { saved } from './Saved'
+import { ask } from './Confirm'
 import { api } from '../api'
 import { copyText } from '../copy'
 import type { ApiToken, TokenScope } from '../types'
@@ -23,12 +25,12 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
     try { setCopied(false); setCreated(await api.createToken(name, scope, days ? Number(days) : null, scope !== 'read' && asks)); setName(''); setDays(''); load(); onChanged() } catch (e) { setError((e as Error).message) }
   }
   const change = async (t: ApiToken) => {
-    if (t.approve_deletes && !confirm(`Let ${t.name} delete on its own? Nobody is asked any more before it destroys a machine or removes something.`)) return
+    if (t.approve_deletes && !await ask(`Let ${t.name} delete on its own? Nobody is asked any more before it destroys a machine or removes something.`, { action: 'Let it delete', danger: true })) return
     setError(null)
-    try { await api.changeToken(t.name, !t.approve_deletes); await load() } catch (e) { setError((e as Error).message) }
+    try { await api.changeToken(t.name, !t.approve_deletes); await load(); saved() } catch (e) { setError((e as Error).message) }
   }
   const revoke = async (n: string) => {
-    if (!confirm(`Revoke token ${n}? Scripts using it stop working.`)) return
+    if (!await ask(`Revoke token ${n}? Scripts using it stop working.`, { action: 'Revoke', danger: true })) return
     try { await api.revokeToken(n); if (created?.name === n) setCreated(null); load(); onChanged() } catch (e) { setError((e as Error).message) }
   }
   return (

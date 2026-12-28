@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ask } from './Confirm'
 import { api } from '../api'
 import type { EnvSubjects, MachineAccess, MachineGroup, MachineRight, MachineRef } from '../types'
 import { Icon } from './icons'
@@ -22,7 +23,7 @@ export function MachineGroups() {
   }, [])
 
   const open = async (subject: string) => {
-    if (!window.confirm(`Give ${label(subject)} access to every machine?\n\nThey leave their machine groups, and their role alone says what they may do.`)) return
+    if (!await ask(`Give ${label(subject)} access to every machine?\n\nThey leave their machine groups, and their role alone says what they may do.`, { action: 'Give access' })) return
     setError(null)
     try { setData(await api.limitMachines(subject, false)) } catch (e) { setError((e as Error).message) }
   }
@@ -73,7 +74,7 @@ function GroupEditor({ initial, taken, machines, subjects, onClose, onDone }: {
   const toggle = <T,>(list: T[], x: T) => (list.includes(x) ? list.filter((y) => y !== x) : [...list, x])
   const setRights = (subject: string, r: MachineRight) => setG({ ...g, access: g.access.map((a) => (a.subject === subject ? { ...a, rights: toggle(a.rights, r) } : a)) })
   const act = async (f: () => Promise<MachineAccess>) => { setError(null); try { onDone(await f()) } catch (e) { setError((e as Error).message) } }
-  const remove = () => { if (window.confirm(`Delete the group ${g.name}?\n\nIts members stay limited: they lose these machines and reach no others instead.`)) void act(() => api.deleteMachineGroup(id)) }
+  const remove = async () => { if (await ask(`Delete the group ${g.name}?\n\nIts members stay limited: they lose these machines and reach no others instead.`, { action: 'Delete', danger: true, usedBy: (initial?.access ?? []).map((a) => label(a.subject)) })) void act(() => api.deleteMachineGroup(id)) }
   const free = subjects.filter((s) => !g.access.some((a) => a.subject === s))
 
   return (

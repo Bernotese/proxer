@@ -1609,3 +1609,6 @@ details.tl-body > summary:hover .tl-open { color: var(--text); }
 .first-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: baseline; }
 .first-steps li.done strong { font-weight: 500; color: var(--muted); }
 .first-steps .first-steps-also { display: block; margin-top: 4px; }
+.saved-note { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 60; pointer-events: none; }
+.saved-note > span { display: inline-flex; gap: 8px; align-items: center; padding: 8px 14px; border-radius: var(--r-2); background: var(--pop); border: 1px solid var(--rule); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); }
+.confirm-text p { margin: 0; }

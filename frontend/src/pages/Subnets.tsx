@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ask } from '../components/Confirm'
 import { seen } from '../answers'
 import { api } from '../api'
 import GoodToKnow from '../components/GoodToKnow'
@@ -80,7 +81,7 @@ function SubnetCard({ subnet: s, names, onChange }: { subnet: SubnetOut; names: 
     setBusy(true); setError(null)
     try { await what(); await onChange() } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  const release = (address: string) => { if (confirm(`Release ${address}? Proxer may then assign it to a machine.`)) void run(() => api.releaseAddress(s.id, address)) }
+  const release = async (address: string) => { if (await ask(`Release ${address}? Proxer may then assign it to a machine.`, { action: 'Release', danger: true })) void run(() => api.releaseAddress(s.id, address)) }
   const { size, free, next } = s.usage
   const spans = s.reserved.filter((r) => r.address.includes('-'))
   const facts = [s.gateway && `gateway ${s.gateway}`, s.bridge, s.vlan && `VLAN ${s.vlan}`, s.dhcp.length > 0 && `DHCP ${s.dhcp.join(', ')}`].filter(Boolean)
@@ -208,7 +209,7 @@ function Editor({ id, draft }: { id?: string; draft?: string }) {
     try { await api.saveSubnet(net, !id); leave(); go('/subnets') } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   const remove = async () => {
-    if (!id || !confirm(`Remove the subnet ${id} with its ranges and reservations? Machines keep their addresses.`)) return
+    if (!id || !await ask(`Remove the subnet ${id} with its ranges and reservations? Machines keep their addresses.`, { action: 'Remove', danger: true })) return
     try { await api.deleteSubnet(id); leave(); go('/subnets') } catch (e) { setError((e as Error).message) }
   }
   return (
