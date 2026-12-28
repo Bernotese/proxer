@@ -433,6 +433,8 @@ def test_an_unreachable_machine_is_told_once_and_tried_again(place):
         assert place.fails() == "unreachable"
         waits.append(round(place.status()["next"] - time.time(), -1))
     assert waits == [60, 300, 900, 3600, 3600, 3600] and len(place.told) == 1
+    place.w.notify()  # a run started the machine: it may take a minute to boot
+    assert place.fails() == "unreachable" and place.status()["next"] - time.time() <= 60
     place.conn.rc = 0
     place.write()
     assert "new" in place.read(ONE) and place.status()["next"] is None and place.status()["last"]["ok"]

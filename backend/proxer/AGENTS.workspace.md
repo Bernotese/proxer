@@ -23,7 +23,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | `subnets/<id>.yaml` | Networks and the address ranges Proxer assigns from, see below; `/api/schema/subnet` | yes (or `PUT /api/subnets/<id>`) |
 | `apps/<id>.yaml` | Apps: finished applications on a machine (`set`, `version`, `machine`, `values`), see below; `/api/schema/app` | yes (or `POST/PUT /api/apps`) |
 | `sets/<id>/<version>/` | App sets: `set.yaml` and its files; `/api/schema/app-set`. From the hub: `POST /api/hub/app-sets/<id>/install` | yes (or `PUT /api/app-sets/<id>`; give a changed set a higher version) |
-| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), the pages written to the documentation's folder (`documentation.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), deletions that wait for approval (`deletions.json`), SSH known hosts | **no** |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), pages in the vault (`documentation.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), deletions that wait for approval (`deletions.json`), SSH known hosts | **no** |
 
 ## Notification channels (`proxer.yaml`, `notifications`)
 
@@ -650,7 +650,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/schema/{vm,host,image,module,settings,baseline,job,integration,certificate,subnet,app,app-set}` | JSON Schema of each file type |
 | `GET/PUT /api/settings` | settings |
 | `GET /api/git-remote`, `POST /api/git-remote/{test,sync,key}`, `DELETE /api/git-remote/host-keys` | the workspace's git remote: status (public key, last push, pending commits, last error), connection test, push now, new key pair, forget host keys (all but the GET: admin) |
-| `GET/PUT /api/documentation/folder`, `POST /api/documentation/folder/{test,write,choice}` | the folder of an Obsidian vault on a machine that gets the pages of `GET /api/documentation` after every change (`documentation: {enabled, machine, path}` in `proxer.yaml`): state, test without writing, write now, and for pages somebody changed there `{paths, keep}` (all but the GET: admin). Never edit files in its `Homelab/` yourself |
+| `GET/PUT /api/documentation/folder`, `POST /api/documentation/folder/{test,write,choice}` | a vault on a machine that gets the documentation (all but the GET: admin) |
 | `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
 | `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
 | `GET/PUT /api/baseline` | modules every VM gets |

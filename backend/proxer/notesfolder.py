@@ -227,10 +227,9 @@ class NotesFolderWriter:
         self._stop.set()
         self._wake.set()
 
-    def notify(self, afresh: bool = False) -> None:
-        """Something may have changed. ``afresh``: the setting did, so earlier failures do not count."""
-        if afresh:
-            self._failures = 0
+    def notify(self) -> None:
+        """Something may have changed, the machine as well: the pauses after a failure begin with the short one."""
+        self._failures = 0
         self._due = True
         self._wake.set()
 

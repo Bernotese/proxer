@@ -153,7 +153,7 @@ def register(app: FastAPI, *, store: Store, pages: Pages, folder: NotesFolderWri
             settings = store.load_settings()
             settings.documentation = body
             store.save_settings(settings, commit=False)
-        folder.notify(afresh=True)
+        folder.notify()
         return get_folder(request)
 
     @app.post("/api/documentation/folder/test")
