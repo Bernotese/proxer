@@ -3,6 +3,12 @@
 Manage the VMs and LXC containers of your Proxmox homelab, their OS images and the software on them from one web UI,
 with everything kept as plain YAML in a git repository.
 
+**[Documentation](https://bernotese.github.io/proxer-docs/)** ·
+[Quick start](https://bernotese.github.io/proxer-docs/start/quickstart/) ·
+[Install](https://bernotese.github.io/proxer-docs/setup/install/) ·
+[Update](https://bernotese.github.io/proxer-docs/operate/update/) ·
+[Hub: modules, images and apps](https://bernotese.github.io/proxer-hub/)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png">
   <img src="docs/screenshots/dashboard-light.png" alt="The overview: what needs you, and every machine with its state, services, load and last backup">
@@ -12,8 +18,8 @@ with everything kept as plain YAML in a git repository.
 
 - **Machines.** Click a VM or LXC container together and see the plan before anything changes on Proxmox. Physical
   Linux machines can be looked after too.
-- **Software.** Docker, Nginx, PostgreSQL, a firewall and more are modules from the [hub](docs/hub.md), ticked per
-  machine; your own is a few lines of YAML. Under **Apps**, [finished applications](docs/app-sets.md) such as GitLab, Paperless-ngx and Immich
+- **Software.** Docker, Nginx, PostgreSQL, a firewall and more are modules from the [hub](https://bernotese.github.io/proxer-hub/), ticked per
+  machine; your own is a few lines of YAML. Under **Apps**, [finished applications](https://bernotese.github.io/proxer-docs/software/apps/) such as GitLab, Paperless-ngx and Immich
   are set up with a few questions, with their address and backup.
 - **Network.** Addresses, DNS records, reverse proxy hosts and Let's Encrypt certificates, on the systems you already
   run (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare, Nginx Proxy Manager).
@@ -21,7 +27,7 @@ with everything kept as plain YAML in a git repository.
 - **Staying healthy.** Service checks, drift, pending updates and known vulnerabilities per machine, jobs on a
   schedule or from a webhook, and a message when something fails.
 - **Infrastructure as code.** Every change in the UI is a commit of readable YAML in git. The same can be done through
-  the REST API, the CLI or an AI agent (MCP server).
+  the REST API, the CLI or an [AI agent](https://bernotese.github.io/proxer-docs/ai/overview/) (MCP server).
 
 Proxer runs in one LXC container on the Proxmox host (Proxmox VE 8.4+ and 9) and manages Ubuntu and
 Debian guests. The full list of features is in the [reference](docs/reference.md#features-in-full).
@@ -43,8 +49,13 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/in
 
 In the UI, `Ctrl K` searches everything and `?` lists the keyboard shortcuts.
 
-To update, run the same command again. The walk-through with every step and what to do when
-something fails is in [docs/first-deploy.md](docs/first-deploy.md).
+The [quick start](https://bernotese.github.io/proxer-docs/start/quickstart/) walks through every step, and
+[Install Proxer](https://bernotese.github.io/proxer-docs/setup/install/) explains the settings form and what to do
+when something fails.
+
+To [update](https://bernotese.github.io/proxer-docs/operate/update/), open **Settings > Proxer update** and choose
+**Update now**, or run the same command again on the Proxmox host. From 0.23 or older, the first update has to be the
+command.
 
 The command above runs the installer straight from `main`. Releases get a signed manifest, and
 the installer checks everything it downloads against it. To check the installer itself before it
@@ -107,6 +118,25 @@ flowchart LR
 ```
 
 ## More
+
+The [documentation](https://bernotese.github.io/proxer-docs/) is the place to start: runbooks, a guide for every
+part and the reference. Its source is in [proxer-docs](https://github.com/Bernotese/proxer-docs). Some of its pages:
+
+- [What Proxer is](https://bernotese.github.io/proxer-docs/start/what-is-proxer/) and
+  [what it needs](https://bernotese.github.io/proxer-docs/setup/requirements/)
+- [Machines](https://bernotese.github.io/proxer-docs/machines/create/),
+  [modules](https://bernotese.github.io/proxer-docs/software/modules/),
+  [apps](https://bernotese.github.io/proxer-docs/software/apps/) and
+  [jobs](https://bernotese.github.io/proxer-docs/automation/jobs/)
+- [Write a module](https://bernotese.github.io/proxer-docs/software/write-a-module/) and offer it to the
+  [hub repository](https://github.com/Bernotese/proxer-hub)
+- [Back up](https://bernotese.github.io/proxer-docs/operate/backup/),
+  [update](https://bernotese.github.io/proxer-docs/operate/update/) and
+  [roll back](https://bernotese.github.io/proxer-docs/operate/rollback/) Proxer itself
+- [Security](https://bernotese.github.io/proxer-docs/operate/security/) and
+  [troubleshooting](https://bernotese.github.io/proxer-docs/operate/troubleshooting/)
+
+The files in this repository go with the code:
 
 - [First deploy](docs/first-deploy.md): install, first image, first VM, troubleshooting
 - [User guide](docs/user-guide.md): every page and setting, backups, updating,
