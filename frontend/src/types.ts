@@ -1144,9 +1144,10 @@ export type UpdateRun = {
 /** GET /api/open-changes: what is saved but not rolled out yet (proxer/openchanges.py). */
 export type OpenChange =
   | { area: 'proxmox'; field: string; from?: unknown; to?: unknown }
-  | { area: 'guest'; module: string; what: 'added' | 'inputs' | 'module' | 'secret' }
+  | { area: 'guest'; module: string; what: 'added' | 'inputs' | 'module' | 'secret'; part?: 'baseline' | 'own' | `app:${string}` }
 export interface OpenMachine { name: string; kind: 'new' | 'changed' | 'removed'; type: 'vm' | 'container' | 'host'; changes: OpenChange[] }
-export interface OpenChanges { count: number; machines: OpenMachine[] }
+/** `baseline`: the machines a run of the baseline reaches, and those of them where something of it is not rolled out. */
+export interface OpenChanges { count: number; machines: OpenMachine[]; baseline?: { machines: string[]; outdated: string[] } }
 
 /** GET /api/states (states.py): the one state of every machine and every app. */
 export type StateId = 'new' | 'incomplete' | 'changes' | 'restart' | 'no_access' | 'ready' | 'unmanaged' | 'leftover'

@@ -17,6 +17,8 @@ vi.mock('../api', () => ({
 }))
 const role = { me: null, canWrite: true, can: (() => true) as (machine?: unknown) => boolean, limited: false, admin: true, role: 'admin' }
 const ADMIN = { ...role }
+// has a test of its own
+vi.mock('../components/RolloutParts', () => ({ default: () => null }))
 vi.mock('../me', () => ({ useRole: () => role }))
 
 const { default: RolloutPage } = await import('./Rollout')
@@ -444,7 +446,7 @@ describe('starting the run', () => {
   it('shows "Starting…" only after the last question, and not when it is answered with no', async () => {
     const seen: string[] = []
     let answer = false
-    vi.stubGlobal('confirm', () => { seen.push(host.querySelector('.ro-go .primary')!.textContent!.trim()); return answer })
+    vi.stubGlobal('confirm', () => { seen.push(host.querySelector('.ro-go > button')!.textContent!.trim()); return answer })
     rollout.mockResolvedValueOnce(plan([change('web01', 'replace', 102)]))
     await render()
     await click(ticks()[0])

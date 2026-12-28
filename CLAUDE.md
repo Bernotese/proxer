@@ -199,6 +199,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/jobActions.json    The actions of a job step in groups, one line each; src/jobTemplates.json: the templates of "New job"
                          (backend/tests/test_job_templates.py saves each through the API). A new action = a line in the first
   src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
+  src/pages/rolloutParts.ts  What is open, by baseline, apps and machines, and the runs a selection takes; components/RolloutParts.tsx
   src/runs.ts            useActiveRuns(): the runs in the side bar, from every answer of the list of runs whoever asked
   src/labmap.ts          The page Map without its looks: what stands where, needs and needed by, what to look at first, the lines
   src/proxerUpdate.ts    The newer release of Proxer for the line in the side bar (admins)

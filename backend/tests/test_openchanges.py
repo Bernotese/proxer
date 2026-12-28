@@ -37,7 +37,7 @@ def save(c, name="web01", **change):
 
 
 def test_new_machine_until_it_is_deployed(env):  # noqa: F811
-    assert open_changes(env) == {"count": 0, "machines": []}
+    assert open_changes(env) == {"count": 0, "machines": [], "baseline": {"machines": [], "outdated": []}}
     env.put("/api/vms/web01", json=WEB)
     assert open_changes(env) == {"count": 1, "machines": [
         {"name": "web01", "kind": "new", "type": "vm", "changes": []}]}
@@ -162,7 +162,7 @@ def test_hosts_an_import_and_a_limited_account(web):
     store.save_host(Host(name="pi", address="10.0.0.9", modules=[{"id": "timezone"}]))
     assert of(web, "pi") is None  # runs leave it alone until it is connected
     store.save_host_state("pi", {"connected": 1.0, "endpoint": store.get_host("pi").endpoint})
-    assert of(web, "pi")["changes"] == [{"area": "guest", "module": "timezone", "what": "added"}]
+    assert of(web, "pi")["changes"] == [{"area": "guest", "module": "timezone", "what": "added", "part": "own"}]
     assert run(web, "configure", "pi")["status"] == "succeeded"
     assert of(web, "pi") is None
 

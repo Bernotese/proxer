@@ -77,5 +77,18 @@
       "stages": [{"name": "check", "steps": [{"name": "space", "action": "space-check", "options": {"max_used": 85}}]}],
       "triggers": {"schedules": ["0 * * * *"]}
     }
+  },
+  {
+    "title": "Roll out the baseline",
+    "text": "Brings the baseline to every machine when you start it, or with a schedule.",
+    "main": "configure",
+    "told_by": ["run_failed"],
+    "job": {
+      "id": "baseline",
+      "name": "Roll out the baseline",
+      "description": "Sets up what the baseline puts on every machine, without the machines' own modules.",
+      "stages": [{"name": "Baseline", "steps": [{"name": "All machines", "action": "configure", "options": {"part": "baseline"}}]}],
+      "triggers": {"schedules": []}
+    }
   }
 ]

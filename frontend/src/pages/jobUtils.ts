@@ -1,5 +1,5 @@
 import { moduleKey } from '../modules'
-import { runTitle } from '../runWords'
+import { partText, runTitle } from '../runWords'
 import type { DnsRecordOpts, HostScope, Job, JobDef, JobEvent, PipelineState, PipelineStep, NasFolder, PbsKeep, ProxyHostOpts } from '../types'
 
 // --- status helpers --------------------------------------------------------------------------------
@@ -98,7 +98,7 @@ export function stepDetail(s: PipelineStep): string {
   if (s.action === 'image-build') bits.push(s.target || 'every image')
   if (s.action === 'certificate') bits.push(s.target || 'every certificate that is due')
   if (s.modules) bits.push(s.modules.length ? `modules: ${s.modules.map(moduleKey).join(', ')}` : 'no modules')
-  else if (['configure', 'check', 'deploy'].includes(s.action)) bits.push("each machine's own modules")
+  else if (['configure', 'check', 'deploy'].includes(s.action)) bits.push(partText(s.options) || "each machine's own modules")
   return bits.join(' · ')
 }
 

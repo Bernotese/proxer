@@ -23,7 +23,8 @@ def test_every_action_is_in_exactly_one_group():
 
 
 def test_the_templates():
-    assert [t["main"] for t in TEMPLATES] == ["updates", "upgrade", "vm-backup", "certificate", "space-check"]
+    assert [t["main"] for t in TEMPLATES] == ["updates", "upgrade", "vm-backup", "certificate", "space-check",
+                                              "configure"]
     assert len({t["job"]["id"] for t in TEMPLATES}) == len(TEMPLATES)
     for t in TEMPLATES:
         assert t["main"] in [s["action"] for stage in t["job"]["stages"] for s in stage["steps"]]

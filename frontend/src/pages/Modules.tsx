@@ -17,6 +17,7 @@ import { go } from '../router'
 import { useRole } from '../me'
 import AddToMachine from '../components/AddToMachine'
 import DocsLink from '../components/DocsLink'
+import { RollOutBaseline } from '../components/RolloutParts'
 import type { Baseline, InputUse, Module, ModuleDetail, ModuleSelection, Variables } from '../types'
 import { BaseSetup, HubModuleDialog, HubView, RemoveModuleDialog } from './Hub'
 import { CopyExpr, ModuleValuesTable, SourceTag, ValueView, fmtValue, moduleColumns, varMachineHref } from './Variables'
@@ -355,6 +356,7 @@ function BaselineCard({ mods, ready, onSaved, startEditing }: { mods: Module[]; 
         {canWrite && <button className="small" onClick={() => setEditing(true)}><Icon name="edit" size={14} /> Edit baseline</button>}
       </div>
       {note && <p className="status-line ok-text" role="status"><Led tone="ok" /><span>{note}</span></p>}
+      {!limited && <RollOutBaseline />}
       {editing && <BaselineEditor initial={b} mods={mods} secretsSet={secretsSet} onClose={() => { setEditing(false); if (startEditing) window.history.replaceState(null, '', '#/modules') }}
         onSaved={(nb, ss) => { setB(nb); setSecretsSet(ss); setEditing(false); if (startEditing) window.history.replaceState(null, '', '#/modules'); onSaved() }} />}
     </section>
@@ -374,6 +376,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
     setB({ ...b, modules: has(id) ? b.modules.filter((m) => m !== b.modules.find((x) => x.id === id)) : [...b.modules, { id, inputs: {} }] })
     if (!has(id)) setOpen(id)
   }
+  const gone = initial.modules.filter((m) => !b.modules.some((x) => moduleKey(x) === moduleKey(m))).map((m) => moduleLabel(moduleKey(m), mods.find((x) => x.id === m.id)?.name))
   const setInput = (sel: ModuleSelection, key: string, v: unknown) =>
     setB({ ...b, modules: b.modules.map((m) => (m === sel ? { ...m, inputs: { ...m.inputs, [key]: v } } : m)) })
   const save = async () => {
@@ -414,6 +417,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
             )
           })}
         </div>
+        {gone.length > 0 && <p className="status-line"><Led tone="warn" /><span>{gone.join(', ')} {gone.length === 1 ? 'stays' : 'stay'} installed where {gone.length === 1 ? 'it is' : 'they are'}. Leaving the baseline takes nothing off a machine. <DocsLink to="baseline" /></span></p>}
         {machines.length > 0 && <>
           <h3 className="muted">Not on these machines</h3>
           <div className="chips">

@@ -1723,3 +1723,18 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
 
 /* --- History: bringing an older version back ----------------------------------------------- */
 .restore-notes { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+
+/* The rollout by where a change comes from: baseline, apps, machines (components/RolloutParts.tsx) */
+.rp-group { padding: 10px 0; border-top: 1px solid var(--rule); }
+.rp-group:first-of-type { border-top: 0; padding-top: 0; }
+.rp-group h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; }
+.rp-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rp-group li { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2.4fr) auto; align-items: center; gap: 4px 14px; min-height: 32px; }
+.rp-text { overflow-wrap: anywhere; }
+.rp-text.bad { color: var(--crit-ink); }
+@media (max-width: 640px) {
+  .rp-group li { grid-template-columns: minmax(0, 1fr) auto; }
+  .rp-group li .rp-text { grid-column: 1 / -1; grid-row: 2; padding-left: 26px; }
+}
+.rp .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.baseline-row + .baseline-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }

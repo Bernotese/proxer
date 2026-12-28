@@ -1276,7 +1276,22 @@ reachable under **Machines > Rollout**.
 
 **Review and roll out** in the bar with open changes, or **Review rollout** in the editor of one machine, opens the
 **Rollout** page (always there under **Machines** in the navigation; the list at its top picks one machine or all).
-It shows how a change travels, in four stages:
+
+On the page of all machines the card **What to roll out** comes first. It has everything that is open, by where it comes from:
+
+| Group | What is in it | What a rollout of it does |
+|---|---|---|
+| **Baseline** | The machines the [baseline](#baseline-what-every-machine-gets) reaches, those where something of it is not rolled out yet marked *outdated*, and what changed. Any machine can be picked, also one that is up to date. | Sets up only the modules of the baseline there |
+| **Apps** | Apps that are not installed, have changes or were not finished | Installs or updates the app |
+| **Machines** | New machines, machines with changes of their own (Proxmox and modules), and those a run did not finish, each with the cause | A new machine is created and gets everything; an existing one only what is its own |
+
+What is open is ticked. **Check selection** says what the modules would change and changes nothing; **Roll out selection** starts one
+run per group. They go in the right order and wait for each other where they meet on a machine. A machine that would be rebuilt or
+destroyed cannot be ticked there: that is confirmed in the plan below, or on the page of that machine.
+
+After a change of the baseline the Modules page has the same as a button: **Roll out to N machines**.
+
+Below that the page shows how a change travels, in four stages:
 
 | Stage | What it is | Run by |
 |---|---|---|
@@ -1285,8 +1300,7 @@ It shows how a change travels, in four stages:
 | **3 Guests** | Software: per machine the modules that would run, in order, baseline first. Each step checks first and fixes only what differs. | configure, check, deploy |
 | **4 Verify** | The last drift check: does Proxmox and every guest still match the spec? | drift |
 
-Below the diagram is the button **Roll out** (`deploy`): stage 2, then stage 3. It is the one you use
-most. When stage 2 fails for one machine (it cannot be created, say), the others still get their software; the run counts
+Below the diagram is the button **Roll out** (`deploy`): stage 2, then stage 3, for everything at once. When stage 2 fails for one machine (it cannot be created, say), the others still get their software; the run counts
 as failed and names the machines it left out.
 
 **More options** keeps the rollout to one part, and the button then says which:
@@ -1920,6 +1934,11 @@ The modules an [app](#apps-finished-applications) brings run on its machine too.
 ticked on the machine as well runs with the machine's values when it is the same copy (the same module and the
 same name of the copy); another copy of the module runs beside it.
 
+After saving, the card says on how many machines the change is not there yet, with **Roll out to N machines**. The
+[Rollout page](#rollout-plan-apply-configure-deploy) lets you pick them, and the job template **Roll out the baseline** does it from a
+job, by hand or on a schedule. A module that leaves the baseline stays installed on the machines: Proxer takes nothing off by itself.
+Remove it on the machine's page if it should go.
+
 Configure, check and guest drift all include the baseline, so a machine without any modules of
 its own still gets its base configuration. Nothing configures a guest outside of modules: what a
 machine gets is the baseline's list plus its own.
@@ -2524,6 +2543,9 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
   [section 21](#21-backups-of-the-machines)), `certificate` (issues or renews certificates,
   see [Certificates](#certificates)), or a step of your own: `command`, `http` and `wait`, see
   [Steps of your own](#steps-of-your-own-commands-a-url-waiting).
+- A step that rolls software out (`configure`, `check`, `deploy`) does everything a machine has, or a part: only the baseline
+  (`part: baseline`), all but the baseline (`part: own`), certain modules (`only: [nginx]`) or one app (`app: wiki`), as options
+  of the step. Or it runs a list of modules with values of its own (`modules`).
 - **Host scope:** *all machines*, or machines by name and/or tag, minus *except*. The editor shows
   which machines match right now. Machines that are not started in the spec are skipped, unless
   you named them.

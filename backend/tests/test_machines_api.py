@@ -468,7 +468,7 @@ def test_what_several_machines_refuse(three):
     assert start(c, "power", None, action="stop", machines=["test01", "gone"]).status_code == 422
     assert start(c, "power", "test01", action="stop", machines=["test02"]).status_code == 422
     assert start(c, "configure", None, machines=[]).status_code == 422
-    assert start(c, "deploy", None, machines=["test01"]).status_code == 422
+    assert start(c, "drift", None, machines=["test01"]).status_code == 422
     assert state(c, "test01") == "running"
     step = {"name": "s", "action": "power", "hosts": {"all": True}, "options": {"machines": ["test01"]}}
     r = c.put("/api/job-defs/x", json={"id": "x", "stages": [{"name": "s", "steps": [step]}]})
