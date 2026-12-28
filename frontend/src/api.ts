@@ -426,7 +426,7 @@ export const api = {
   choosePages: (paths: string[], keep: boolean) => req<NotesFolderStatus>('POST', '/api/documentation/folder/choice', { paths, keep }),
   documentationZip: () => req<Blob>('GET', '/api/documentation/zip', undefined, true),
   map: () => req<MapReport>('GET', '/api/map'),
-  whatRuns: () => req<WhatRuns>('GET', '/api/what-runs'),
+  whatRuns: (machine?: string) => req<WhatRuns>('GET', `/api/what-runs${machine ? `?machine=${encodeURIComponent(machine)}` : ''}`),
   needs: (fresh = false) => req<NeedsReport>('GET', `/api/needs${fresh ? '?fresh=true' : ''}`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),
   containerTemplates: (node?: string | null) => req<ContainerTemplates>('GET', `/api/container-templates${node ? `?node=${encodeURIComponent(node)}` : ''}`),

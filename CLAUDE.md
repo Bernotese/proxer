@@ -216,6 +216,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/components/        Shared UI (ui.tsx, icons.tsx, CatalogFilter, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired; looks.tsx: the one map of things to icon, hue and logo;
                          ModuleWork.tsx: what a module does, and its steps; Markdown.tsx: the small renderer of the notes;
+                         MachineOverview.tsx: what runs on a machine, what happens when, last runs, users (first tab of its page);
                          Confirm.tsx: `ask()`, the one question before something goes; Saved.tsx: `saved()` for what is
                          saved the moment it is chosen)
 install/                 Bash installers in the style of the Proxmox community scripts

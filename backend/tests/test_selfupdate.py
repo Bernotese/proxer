@@ -406,7 +406,7 @@ def test_a_tag_without_a_release_waits(box: Box):
 
 
 # --- the daily look ---------------------------------------------------------------------------------------
-def test_the_look_for_a_release(env, box: Box):  # noqa: F811
+def test_the_look_for_a_release(env, box: Box, monkeypatch):  # noqa: F811
     told, audit = [], []
 
     class Audit:
@@ -435,6 +435,15 @@ def test_the_look_for_a_release(env, box: Box):  # noqa: F811
     box.i.clock += 24 * 3600
     w.tick(wait=True)
     assert w.next() == now[0] + 3600 and "could not be read" in w.result()[1]["text"]
+    # updated in a terminal: what was looked up is about the version before, so nothing is said until the next look
+    box.i.offline = False
+    now[0] += 24 * 3600
+    box.i.clock += 24 * 3600
+    w.tick(wait=True)
+    monkeypatch.setattr(w.update.check, "installed", "0.14.0")
+    assert w.result() == (None, None) and w.due()
+    w.tick(wait=True)
+    assert w.result()[1]["text"] == "Proxer 0.14.0 is up to date" and not w.due()
     # switched off
     st = env.main.store.load_settings()
     st.release_check_hours = 0

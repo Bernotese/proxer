@@ -20,7 +20,6 @@ import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
 import UsageCard from '../components/UsageCard'
 import { usageQuestion } from '../usage'
-import ServiceChecks from '../components/ServiceChecks'
 import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import StateLine, { NextStep } from '../components/StateLine'
 import { machineState, useStates } from '../states'
@@ -28,6 +27,7 @@ import GlideTabs from '../components/GlideTabs'
 import { DataDisksEditor } from '../components/DiskLayout'
 import DocsLink from '../components/DocsLink'
 import SshKeysInput from '../components/SshKeysInput'
+import MachineOverview from '../components/MachineOverview'
 import { ServiceLogin, UsersEditor } from '../components/UsersEditor'
 import SubnetPick from '../components/SubnetPick'
 import { VolumesEditor } from '../components/VolumesEditor'
@@ -73,7 +73,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
   const [images, setImages] = useState<ImageOut[]>([])
   const [nodes, setNodes] = useState<NodesInfo | null>(null)
   const [baseline, setBaseline] = useState<Baseline | null>(null)
-  const [picked, setStep] = useState<Step>('basics')
+  const [picked, setStep] = useState<Step | 'overview'>(name ? 'overview' : 'basics')  // what is there first, the settings after it
   const [reached, setReached] = useState(0)  // a new machine: the furthest step opened so far
   const [blueprint, setBlueprint] = useState(false)
   const [customSize, setCustomSize] = useState(false)
@@ -149,7 +149,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
   }, [name, from])
 
   // the images may arrive after the step was opened, and an appliance has no modules
-  const step: Step = picked === 'modules' && vm && isAppliance(vm, images) ? 'network' : picked
+  const step: Step | 'overview' = picked === 'modules' && vm && isAppliance(vm, images) ? 'network' : picked
   const beforeAppliance = useRef<VM | null>(null)
 
   // DHCP may have given it another address since the page was opened: ask again which one is the machine's
@@ -323,7 +323,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
   const nameError = !vm.name ? 'Give the machine a name first.' : NAME_OK.test(vm.name) ? null : 'Lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit.'
   const open = (i: number) => { setStep(steps[i][0]); setReached((r) => Math.max(r, i)); window.scrollTo({ top: 0 }) }
   const next = () => { if (!(isNew && nameError)) open(Math.min(at + 1, steps.length - 1)) }
-  const review = step === 'review'
+  const review = step === 'review', overview = step === 'overview'
   const pickImage = (id: string) => {
     if (!appliance) beforeAppliance.current = vm
     set(withImage(vm, id, images, settings, isNew, beforeAppliance.current))
@@ -366,11 +366,11 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
           {can(name, 'delete') && !isNew && <button className="danger" title="Out of the spec. It stays on Proxmox until a rollout destroys it." onClick={remove}>Remove</button>}
           {isNew && <button onClick={() => go('/machines')}>Cancel</button>}
           {!canWrite ? <ReadOnlyNote role={role} />
-            : !isNew && <button className="primary" disabled={saving} title={`${MOD}+Enter`} onClick={() => save()}>{saving ? 'Saving…' : saved ? savedLabel(lastSave?.pending) : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
+            : !isNew && (!overview || dirty) && <button className="primary" disabled={saving} title={`${MOD}+Enter`} onClick={() => save()}>{saving ? 'Saving…' : saved ? savedLabel(lastSave?.pending) : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
           {saved && !saving && <SaveNote />}
         </div>
       </header>
-      <EditorKeys onForward={forward} onBlueprint={review ? undefined : () => setBlueprint((b) => !b)} />
+      <EditorKeys onForward={forward} onBlueprint={review || overview ? undefined : () => setBlueprint((b) => !b)} />
       <ErrorBox error={error} />
       {tickedNote && (!tickedNote.module || vm.modules.some((m) => m.id === tickedNote.module)) && <p className="status-line" role="status"><Led tone="busy" />{tickedNote.text}</p>}
       {renaming && <RenameMachine name={vm.name} kind={ct ? 'container' : 'vm'} onClose={() => setRenaming(false)} />}
@@ -419,7 +419,6 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
       )}
       {!isNew && <div className="stack-gap"><Card className={live ? undefined : 'live-wait'}><LivePanel vm={vm} report={live} address={address} proxmox={settings.proxmox_endpoint}
         web={vm.imported ? null : images.find((i) => i.id === vm.image)?.web} /></Card></div>}
-      {name && <div className="stack-gap"><ServiceChecks name={name} /></div>}
 
       {isNew ? (
         <ol className="steps" aria-label="Steps">
@@ -436,12 +435,13 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
           })}
         </ol>
       ) : (
-        <GlideTabs active={step} onSelect={setStep} tabs={steps.map(([id, label]) => ({
+        <GlideTabs active={step} onSelect={setStep} tabs={([['overview', 'Overview'], ...steps] as [Step | 'overview', string][]).map(([id, label]) => ({
           id, label: <>{label}{id === 'modules' && vm.modules.length ? <span className="tab-count">{vm.modules.length}</span> : null}</>,
         }))} />
       )}
 
-      <div className={blueprint && !review ? 'wizard with-blueprint' : 'wizard'}>
+      {overview ? <MachineOverview name={vm.name} kind={ct ? 'container' : 'vm'} appliance={appliance} modules={effective} users={vm.users ?? []} user={vm.user} baseline={baseline}
+        onModules={() => setStep('modules')} onUsers={() => setStep('network')} /> : <div className={blueprint && !review ? 'wizard with-blueprint' : 'wizard'}>
         <Card>
           {/* creating a machine ends on another page, so nothing may be typed into this one meanwhile */}
           <FormArea readOnly={!canWrite || (isNew && saving)}>
@@ -687,7 +687,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
           {name && <UsageCard kind="machine" id={name} refresh={impactTick} />}
           {blueprint && !review && blueprintCard}
         </aside>
-      </div>
+      </div>}
     </>
   )
 }

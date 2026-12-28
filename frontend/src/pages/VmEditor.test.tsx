@@ -41,7 +41,8 @@ function deferred<T>() {
 let root: Root
 let box: HTMLElement
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
-const render = async (name?: string) => { await act(async () => root.render(<VmEditor name={name} />)); await flush() }
+/** The page of a machine opens on its overview: most tests are about the settings behind it. */
+const render = async (name?: string, at = 'Basics') => { await act(async () => root.render(<VmEditor name={name} />)); await flush(); if (name && at) { const t = tab(at); if (t) await click(t) } }
 const field = (label: string) => {
   const span = [...box.querySelectorAll('.field-label')].find((s) => s.textContent === label)
   return span!.closest('.field')!.querySelector('input')!
@@ -426,6 +427,7 @@ describe('first load', () => {
     await act(async () => settings.resolve(SETTINGS))
     expect(skeleton()).toBeNull()
     expect(box.textContent).not.toContain('Loading…')
+    await click(tab('Basics'))
     expect(field('Description').value).toBe('first')
   })
 
@@ -447,6 +449,7 @@ describe('first load', () => {
     expect(skeleton()).not.toBeNull()
     await act(async () => machine.resolve(out(web01())))
     expect(skeleton()).toBeNull()
+    await click(tab('Basics'))
     expect(field('Description').value).toBe('first')
   })
 
@@ -469,6 +472,28 @@ describe('first load', () => {
 })
 
 describe('tabs of an existing machine', () => {
+  it('opens on what runs there and when, and leads to where it is changed', async () => {
+    calls.vm = async () => ({ ...out({ ...web01(), users: [{ name: 'alice', ssh_keys: ['ssh-ed25519 AAAA'], sudo: true }] }),
+      modules_effective: [{ id: 'apt', source: 'baseline' }, { id: 'nginx', source: 'vm' }, { id: 'compose@pics', source: 'app:pics' }] })
+    calls.whatRuns = async () => ({ elsewhere: { dns: [], proxy: [], nas: [] }, unread: [], machines: [{ name: 'web01', kind: 'vm', address: null, started: true, tags: [], dns: [], proxy: [], nas: [],
+      apps: [{ id: 'pics', name: 'Pictures', set: 'pics', part: 'app' }], modules: [{ id: 'nginx', name: 'Nginx', by: { kind: 'machine', id: '', name: '' } }],
+      jobs: [{ id: 'save', name: 'Save', actions: ['vm-backup'], enabled: true, schedules: ['0 3 * * *'] }] }] })
+    calls.schedules = async () => [{ id: 's', job_def: 'save', enabled: true, next: Date.now() / 1000 + 7200, action: 'pipeline', name: 'Save' }]
+    calls.jobs = async () => [{ id: 'r1', action: 'deploy', target: null, machines: ['web01'], status: 'succeeded', created: 1 }, { id: 'r2', action: 'deploy', target: 'other', machines: ['other'], status: 'failed', created: 2 }]
+    await render('web01', '')
+    expect(tab('Overview').getAttribute('aria-selected')).toBe('true')
+    expect(button('Save & commit')).toBeUndefined()
+    const order = [...box.querySelectorAll('.mo-order li')].map((l) => l.textContent)
+    expect(order).toEqual(['1aptfrom the baselineChange', '2Nginxof this machineChange', '3compose: picsfrom the app PicturesChange'])
+    expect(box.textContent).toContain('Only when you start one')
+    expect([...box.querySelectorAll('li')].find((l) => l.textContent!.startsWith('Save'))!.textContent).toContain('in 2 h')
+    expect(box.querySelector('a[href="#/jobs/r1"]')).not.toBeNull()
+    expect(box.querySelector('a[href="#/jobs/r2"]')).toBeNull()
+    expect(box.textContent).toContain('1 SSH key · sudo · from this machine')
+    await click(box.querySelector<HTMLElement>('[aria-label="Change Nginx"]')!)
+    expect(tab('Modules').getAttribute('aria-selected')).toBe('true')
+  })
+
   it('switches the tab and its content at once and slides only the pill', async () => {
     // happy-dom has no layout: every tab is 100 px wide and stands beside the one before
     const index = (el: HTMLElement) => [...el.parentElement!.children].indexOf(el)
@@ -476,7 +501,7 @@ describe('tabs of an existing machine', () => {
     const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100)
     const top = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockReturnValue(4)
     try {
-      await render('web01')
+      await render('web01', '')
       expect(box.querySelector('.gliding')).toBeNull()  // nothing moves on the first load
       const modules = tab('Modules')
       modules.focus()
@@ -487,7 +512,7 @@ describe('tabs of an existing machine', () => {
       expect(document.activeElement).toBe(modules)
       expect(box.querySelectorAll('.gliding')).toHaveLength(1)
       expect(modules.classList.contains('gliding')).toBe(true)
-      expect(modules.style.getPropertyValue('--glide-x')).toBe('-200px')
+      expect(modules.style.getPropertyValue('--glide-x')).toBe('-300px')
 
       // tabs on two lines: the pill is simply there
       top.mockImplementation(function (this: HTMLElement) { return index(this) > 1 ? 46 : 4 })

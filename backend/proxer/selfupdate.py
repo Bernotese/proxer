@@ -330,8 +330,14 @@ class ReleaseWatch:
         if not hours or not self.update.check.can_look():
             return None
         data = self._load()
+        if self._stale(data):
+            return self.now()
         last = float(data.get("looked") or 0)
         return last + (hours * 3600 if data.get("ok") else min(RETRY_SECONDS, hours * 3600))
+
+    def _stale(self, data: dict[str, Any]) -> bool:
+        """Proxer was updated since the last look, so what is known is about the version before."""
+        return bool(data.get("looked")) and data.get("installed") != self.update.check.installed
 
     def due(self) -> bool:
         at = self.next()
@@ -342,7 +348,7 @@ class ReleaseWatch:
             try:
                 status = self.update.check.status(lookup=True)
                 with self._changing() as data:
-                    data.update(looked=self.now(), ok=status["remote"]["ok"])
+                    data.update(looked=self.now(), ok=status["remote"]["ok"], installed=self.update.check.installed)
                 self.tell(status)
             except Exception:  # a background look must never take the service down
                 log.exception("the look for a new release failed")
@@ -382,8 +388,9 @@ class ReleaseWatch:
 
     def result(self) -> tuple[float | None, dict[str, str] | None]:
         """For the page Checks."""
-        at = self._load().get("looked")
-        if not at:
+        data = self._load()
+        at = data.get("looked")
+        if not at or self._stale(data):
             return None, None
         status = self.update.check.status()
         target = status["target"]

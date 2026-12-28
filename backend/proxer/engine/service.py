@@ -879,7 +879,7 @@ class Engine:
             r.log("! without a backup, as asked")
             return True
         try:
-            ok = self.vm_backup(r, app.machines)
+            ok = self.vm_backup(r, app.machines, {"for_app": True})
         except EngineError as e:
             r.log(f"✘ {e}")
             ok = False

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ask } from '../components/Confirm'
+import MachineOverview from '../components/MachineOverview'
+import GlideTabs from '../components/GlideTabs'
 import { ServiceLogin, UsersEditor } from '../components/UsersEditor'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote, Led } from '../components/ui'
@@ -9,7 +11,6 @@ import { SaveNote } from '../components/SaveNote'
 import RenameMachine from '../components/RenameMachine'
 import StateLine, { NextStep } from '../components/StateLine'
 import { machineState, useStates } from '../states'
-import ServiceChecks from '../components/ServiceChecks'
 import UsageCard from '../components/UsageCard'
 import { usageQuestion } from '../usage'
 import { addModuleDraft } from '../machines'
@@ -31,7 +32,7 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
   const [catalogRead, setCatalogRead] = useState(false)  // an empty catalog is an answer too
   const [baseline, setBaseline] = useState<Baseline | null>(null)
   const [support, setSupport] = useState<HostSupport | null>(null)
-  const [tab, setTab] = useState<'general' | 'modules'>(modulesFirst ? 'modules' : 'general')
+  const [tab, setTab] = useState<'overview' | 'general' | 'modules'>(modulesFirst ? 'modules' : name ? 'overview' : 'general')
   const [preview, setPreview] = useState<Record<string, string>>({})
   const [previewFile, setPreviewFile] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -120,7 +121,7 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
           {name && canRename && <button disabled={dirty} title={dirty ? 'Save or drop your changes first' : 'Another name, everywhere at once'} onClick={() => setRenaming(true)}>Rename…</button>}
           {can(name, 'delete') && !isNew && <button className="danger" title="Remove the host from the inventory. The machine itself is not touched." onClick={remove}>Remove</button>}
           {canWrite
-            ? <button className={isNew || dirty ? 'primary' : undefined} disabled={saving || !host.name || !host.address} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : saved ? savedLabel(lastSave?.pending) : 'Save & commit'}</button>
+            ? (tab !== 'overview' || dirty) && <button className={isNew || dirty ? 'primary' : undefined} disabled={saving || !host.name || !host.address} onClick={save}>{saving ? 'Saving…' : dirty ? 'Save & commit •' : saved ? savedLabel(lastSave?.pending) : 'Save & commit'}</button>
             : <ReadOnlyNote role={role} />}
           {saved && !dirty && !saving && <SaveNote />}
         </div>
@@ -133,13 +134,11 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
       {out?.module_warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
       <div className="stack">
         {!isNew && connection}
-        {name && <ServiceChecks name={name} />}
-        <div className="split">
+        <GlideTabs active={tab} onSelect={setTab} tabs={[...(isNew ? [] : [{ id: 'overview' as const, label: 'Overview' }]), { id: 'general', label: 'General' },
+          { id: 'modules', label: <>Modules{host.modules.length ? <span className="tab-count">{host.modules.length}</span> : null}</> }]} />
+        {tab === 'overview' && out ? <MachineOverview name={out.host.name} kind="host" modules={out.modules_effective ?? []} users={out.host.users ?? []} user={out.host.user} baseline={baseline}
+          onModules={() => setTab('modules')} onUsers={() => setTab('general')} /> : <div className="split">
           <Card>
-            <div className="tabs">
-              <button className={tab === 'general' ? 'tab active' : 'tab'} onClick={() => setTab('general')}>General</button>
-              <button className={tab === 'modules' ? 'tab active' : 'tab'} onClick={() => setTab('modules')}>Modules{host.modules.length ? ` (${host.modules.length})` : ''}</button>
-            </div>
             <FormArea readOnly={!canWrite}>
               {tab === 'general' && (
                 <div className="form">
@@ -181,10 +180,10 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
               <CodeBlock code={preview[files[previewFile]] ?? ''} />
             </>}
           </Card>
-        </div>
+        </div>}
         {isNew && connection}
-        {!isNew && out && <UsageCard kind="machine" id={out.host.name} refresh={out} />}
-        {!isNew && out && <HostAnalysis name={out.host.name} connected={out.connection.connected} saved={out.host.modules.map((m) => m.id)} dirty={dirty}
+        {!isNew && out && tab !== 'overview' && <UsageCard kind="machine" id={out.host.name} refresh={out} />}
+        {!isNew && out && tab === 'overview' && <HostAnalysis name={out.host.name} connected={out.connection.connected} saved={out.host.modules.map((m) => m.id)} dirty={dirty}
           // an imported stack is a new module of the workspace: the module list needs it too
           onImported={(o) => { take(o); api.modules().then(setCatalog).catch(() => {}) }} />}
       </div>
