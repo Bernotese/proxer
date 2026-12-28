@@ -130,6 +130,7 @@ class VMPlan:
     config: dict = field(default_factory=dict)  # raw Proxmox config of an existing VM
     status: str | None = None
     resume: bool = False  # a create that was interrupted: the machine is there and only has to be finished
+    build: str = ""  # the image it is made from has no template yet: the run builds that first (Engine.apply)
 
     @property
     def new_cloudinit(self) -> bool:
@@ -476,7 +477,8 @@ def resolve_source(vm: VM, s: Settings, rows: list[dict]) -> tuple[int, str] | s
 # --- planning -------------------------------------------------------------------------------
 def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | None,
          known_vmids: dict[str, int] | None = None, broken: dict[str, str] | None = None,
-         files: list[str] | None = None, half_made: dict[str, dict] | None = None) -> Plan:
+         files: list[str] | None = None, half_made: dict[str, dict] | None = None,
+         images: Container[str] = ()) -> Plan:
     """``files``: the spec file of each entry of ``vms`` (same order), for messages. A file's name and
     the name inside it are not tied to each other, so two files can describe the same machine.
     ``half_made``: machines a run began to make and may not have finished (OpenChanges.half_made)."""
@@ -514,6 +516,10 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
                                         note="the imported VM no longer exists on Proxmox; remove the machine "
                                              "from the spec, or set an image and remove 'imported' to let "
                                              "Proxer build it"))
+            elif isinstance(src, str) and buildable(vm, s, images):
+                p.build = vm.image
+                p.changes.append(Change(vm.name, "create", vmid=vm.vmid,
+                                        note=f"builds the image {vm.image} first, then clones it to {node}"))
             elif isinstance(src, str):
                 p.changes.append(Change(vm.name, "error", note=src))
             elif isinstance(src, ct.SystemTemplate):
@@ -583,7 +589,9 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
             ch.backup = proof
         if replace:
             src = _source(client, vm, s, qemu, node)
-            if isinstance(src, str):
+            if isinstance(src, str) and buildable(vm, s, images):
+                p.build = vm.image
+            elif isinstance(src, str):
                 p.changes.append(Change(vm.name, "error", vmid=vmid, note=f"cannot replace: {src}"))
             p.changes.extend(replace)
             continue
@@ -630,6 +638,11 @@ def _source(client: ProxmoxClient, vm: VM, s: Settings, qemu: list[dict],
             node: str) -> tuple[int, str] | ct.SystemTemplate | str:
     """What the machine is built from, or why it cannot be."""
     return ct.resolve_template(client, vm.image, node) if vm.is_container else resolve_source(vm, s, qemu)
+
+
+def buildable(vm: VM, s: Settings, images: Container[str]) -> bool:
+    """Whether a run can make the missing template itself: the workspace says how (images/<id>.yaml)."""
+    return not vm.is_container and vm.image in images and vm.image not in s.templates
 
 
 def making_mark() -> str:
@@ -1025,6 +1038,8 @@ class VMApplier:
     def _one(self, vp: VMPlan) -> None:
         vm = vp.vm
         if not vp.exists:
+            if vp.build:  # the build before this has failed or was cancelled, and said why
+                raise EngineError(f"not created: the image {vp.build} is not built")
             self.create(vp)
             return
         replace = [c for c in vp.changes if c.kind == "replace"]

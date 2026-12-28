@@ -71,6 +71,7 @@ from .vms import (
     plan,
     row_managed,
     ssh_keys_for,
+    unconfirmed_replaces,
 )
 from .vulns import Osv, finding_key, new_findings
 from .vulns import scan as vuln_scan
@@ -115,6 +116,7 @@ class Engine:
         self.health_sleep: Callable[[float], None] = time.sleep  # the pause of a staged update's health check
         # The callbacks above read and write state of their own, and machines and runs can go side by side
         self._telling = threading.Lock()
+        self._building = threading.Lock()  # one missing image at a time (_build_missing)
 
     # --- plumbing -------------------------------------------------------------
     def at_once(self) -> int:
@@ -202,7 +204,7 @@ class Engine:
             s = self.store.load_settings()
             p = plan(c, s, [vm for _, vm in specs], self.proxer_key(),
                      self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs],
-                     half_made=self.open.half_made())
+                     half_made=self.open.half_made(), images={i.id for i in self.store.list_images()})
             self.open.planned(p, s)
             return p
         finally:
@@ -217,6 +219,8 @@ class Engine:
             self.tag_half_made(c, r)
             p = self.plan(c)
             self._report_plan(r, p, opts.only)
+            if self._build_missing(r, p, opts):
+                p = self.plan(c)
             created: list[str] = []
 
             def on_vmid(name: str, vmid: int) -> None:
@@ -284,6 +288,32 @@ class Engine:
             return ok
         finally:
             c.close()
+
+    def _build_missing(self, r: Reporter, p: Plan, opts: ApplyOptions) -> bool:
+        """Build the images the machines of this run are made from and that have no template yet. True: something
+        was built, so the plan has to be made again. A build that fails costs only the machines that need it."""
+        if unconfirmed_replaces(p, opts):
+            return False  # the run changes nothing, and says so
+        built = False
+        due = [vp for vp in p.vms if vp.build and (opts.only is None or vp.vm.name in opts.only)
+               and (not vp.exists or opts.allow_replace) and not any(ch.kind == "error" for ch in vp.changes)]
+        for image in dict.fromkeys(vp.build for vp in due):
+            # Another rollout may be building the same one right now: wait for it, then use what it made.
+            while not self._building.acquire(timeout=1):
+                if cancelled(r):
+                    return built
+            try:
+                if cancelled(r):
+                    return built
+                if not self.image_versions().get(image):
+                    r.log(f"… {image}: not built yet, building it first. This takes some minutes")
+                    self.build_image(r, image)
+                built = True
+            except (EngineError, ProxmoxError) as e:
+                r.log(f"✘ {image}: {e}")
+            finally:
+                self._building.release()
+        return built
 
     def tag_half_made(self, c: ProxmoxClient, r: Reporter) -> None:
         """Machines an interrupted run made and that no spec stands for any more get Proxer's tag: from then on they

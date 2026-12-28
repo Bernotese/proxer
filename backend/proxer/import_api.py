@@ -143,7 +143,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
         try:
             c = engine.client()
             try:
-                p = plan_vms(c, s, [vm], proxer_key(), engine.known_vmids())
+                p = plan_vms(c, s, [vm], proxer_key(), engine.known_vmids(),
+                             images={i.id for i in store.list_images()})
             finally:
                 c.close()
         except ProxmoxError as e:
