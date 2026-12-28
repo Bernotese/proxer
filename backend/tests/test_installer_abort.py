@@ -255,6 +255,37 @@ def test_an_update_after_one_that_was_cut_off_after_its_rollback_point(box: Inst
     assert box.points == [p for p in box.points if p != good] and len(box.points) == 1
 
 
+@pytest.mark.parametrize("runs", [False, True])
+def test_going_back_after_an_update_that_was_repeated(box: Installed, runs: bool):
+    """The point of a half installed Proxer is kept for its data, but proxer-rollback takes the one before it. When the
+    new version was installed and runs, although its update was cut off, the next point is as good as any other."""
+    assert box.update(last='kill -KILL "$INSTALLER"', PROXER_UPDATE_RUN="7").returncode == -9
+    good = box.points[-1]
+    box.script("bin/sleep", ":")
+    if runs:
+        meta = good / "meta"
+        meta.write_text(re.sub("target=.*", "target=v0.1.0", meta.read_text()))
+        curl = (box.root / "bin/curl").read_text().split("\n", 1)[1]
+        box.script("bin/curl", f'[[ "$*" != *127.0.0.1* ]] || {{ echo 200; exit 0; }}\n{curl}')
+    box.script("bin/systemctl", f'[[ "$1" != is-active || ! -e "{box.root}/dead" ]]')
+    if not runs:
+        (box.root / "dead").touch()
+    time.sleep(1)  # the names of the points are seconds
+    failed = box.update(last="false")
+    assert failed.returncode != 0 and (f"proxer-rollback {good.name}" in failed.stdout) != runs, failed
+    (box.root / "dead").unlink(missing_ok=True)
+    time.sleep(1)
+    assert box.update().returncode == 0
+    last = box.points[-1]
+    assert box.point == f"- {last.name} done"
+    listed = (box.root / "opt/proxer/rollback-points").read_text()
+    assert good.name in listed and (last.name in listed) == runs
+    shown = rollback(box, "--list").stdout.splitlines()
+    assert ("half installed" in shown[-1]) != runs and "half installed" not in shown[0]
+    assert rollback(box).returncode == 0
+    assert box.ui["index.html"] == ("new" if runs else "old") and box.point == f"- {last.name} undone"
+
+
 def test_a_rollback_says_where_it_goes(box: Installed):
     """And that the point is from an earlier update, when the last one was cut off before it had its own."""
     assert box.update().returncode == 0

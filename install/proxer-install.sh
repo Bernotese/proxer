@@ -85,6 +85,7 @@ BACKUP_PASS="" # the generated backup passphrase, until it has been shown
 # Root only, outside the directories the service user owns: a rollback point holds the secrets.
 ROLLBACK_DIR=/var/lib/proxer-rollback
 ROLLBACK_POINT=""   # name of this run's rollback point, once it exists
+HALF_OF=""          # the rollback point before an update that was cut off and left a half installed Proxer
 SERVICE_STOPPED=no  # yes while this run holds proxer.service stopped
 STATIC_DIR="$SRC_DIR/backend/proxer/static"  # the web UI that is served
 UI_BUILD="$APP_DIR/ui-build"                 # the new one, until the rollback point exists
@@ -98,7 +99,7 @@ UNFINISHED="$ROLLBACK_DIR/.unfinished"
 # The installed commit while an update is under way. After a power loss HEAD is the new one already, this is not.
 BEFORE_REF=refs/proxer/before-update
 # Which rollback point which update has, for the web UI after one that was cut off: "<update> <point>", with
-# " undone" once proxer-rollback has put it back. <update> is PROXER_UPDATE_RUN from proxer-self-update.py, or "-".
+# " done" once that update is through and " undone" once proxer-rollback has gone back. <update> is PROXER_UPDATE_RUN from proxer-self-update.py, or "-".
 UPDATE_POINT=/var/lib/proxer-update/point
 # Shared with proxer-rollback: only one of the two runs at a time.
 LOCK=/run/proxer-install.lock
@@ -142,9 +143,11 @@ on_exit() {
     msg_warn "The update failed: going back to the rollback point $ROLLBACK_POINT"
     if /usr/local/bin/proxer-rollback --yes --no-backup "$ROLLBACK_POINT"; then
       msg_warn "Proxer runs as before the update. Nothing was changed."
-    else
+    elif [[ -z "$HALF_OF" ]]; then
       msg_error "The rollback failed too. Try again with: proxer-rollback $ROLLBACK_POINT"
     fi
+    [[ -z "$HALF_OF" ]] ||
+      msg_warn "The update before this one was cut off. To go back to the state before that: proxer-rollback $HALF_OF"
   else
     if [[ "$SOURCE_MOVED" == yes && -d "$SRC_OLD" ]]; then
       restore_source || msg_warn "Could not put back $SRC_DIR (it is in $SRC_OLD)"
@@ -522,6 +525,18 @@ note_update_point() {
     sync "$UPDATE_POINT.tmp" && mv "$UPDATE_POINT.tmp" "$UPDATE_POINT" && sync "$dir"
 }
 
+# Does the installed Proxer run? Asked for some seconds: it may just have been started.
+answers() {
+  local scheme=http code
+  [[ "$PROXER_TLS" == yes ]] && scheme=https
+  for _ in $(seq 1 10); do
+    code="$(curl -sk -m 5 -o /dev/null -w '%{http_code}' "$scheme://127.0.0.1:$(serve_port)/" 2>/dev/null || true)"
+    [[ ! "$code" =~ ^[1-9] ]] || return 0
+    sleep 1
+  done
+  return 1
+}
+
 # Everything an update changes, saved before it changes: the installed program (venv and web UI),
 # settings and secrets ($CONF_DIR), the data ($DATA_DIR without the backup archives), the systemd
 # units and the wrappers. The service is stopped from here until the new version starts, so the copy is
@@ -539,6 +554,14 @@ create_rollback_point() {
   [[ "$version" =~ ^[A-Za-z0-9._+-]+$ ]] || version=unknown
   name="$(date +%Y%m%d-%H%M%S)-v$version"
   dir="$ROLLBACK_DIR/.new-$name" # its real name only once it is complete: a power loss leaves no half one
+  # After an update that was cut off, the installed Proxer is a half one unless it is the version that update installed
+  # and runs. Its point keeps the data, but proxer-rollback takes the one from before that update.
+  local kept=""
+  [[ ! -f "$UNFINISHED" ]] || kept="$(<"$UNFINISHED")"
+  [[ -n "$kept" && -d "$ROLLBACK_DIR/$kept" ]] || kept=""
+  if [[ -n "$kept" ]] && { ! grep -qx "target=v$version" "$ROLLBACK_DIR/$kept/meta" || ! answers; }; then
+    HALF_OF="$kept"
+  fi
   msg_info "Saving a rollback point of Proxer $version (the service stops until the update is done)"
   install_rollback_tool
   SERVICE_STOPPED=yes
@@ -558,6 +581,7 @@ create_rollback_point() {
       echo "commit=$PREV_COMMIT"
       echo "created=$(date -Is)"
       echo "target=${SRC_REF#refs/tags/}"
+      [[ -z "$HALF_OF" ]] || echo "half_of=$HALF_OF"
     } >"$dir/meta"
     tar -czpf "$dir/files.tar.gz" --numeric-owner -C / --exclude="${DATA_DIR#/}/backups" "${paths[@]}" &&
       sync "$dir/meta" "$dir/files.tar.gz"
@@ -570,9 +594,8 @@ create_rollback_point() {
   ROLLBACK_POINT="$name"
   forget_before
   # Keep the newest ones (the names sort by date), and the one from before an update that was cut off.
-  local old kept=""
-  [[ ! -f "$UNFINISHED" ]] || kept="$(<"$UNFINISHED")"
-  [[ -n "$kept" && -d "$ROLLBACK_DIR/$kept" ]] || echo "$name" >"$UNFINISHED"
+  local old
+  [[ -n "$kept" ]] || echo "$name" >"$UNFINISHED"
   while IFS= read -r old; do
     [[ -n "$old" && "$old" != "$kept" && -d "$ROLLBACK_DIR/$old" ]] && rm -rf "${ROLLBACK_DIR:?}/$old"
   done < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%f\n' | sort | head -n "-$PROXER_ROLLBACK_KEEP")
@@ -586,6 +609,7 @@ publish_rollback_points() {
   local d list="$APP_DIR/rollback-points"
   while IFS= read -r d; do
     [[ -f "$ROLLBACK_DIR/$d/meta" ]] || continue
+    ! grep -q '^half_of=' "$ROLLBACK_DIR/$d/meta" || continue # not one to go back to
     printf '%s\t%s\t%s\t%s\n' "$d" "$(sed -n 's/^version=//p' "$ROLLBACK_DIR/$d/meta" | head -n 1)" \
       "$(sed -n 's/^created=//p' "$ROLLBACK_DIR/$d/meta" | head -n 1)" "$(du -sb "$ROLLBACK_DIR/$d" | cut -f1)"
   done < <(find "$ROLLBACK_DIR" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%f\n' | sort) >"$list.tmp"
@@ -1127,6 +1151,7 @@ main() {
   forget_before
   rm -rf "$SRC_SAVED" "$UNFINISHED" || true
   if [[ -n "$ROLLBACK_POINT" ]]; then
+    note_update_point "$ROLLBACK_POINT done" || true
     msg_ok "Proxer is updated. To go back to the state before: proxer-rollback"
     ROLLBACK_POINT=""
   else

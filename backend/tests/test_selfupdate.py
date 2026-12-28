@@ -304,6 +304,9 @@ def test_running_and_cut_off(box: Box):
      "20261228-0100-v0.12.0"),
     ("7 20261228-0100-v0.12.0 undone", ["Proxer 0.12.0 was put back"], ""),
     ("- 20261228-0100-v0.12.0", ["It is not known", "(Proxer 0.11.2, saved 2026-12-20 12:20)", "everything saved"], ""),
+    ("7 20261228-0100-v0.12.0 done", ["nothing left to do"], ""),
+    ("- 20261228-0100-v0.12.0 done", ["Since then Proxer 0.12.0 was installed completely", "nothing left to do"], ""),
+    ("- 20261228-0100-v0.12.0 undone", ["Since then proxer-rollback put back Proxer 0.12.0"], ""),
     ("rubbish", ["It is not known"], ""),
 ])
 def test_what_to_do_after_an_update_that_was_cut_off(box: Box, note: str | None, says: list[str], point: str):
