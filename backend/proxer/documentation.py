@@ -20,7 +20,7 @@ from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlsplit
 
-from . import connectionuse
+from . import connectionuse, labmap
 from . import markdown as md
 from .engine.modules import base_id
 from .integrations import provider_types
@@ -61,6 +61,11 @@ ACTIONS = {
     "nas-share": "NAS share", "nas-check": "NAS check", "nas-apply": "NAS apply", "backup": "Proxer’s own backup",
     "command": "Own commands", "http": "Call a URL", "wait": "Wait for a service"}
 FOLDERS = {"nfs": "NFS", "smb": "SMB", "folder": "not shared", "volume": "volume"}
+# What a part needs the other one for, by the kind of a connection of the map (labmap.KINDS). A backup is not needed.
+MEANS = {"runs-on": "to run on", "database": "its database", "proxy": "its address", "dns": "its DNS name",
+         "nas": "its folders"}
+DRAWN = ("runs-on", "database", "proxy", "nas")  # DNS and backups concern almost every machine: they are in the tables
+MAX_LINES = 300  # more is no picture any more, and Obsidian stops drawing at 500
 DAYS = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 PRESETS = {"@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0",
            "@monthly": "0 0 1 * *"}
@@ -144,6 +149,8 @@ class Documentation:
             "network": {s.id: s for s in store.list_subnets()}, "job": self.runs.jobs}
         self.unread = sorted({*store.broken_vms(), *store.broken_hosts(), *store.broken_apps(),
                               *store.broken_integrations(), *store.broken_subnets(), *store.broken_jobdefs()})
+        self.lines = self._lines()
+        self.now: Part | None = None  # whose page is being written
         self.names = {k: md.file_names(v) for k, v in self.things.items()}
         self.found: dict[Part | None, set[str]] = {}  # whose own words hold a value, and of which entries
         self.failed: set[Part] = set()
@@ -169,6 +176,7 @@ class Documentation:
                     self.found.setdefault(part, set()).update(hits)
             if len(self.found) + len(self.failed) == before:
                 break
+        self.now = None
         made[None] = self._overview()  # last, without the words of everything that is held back
         if hits := self._look(made[None]):
             self.found[None] = hits
@@ -187,6 +195,7 @@ class Documentation:
 
     def _page(self, part: Part, make: Callable[[Any], list[str]]) -> str | None:
         """One broken thing costs its own page and no other."""
+        self.now = part
         try:
             return "\n".join(make(self.things[part[0]][part[1]])).rstrip("\n") + "\n"
         except Exception as e:  # noqa: BLE001 - its text can hold what is not to be logged
@@ -250,9 +259,48 @@ class Documentation:
     def many(self, kind: str, idents: Iterable[str]) -> str:
         return ", ".join(self.to(kind, i) for i in _unique(idents))
 
+    # --- what depends on what (labmap.py, the same as on the map) -------------------------------------------
+    def _lines(self) -> list[tuple[Part, Part, str]]:
+        """(needs, is needed, kind). A database server is no page of its own: it stands for the machine it is on."""
+        servers = {p["id"]: p["machine"] for p in labmap.parts(self.store, self.runs) if p["kind"] == "database"}
+
+        def part(ident: str) -> Part:
+            kind, _, name = ident.partition(":")
+            return ("machine", servers[ident]) if kind == "database" else (kind, name)
+
+        lines = [(part(e["from"]), part(e["to"]), e["kind"]) for e in labmap.connections(self.store, self.runs)]
+        return list(dict.fromkeys(x for x in lines if x[0] != x[1]))
+
+    def _depends(self, part: Part) -> list[str]:
+        def rows(at: int) -> list[tuple[str, str]]:
+            found: dict[Part, list[str]] = {}
+            for line in self.lines:
+                if line[at] == part and line[2] in MEANS:
+                    found.setdefault(line[1 - at], []).append(MEANS[line[2]])
+            return [(self.to(*p), ", ".join(why)) for p, why in found.items()]
+
+        return [*self._part("Needs", md.table(("What", "For"), rows(0))),
+                *self._part("Needed by", md.table(("What", "For"), rows(1)))]
+
+    def _diagram(self) -> list[str]:
+        """Without the parts that hang on nothing, and without those that have no page."""
+        lines = [x for x in self.lines if x[2] in DRAWN and self._written(x[0]) and self._written(x[1])]
+        if not lines or len(lines) > MAX_LINES:
+            return []
+        parts = sorted({p for x in lines for p in x[:2]}, key=lambda p: (list(KINDS).index(p[0]), p[1]))
+        ids = {p: f"n{i}" for i, p in enumerate(parts)}
+        shape = {"machine": "[{}]", "app": "({})", "service": "{{{{{}}}}}"}
+        boxes = [f"  {ids[p]}" + shape[p[0]].format(md.label(title, free=title != p[1]))
+                 for p in parts for title in [self._title(p)]]
+        words = {"runs-on": "-->", "database": "-->|database|", "proxy": "-->|proxy|", "nas": "-->|folders|"}
+        return ["```mermaid", "graph LR", *boxes, *(f"  {ids[a]} {words[k]} {ids[b]}" for a, b, k in lines), "```", "",
+                "DNS and backups are not drawn: they concern almost every machine.", ""]
+
     def _by(self, by: dict[str, str]) -> str:
         """Where an entry is written down."""
         kind = {"job": "job", "app": "app", "connection": "service"}.get(by["kind"])
+        if (kind, by["id"]) == self.now:
+            return "here"
         return self.to(kind, by["id"]) if kind else {"baseline": "the baseline"}.get(by["kind"], "the machine")
 
     # --- parts of a page ---------------------------------------------------------------------------------
@@ -348,14 +396,13 @@ class Documentation:
         backup = ["Proxmox does not know this machine, so Proxer has no backup of it."] if not vm else [
             f"- {self.to('job', j['id'])}, {self._runs(j['enabled'], j['schedules'])}" for j in backed] or [
             "No job backs it up."]
+        backup += [f"- Kept on {self.to(*b)}" for a, b, k in self.lines if a == part and k == "backup"]
         return [*self._head(part, {"kind": MACHINE[row["kind"]], "address": address, "node": node,
                                    "labels": sorted(m.tags)}, note),
                 *self._purpose(part, m.description), *self._facts(facts),
+                *self._depends(part),
                 *self._part("Network cards", self._cards(vm) if vm else []),
                 *self._part("More disks", md.table(("Size", "Mounted at"), disks)),
-                *self._part("Apps", md.table(("App", "Here"), [
-                    (self.to("app", a["id"]), "runs here" if a["part"] == "app" else "its database")
-                    for a in row["apps"]])),
                 *self._part("Software", md.table(("Module", "Version", "Set by"), [
                     (self._module(e["id"], e["name"]), self._version(e["id"]), self._by(e["by"]))
                     for e in row["modules"]])),
@@ -429,6 +476,7 @@ class Documentation:
                     ("DNS record on", self.to("service", a.address.dns) if a.address.dns else ""),
                     ("Proxy host on", self.to("service", a.address.proxy) if a.address.proxy else ""),
                     ("HTTPS", "with a certificate on the proxy" if a.address.certificate else "")]),
+                *self._depends(part),
                 *self._part("Software", md.table(("Module", "Version", "On"), [
                     (self._module(e["id"], e["name"]), self._version(e["id"]), self.to("machine", n))
                     for e, n in modules])),
@@ -448,7 +496,9 @@ class Documentation:
                                ("Used by Proxer", "" if i.enabled else "no, the connection is switched off")])]
         if unread:
             lines += ["The settings of this connection do not load, so what it holds is not listed.", ""]
-        return [*lines, *self._part("Used by", self._facts([
+        kept = [f"- {self.to(*a)}" for a, b, k in self.lines if b == part and k == "backup"]
+        return [*lines, *self._depends(part), *self._part("Keeps the backups of", [*kept, ""] if kept else []),
+                *self._part("Used by", self._facts([
                     ("Apps", self.many("app", (a["id"] for a in use.get("apps", [])))),
                     ("Jobs", self.many("job", (j["id"] for j in use.get("jobs", [])))),
                     ("Certificates", ", ".join(md.name(c["name"]) for c in use.get("certificates", []))),
@@ -548,6 +598,7 @@ class Documentation:
                 md.name(s.cidr), self.words(("network", s.id), s.description))))),
             ("Jobs", md.table(("Job", "Purpose", "Runs"), lines_of("job", lambda j: (
                 self.words(("job", j.id), j.description), self._runs(j.enabled, j.triggers.schedules))))),
+            ("What depends on what", self._diagram()),
             ("Files that do not load", [*(f"- {md.code(f)}" for f in self.unread), ""] if self.unread else [])]
         lines = [*md.front_matter({"type": "overview"}), "# Homelab", "", "> [!info] Generated by Proxer",
                  f"> Changes to this page are overwritten. Write in {md.link(f'{OWN}/Overview', 'your own note')} "

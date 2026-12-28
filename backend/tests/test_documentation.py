@@ -23,6 +23,7 @@ UGLY = ('a|b [[x|y]] <img src=x onerror=alert(1)> `=1+1` "q" #tag %%c%% $x$ ==m=
         "| new | row |")
 SET = {"id": "notes", "name": "Notes", "version": "1.0.0", "description": "Notes for everybody",
        "homepage": "https://notes.example.org/start", "ask": {"title": {"type": "string", "label": "Title"}},
+       "publish": {"port": 8080},
        "modules": [{"id": "docker", "shared": True}, {"id": "notes-app", "inputs": {"title": "{{ values.title }}"}}]}
 
 
@@ -98,7 +99,7 @@ def test_every_kind_of_page(team):  # noqa: F811
                  "[[Homelab notes/Machines/test01\\|your own note]]", "This machine is saved in Proxer"):
         assert text in m, text
     assert "[[Homelab/Networks/lan\\|LAN]]" in section(m, "Network cards")
-    assert "[[Homelab/Apps/notes\\|Our notes]]" in section(m, "Apps")
+    assert "[[Homelab/Apps/notes\\|Our notes]]" in section(m, "Needed by")
     assert "| the machine |" in section(m, "Software") and "[[Homelab/Apps/notes" in section(m, "Software")
     assert "www.lab.example" in section(m, "DNS names") and "[[Homelab/Jobs/names" in section(m, "DNS names")
     assert "| 8080 |" in section(m, "Proxy hosts") and "`/mnt/tank/media`" in section(m, "NAS folders")
@@ -117,6 +118,40 @@ def test_every_kind_of_page(team):  # noqa: F811
     assert "Every night" in night and "Machine backup" in night and "Call a URL" in night
     over = files["Homelab/Overview.md"]
     assert "[[Homelab/Apps/notes\\|Our notes]]" in section(over, "Machines") and "In the attic" in over
+
+
+def test_what_depends_on_what_is_that_of_the_map(team):  # noqa: F811
+    c, _ = team
+    full(c)
+    c.post("/api/secrets", json={"name": "conn/pbs", "value": "example-value", "kind": "password"})
+    save(c, "integrations/pbs", {"id": "pbs", "type": "pbs", "endpoint": "https://10.0.0.12:8007",
+                                 "credentials": {"secret": "conn/pbs", "username": "a@pbs"},
+                                 "config": {"storage": "pbs"}})
+    r = c.put("/api/apps/notes", json={"app": {"id": "notes", "name": "Our \"notes\"", "set": "notes",
+                                               "machine": "test01", "values": {"title": "x"},
+                                               "address": {"name": "notes.lab.example", "dns": "dns", "proxy": "npm"}}})
+    assert r.status_code == 200, r.text
+    files = pages(c)
+    links(files)
+    app, m, pbs = (files[f"Homelab/{p}.md"] for p in ("Apps/notes", "Machines/test01", "External services/pbs"))
+    needs = section(app, "Needs")
+    assert "[[Homelab/Machines/test01\\|test01]] | to run on |" in needs and "| its address |" in needs
+    assert "| its folders |" in section(m, "Needs") and "[[Homelab/Apps/notes" in section(m, "Needed by")
+    assert "pbs" not in section(m, "Needs")
+    assert "Kept on [[Homelab/External services/pbs\\|pbs]]" in section(m, "Backup")
+    assert "[[Homelab/Machines/test01" in section(pbs, "Keeps the backups of")
+    assert "[[Homelab/Machines/test02\\|test02]] | to run on |" in section(pbs, "Needs")
+    chart = files["Homelab/Overview.md"].split("```mermaid\n")[1].split("```")[0].splitlines()
+    assert chart[0] == "graph LR" and '("Our #34;notes#34;")' in "".join(chart)
+    boxes = {re.match(r"\w+", ln.strip())[0] for ln in chart[1:] if "--" not in ln}
+    lines = [ln.split() for ln in chart[1:] if "--" in ln]
+    assert lines and all(a in boxes and b in boxes for a, _, b in lines)
+    # every connection of the map is there, in the tables
+    for e in c.get("/api/map").json()["connections"]:
+        kind, ident = e["from"].split(":")[:2]
+        folder = {"app": "Apps", "machine": "Machines", "service": "External services", "database": "Machines"}[kind]
+        other = e["to"].split(":")[1]
+        assert f"/{other}\\|" in files[f"Homelab/{folder}/{ident}.md"], e
 
 
 def test_what_is_not_on_the_pages(team):  # noqa: F811
