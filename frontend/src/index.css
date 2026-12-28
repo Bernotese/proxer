@@ -1710,3 +1710,6 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
   .map-info .parts > div { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { .map-new, .map-info { animation: none; } }
+
+/* --- History: bringing an older version back ----------------------------------------------- */
+.restore-notes { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }

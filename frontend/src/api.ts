@@ -1,5 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
-import type { Documentation } from './types'
+import type { Documentation, RestorePreview, RestoreResult } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
@@ -161,6 +161,7 @@ export const api = {
   envSubjects: () => req<EnvSubjects>('GET', '/api/secret-envs/subjects'),
   createEnv: (body: EnvIn) => req<SecretEnv>('POST', '/api/secret-envs', body),
   saveEnv: (id: string, body: EnvIn) => req<SecretEnv>('PUT', `/api/secret-envs/${encodeURIComponent(id)}`, body),
+  envUses: (id: string) => req<{ uses: { kind: string; id: string }[] }>('GET', `/api/secret-envs/${encodeURIComponent(id)}/uses`),
   deleteEnv: (id: string) => req<{ ok: boolean }>('DELETE', `/api/secret-envs/${encodeURIComponent(id)}`),
   // the hub (docs/hub.md)
   hub: () => req<HubCatalog>('GET', '/api/hub'),
@@ -262,6 +263,8 @@ export const api = {
   history: (path?: string) => req<Commit[]>('GET', `/api/history${path ? `?path=${encodeURIComponent(path)}` : ''}`),
   commit: (hash: string) => req<CommitDetail>('GET', `/api/history/${encodeURIComponent(hash)}`),
   historyPending: () => req<PendingCommit[]>('GET', '/api/history/pending'),
+  restorePreview: (hash: string, path: string) => req<RestorePreview>('GET', `/api/history/${encodeURIComponent(hash)}/restore?path=${encodeURIComponent(path)}`),
+  restoreVersion: (hash: string, path: string) => req<RestoreResult>('POST', `/api/history/${encodeURIComponent(hash)}/restore`, { path }),
   logs: (level: LogLevel, after = 0, q = '') =>
     req<Logs>('GET', `/api/logs?level=${level}&after=${after}&limit=2000${q ? `&q=${encodeURIComponent(q)}` : ''}`),
   audit: (f: { q?: string; actor?: string; area?: AuditArea | ''; before?: string } = {}) =>

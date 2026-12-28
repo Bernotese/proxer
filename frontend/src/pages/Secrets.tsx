@@ -630,8 +630,14 @@ function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | null; o
     } catch (e) { setError((e as Error).message) }
   }
   const remove = async () => {
-    if (!initial || !await ask(`Remove the environment ${initial.name}?`, { action: 'Remove', danger: true })) return
-    try { await api.deleteEnv(initial.id); onSaved() } catch (e) { setError((e as Error).message) }
+    if (!initial) return
+    try {
+      // what still names it would point at nothing: the question lists it
+      const { uses } = await api.envUses(initial.id)
+      const usedBy = uses.map((u) => u.kind === u.id ? u.kind : `${u.kind} ${u.id}`)
+      if (!await ask(`Remove the environment ${initial.name}?${usedBy.length ? ' What still names it cannot generate its secret there any more.' : ''}`, { action: 'Remove', danger: true, usedBy })) return
+      await api.deleteEnv(initial.id); onSaved()
+    } catch (e) { setError((e as Error).message) }
   }
   return (
     <Modal title={initial ? `Environment ${initial.name}` : 'New environment'} onClose={onClose} className="wide">
