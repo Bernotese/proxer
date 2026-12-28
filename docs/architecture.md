@@ -788,6 +788,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, POST | `/api/secret-envs` | Environments you may list (with your level); create one (admin) |
 | PUT, DELETE | `/api/secret-envs/{id}` | Change name, colour, `jobs`, `access` grants; remove an empty one (admin) |
 | GET | `/api/secret-envs/subjects` | Users, roles and tokens an environment can grant access to |
+| GET | `/api/secret-envs/{id}/uses` | What still names the environment as the place to generate a secret in (`${secret:...\|generate,env=<id>}`, `secret(..., env='<id>')`): machines, baseline, apps, jobs, modules. Asked before it is removed (admin) |
 | GET, POST | `/api/users` | Logins and roles (admin) |
 | PUT, DELETE | `/api/users/{name}` | Role, display name, disabled, new password; delete (admin) |
 | GET | `/api/auth/me` | Who the request is: user and role, or token and scope, and the machines it is limited to (`machines`, null = every machine); `approve_deletes` of a token |

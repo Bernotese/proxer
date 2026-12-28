@@ -1217,7 +1217,8 @@ NOT_TOOLS: dict[str, str] = {
         "GET /api/tokens", "POST /api/tokens", "PUT /api/tokens/{name}", "DELETE /api/tokens/{name}",
         "GET /api/machine-groups", "PUT /api/machine-groups/{group_id}", "DELETE /api/machine-groups/{group_id}",
         "POST /api/machine-groups/limit", "GET /api/oidc", "PUT /api/oidc", "POST /api/oidc/test",
-        "DELETE /api/oidc", "GET /api/secret-envs/subjects", "POST /api/secret-envs",
+        "DELETE /api/oidc", "GET /api/secret-envs/subjects", "GET /api/secret-envs/{env_id}/uses",
+        "POST /api/secret-envs",
         "PUT /api/secret-envs/{env_id}", "DELETE /api/secret-envs/{env_id}",
         "POST /api/job-defs/{job_id}/token", "DELETE /api/job-defs/{job_id}/token")},
     **{r: _SESSION for r in (

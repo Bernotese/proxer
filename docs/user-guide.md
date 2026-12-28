@@ -3277,6 +3277,12 @@ The rule is a setting (Settings, or `proxer set replace_backup block`):
   is kept as it is. `unknown` blocks too.
 - `off`: no check.
 
+A machine can have a rule of its own: `replace_backup: block` (or `warn`, `off`) in its file holds for that machine
+instead of the setting. So the one machine whose data must not be lost is never replaced without a current backup
+while the rest only warn, or the other way round a test machine is let through. The plan says which rule holds
+(`backup.rule`). A machine that was removed from the spec has no file any more: for its destroy the setting counts,
+and a destroy is never blocked by this rule, only shown with the last backup.
+
 Proxer's API token needs read access for this: `Datastore.Audit` on the backup storage
 (`/storage/<id>`), and Proxmox shows the backups of a VM only to a token that may back up that VM
 (`VM.Backup`) or manage the storage. The role the installer creates is limited to Proxer's pool and
