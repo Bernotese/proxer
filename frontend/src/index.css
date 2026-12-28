@@ -1654,7 +1654,7 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
 @keyframes map-in { from { opacity: 0; transform: translateY(6px); } }
 .map-node summary { cursor: pointer; color: var(--muted); font-size: var(--fs-sm); padding: 4px 2px; width: fit-content; }
 .map-node summary:hover { color: var(--text); }
-.map-idle { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-top: 8px; }
+.map-idle { display: grid; gap: 8px; margin-top: 8px; }  /* one below the other: a line to a second column would cross the first */
 .map-idle .map-m { grid-template-columns: minmax(0, 1fr); margin: 0; }
 .needs-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .map-info { position: sticky; bottom: 16px; z-index: 5; margin-top: 18px; max-height: 46vh; overflow-y: auto; background: var(--pop); border-radius: var(--r-3); box-shadow: var(--shadow-pop); padding: 16px 18px 16px 20px; outline: none; animation: map-in .14s ease-out; }
@@ -1678,6 +1678,7 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
   .map-lines, .map-tools .lines-only { display: none; }
   .map-col.outer { padding-top: 0; gap: 8px; }
   .map-node { padding: 14px; }
+  .map-idle { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
   .needs-word { position: static; display: block; width: auto; height: auto; clip-path: none; white-space: normal; color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
   .map-info { bottom: calc(76px + env(safe-area-inset-bottom)); }
   .map-info-head { flex-wrap: wrap; }

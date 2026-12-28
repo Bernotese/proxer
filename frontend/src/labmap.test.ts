@@ -40,6 +40,10 @@ describe('where everything stands', () => {
     expect(layout(report(), true).sheets).toEqual([])
     expect(layout(report({ 'app:paperless': { state: 'bad' } }), true).sheets.map((s) => [names(s.boxes), s.idle])).toEqual([[['docs'], []]])
   })
+  it('keeps a node that is offline, with all of its machines', () => {
+    const l = layout(report({ 'node:pve': { state: 'bad' }, 'machine:docs': { state: 'none' } }), true)
+    expect(l.sheets.map((s) => [s.title, names(s.boxes), names(s.idle)])).toEqual([['pve', ['db', 'docs', 'gate', 'photos'], ['idle']]])
+  })
   it('has a place for a machine without a node and for an app without a machine', () => {
     const l = layout(report({}, [machine('new', { node: null }), app('lost', null)]))
     expect(l.sheets.map((s) => [s.title, s.boxes.length + s.idle.length, s.loose.length])).toEqual([['No node yet', 1, 0], ['Without a machine', 0, 1]])

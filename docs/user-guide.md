@@ -343,7 +343,7 @@ a new app stands there as soon as it is saved, and its state follows without a r
 - **Select a part** to see all it needs and all that needs it, also through other parts: which apps stop when I switch off
   this machine? A backup is not a need, it has a line of its own. `Escape` ends the selection.
 - When an app does not answer and something it needs has a problem, the panel says what to **look at first**.
-- **Needs attention** leaves only the machines with a problem on them.
+- **Needs attention** leaves only the machines with a problem on them, and all machines of a node that is offline.
 
 The map asks again every 10 seconds, every 5 while something is being installed. It starts no check: how an app is comes from its
 last [service check](#service-checks-does-it-really-answer), and an answer that is too old shows as *not asked lately*, never as fine. A part Proxer

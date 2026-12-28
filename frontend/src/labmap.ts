@@ -17,7 +17,7 @@ export const stateOf = (r: MapReport, id: string) => r.states[id] ?? UNKNOWN
 /** Something a person has to look at. */
 export const needsLook = (s: MapState) => s.state === 'bad' || s.state === 'warn'
 
-/** Where every part stands, in the order of the answer: a part keeps its place whatever its state. `attention`: only machines with a problem on them. */
+/** Where every part stands, in the order of the answer: a part keeps its place whatever its state. `attention`: only machines with a problem on them, and all of a node that has one. */
 export function layout(r: MapReport, attention = false): Layout {
   const services = r.parts.filter((p) => p.kind === 'service')
   const serving = new Set(r.connections.filter((c) => c.kind === 'runs-on' && c.from.startsWith('service:')).map((c) => c.to))
@@ -30,8 +30,10 @@ export function layout(r: MapReport, attention = false): Layout {
   }
   const problem = (p: MapPart) => needsLook(stateOf(r, p.id))
   const sheet = (id: string, title: string, sub: string, machines: MapPart[], node?: MapPart): Sheet => {
-    const all = machines.map((machine) => ({ machine, items: on.get(machine.name) ?? [] })).filter((b) => !attention || [b.machine, ...b.items].some(problem))
-    const open = (b: Box) => attention || b.items.length > 0 || serving.has(b.machine.id) || problem(b.machine) || stateOf(r, b.machine.id).state === 'busy'
+    // a node with a problem has one on all of its machines
+    const some = attention && !(node && problem(node))
+    const all = machines.map((machine) => ({ machine, items: on.get(machine.name) ?? [] })).filter((b) => !some || [b.machine, ...b.items].some(problem))
+    const open = (b: Box) => some || b.items.length > 0 || serving.has(b.machine.id) || problem(b.machine) || stateOf(r, b.machine.id).state === 'busy'
     return { id, title, sub, node, boxes: all.filter(open), idle: all.filter((b) => !open(b)), loose: [] }
   }
   const machines = r.parts.filter((p) => p.kind === 'machine')

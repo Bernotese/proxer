@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { forget } from '../answers'
+import { age, forget, keep } from '../answers'
 import { api } from '../api'
 import { MeContext } from '../me'
 import type { Job, MapReport, MapState, Me } from '../types'
@@ -111,7 +111,7 @@ it('shows only what needs attention, and all of it again for a part that is fine
   expect(part('machine:db-01')).not.toBeNull()
 })
 
-it('follows an installation without a reload: faster while it goes, and at once when a run ends', async () => {
+it('follows an installation without a reload, faster while it goes', async () => {
   await show()
   const asked = () => vi.mocked(api.map).mock.calls.length
   const before = ids()
@@ -136,6 +136,45 @@ it('follows an installation without a reload: faster while it goes, and at once 
   expect(part('app:outline')?.querySelector('.led-busy')).not.toBeNull()
 })
 
+it('asks at once when a run starts or ends, and again when an older request was still on its way', async () => {
+  await show()
+  const asked = () => vi.mocked(api.map).mock.calls.length
+  const runs = (list: Partial<Job>[]) => act(async () => { keep('/api/jobs', JSON.stringify(list), age()); await vi.advanceTimersByTimeAsync(0) })
+  let n = asked()
+  await runs([{ id: 'r1', status: 'running' }])
+  expect(asked()).toBe(n + 1)
+  expect(box.querySelector('.page-facts')?.textContent).toContain('1 run going')
+  let answer = (_: MapReport) => {}
+  vi.mocked(api.map).mockImplementationOnce(() => new Promise((r) => { answer = r }))
+  await wait(10_000)
+  n = asked()
+  await runs([])  // while the answer from before is still missing
+  expect(asked()).toBe(n)
+  await act(async () => answer(base()))
+  expect(asked()).toBe(n + 1)
+})
+
+it('opens the hardware page for a database on hardware', async () => {
+  const r = base()
+  Object.assign(r.parts.find((p) => p.id === 'machine:db-01')!, { type: 'host', node: null })
+  vi.mocked(api.map).mockResolvedValue(r)
+  await show()
+  await click(part('database:db-01:postgresql')!)
+  expect(panel()?.querySelector('a')?.getAttribute('href')).toBe('#/hosts/db-01')
+})
+
+it('gives the focus to the filter when the selected part is no longer in sight', async () => {
+  vi.mocked(api.map).mockResolvedValue(base({ 'app:paperless': { state: 'bad', text: 'does not answer' } }))
+  await show()
+  await press('Needs attention')
+  await click(part('app:paperless')!, 0)
+  vi.mocked(api.map).mockResolvedValue(base())
+  await wait(10_000)
+  expect(part('app:paperless')).toBeNull()
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+  expect(document.activeElement?.textContent).toBe('Needs attention')
+})
+
 it('says so when Proxmox is away, when a refresh fails and when there is nothing', async () => {
   vi.mocked(api.map).mockResolvedValue({ ...base(), proxmox: { ok: false, error: 'connection refused' }, unread: [{ kind: 'app', id: 'x', name: 'x', error: 'bad yaml' }] })
   await show()
@@ -145,7 +184,7 @@ it('says so when Proxmox is away, when a refresh fails and when there is nothing
   await press('Everything')
   vi.mocked(api.map).mockRejectedValue(new Error('no answer'))
   await wait(10_000)
-  expect(box.textContent).toContain('The map could not be refreshed: no answer')
+  expect(box.textContent).toMatch(/could not be refreshed, it shows how it was at .+: no answer/)
   expect(part('app:paperless')).not.toBeNull()
   vi.mocked(api.map).mockResolvedValue({ ...base(), parts: [], connections: [], states: {} })
   await wait(10_000)

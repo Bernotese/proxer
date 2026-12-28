@@ -24,7 +24,7 @@ function useMap(going: string) {
   const last = useRef(data)
   const again = useRef<() => void>(() => {})
   useEffect(() => {
-    let timer: number | undefined, gone = false, asked = 0
+    let timer: number | undefined, gone = false, pending = false, missed = false
     const plan = () => {
       const busy = !!last.current && Object.values(last.current.states).some((s) => s.state === 'busy')
       window.clearTimeout(timer)
@@ -33,9 +33,10 @@ function useMap(going: string) {
     const ask = () => {
       window.clearTimeout(timer)
       if (document.hidden) return  // asked again as soon as somebody looks
-      const mine = ++asked
+      if (pending) { missed = true; return }  // that answer can be from before what happened now
+      pending = true
       api.map().then((now) => {
-        if (gone || mine !== asked) return
+        if (gone) return
         if (last.current) {
           const before = new Set(last.current.parts.map((p) => p.id))
           const added = now.parts.filter((p) => !before.has(p.id)).map((p) => p.id)
@@ -43,7 +44,11 @@ function useMap(going: string) {
         }
         last.current = now
         setData(now); setError(null)
-      }, (e) => { if (!gone && mine === asked) setError((e as Error).message) }).finally(() => { if (!gone && mine === asked) plan() })
+      }, (e) => { if (!gone) setError((e as Error).message) }).finally(() => {
+        pending = false
+        if (gone) return
+        if (missed) { missed = false; ask() } else plan()
+      })
     }
     again.current = ask
     const seenAgain = () => { if (!document.hidden) ask() }
@@ -63,10 +68,10 @@ const Mark = ({ p, size = 14 }: { p: MapPart; size?: number }) =>
 
 const kindOf = (p: MapPart) => (p.kind === 'machine' ? KIND[(p.type ?? 'vm') as keyof typeof KIND] : p.kind === 'app' ? 'App' : p.kind === 'database' ? 'Database' : ROLE[p.role ?? 'other'] || p.label || 'Service')
 
-function pageOf(p: MapPart): [href: string, label: string] | null {
+function pageOf(p: MapPart, all: MapPart[]): [href: string, label: string] | null {
   if (p.kind === 'app') return [appHref(p.id.slice('app:'.length)), 'Open the app']
   if (p.kind === 'service') return [`#/integrations/${encodeURIComponent(p.id.slice('service:'.length))}`, 'Open the connection']
-  if (p.kind === 'database') return p.machine ? [machineHref(p.machine), 'Open the machine'] : null
+  if (p.kind === 'database') return p.machine ? [machineHref(p.machine, all.find((m) => m.kind === 'machine' && m.name === p.machine)?.type as keyof typeof KIND), 'Open the machine'] : null
   return p.kind === 'machine' ? [machineHref(p.name, p.type as keyof typeof KIND), 'Open the machine'] : null
 }
 
@@ -190,7 +195,10 @@ export default function LabMap() {
   const close = useCallback(() => {
     const id = picked, inside = panel.current?.contains(document.activeElement)
     setChosen(null)
-    if (id && inside) map.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
+    if (!id || !inside) return
+    // a part that is fine again is gone from "Needs attention": then the filter is next
+    const back = map.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`) ?? map.current?.parentElement?.querySelector<HTMLElement>('.map-tools .active')
+    back?.focus({ preventScroll: true })
   }, [picked])
   /** From the keyboard the panel is next: the part may be far from the end of the map. */
   const pick = (id: string, keyboard: boolean) => {
@@ -232,7 +240,7 @@ export default function LabMap() {
   const view: View = { r: data, names, picked, lit: way?.lit ?? null, fresh, pick }
   const cause = picked ? causeOf(data, picked) : null
   const state = picked ? stateOf(data, picked) : null
-  const page = part && pageOf(part)
+  const page = part && pageOf(part, data.parts)
   const column = (title: string, list: MapPart[]) => list.length > 0 && <><h2>{title}</h2>{list.map((p) => <Part key={p.id} p={p} view={view} outer />)}</>
   return (
     <>
@@ -250,7 +258,7 @@ export default function LabMap() {
           <p>What is deployed, and what depends on what. Select a part to see its connections.</p>
         </div>
       </header>
-      <ErrorBox error={error && `The map could not be refreshed: ${error}`} />
+      <ErrorBox error={error && `The map could not be refreshed, it shows how it was at ${new Date(data.checked * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${error}`} />
       {!data.proxmox.ok && !empty && <div className="error" role="alert"><Icon name="alert" /><span>Proxmox does not answer, so the state of the machines is not known{data.proxmox.error ? `: ${data.proxmox.error}` : ''}.</span></div>}
       {data.unread.map((u) => <div key={`${u.kind} ${u.id}`} className="error" role="alert"><Icon name="alert" /><span>{UNREAD[u.kind]} {u.name} is missing here, its file does not load: {u.error}</span></div>)}
       {empty && data.parts.length === 0 ? (
@@ -273,7 +281,7 @@ export default function LabMap() {
                 toggle={(open) => setUnfolded((old) => { if (old.has(s.id) === open) return old; const next = new Set(old); if (open) next.add(s.id); else next.delete(s.id); return next })} />)}
               {plan.sheets.length === 0 && (
                 <section className="card">{empty ? <NoMachines limited={limited} canWrite={canWrite} />
-                  : data.proxmox.ok ? <Empty title="Nothing needs attention">No machine and no app has a problem.</Empty> : <Empty title="No problem is known">Proxmox does not answer, so this can be incomplete.</Empty>}</section>
+                  : data.proxmox.ok && !error ? <Empty title="Nothing needs attention">No machine and no app has a problem.</Empty> : <Empty title="No problem is known">{error ? 'The map could not be refreshed' : 'Proxmox does not answer'}, so this can be incomplete.</Empty>}</section>
               )}
             </div>
             {plan.storage.length + plan.other.length > 0 && <div className="map-col outer">{column('Storage and backup', plan.storage)}{column('Other services', plan.other)}</div>}
