@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { HubAppSet, HubAppSetPreview } from '../types'
 import { HubAppSets } from './HubAppSets'
 
-const calls = vi.hoisted(() => ({ hubAppSet: vi.fn(), hubInstallAppSet: vi.fn() }))
+const calls = vi.hoisted(() => ({ integrationTypes: vi.fn(async () => [] as unknown[]), hubAppSet: vi.fn(), hubInstallAppSet: vi.fn() }))
 vi.mock('../api', async (load) => ({ ...(await load<object>()), api: calls }))
 vi.mock('../me', () => ({ useRole: () => ({ canWrite: true, role: 'admin' }) }))
 

@@ -8,6 +8,7 @@ import { useRole } from '../me'
 import type {
   DnsConfig, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, MachineRef, JobDefOut } from '../types'
 import { KeepFields } from './Backups'
+import { PickService } from './PickService'
 import { connOf, connectionState, useHealth } from './connections'
 import { ago, when } from './jobUtils'
 
@@ -23,11 +24,24 @@ const DNS_KEYS = new Set(['zone', 'records', 'machines'])
 const NAS_KEYS = new Set(['datasets', 'nfs', 'smb'])
 const BACKUP_KEYS = new Set(['keep'])
 
-export default function IntegrationEditor({ id }: { id?: string }) {
+/** A new connection of this kind, with the first free ID of its type. */
+function started(t: IntegrationType, taken: string[]): Integration {
+  let id = t.type
+  for (let n = 2; taken.includes(id); n++) id = `${t.type}-${n}`
+  return { ...blank(), id, name: '', type: t.type, endpoint: t.capabilities.includes('txt') && t.default_endpoint.includes('cloudflare') ? t.default_endpoint : '',
+    config: t.capabilities.includes('dns') ? dnsDefaults() as unknown as Record<string, unknown> : t.capabilities.includes('proxy') ? { proxy_hosts: [] } : {} }
+}
+
+/** One service (`id`), or a new one. A new one starts with what it is (`type`), then come its address and credentials. */
+export default function IntegrationEditor({ id, type: kind }: { id?: string; type?: string }) {
+  return id || kind ? <Editor id={id} kind={kind} /> : <PickService />
+}
+
+function Editor({ id, kind }: { id?: string; kind?: string }) {
   const { canWrite, role } = useRole()
   const [types, setTypes] = useState<IntegrationType[]>([])
   const [detail, setDetail] = useState<IntegrationDetail | null>(null)
-  const [draft, setDraft] = useState<Integration | null>(id ? null : blank())
+  const [draft, setDraft] = useState<Integration | null>(null)
   const [clean, setClean] = useState(() => JSON.stringify(draft))
   const [jobs, setJobs] = useState<JobDefOut[]>([])
   const [vms, setVms] = useState<MachineRef[]>([])
@@ -43,11 +57,18 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     setDetail(d); setDraft(conn); setClean(JSON.stringify(conn))
   }
   useEffect(() => {
-    api.integrationTypes().then(setTypes).catch((e) => setError(e.message))
+    Promise.all([api.integrationTypes(), id ? null : api.integrations().catch(() => null)]).then(([all, there]) => {
+      setTypes(all)
+      const t = all.find((x) => x.type === kind)
+      if (id) return
+      if (!t) { setError(`Proxer cannot connect "${kind}".`); return }
+      const start = started(t, [...(there?.integrations ?? []).map((i) => i.id), ...Object.keys(there?.broken ?? {}).map((f) => f.replace(/\.yaml$/, ''))])
+      setDraft(start); setClean(JSON.stringify(start))
+    }).catch((e) => setError(e.message))
     api.machines().then(setVms).catch(() => {})
     if (id) api.jobDefs().then((r) => setJobs(r.jobs)).catch(() => {})
     if (id) api.integration(id).then(take).catch((e) => setError(e.message))
-  }, [id])
+  }, [id, kind])
 
   useHealth((fresh) => setDetail((d) => d && { ...d, ...fresh.get(d.id) }))
 
@@ -58,18 +79,13 @@ export default function IntegrationEditor({ id }: { id?: string }) {
   const isBackup = !!type?.capabilities.includes('backup')
   // the job whose step says how many backups stay; it wins over the numbers here
   const rulesJob = jobs.find((o) => o.job.stages.some((s) => s.steps.some((x) => x.action === 'pbs-apply' && x.target === id && !!x.options.keep)))?.job.id
-  if (!draft) return <><header className="page-head"><h1>Connection</h1></header><ErrorBox error={error} /></>
+  if (!draft) return <><header className="page-head"><div><p className="muted small"><a href="#/integrations">External services</a> /</p><h1>{id ?? 'New service'}</h1></div></header><ErrorBox error={error} /></>
 
   const set = (patch: Partial<Integration>) => { setDraft({ ...draft, ...patch }); setTest(null) }
   const cfg = draft.config as DnsConfig
   // written in the connection, as before there was a job step for it
   const machinesHere = !!(detail?.config as DnsConfig | undefined)?.machines?.enabled
   const setCfg = (patch: Record<string, unknown>) => set({ config: { ...draft.config, ...patch } })
-  const pickType = (t: string) => {
-    const info = types.find((x) => x.type === t)
-    set({ type: t, config: info?.capabilities.includes('dns') ? { ...dnsDefaults(), zone: (cfg.zone as string) ?? '' } : info?.capabilities.includes('proxy') ? { proxy_hosts: [] } : {},
-      endpoint: draft.endpoint || (info?.default_endpoint.includes('cloudflare') ? info.default_endpoint : '') })
-  }
   const idOk = ID_RE.test(draft.id) && !['new', 'edit', 'types', 'test'].includes(draft.id)
   const ready = idOk && !!draft.type && !!draft.endpoint && (!isDns || !!cfg.zone)
 
@@ -86,7 +102,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
-    if (!id || !window.confirm(`Remove the connection ${id}? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : isBackup ? 'The backups and the settings of the backup server' : 'Records Proxer created on the server'} stay there.`)) return
+    if (!id || !window.confirm(`Remove ${id} from Proxer? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : isBackup ? 'The backups and the settings of the backup server' : 'Records Proxer created on the server'} stay there.`)) return
     try { const r = await api.deleteIntegration(id); leave(); setFlash(r.note ?? null); go('/integrations') } catch (e) { setError((e as Error).message) }
   }
   const runTest = async () => {
@@ -99,8 +115,8 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     <>
       <header className="page-head">
         <div>
-          <p className="muted small"><a href="#/integrations">Connections</a> /</p>
-          <h1>{id ? (draft.name || id) : 'New connection'}</h1>
+          <p className="muted small"><a href="#/integrations">External services</a> /{!id && <> <a href="#/integrations/new">Connect a service</a> /</>}</p>
+          <h1>{id ? (draft.name || id) : `Connect ${type?.label ?? ''}`}</h1>
           {state && detail && (
             <p className="muted row gap center wrap">
               <Led tone={state.tone} label={state.text} /> {detail.label} · <span className="mono small">{detail.endpoint}</span>
@@ -120,17 +136,12 @@ export default function IntegrationEditor({ id }: { id?: string }) {
           <div className="stack">
             <Card title="Application">
               <div className="form">
-                <Field label="Type" hint={type ? type.products : 'What Proxer talks to.'}>
-                  <select value={draft.type} disabled={!!id} onChange={(e) => pickType(e.target.value)}>
-                    <option value="" disabled>Choose…</option>
-                    {types.map((t) => <option key={t.type} value={t.type}>{t.label}</option>)}
-                  </select>
-                </Field>
+                {type && <p className="muted small">{type.products}</p>}
                 <div className="row gap">
-                  <Field label="ID" hint={id ? 'Fixed: the file is integrations/<id>.yaml.' : draft.id && !idOk ? 'Lowercase letters, digits, dots and dashes.' : 'For example lab-dns. Becomes the file name.'}>
-                    <input className="mono" value={draft.id} disabled={!!id} placeholder="lab-dns" onChange={(e) => set({ id: e.target.value.toLowerCase() })} />
+                  <Field label="ID" hint={id ? 'Fixed: the file is integrations/<id>.yaml.' : draft.id && !idOk ? 'Lowercase letters, digits, dots and dashes.' : 'A short name for files and jobs. It stays as it is.'}>
+                    <input className="mono" value={draft.id} disabled={!!id} placeholder={draft.type} onChange={(e) => set({ id: e.target.value.toLowerCase() })} />
                   </Field>
-                  <Field label="Name"><input value={draft.name} placeholder="Lab DNS" onChange={(e) => set({ name: e.target.value })} /></Field>
+                  <Field label="Name"><input value={draft.name} placeholder={type?.label} onChange={(e) => set({ name: e.target.value })} /></Field>
                 </div>
                 <Field label="Endpoint" hint="The address of the application’s API or web interface, http or https. Proxer never follows a redirect to somewhere else.">
                   <input className="mono" value={draft.endpoint} placeholder={type?.default_endpoint || 'https://dns.lab.example'} onChange={(e) => set({ endpoint: e.target.value.trim() })} />
@@ -215,7 +226,7 @@ export default function IntegrationEditor({ id }: { id?: string }) {
         </div>
         <div className="row gap center form-actions">
           {canWrite ? <>
-            <button className="primary" disabled={!ready || saving || (!!id && !dirty)} onClick={save}>{saving ? 'Saving…' : id ? 'Save' : 'Create connection'}</button>
+            <button className="primary" disabled={!ready || saving || (!!id && !dirty)} onClick={save}>{saving ? 'Saving…' : id ? 'Save' : 'Connect'}</button>
             {id && <button className="danger" onClick={remove}>Remove</button>}
             {dirty && id && <span className="muted small">Unsaved changes. Check and Apply use the saved connection.</span>}
           </> : <ReadOnlyNote role={role} />}

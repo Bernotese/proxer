@@ -274,7 +274,7 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
         </Field>
       )}
       {connection && (
-        <Field label={isShare ? 'NAS' : 'Connection'} hint="Set up under Settings > Connections.">
+        <Field label={isShare ? 'NAS' : 'Connection'} hint="Set up under External services.">
           <select value={step.target ?? ''} onChange={(e) => set({ target: e.target.value || null, ...(!e.target.value && step.action === 'pbs-apply' && { options: {} }) })}>
             <option value="">{declares ? 'choose…' : `every enabled ${connection.word} connection`}</option>
             {fitting(step.action).map((i) => <option key={i.id} value={i.id}>{i.name || i.id} ({i.label})</option>)}

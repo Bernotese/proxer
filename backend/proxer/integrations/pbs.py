@@ -135,6 +135,7 @@ JobKind = Literal["prune", "verify"]
 class ProxmoxBackupServer(Provider):
     type = "pbs"
     label = "Proxmox Backup Server"
+    hub_modules = ("proxmox-backup-server",)
     capabilities: ClassVar[frozenset[str]] = frozenset({"backup"})
     products = "Proxmox Backup Server 4 (checked against 4.2)."
     credentials_help = ("An account with its realm as the user name, like proxer@pbs, and its password as the secret. "

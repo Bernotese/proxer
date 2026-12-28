@@ -300,6 +300,8 @@ export const api = {
   manageVm: (name: string, vmid: number) =>
     req<{ ok: boolean; vmid: number; tags: string[] }>('POST', `/api/vms/${encodeURIComponent(name)}/manage`, { vmid, confirm: true }),
   integrations: () => req<{ integrations: IntegrationOut[]; broken: Record<string, string> }>('GET', '/api/integrations'),
+  /** with what depends on each */
+  integrationUses: () => req<{ integrations: IntegrationOut[]; broken: Record<string, string> }>('GET', '/api/integrations?uses=true'),
   integrationTypes: () => req<IntegrationType[]>('GET', '/api/integrations/types'),
   integration: (id: string) => req<IntegrationDetail>('GET', `/api/integrations/${encodeURIComponent(id)}`),
   saveIntegration: (i: Integration, create = false) =>

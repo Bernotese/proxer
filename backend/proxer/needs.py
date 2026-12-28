@@ -289,7 +289,7 @@ class Checker:
                 if capability in provider_class(i).capabilities:
                     out.append(i)
             except IntegrationError:
-                continue  # the page Connections says what is wrong with it
+                continue  # the page External services says what is wrong with it
         return out
 
     def connection(self, capability: str, text: str, *, optional: bool = False) -> dict[str, Any]:

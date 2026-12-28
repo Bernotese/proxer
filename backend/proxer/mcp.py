@@ -683,8 +683,9 @@ TOOLS: list[Tool] = [
                               "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS; Proxmox Backup Server) with "
                               "capabilities, health (does it answer, asked every few minutes: state ok, failing = "
                               "one failure, down; message, checked, stale), the alerts of a NAS and the counts of the "
-                              "last comparison (every hour, or by a check).", "GET",
-         lambda a: "/api/integrations", sample="/api/integrations"),
+                              "last comparison (every hour, or by a check). uses: what depends on each (DNS records, "
+                              "proxy hosts, folders, machines, jobs, apps, certificates).", "GET",
+         lambda a: "/api/integrations?uses=true", sample="/api/integrations"),
     Tool("list_integration_types", "The providers a connection can use: type, capabilities, supported products and "
                                    "versions, what the credentials must be and the JSON Schema of `config`.", "GET",
          lambda a: "/api/integrations/types", sample="/api/integrations/types"),

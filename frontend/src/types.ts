@@ -810,6 +810,13 @@ export type IntegrationOut = Integration & {
   proxy_counts: ProxyCounts | null; proxy_checked: number | null
   nas_counts: NasCounts | null; nas_checked: number | null
   pbs_counts: PbsCounts | null; pbs_checked: number | null
+  /** only in the answer with ?uses=true */
+  uses?: IntegrationUses | null
+}
+/** What depends on a connection: how many records, proxy hosts and folders are wanted there, and who names it. */
+export type IntegrationUses = {
+  dns: number; proxy: number; nas: number; machines: string[]; backups: boolean
+  jobs: { id: string; name: string }[]; apps: { id: string; name: string }[]; certificates: { id: string; name: string }[]
 }
 export type IntegrationDetail = IntegrationOut & {
   dns: DnsReport | null
@@ -822,6 +829,8 @@ export type IntegrationDetail = IntegrationOut & {
 export type IntegrationType = {
   type: string; label: string; capabilities: IntegrationCapability[]; products: string
   credentials_help: string; permissions: string; needs_username: boolean; default_endpoint: string; https_only: boolean
+  /** what installs this product from the hub */
+  hub_modules: string[]; hub_app_sets: string[]
   config_schema: { properties?: Record<string, { type?: string; description?: string; default?: unknown; enum?: string[]; title?: string }> }
 }
 export type IntegrationTest = { ok: boolean; message: string; kind: string | null; checked: number }

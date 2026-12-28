@@ -66,6 +66,17 @@ describe('navigation', () => {
     expect(tabs()).toEqual(expect.arrayContaining(['Rollout', 'Drift']))
   })
 
+  it('has the external services in the side bar, at their old address', async () => {
+    for (const route of [['integrations'], ['integrations', 'npm'], ['integrations', 'new', 'npm']]) {
+      await show(route)
+      expect(marked()?.textContent).toBe('External services')
+      expect(marked()?.getAttribute('href')).toBe('#/integrations')
+    }
+    // about every machine at once: not for an account limited to some
+    await show([], { admin: false, limited: true })
+    expect(side().map((a) => a.textContent)).not.toContain('External services')
+  })
+
   it('finds pages by other words, and the places inside them', () => {
     const found = (word: string, access: NavAccess = { admin: true, limited: false }) =>
       searchPages(navFor(access), access.admin).filter((p) => `${p.label} ${p.hint} ${p.also ?? ''}`.toLowerCase().includes(word)).map((p) => p.path)
@@ -86,7 +97,7 @@ describe('navigation', () => {
 
   it('leaves out what an account cannot use, and an area without a page', async () => {
     await show(['settings'], { admin: false, limited: false })
-    expect(tabs()).toEqual(['Settings', 'Connections', 'Notifications', 'Your account', 'Proxer update'])
+    expect(tabs()).toEqual(['Settings', 'Notifications', 'Your account', 'Proxer update'])
     await show(['modules'], { admin: false, limited: true })
     expect(side().map((a) => a.textContent)).toEqual(['Overview', 'Apps', 'Machines', 'Storage and backups', 'Activity', 'Building blocks', 'Settings'])
     expect(tabs()).toEqual(['Modules', 'Secrets'])

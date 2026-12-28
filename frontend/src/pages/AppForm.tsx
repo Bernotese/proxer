@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { api } from '../api'
 import { appHref, freeId, mountPath, suggestAddress } from '../apps'
 import { AppIcon } from '../components/AppParts'
+import { ConnectInstead, useConnectable } from '../components/ConnectInstead'
 import { Icon } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led } from '../components/ui'
@@ -12,6 +13,7 @@ import { emptyAddress, type AppAddress, type AppOffers, type AppOut, type AppPre
 /** The first step of a new app: what it should be. Sets of the workspace first, then what the hub has besides. */
 export function PickSet() {
   const { canWrite, writes } = useRole()
+  const connectable = useConnectable()
   const [sets, setSets] = useState<AppSetOut[] | null>(null)
   const [hub, setHub] = useState<HubAppSet[]>([])
   const [query, setQuery] = useState('')
@@ -35,6 +37,7 @@ export function PickSet() {
       <div className="mod-card-head"><AppIcon set={s} size={18} /><div className="grow"><strong>{s.name || s.id}</strong>{s.category && <div className="muted small">{s.category}</div>}</div></div>
       <p className="small">{s.description}</p>
       <div className="row gap center wrap">{action}<span className="muted small">{note}</span></div>
+      <ConnectInstead type={connectable('app-set', s.id)} />
     </li>
   )
   return (

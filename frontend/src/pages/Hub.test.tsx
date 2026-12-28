@@ -10,7 +10,7 @@ import { HubModuleDialog, HubView, RemoveModuleDialog, UploadDialog } from './Hu
 import { catalog, composePreview, dockerPreview, emptyCatalog, INDEX_URL, nginxPreview, workspaceModule } from './hubFixtures'
 
 const calls = vi.hoisted(() => ({
-  hub: vi.fn(), hubRefresh: vi.fn(), hubModule: vi.fn(), hubInstall: vi.fn(), hubUpdate: vi.fn(), hubRemove: vi.fn(),
+  integrationTypes: vi.fn(async () => [] as unknown[]), hub: vi.fn(), hubRefresh: vi.fn(), hubModule: vi.fn(), hubInstall: vi.fn(), hubUpdate: vi.fn(), hubRemove: vi.fn(),
   hubInstallSet: vi.fn(), hubAddImage: vi.fn(), hubUpload: vi.fn(), deleteModule: vi.fn(), modules: vi.fn(), images: vi.fn(), machines: vi.fn(), usage: vi.fn(), vms: vi.fn(), hosts: vi.fn(),
 }))
 vi.mock('../api', () => {

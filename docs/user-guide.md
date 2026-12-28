@@ -84,7 +84,7 @@ The UI, the API and this guide use these words in one meaning each.
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
 | **App set**, **app** | A template of an application made of modules, `sets/<id>/<version>/`, and one installation of it on a machine, `apps/<id>.yaml` ([app-sets.md](app-sets.md)). |
-| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server), `integrations/<id>.yaml`. Listed under Settings > Connections; its records or proxy hosts are under Network, NAS shares and backups under Storage and backups. |
+| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server), `integrations/<id>.yaml`. Listed under External services; its records or proxy hosts are under Network, NAS shares and backups under Storage and backups. |
 | **Take over** | Make a DNS record, a proxy host or a dataset or share on a NAS that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
 | **Proxy host** | One entry of Nginx Proxy Manager: a set of domain names forwarded to a target. Proxer identifies it by its domain names. |
 
@@ -471,7 +471,6 @@ The settings area has these pages:
 |---|---|
 | Settings | The readiness checks, the Proxmox connection, defaults of new machines, the runs, Proxer's own address and log level, the git remote, the Proxmox resources with the static templates. `#/settings/runs` opens a section directly |
 | Proxer service (admins) | How the service in the container runs, the certificate of the web UI, and the button to restart Proxer: [below](#proxer-service) |
-| Connections | The other systems Proxer talks to: DNS servers, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server |
 | Notifications | The channels, and the automatic check for updates and vulnerabilities with its alerts |
 | Users (admins) | Accounts, API tokens, the login provider, machine groups |
 | Your account | Your own password. An account limited to some machines finds only this page here |
@@ -2022,7 +2021,7 @@ new files out.
 
 **How the proof works (DNS-01).** Let's Encrypt only issues a certificate for a name whose owner
 can put a given value into the TXT record `_acme-challenge.<name>`. Proxer sets that record through
-one of your **DNS connections** (Connections page): any connection whose provider can set TXT
+one of your **DNS connections** (page External services): any connection whose provider can set TXT
 records, such as Cloudflare or Technitium. The names must be in a zone that connection manages, and
 the zone must be answered by name servers that Let's Encrypt can reach from the internet; the
 machines themselves need not be reachable, and wildcards (`*.example.org`) work. After setting the
@@ -2703,7 +2702,7 @@ Proxer looks at every connection that is switched on (DNS server, proxy, NAS, ba
 uses it. It only reads.
 
 - **Every 5 minutes: does it answer?** Proxer logs in and reads something small. The state and the time of this look are on
-  *Settings › Connections* and on the page of the service. A state that is too old is shown as such, never as *reachable*.
+  *External services* and on the page of the service. A state that is too old is shown as such, never as *reachable*.
 - **One failure is no outage.** Proxer asks again after a minute, and only when that fails as well, the service counts as
   down: it is on the overview, and the notification event **External service** is sent. It is sent once more
   when the service answers again.
@@ -3662,11 +3661,32 @@ creates and updates the DNS records of your machines on the DNS server you alrea
 - A **provider** is the part of Proxer that speaks one product's API. The list below says which
   products and versions each provider works with.
 
+### The page External services
+
+**External services** in the side bar lists everything that runs outside of Proxer and works together with it, wherever it
+runs: an Nginx Proxy Manager on the NAS, a Pi-hole on another computer, Cloudflare. The page has its own place in the menu;
+the addresses `#/integrations` and `#/integrations/<id>` are the same as before.
+
+| Column | What it says |
+|---|---|
+| Service | Its name, whether it answers ([how Proxer asks](#external-services-do-they-answer)), the reason when it does not, and the alerts of a NAS |
+| Address | The product, and where Proxer reaches it |
+| What depends on it | How many DNS records, proxy hosts or folders Proxer wants there and for how many machines (the link opens the page where you work with them), the apps, certificates and jobs that use it, and whether Proxer's own backups are copied there |
+| As wanted | The result of the last comparison |
+| Asked | When Proxer looked last |
+
+What depends on a service is worked out from the workspace, so it is there while the service is down. For a service that is
+switched off Proxer wants nothing, so only the apps, certificates and jobs are left.
+
+**It runs already? Connect it instead of installing it.** Some of this software can also be installed from the
+hub (AdGuard Home, Nginx Proxy Manager, Proxmox Backup Server). Beside the install button, and on the page of the module,
+**Already running? Connect it** leads to the form for your existing one.
+
 ### Add a connection
 
 1. Store the credentials under **Secrets** first (kind token or password; what exactly, see the
    table below), in an environment that jobs may use.
-2. **Settings > Connections > + New connection.** Pick the type, give the connection an ID, enter the
+2. **External services > Connect a service.** Pick the product, give the connection an ID, enter the
    **endpoint** (the address of the product's web interface or API, `http://` or `https://`) and
    pick the secret with the key button.
 3. **TLS.** For `https` endpoints Proxer verifies the certificate. A self-signed or private
@@ -3677,7 +3697,7 @@ creates and updates the DNS records of your machines on the DNS server you alrea
    "certificate of https://… is not trusted: add its CA to the connection or switch verification
    off", "the credentials were refused (HTTP 401)", "the token lacks the permission for … (HTTP
    403)". The same messages appear in the log of a run.
-5. Set the **zone**, leave **A record for every machine** on if you want that (next section), then **Create connection**. Proxer opens the
+5. Set the **zone**, leave **A record for every machine** on if you want that (next section), then **Connect**. Proxer opens the
    **DNS records** page.
 
 Whoever saves a connection needs read access to the secret it names, and the secret's environment
@@ -3855,7 +3875,7 @@ and certificates NPM issues itself with Let's Encrypt (Proxer can assign them, N
    item visibility **All Items**, **Manage** on Proxy Hosts and on Certificates, at least **View**
    on Access Lists. Only an administrator may set a proxy host's advanced configuration.
 2. Put the password into the secret store (**Secrets > New secret**, kind password, e.g. `npm/password`).
-3. **Settings > Connections > + New connection**, type *Nginx Proxy Manager*. Endpoint: the address of NPM's
+3. **External services > Connect a service**, *Nginx Proxy Manager*. Endpoint: the address of NPM's
    admin interface (port 81 by default, e.g. `http://npm.lab.example:81`). User name: the e-mail
    address. Secret: the entry from step 2. **Test connection** logs in and reads the proxy hosts.
 
@@ -4097,7 +4117,7 @@ backups there, it removes the oldest of these copies ([Copies on the NAS](#copie
    NAS. For a connection that only shows the state, **Readonly Admin** is enough.
 2. Select the user in the list and add an **API key** for it (Access > Add API Key). TrueNAS shows the key once. Put
    it into the secret store (**Secrets > New secret**, kind token, e.g. `truenas/api-key`).
-3. **Settings > Connections > + New connection**, type *TrueNAS*. Endpoint: the address of the web interface, with
+3. **External services > Connect a service**, *TrueNAS*. Endpoint: the address of the web interface, with
    **https**. User name: the user from step 1. Secret: the entry from step 2.
 4. **The certificate.** A new TrueNAS has a self-signed certificate for the name `localhost`, which no client can
    verify under the address of the NAS. Best is a certificate of your own for its name (TrueNAS: Credentials >
@@ -4112,7 +4132,7 @@ Plain `http` is refused: TrueNAS revokes an API key it receives unencrypted.
 
 The page **Storage** (area *Storage and backups*) starts with the storages of your Proxmox node: what each holds, how much
 is free, and whether it can be reached. Below it is every connected NAS, with **Check** and **Apply**. `#/storage/<id>`
-shows one alone; the settings of the connection stay under **Settings > Connections**.
+shows one alone; the settings of the connection stay under **External services**.
 
 A NAS is shown as it is now: pools with their state, capacity (what can be stored
 after parity, not the raw size) and last scrub, CPU and memory of the last minute, every disk with pool,
@@ -4315,7 +4335,7 @@ every few seconds:
 5. **Schedule**: the job **backup-machines** backs up all machines every night. Change it under Jobs like any other.
 6. **First backup**: start it with the button.
 
-**A backup server of your own.** Connect it under **Settings > Connections > + New connection**, type *Proxmox Backup Server*:
+**A backup server of your own.** Connect it under **External services > Connect a service**, *Proxmox Backup Server*:
 the address with port 8007, an account with its realm (`proxer@pbs`) with the role *DatastoreAdmin* on the datastore
 and *Audit* on `/system`, and its password as a secret (or an API token, user name `proxer@pbs!name`). Paste its
 certificate as the CA, or its name must match a real one. The page Backups then shows the remaining steps.

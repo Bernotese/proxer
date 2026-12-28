@@ -38,6 +38,7 @@ const AREAS: NavArea[] = [
     page('backups', 'Backups', 'disc'),
     page('storage', 'Storage', 'database'),
   ] },
+  { id: 'services', label: 'External services', icon: 'plug', pages: [page('integrations', 'External services', 'plug')] },
   { id: 'activity', label: 'Activity', icon: 'activity', pages: [
     page('runs', 'Runs', 'activity'),
     page('jobs', 'Jobs', 'jobs'),
@@ -56,7 +57,6 @@ const AREAS: NavArea[] = [
 const SETTINGS: NavArea = { id: 'settings', label: 'Settings', icon: 'settings', pages: [
   page('settings', 'Settings', 'settings'),
   page('service', 'Proxer service', 'power'),
-  page('integrations', 'Connections', 'plug'),
   page('notifications', 'Notifications', 'bell'),
   page('users', 'Users', 'users'),
   page('account', 'Your account', 'key'),
@@ -107,7 +107,7 @@ const INSIDE: { label: string; hint: string; icon: string; path: string; page: s
   { label: 'Import from Proxmox', hint: 'Machines', icon: 'plus', path: '/import', page: 'machines', also: 'existing vms take over' },
   { label: 'New job', hint: 'Jobs', icon: 'plus', path: '/jobs/new', page: 'jobs', also: 'create add schedule template' },
   { label: 'New app', hint: 'Apps', icon: 'plus', path: '/apps/new', page: 'apps', also: 'install add' },
-  { label: 'New connection', hint: 'Connections', icon: 'plus', path: '/integrations/new', page: 'integrations', also: 'add integration dns proxy nas' },
+  { label: 'Connect a service', hint: 'External services', icon: 'plus', path: '/integrations/new', page: 'integrations', also: 'add new connection integration dns proxy nas watch monitor url port nfs' },
   { label: 'Proxmox connection', hint: 'Settings', icon: 'settings', path: '/settings/proxmox', page: 'settings', also: 'endpoint address token tls' },
   { label: 'Defaults for new machines', hint: 'Settings', icon: 'settings', path: '/settings/defaults', page: 'settings', also: 'node storage bridge user ssh key image disk' },
   { label: 'Runs', hint: 'Settings', icon: 'settings', path: '/settings/runs', page: 'settings', also: 'parallel at once backup before replace engine' },
