@@ -467,6 +467,9 @@ class StatusService:
         except ProxmoxError as e:
             view = ClusterView(False, str(e), last=last)
         with self._lock:
+            newer = self._cluster
+            if not view.ok and newer and newer[0] >= now and newer[1] == endpoint and newer[2].ok:
+                return newer[2]  # another request got an answer meanwhile
             self._cluster = (time.time(), endpoint, view)
         return view
 

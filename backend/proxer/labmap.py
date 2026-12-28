@@ -27,7 +27,7 @@ from .engine.modules import base_id
 from .engine.survey import ENGINES
 from .integrations import provider_types
 from .models import VM, App, Host, Machine
-from .pipelines import resolve_hosts
+from .pipelines import resolve_hosts, substitute
 from .proxmox import ClusterView, match_vm
 from .whatruns import WhatRuns
 
@@ -102,7 +102,8 @@ def _databases(there: WhatRuns) -> dict[str, tuple[str, str, str]]:
         for m in row["modules"]:
             if base_id(m["id"]) in ENGINES:
                 out[database_id(name, base_id(m["id"]))] = (name, base_id(m["id"]), "")
-    for app in there.apps.values():
+    # the ones that name their engine first: it is what the others on that machine use as well
+    for app in sorted(there.apps.values(), key=lambda a: not (a.needs.database and a.needs.database.engine)):
         if (at := _database_of(app, out, there)) and at[0] in there.rows:
             out.setdefault(database_id(*at), at)
     return out
@@ -185,7 +186,8 @@ def _behind(store: Store, there: WhatRuns) -> dict[str, str]:
     that leads to it. A name on a proxy leads to what is behind the proxy, not to the proxy."""
     at: dict[str, set[str]] = {}
     for m in there.machines:
-        nets = [] if isinstance(m, Host) else [n.address.split("/")[0] for n in m.networks if n.address]
+        nets = [] if isinstance(m, Host) else [n.address.split("/")[0] for n in m.networks
+                                               if n.mode == "static" and n.address]
         for a in {store.vm_address(m), *nets} - {None}:
             at.setdefault(str(a).lower(), set()).add(m.name)
         for a in {m.name, *m.dns_names}:
@@ -219,8 +221,10 @@ def _backups(store: Store, there: WhatRuns) -> list[tuple[str, str, str]]:
     storages = {cfg.storage for _, cfg in servers}
     out = []
     for jd in there.jobs.values():
+        params = {k: p.default for k, p in jd.params.items()}  # what a scheduled run takes
         for step in (s for stage in jd.stages for s in stage.steps if s.action == "vm-backup"):
-            storage = step.options.get("storage") or (next(iter(storages)) if len(storages) == 1 else None)
+            storage = substitute(step.options.get("storage"), params) or \
+                (next(iter(storages)) if len(storages) == 1 else None)
             for conn in (i.id for i, cfg in servers if cfg.storage == storage) if jd.enabled else ():
                 out += [(n, conn, jd.name or jd.id) for n in resolve_hosts(step.hosts, there.machines)
                         if there.rows[n]["kind"] != "host"]
@@ -230,6 +234,8 @@ def _backups(store: Store, there: WhatRuns) -> list[tuple[str, str, str]]:
 def unread(store: Store, there: WhatRuns) -> list[dict[str, str]]:
     """What is not on the map, or not with everything, because its file does not load."""
     out = [{"kind": "service", **u} for u in there.unread]
+    if there.baseline_error:
+        out.append({"kind": "baseline", "id": "baseline", "name": "baseline", "error": there.baseline_error})
     for kind, broken in (("machine", store.broken_vms()), ("machine", store.broken_hosts()),
                          ("app", store.broken_apps()), ("job", store.broken_jobdefs())):
         out += [{"kind": kind, "id": PurePath(f).stem, "name": PurePath(f).stem, "error": e}
@@ -400,9 +406,10 @@ class States:
 # --- the answer ------------------------------------------------------------------------------------------------
 def report(store: Store, engine: Engine, live: ClusterView, describe: Callable[[App], dict[str, Any]],
            runs: list[Any], sees: Callable[[str | None], bool], limited: bool) -> dict[str, Any]:
-    """For one account. One that is limited to some machines gets these with what is on them: no external service, no
-    app on another machine, not even as the reason why a database server is known (as in WhatRuns.report)."""
-    there = WhatRuns(store)
+    """For one account, with the ``runs`` it may see. One that is limited to some machines gets these with what is on
+    them: no external service, no app on another machine, not even as the reason why a database server is known (as in
+    WhatRuns.report)."""
+    there = WhatRuns(store, without_baseline=True)
     if limited:
         there.apps = {i: a for i, a in there.apps.items() if sees(a.machine)}
     out, links = parts(store, there), connections(store, there)

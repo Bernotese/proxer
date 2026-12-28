@@ -1778,7 +1778,8 @@ def get_map(request: Request) -> dict:
     are what the workspace wants. The states come from results that are there already: this starts no check, it only
     reads the list of Proxmox (``proxmox``: whether it answered). ``unread``: what is missing because its file does
     not load. Limited accounts get their machines with what is on them, and no external services."""
-    return labmap.report(store, engine, status.cluster(store.load_settings()), describe_app, runner.all(),
+    return labmap.report(store, engine, status.cluster(store.load_settings()), describe_app,
+                         [j for j in runner.all() if _shows_run(request, j)],
                          _sees(request), _machines(request) is not None)
 
 

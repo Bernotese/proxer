@@ -75,6 +75,11 @@ def test_machines_and_the_services_they_use(lab):
 def test_a_backup_that_goes_elsewhere_or_not_at_all_is_no_connection(lab):
     job(lab, "nightly", {"action": "vm-backup", "hosts": {"tags": ["web"]}, "options": {"storage": "local"}})
     assert not [x for x in links(get(lab)) if x[0] == "backup"]
+    # a storage that is a param of the job: what a scheduled run takes
+    step = {"action": "vm-backup", "hosts": {"tags": ["web"]}, "options": {"storage": "${dest}"}}
+    for default, there in (("pbs", True), ("local", False)):
+        job(lab, "nightly", step, params={"dest": {"default": default}})
+        assert bool([x for x in links(get(lab)) if x[0] == "backup"]) is there
     job(lab, "nightly", {"action": "vm-backup", "hosts": {"tags": ["web"]}}, enabled=False)
     assert not [x for x in links(get(lab)) if x[0] == "backup"]
 
@@ -97,6 +102,12 @@ def test_a_service_on_one_of_the_machines(lab):
          "options": {"domains": ["box.lab.example"], "forward_host": "192.0.2.77", "forward_port": 443}})
     endpoint(lab, "pbs", "https://box.lab.example")
     assert on("pbs") == []
+    # an address left over on a card that takes one from DHCP is not the machine's
+    path = lab.main.store.root / "vms" / "prod01.yaml"
+    before = path.read_text()
+    path.write_text(before.replace("mode: static", "mode: dhcp"))
+    assert before != path.read_text() and "10.0.0.21" in path.read_text() and on("nas") == []
+    path.write_text(before)
     # two machines with one address: nobody knows which
     path = lab.main.store.root / "vms" / "test02.yaml"
     path.write_text(path.read_text().replace("10.0.0.12", "10.0.0.21"))
@@ -312,6 +323,23 @@ def test_a_limited_account_gets_its_machines_only(lab, team):  # noqa: F811
     assert not [w for w in ("prod01", "test02", "npm", "nightly", "www", "tank") if w in text]
 
 
+def test_a_limited_account_learns_nothing_of_runs_it_may_not_see(lab, team):  # noqa: F811
+    _, olga = team
+    group(lab, ["test01"], "read")
+    going = lab.main.runner.all
+    from types import SimpleNamespace
+
+    def seen(machines) -> list[str]:
+        j = SimpleNamespace(status="running", waiting=False, action="apply", machines=machines)
+        lab.main.runner.all = lambda: [j]
+        try:
+            return [state(who, "machine:test01")[0] for who in (lab, olga)]
+        finally:
+            lab.main.runner.all = going
+
+    assert seen(["test01", "prod01"]) == ["busy", "none"] and seen(["test01"]) == ["busy", "busy"]
+
+
 def test_a_limited_account_and_apps_over_two_machines(c):  # noqa: F811
     from test_security import _login
 
@@ -340,6 +368,59 @@ def test_files_that_do_not_load_are_named(lab):
     # a state file that is broken costs the states, not the map
     (root / ".proxer" / "integrations.json").write_text("{")
     assert state(lab, "service:nas") == ("none", "not checked yet")
+
+
+def test_a_broken_baseline_or_nas_does_not_take_the_map_away(c):  # noqa: F811
+    c.post("/api/survey", json={})
+    connection(c, "nas", "truenas", {})
+    r = c.post("/api/apps", json={"app": {"id": "notes", "set": "notes", "machine": "web", "needs": {
+        "database": {"use": "bundled"}}}})
+    assert r.status_code == 201, r.text
+    app = c.main.store.get_app("notes")
+    app.values["files"] = "nas:nas:/mnt/tank/docs"
+    c.main.store.save_app(app)
+    root = c.main.store.root
+    (root / "baseline.yaml").write_text("modules: [broken\n")
+    (root / "integrations" / "nas.yaml").write_text("id: [broken\n")
+    got = get(c)
+    assert {(u["kind"], u["id"]) for u in got["unread"]} == {("baseline", "baseline"), ("service", "nas")}
+    assert ("runs-on", "app:notes", "machine:web", "runs on it") in links(got)
+
+
+def test_an_app_that_names_no_engine_uses_the_one_of_the_others(c):  # noqa: F811
+    c.post("/api/survey", json={})
+    for i in ("a", "b"):
+        r = c.post("/api/apps", json={"app": {"id": i, "set": "notes", "machine": "web", "needs": {
+            "database": {"use": "existing", "machine": "db"}}}})
+        assert r.status_code == 201, r.text
+    store = c.main.store
+    for m in ("web", "db"):  # no module sets the server up
+        vm = store.get_vm(m)
+        vm.modules = []
+        store.save_vm(vm)
+    for first, second in (("", "mysql"), ("mysql", "")):
+        for i, engine in (("a", first), ("b", second)):
+            app = store.get_app(i)
+            app.needs.database.engine = engine or None
+            store.save_app(app)
+        found = [(x["from"], x["to"]) for x in labmap.connections(store) if x["kind"] == "database"]
+        assert found == [("app:a", "database:db:mysql"), ("app:b", "database:db:mysql")]
+
+
+def test_an_answer_is_not_replaced_by_a_failure_that_began_before_it(lab, monkeypatch):
+    status, settings = lab.main.status, lab.main.store.load_settings()
+    fresh(lab)
+    real, turn = status.client, []
+
+    def client(s):
+        if not turn:  # while this one is on its way, another request gets its answer
+            turn.append(1)
+            assert status.cluster(settings).ok
+            raise proxmox.ProxmoxError("timeout")
+        return real(s)
+
+    monkeypatch.setattr(status, "client", client)
+    assert status.cluster(settings).ok and status._cluster[2].ok
 
 
 def test_a_part_whose_state_cannot_be_worked_out(lab, monkeypatch):
