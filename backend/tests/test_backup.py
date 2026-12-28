@@ -309,15 +309,16 @@ def test_job_backup_step_encrypts(cli_site):
     assert run_backup(ws)["status"] == "failed"
 
 
+@pytest.mark.parametrize("folder", ["keys", "etc"])
 @pytest.mark.parametrize("old_key", [False, True])
-def test_job_backup_step_with_the_vault_key_elsewhere(cli_site, monkeypatch, old_key: bool):
+def test_job_backup_step_with_the_vault_key_elsewhere(cli_site, monkeypatch, old_key: bool, folder: str):
     """PROXER_VAULT_KEY_FILE: the archive holds the key that opens the secret store, not one that lies in the
     configuration folder from before."""
     from proxer.pipelines import run_backup
 
     ws, etc, tmp = cli_site
     (tmp / "keys").mkdir()
-    key = tmp / "keys" / "proxer.key"
+    key = (etc if folder == "etc" else tmp / "keys") / "proxer.key"
     key.write_text("the right key")
     (ws / ".proxer").mkdir(exist_ok=True)
     (ws / ".proxer" / "vault.enc").write_text("sealed")
@@ -328,6 +329,7 @@ def test_job_backup_step_with_the_vault_key_elsewhere(cli_site, monkeypatch, old
     res = run_backup(ws)
     assert res["status"] == "succeeded", res
     with tarfile.open(res["file"]) as tar:
+        assert tar.getnames().count("config/vault.key") == 1
         tar.extractall(tmp / "out", filter="data")
     assert (tmp / "out" / "config" / "vault.key").read_text() == "the right key"
 
@@ -346,6 +348,9 @@ def test_restore_says_when_the_service_reads_another_key(cli_site, monkeypatch, 
     archive = run_backup(ws)["file"]
     assert cli.main(["restore", archive, "--force"]) == 0
     assert "PROXER_VAULT_KEY_FILE" not in capsys.readouterr().err
+    key.write_bytes(b"\xff\xfe")  # not even text
+    assert cli.main(["restore", archive, "--force"]) == 0
+    assert "PROXER_VAULT_KEY_FILE" in capsys.readouterr().err
     key.unlink()
     assert cli.main(["restore", archive, "--force"]) == 0
     assert f"The right key is {etc / 'vault.key'}" in capsys.readouterr().err

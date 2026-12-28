@@ -92,7 +92,10 @@ restore() {
   msg_info "Putting back Proxer $(meta "$name" version)"
   rm -rf "$VENV"
   # an update that replaced the whole source folder keeps the installed one until it is through
-  if [[ -d "$SRC_DIR.old" ]]; then rm -rf "$SRC_DIR" && mv "$SRC_DIR.old" "$SRC_DIR"; fi
+  local kept
+  for kept in "$SRC_DIR.saved" "$SRC_DIR.old"; do
+    if [[ -d "$kept" ]]; then rm -rf "$SRC_DIR" && mv "$kept" "$SRC_DIR"; fi
+  done
   # The web UI is served from the source directory; the rollback point holds the build that was installed.
   if tar -tzf "$dir/files.tar.gz" "${STATIC_DIR#/}/index.html" >/dev/null 2>&1; then rm -rf "$STATIC_DIR"; fi
   local d
@@ -105,10 +108,17 @@ restore() {
   # The source only matters for the next `proxer-update` (its installer and git remote).
   commit="$(meta "$name" commit)"
   if [[ "$commit" =~ ^[0-9a-f]{7,64}$ && -d "$SRC_DIR/.git" ]]; then
-    git -C "$SRC_DIR" reset -q --hard "$commit" 2>/dev/null ||
+    # the installer's note about the installed commit: only needed while the source is at another one
+    if git -C "$SRC_DIR" reset -q --hard "$commit" 2>/dev/null; then
+      git -C "$SRC_DIR" update-ref -d refs/proxer/before-update 2>/dev/null || true
+    else
       msg_warn "Could not move $SRC_DIR back to $commit (the next proxer-update fetches it anyway)"
-    git -C "$SRC_DIR" update-ref -d refs/proxer/before-update 2>/dev/null || true # the installer's note
+      git -C "$SRC_DIR" update-ref refs/proxer/before-update "$commit" 2>/dev/null ||
+        git -C "$SRC_DIR" update-ref -d refs/proxer/before-update 2>/dev/null || true
+    fi
   fi
+  # that update is undone
+  if [[ "$(cat "$ROLLBACK_DIR/.unfinished" 2>/dev/null)" == "$name" ]]; then rm -f "$ROLLBACK_DIR/.unfinished"; fi
 
   systemctl daemon-reload
   # The container shuts down: systemd starts nothing any more. The files are back, the service comes with the next start.

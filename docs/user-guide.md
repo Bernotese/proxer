@@ -3444,7 +3444,9 @@ follows releases from then on, also when it was pinned to one before). Then it
 4. installs the new version and starts it. Proxer is offline for about a minute.
 
 If a step before the rollback point fails, or the update is interrupted there (also by a power loss), the
-installed Proxer stays as it is. If any step after the rollback point fails, or the new version does not answer, the installer puts
+installed Proxer stays as it is. (After a power loss in the short moment in which `proxer.sh --source` exchanges the
+source folder, the web UI is missing until you run the update again.) If the power fails after the rollback point,
+nothing goes back by itself: run `proxer-rollback`, or the update again. If any step after the rollback point fails, or the new version does not answer, the installer puts
 the rollback point back by itself and the old version runs again. Nothing is left half-updated.
 
 To go back by hand after an update that went through:

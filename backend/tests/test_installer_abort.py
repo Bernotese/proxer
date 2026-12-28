@@ -227,6 +227,25 @@ def test_an_update_that_replaces_the_whole_source_folder(box: Installed, way: st
     assert sorted(p.name for p in src.parent.iterdir()) == ["rollback-points", "src", "venv"]
 
 
+def test_an_update_after_one_that_was_cut_off_after_its_rollback_point(box: Installed):
+    """The half installed Proxer is what the next point saves, as it is. The good one stays, however few are kept."""
+    assert box.update(last='kill -KILL "$INSTALLER"').returncode == -9
+    good = box.points[-1]
+    assert box.ui["index.html"] == "new" and box.note == ""
+    time.sleep(1)  # the names of the points are seconds
+    assert box.update(last='kill -KILL "$INSTALLER"', PROXER_ROLLBACK_KEEP="1").returncode == -9
+    assert f"commit={box.new}" in (box.points[-1] / "meta").read_text() and box.saved_ui() == "new"
+    assert good in box.points and len(box.points) == 2
+    box.script("bin/sleep", ":")
+    assert rollback(box, good.name).returncode == 0
+    assert box.ui == {"index.html": "old"}
+    assert git(box.root / "opt/proxer/src", "rev-parse", "HEAD") == box.old
+    # an update that gets to its end makes room again
+    time.sleep(1)
+    assert box.update(PROXER_ROLLBACK_KEEP="1").returncode == 0
+    assert box.points == [p for p in box.points if p != good] and len(box.points) == 1
+
+
 def test_a_second_installer_that_took_over_leaves_the_source_of_the_first(box: Installed):
     """An installer from before the lock hands over while another update builds."""
     src = box.root / "opt/proxer/src"
@@ -238,8 +257,9 @@ def test_a_second_installer_that_took_over_leaves_the_source_of_the_first(box: I
     assert git(src, "rev-parse", "HEAD") == box.new
 
 
-def rollback(box: Installed) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["bash", box.root / "opt/proxer/src/install/proxer-rollback.sh", "--yes", "--no-backup"],
+def rollback(box: Installed, *name: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["bash", box.root / "opt/proxer/src/install/proxer-rollback.sh", "--yes", "--no-backup",
+                           *name],
                           capture_output=True, text=True, timeout=60,
                           env=ENV | {"PATH": f"{box.root}/bin:{ENV['PATH']}"})
 
