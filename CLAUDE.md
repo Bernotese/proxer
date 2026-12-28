@@ -331,9 +331,8 @@ the admin confirm it. Release notes written by hand need that section too ([docs
 
 - **Work through pull requests.** Branch from `main` (`feature/…`, `fix/…`, `docs/…`), commit,
   push and open a pull request. It is merged once the checks are green.
-- **Larger feature pull requests get a CodeRabbit review.** Comment `@coderabbitai review` under the pull request and
-  wait for it. Check each remark, fix the ones that are right, say why when one is not, then merge. Small fixes, docs
-  and release pull requests need none.
+- **Read your own diff critically once more before you merge.** Green checks are what a merge needs; no review by an
+  external service is asked for.
 - `main` stays green. Never push directly to `main`, never force-push `main`.
 - **On a real Proxmox host, touch only test VMs.** Do not stop, change, destroy or reconfigure
   other VMs/CTs, their storage or the host network. Test VMs must carry the `proxer` tag and be

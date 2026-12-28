@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import GoodToKnow, { NoBackupPlace } from '../components/GoodToKnow'
 import { appBackup, appState, chain, waitingVersion } from '../apps'
 import { AppIcon, AppTable, Chain } from '../components/AppParts'
@@ -63,7 +64,7 @@ export default function Apps() {
             {count('ok') > 0 && <span className="fact"><Led tone="ok" /><strong>{count('ok')}</strong> {count('ok') === 1 ? 'answers' : 'answer'}</span>}
             {count('bad') > 0 && <span className="fact"><Led tone="bad" /><strong>{count('bad')}</strong> with a problem</span>}
           </div>}
-          <p>Finished applications on your machines. Each comes with its database, its address and its passwords.</p>
+          <p>Finished applications on your machines. Each comes with its database, address and passwords. <DocsLink to="apps" /></p>
         </div>
         {writes && apps && apps.length > 0 && <button className="primary" onClick={() => go('/apps/new')}><Icon name="plus" />Add app</button>}
       </header>
