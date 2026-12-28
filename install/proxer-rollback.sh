@@ -103,6 +103,7 @@ restore() {
   if [[ "$commit" =~ ^[0-9a-f]{7,64}$ && -d "$SRC_DIR/.git" ]]; then
     git -C "$SRC_DIR" reset -q --hard "$commit" 2>/dev/null ||
       msg_warn "Could not move $SRC_DIR back to $commit (the next proxer-update fetches it anyway)"
+    git -C "$SRC_DIR" update-ref -d refs/proxer/before-update 2>/dev/null || true # the installer's note
   fi
 
   systemctl daemon-reload

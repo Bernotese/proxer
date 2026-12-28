@@ -245,6 +245,7 @@ check "with its web UI" "of $BASE" "$(ui)"
 echo "One that is cut off while it saves the rollback point"
 in_ct runuser -u proxer -- sh -c 'head -c 400M /dev/urandom >/var/lib/proxer/large' # that takes a while then
 check "started" requested "$(get .state "$(api POST /api/update/start "$order")")"
+# shellcheck disable=SC2016  # for the shell in the container
 in_ct sh -c 'for _ in $(seq 1 6000); do ls -d /var/lib/proxer-rollback/.new-*/files.tar.gz >/dev/null 2>&1 && exit; sleep 0.1; done; exit 1'
 docker kill -s KILL "$NAME" >/dev/null
 docker start "$NAME" >/dev/null

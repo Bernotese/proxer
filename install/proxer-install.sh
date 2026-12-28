@@ -91,6 +91,8 @@ UI_BUILD="$APP_DIR/ui-build"                 # the new one, until the rollback p
 BUILD_TMP=""        # Node.js, while the web UI is built
 SOURCE_MOVED=no     # yes once the source is the new one: for the fetched installer from its start
 [[ -z "${PROXER_INSTALLER_REEXEC:-}" ]] || SOURCE_MOVED=yes
+# The installed commit while an update is under way. After a power loss HEAD is the new one already, this is not.
+BEFORE_REF=refs/proxer/before-update
 # Shared with proxer-rollback: only one of the two runs at a time.
 LOCK=/run/proxer-install.lock
 
@@ -107,6 +109,8 @@ msg_ok() { printf ' %s✔%s %s\n' "$GN" "$CL" "$1"; }
 msg_warn() { printf ' %s!%s %s\n' "$YW" "$CL" "$1"; }
 msg_error() { printf ' %s✘%s %s\n' "$RD" "$CL" "$1" >&2; }
 trap 'msg_error "line $LINENO: \"$BASH_COMMAND\" failed (exit $?)"' ERR
+
+forget_before() { git -C "$SRC_DIR" update-ref -d "$BEFORE_REF" 2>/dev/null || true; }
 
 # A failed update does not leave a half-installed Proxer behind: once the rollback point exists,
 # any failure puts it back. Before that point only the source has moved, which the running Proxer does not
@@ -127,8 +131,11 @@ on_exit() {
     fi
   else
     if [[ "$SOURCE_MOVED" == yes && -n "$PREV_COMMIT" ]]; then
-      git -C "$SRC_DIR" reset -q --hard "$PREV_COMMIT" 2>/dev/null ||
+      if git -C "$SRC_DIR" reset -q --hard "$PREV_COMMIT" 2>/dev/null; then
+        forget_before
+      else
         msg_warn "Could not move $SRC_DIR back to $PREV_COMMIT (the next update fetches it anyway)"
+      fi
     fi
     [[ "$SERVICE_STOPPED" != yes ]] || systemctl start proxer.service || true
   fi
@@ -411,11 +418,15 @@ fetch_source() {
     git -C "$SRC_DIR" remote add origin "$PROXER_REPO"
   fi
   git -C "$SRC_DIR" remote set-url origin "$PROXER_REPO"
+  local before
+  before="$(git -C "$SRC_DIR" rev-parse -q --verify "$BEFORE_REF" 2>/dev/null || true)"
+  PREV_COMMIT="${before:-$PREV_COMMIT}"
   [[ -n "$PREV_COMMIT" ]] || PREV_COMMIT="$(git -C "$SRC_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)"
   quiet git -C "$SRC_DIR" fetch --depth 1 origin "$SRC_REF"
   # Before the fetched release replaces the installed source and before its installer takes over.
   [[ "$SRC_REF" != refs/tags/v* ]] || verify_release "${SRC_REF#refs/tags/}" FETCH_HEAD
   SOURCE_MOVED=yes
+  [[ -z "$PREV_COMMIT" ]] || git -C "$SRC_DIR" update-ref "$BEFORE_REF" "$PREV_COMMIT"
   git -C "$SRC_DIR" reset -q --hard FETCH_HEAD
   # Taken over from an installer that does not hand the previous commit on (before 0.10.1): that
   # one has already moved the source, so the commit before it is the newest other one in the reflog.
@@ -434,6 +445,8 @@ use_release_installer() {
   local own="${BASH_SOURCE[0]:-}" theirs="$SRC_DIR/install/proxer-install.sh"
   [[ -f "$own" && -f "$theirs" ]] || return 0
   ! cmp -s "$own" "$theirs" || return 0
+  # an older one would leave the note about the installed commit behind
+  grep -qF "$BEFORE_REF" "$theirs" || forget_before
   msg_ok "Continuing with the installer of ${SRC_REF#refs/tags/}"
   export PROXER_INSTALLER_REEXEC=1 PROXER_REPO PROXER_VERSION PROXER_TRACK PROXER_PORT PROXER_HTTPS_PORT \
     PROXER_VERIFY PROXER_RELEASE_URL \
@@ -1053,6 +1066,7 @@ main() {
   protect_restore_net
   check_storage_mount
   motd
+  forget_before
   if [[ -n "$ROLLBACK_POINT" ]]; then
     msg_ok "Proxer is updated. To go back to the state before: proxer-rollback"
     ROLLBACK_POINT=""

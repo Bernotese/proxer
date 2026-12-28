@@ -112,6 +112,11 @@ echo new >"$out/index.html"
         return {p.name: p.read_text().strip() for p in (self.root / UI).parent.iterdir()}
 
     @property
+    def note(self) -> str:
+        """The installed commit, while an update is under way."""
+        return git(self.root / "opt/proxer/src", "for-each-ref", "refs/proxer")
+
+    @property
     def points(self) -> list[Path]:
         return sorted(p for p in (self.root / "var/lib/proxer-rollback").glob("*") if p.name[0] != ".")
 
@@ -142,7 +147,7 @@ def test_an_update_that_ends_before_the_rollback_point_changes_nothing(box: Inst
     assert done.returncode != 0, done
     assert box.ui == {"index.html": "old"}, done
     assert git(box.root / "opt/proxer/src", "rev-parse", "HEAD") == box.old
-    assert box.points == []
+    assert box.points == [] and box.note == ""
     assert [p.name for p in (box.root / "tmp").iterdir() if p.is_dir()] == []  # Node.js is large
     # and the next one saves the version that ran
     assert box.update().returncode == 0
@@ -160,6 +165,9 @@ def test_a_power_loss_before_the_rollback_point(box: Installed, cut: dict[str, s
     assert box.update().returncode == 0
     assert box.saved_ui() == "old"
     assert [p.name for p in (box.root / "var/lib/proxer-rollback").iterdir()] == [box.points[-1].name]
+    # the source had moved already: the commit of the point is the installed one all the same
+    assert f"commit={box.old}" in (box.points[-1] / "meta").read_text()
+    assert box.note == ""
 
 
 def test_the_rollback_of_a_failed_update_puts_the_ui_back(box: Installed):
@@ -167,7 +175,8 @@ def test_the_rollback_of_a_failed_update_puts_the_ui_back(box: Installed):
     box.script("bin/sleep", ":")
     done = box.update(last="false")
     assert done.returncode != 0 and "Proxer runs as before the update" in done.stdout, done
-    assert box.ui == {"index.html": "old"}
+    assert box.ui == {"index.html": "old"} and box.note == ""
+    assert git(box.root / "opt/proxer/src", "rev-parse", "HEAD") == box.old
 
 
 def rollback(box: Installed) -> subprocess.CompletedProcess[str]:
