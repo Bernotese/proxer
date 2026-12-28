@@ -68,6 +68,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/usage.py        What uses what: direct references of machines, modules and jobs (GET /api/usage/{kind}/{id})
   proxer/whatruns.py     What runs where: per machine its apps, modules, DNS records, proxy hosts, NAS folders and jobs, each
                          with where it is written down (GET /api/what-runs)
+  proxer/labmap.py       The map (GET /api/map): `connections(store)` = what depends on what, from the workspace alone and in a fixed
+                         order; `States` = how each part is, from results that are there already. The two do not mix
   proxer/needs.py        What each function needs and what is missing (GET /api/needs, the page Requirements, "Good to know" on
                          the pages): texts in FEATURES, one `needs_<id>` per function; a new function that rests on another part =
                          an entry there and a row in the user guide (a test compares them)

@@ -12,13 +12,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import yaml
+
 from .engine import dns, nas, proxy
 from .engine.modules import base_id
 from .integrations import IntegrationError, parse_config, provider_class
 from .integrations.dns import DnsConfig
 from .integrations.nas import NasConfig
 from .integrations.proxy import ProxyConfig
-from .models import Host, Integration, JobDef, Machine
+from .models import Baseline, Host, Integration, JobDef, Machine
 from .pipelines import SCOPED, resolve_hosts
 
 if TYPE_CHECKING:
@@ -32,8 +34,9 @@ def _by(kind: str, ident: str = "", name: str = "") -> dict[str, str]:
 
 
 class WhatRuns:
-    def __init__(self, store: Store, connections: list[Integration] | None = None):
-        """``connections``: the ones a caller has read already, so that both talk about the same."""
+    def __init__(self, store: Store, connections: list[Integration] | None = None, without_baseline: bool = False):
+        """``connections``: the ones a caller has read already, so that both talk about the same. ``without_baseline``:
+        go on without its modules when baseline.yaml does not load, and say so in ``baseline_error``."""
         self.store = store
         self.machines = store.list_machines()
         self.jobs = {j.id: j for j in store.list_jobdefs()}
@@ -45,7 +48,14 @@ class WhatRuns:
         for m in self.machines:
             if ip := store.vm_address(m):
                 self.at[ip] = "" if ip in self.at else m.name
-        self._modules()
+        self.baseline_error = ""
+        try:
+            baseline = store.load_baseline()
+        except (yaml.YAMLError, TypeError, ValueError, OSError) as e:
+            if not without_baseline:
+                raise
+            baseline, self.baseline_error = Baseline(enabled=False, modules=[]), str(e)
+        self._modules(baseline)
         for app in self.apps.values():
             for name in app.machines:
                 self._put("apps", name, {"id": app.id, "name": self.app_name(app.id), "set": app.set,
@@ -54,7 +64,8 @@ class WhatRuns:
             self._job(jd)
         for file, error in store.broken_integrations().items():
             self.unread.append({"id": Path(file).stem, "name": Path(file).stem, "error": error})
-        for integ in store.list_integrations() if connections is None else connections:
+        self.connections = store.list_integrations() if connections is None else connections
+        for integ in self.connections:
             if integ.enabled:
                 self._connection(integ)
 
@@ -81,8 +92,8 @@ class WhatRuns:
         return _by("app", app, self.app_name(app)) if app else _by("connection", integ.id, integ.name)
 
     # --- on the machine ----------------------------------------------------------------------------
-    def _modules(self) -> None:
-        baseline, known = self.store.load_baseline(), self.store.modules()
+    def _modules(self, baseline: Baseline) -> None:
+        known = self.store.modules()
         name = {k: m.name for k, m in known.items()}
         for m in self.machines:
             for key, _, origin in self.store.selections(m, baseline):

@@ -2977,13 +2977,13 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 A complete setup with Hermes Agent, its permissions and how to look for errors with it: [hermes.md](hermes.md).
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 193 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 194 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `get_what_runs`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `get_what_runs`, `get_map`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |

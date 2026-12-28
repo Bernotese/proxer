@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import ClientDisconnect
 
-from . import __version__, auditlog, connectionchecks, logs
+from . import __version__, auditlog, connectionchecks, labmap, logs
 from .access import Access, AccessDenied, Machines, changed_fields, check_request, check_run, need, run_machines
 from .access_api import register as register_access
 from .apps_api import AppIn
@@ -1768,6 +1768,21 @@ def get_what_runs(request: Request, machine: str | None = None) -> dict:
     return {**out, "machines": row, "elsewhere": {k: [] for k in out["elsewhere"]}}
 
 
+@app.get("/api/map")
+def get_map(request: Request) -> dict:
+    """The lab as a map: ``parts`` (kind node, machine, app, database or service = an external service; ``id``,
+    ``name``, and what belongs to the kind, like the ``node`` and ``type`` of a machine or the ``machine`` of an
+    app), ``connections`` between them ({from, to, kind: runs-on, database, proxy, dns, nas or backup, reason};
+    ``from`` needs ``to``, except for a backup) and ``states`` per id ({state: ok, busy, warn, bad, off or none =
+    not known or not there yet, text, and what is known: since, checked, ms, uptime, run, detail}). The connections
+    are what the workspace wants. The states come from results that are there already: this starts no check, it only
+    reads the list of Proxmox (``proxmox``: whether it answered). ``unread``: what is missing because its file does
+    not load. Limited accounts get their machines with what is on them, and no external services."""
+    return labmap.report(store, engine, status.cluster(store.load_settings()), describe_app,
+                         [j for j in runner.all() if _shows_run(request, j)],
+                         _sees(request), _machines(request) is not None)
+
+
 @app.get("/api/needs")
 def get_needs(request: Request, fresh: bool = False) -> dict:
     """What each function of Proxer needs before it works. Per function: ``needs`` (``state`` ok, missing or unknown;
@@ -3447,9 +3462,10 @@ def _commit_author(request: Request) -> str | None:
 
 
 register_hub(app, hub=hub, author=_commit_author, approvals=_approvals)
-put_app = register_apps(app, store=store, engine=engine, hub=hub, runs=runner.all, commit=_commit, actor=_actor,
-              author=_commit_author, machines=_machines, approvals=_approvals, check_rights=_check_secret_rights,
-              secret_names=_selection_secrets, principal=_principal)
+put_app, describe_app = register_apps(app, store=store, engine=engine, hub=hub, runs=runner.all, commit=_commit,
+                                      actor=_actor, author=_commit_author, machines=_machines,
+                                      approvals=_approvals, check_rights=_check_secret_rights,
+                                      secret_names=_selection_secrets, principal=_principal)
 register_images(app, store=store, lock=ipam.lock, machines=_machines, put_vm=put_vm, put_host=put_host,
                 put_jobdef=put_jobdef,
                 put_app=lambda spec, request: put_app(spec.id, AppIn(app=spec), request))

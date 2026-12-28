@@ -928,7 +928,10 @@ class Store:
         return cached.get("ipv4")
 
     def nas_address(self, connection: str) -> str | None:
-        integ = self.get_integration(connection) if ID_RE.match(connection) else None
+        try:
+            integ = self.get_integration(connection) if ID_RE.match(connection) else None
+        except (yaml.YAMLError, ValidationError, TypeError, ValueError, OSError):
+            return None  # its file does not load: named in broken_integrations()
         return urlsplit(integ.endpoint).hostname if integ and integ.type == "truenas" else None
 
     def app_modules(self, app: App) -> appsets.Derived:

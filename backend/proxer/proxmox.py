@@ -17,6 +17,7 @@ import ssl
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ ENDPOINT_VAR = "PROXMOX_VE_ENDPOINT"
 # PEM file with the CA (or the node certificate itself) that the Proxmox API must present.
 CA_VAR = "PROXMOX_VE_CA"
 CA_FILE = "pve-ca.pem"
+FAILED_TTL = 10.0  # seconds before StatusService.cluster asks a Proxmox again that did not answer
 
 
 def norm_endpoint(url: str) -> str:
@@ -149,6 +151,13 @@ class ProxmoxClient:
         rows = self.get("/cluster/resources", type="vm") or []
         return [r for r in rows if r.get("type") in ("qemu", "lxc") and not r.get("template")]
 
+    def cluster(self) -> tuple[list[dict], dict[str, str]]:
+        """(the same rows, {node: online, offline or unknown}), in one call too."""
+        rows = self.get("/cluster/resources") or []
+        return ([r for r in rows if r.get("type") in ("qemu", "lxc") and not r.get("template")],
+                {str(r["node"]): str(r.get("status") or "unknown") for r in rows
+                 if r.get("type") == "node" and r.get("node")})
+
     def guest_ipv4(self, node: str, vmid: int, primary_mac: str | None = None, api: str = "qemu") -> list[str]:
         """IPv4 addresses of a guest: reported by the QEMU guest agent of a VM (empty if it is not
         running), read by Proxmox itself for a container (``api="lxc"``).
@@ -243,6 +252,17 @@ class StatusReport(BaseModel):
     vms: dict[str, VMStatus] = {}
 
 
+@dataclass(frozen=True)
+class ClusterView:
+    """The machines and nodes of the cluster as Proxmox lists them. ``last``: the machines of the last answer there was,
+    to know where one was while Proxmox does not answer."""
+    ok: bool
+    error: str | None = None
+    guests: list[dict] = field(default_factory=list)
+    nodes: dict[str, str] = field(default_factory=dict)
+    last: list[dict] = field(default_factory=list)
+
+
 def _to_status(row: dict, ips: list[str]) -> VMStatus:
     return VMStatus(
         found=True,
@@ -297,6 +317,7 @@ class StatusService:
         self._lock = threading.Lock()
         self._rows: tuple[float, str, list[dict]] | None = None
         self._ips: dict[tuple[str, int, str], tuple[float, list[str]]] = {}
+        self._cluster: tuple[float, str, ClusterView] | None = None
 
     def token(self) -> str | None:
         from .jobs import load_env_file
@@ -373,6 +394,8 @@ class StatusService:
         with self._lock:
             self._rows = None
             self._ips.clear()
+            if self._cluster:  # asked again, but where the machines were is still known
+                self._cluster = (0.0, *self._cluster[1:])
 
     def version(self, settings: Settings) -> dict:
         c = self.client(settings)
@@ -424,6 +447,31 @@ class StatusService:
             return StatusReport(configured=True, ok=False, error=str(e), checked=now)
         finally:
             c.close()
+
+    def cluster(self, settings: Settings) -> ClusterView:
+        """Machines and nodes without the addresses of the guests. An answer is kept as briefly as for ``report``; that
+        there was none, as long as FAILED_TTL, so that a page that asks often does not wait for each timeout."""
+        now, endpoint = time.time(), settings.proxmox_endpoint
+        with self._lock:
+            kept = self._cluster if self._cluster and self._cluster[1] == endpoint else None
+        if kept and 0 <= now - kept[0] < (self.ttl if kept[2].ok else FAILED_TTL):
+            return kept[2]
+        last = kept[2].last if kept else []
+        try:
+            c = self.client(settings)
+            try:
+                guests, nodes = c.cluster()
+            finally:
+                c.close()
+            view = ClusterView(True, guests=guests, nodes=nodes, last=guests)
+        except ProxmoxError as e:
+            view = ClusterView(False, str(e), last=last)
+        with self._lock:
+            newer = self._cluster
+            if not view.ok and newer and newer[0] >= now and newer[1] == endpoint and newer[2].ok:
+                return newer[2]  # another request got an answer meanwhile
+            self._cluster = (time.time(), endpoint, view)
+        return view
 
     def _cluster_rows(self, c: ProxmoxClient, endpoint: str, now: float) -> list[dict]:
         with self._lock:

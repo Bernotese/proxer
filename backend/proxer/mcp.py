@@ -568,6 +568,12 @@ TOOLS: list[Tool] = [
                           "machine here. machine = only this one: use it when there are many machines.",
          "GET", lambda a: "/api/what-runs", {"machine": S},
          query=lambda a: {"machine": a["machine"]} if a.get("machine") else {}, sample="/api/what-runs"),
+    Tool("get_map", "The lab as a map: parts (nodes, machines, apps, database servers, external services), connections "
+                    "between them (from needs to; kind runs-on, database, proxy, dns, nas; backup = where it is backed "
+                    "up) and the state of each part (ok, busy, warn, bad, off, none = not known or not there yet) from "
+                    "what was found last; no check is started. Use it to say what a failure affects, or what to look "
+                    "at first when an app does not answer: follow its connections to the part with a problem.",
+         "GET", lambda a: "/api/map", sample="/api/map"),
     Tool("get_needs", "What each function of Proxer needs before it works (app updates, backups, DNS, certificates, "
                       "NAS, notifications ...) and what is missing: per function state (ready; partly = something "
                       "optional is missing; missing = in use and cannot work; unused = not set up; unknown), needs "
