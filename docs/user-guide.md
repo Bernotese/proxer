@@ -4458,7 +4458,13 @@ backups there, it removes the oldest of these copies ([Copies on the NAS](#copie
    poses as it.
 5. **Test connection** logs in and reads the version and the pools.
 
-Plain `http` is refused: TrueNAS revokes an API key it receives unencrypted.
+**If the key is revoked after the first test:** TrueNAS revokes an API key that reaches it unencrypted. Proxer therefore
+refuses an `http` endpoint, but it cannot see what a reverse proxy in between does: when the proxy forwards to TrueNAS over
+`http`, the key is revoked although the endpoint says `https`, and so is every new key. Fix it in this order:
+
+1. Use the `https` address of TrueNAS itself as the endpoint, or make the proxy forward to TrueNAS over `https`. TrueNAS
+   serves `https` (port 443) next to `http` from the start, with the self-signed certificate from step 4.
+2. Only then create a new API key and put it into the secret store. A revoked key stays revoked.
 
 ### Storage
 

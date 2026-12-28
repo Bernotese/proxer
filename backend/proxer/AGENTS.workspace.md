@@ -343,7 +343,8 @@ hook or a schedule). Never put a certificate or key into the connection file.
 ```yaml
 id: nas
 type: truenas
-endpoint: https://truenas.lab.example       # https only
+endpoint: https://truenas.lab.example       # https only; not through a reverse proxy that forwards over http:
+                                            #   TrueNAS then revokes the API key at the first login
 credentials:
   username: proxer                          # a TrueNAS user with the role Sharing Admin
   secret: truenas/api-key                   # NAME of the secret-store entry with that user's API key
