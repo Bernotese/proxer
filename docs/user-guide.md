@@ -3502,8 +3502,9 @@ Proxer is built for a trusted home network. Know these points:
   storages, the node (audit only) and the bridges; it cannot see or change other VMs, and it
   cannot run commands in guests. Anyone who controls the container still controls Proxer's VMs.
   Keep the container updated and keep shell access to yourself.
-- **The service is sandboxed by systemd** (read-only system, no capabilities, private `/tmp`);
-  it only writes `/var/lib/proxer`, `/etc/proxer` and the shared storage. For an [update from the web UI](#update-in-the-web-ui)
+- **The service is sandboxed by systemd** (read-only system, private `/tmp`, no capability but
+  `CAP_NET_BIND_SERVICE` for a port below 1024); it only writes `/var/lib/proxer`, `/etc/proxer` and
+  the shared storage. For an [update from the web UI](#update-in-the-web-ui)
   it can ask root for one thing: a newer release with a valid signature.
 - **API tokens have scopes, users have roles.** Only an admin (role or token scope) can manage
   users and tokens, read the system log and change the settings. [Machine groups](#machine-groups)
