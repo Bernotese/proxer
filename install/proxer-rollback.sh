@@ -65,6 +65,11 @@ points() {
 
 meta() { sed -n "s/^$2=//p" "$ROLLBACK_DIR/$1/meta" | head -n 1; }
 
+# An update that has no rollback point yet leaves these (proxer-install.sh, BEFORE_REF and SRC_OLD).
+before_its_point() {
+  [[ -d "$SRC_DIR.old" ]] || git -C "$SRC_DIR" rev-parse -q --verify refs/proxer/before-update >/dev/null 2>&1
+}
+
 installed_version() {
   "$VENV/bin/python" -c 'import proxer; print(proxer.__version__)' 2>/dev/null || echo unknown
 }
@@ -82,7 +87,7 @@ list_points() {
 
 restore() {
   local name=$1 dir="$ROLLBACK_DIR/$1" commit
-  msg_info "Checking the rollback point $name"
+  msg_info "Checking the rollback point $name: Proxer $(meta "$name" version), saved $(meta "$name" created)"
   tar -tzf "$dir/files.tar.gz" >/dev/null || die "The archive of $name is damaged: nothing was changed."
 
   trap '' HUP INT TERM PIPE # not interrupted halfway
@@ -117,7 +122,9 @@ restore() {
         git -C "$SRC_DIR" update-ref -d refs/proxer/before-update 2>/dev/null || true
     fi
   fi
-  # that update is undone
+  # that update is undone; the second note is for the web UI (UPDATE_POINT in proxer-install.sh)
+  local note=/var/lib/proxer-update/point
+  if [[ "$(cat "$note" 2>/dev/null)" =~ ^([0-9]+|-)\ "$name"$ ]]; then echo "${BASH_REMATCH[0]} undone" >"$note" || true; fi
   if [[ "$(cat "$ROLLBACK_DIR/.unfinished" 2>/dev/null)" == "$name" ]]; then rm -f "$ROLLBACK_DIR/.unfinished"; fi
 
   systemctl daemon-reload
@@ -173,6 +180,11 @@ main() {
       "$(installed_version)" "$(meta "$name" version)" "$(meta "$name" created)"
     printf '   Spec changes, secrets, settings and run history from after that moment are replaced by the\n'
     printf '   saved state. VMs on Proxmox are not touched.\n\n'
+    if before_its_point; then
+      msg_warn "The last update was cut off before it changed anything, so Proxer $(installed_version) is still what was"
+      msg_warn "installed. This rollback point is from an earlier update. To go on, run proxer-update instead."
+      echo
+    fi
     local answer=""
     read -r -p "   Roll back? [y/N] " answer || true
     [[ "$answer" =~ ^[yYjJ] ]] || die "Cancelled: nothing was changed."

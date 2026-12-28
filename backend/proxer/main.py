@@ -3506,6 +3506,7 @@ def start_update(body: UpdateStartIn, request: Request) -> dict:
 def update_run() -> dict:
     """How the last update started in the web UI goes or went (admins only): ``state`` (idle, requested, running,
     succeeded, failed, refused, interrupted), ``from``, ``to``, ``step``, ``error``, ``rollback`` (none, done, failed),
+    ``point`` (the name of its rollback point, "" when it has none or was put back),
     ``installed`` (the version that answers) and the end of its ``log``."""
     return self_update.report()
 

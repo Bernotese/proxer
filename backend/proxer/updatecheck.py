@@ -395,5 +395,5 @@ class UpdateCheck:
                      {"where": "In the container, as root", "command": "proxer-update",
                       "what": "rollback point, then the update; no snapshot of the container"}]
         steps.append({"where": "In the container, as root", "command": "proxer-rollback",
-                      "what": "back to the state before the last update"})
+                      "what": "back to the newest rollback point; it names the version and the date and asks first"})
         return {"steps": steps, "docs": DOCS}

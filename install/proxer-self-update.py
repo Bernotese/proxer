@@ -203,11 +203,13 @@ def clean(line: str) -> str:
 
 
 # --- the update ----------------------------------------------------------------------------------
-def run_update(version: str, state: State) -> tuple[int, dict]:
+def run_update(version: str, state: State, run: str) -> tuple[int, dict]:
     """`proxer-update` for this version, with an environment of its own. PROXER_TRACK: the install keeps
-    following the latest release. Returns its exit code and what its output said."""
+    following the latest release. ``run``: the installer writes it next to the name of its rollback point
+    (STATE_DIR/point) before it replaces anything. Returns its exit code and what its output said."""
     env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LC_ALL": "C.UTF-8",
-           "PROXER_VERSION": version, "PROXER_TRACK": "latest", "PROXER_VERIFY": "require"}
+           "PROXER_VERSION": version, "PROXER_TRACK": "latest", "PROXER_VERIFY": "require",
+           "PROXER_UPDATE_RUN": run}
     seen = {"error": "", "rollback": "none", "timeout": False, "stopped": False}
     log = state.open_log()  # before anything is changed; from here on no write may end this program
     proc: subprocess.Popen | None = None
@@ -317,11 +319,13 @@ def main() -> int:
             return 0
         print(f"updating Proxer {before} to {version}", flush=True)
         # first the state, then the request goes: in between nobody sees "nothing is going on"
-        state.save(state="running", **{"from": before, "to": version}, started=time.time(), finished=None,
+        run = str(time.time_ns())
+        (STATE_DIR / "point").unlink(missing_ok=True)  # from here on: no note, no rollback point of this update
+        state.save(state="running", run=run, **{"from": before, "to": version}, started=time.time(), finished=None,
                    step="Starting", error="", rollback="none", installed=before)
     finally:
         drop_request(REQUEST_DIR)
-    code, seen = run_update(version, state)
+    code, seen = run_update(version, state, run)
     result = outcome(before, version, code, seen)
     for _ in range(5):  # the rollback has just made room, or somebody does
         try:

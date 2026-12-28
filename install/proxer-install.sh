@@ -97,6 +97,9 @@ SRC_SAVED="$SRC_DIR.saved"   # the same once the rollback point exists: only pro
 UNFINISHED="$ROLLBACK_DIR/.unfinished"
 # The installed commit while an update is under way. After a power loss HEAD is the new one already, this is not.
 BEFORE_REF=refs/proxer/before-update
+# Which rollback point which update has, for the web UI after one that was cut off: "<update> <point>", with
+# " undone" once proxer-rollback has put it back. <update> is PROXER_UPDATE_RUN from proxer-self-update.py, or "-".
+UPDATE_POINT=/var/lib/proxer-update/point
 # Shared with proxer-rollback: only one of the two runs at a time.
 LOCK=/run/proxer-install.lock
 
@@ -512,6 +515,13 @@ install_rollback_tool() {
     ln -sfn /usr/local/bin/proxer-rollback /usr/bin/proxer-rollback
 }
 
+note_update_point() {
+  local run="${PROXER_UPDATE_RUN:-}" dir="${UPDATE_POINT%/*}"
+  [[ "$run" =~ ^[0-9]+$ ]] || run=-
+  install -d -m 0755 "$dir" && echo "$run $1" >"$UPDATE_POINT.tmp" && chmod 0644 "$UPDATE_POINT.tmp" &&
+    sync "$UPDATE_POINT.tmp" && mv "$UPDATE_POINT.tmp" "$UPDATE_POINT" && sync "$dir"
+}
+
 # Everything an update changes, saved before it changes: the installed program (venv and web UI),
 # settings and secrets ($CONF_DIR), the data ($DATA_DIR without the backup archives), the systemd
 # units and the wrappers. The service is stopped from here until the new version starts, so the copy is
@@ -554,6 +564,9 @@ create_rollback_point() {
   ) || { rm -rf "$dir"; msg_error "could not save the rollback point (disk full?): nothing was changed"; exit 1; }
   mv "$dir" "$ROLLBACK_DIR/$name"
   dir="$ROLLBACK_DIR/$name"
+  # On the disk before anything is replaced: without this note the update changed nothing.
+  note_update_point "$name" ||
+    { rm -rf "$dir"; msg_error "could not save the rollback point (disk full?): nothing was changed"; exit 1; }
   ROLLBACK_POINT="$name"
   forget_before
   # Keep the newest ones (the names sort by date), and the one from before an update that was cut off.

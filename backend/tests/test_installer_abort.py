@@ -124,6 +124,12 @@ echo new >"$out/index.html"
         return git(self.root / "opt/proxer/src", "for-each-ref", "refs/proxer")
 
     @property
+    def point(self) -> str:
+        """What the web UI reads after an update that was cut off."""
+        f = self.root / "var/lib/proxer-update/point"
+        return f.read_text().strip() if f.exists() else ""
+
+    @property
     def points(self) -> list[Path]:
         return sorted(p for p in (self.root / "var/lib/proxer-rollback").glob("*") if p.name[0] != ".")
 
@@ -154,7 +160,7 @@ def test_an_update_that_ends_before_the_rollback_point_changes_nothing(box: Inst
     assert done.returncode != 0, done
     assert box.ui == {"index.html": "old"}, done
     assert git(box.root / "opt/proxer/src", "rev-parse", "HEAD") == box.old
-    assert box.points == [] and box.note == ""
+    assert box.points == [] and box.note == "" and box.point == ""
     assert [p.name for p in (box.root / "tmp").iterdir() if p.is_dir()] == []  # Node.js is large
     # and the next one saves the version that ran
     assert box.update().returncode == 0
@@ -168,7 +174,7 @@ def test_a_power_loss_before_the_rollback_point(box: Installed, cut: dict[str, s
     point that is not complete is none."""
     assert box.update(**cut).returncode == -9
     assert box.ui == {"index.html": "old"}
-    assert box.points == []
+    assert box.points == [] and box.point == ""
     assert box.update().returncode == 0
     assert box.saved_ui() == "old"
     assert [p.name for p in (box.root / "var/lib/proxer-rollback").iterdir()] == [box.points[-1].name]
@@ -183,6 +189,7 @@ def test_the_rollback_of_a_failed_update_puts_the_ui_back(box: Installed):
     done = box.update(last="false")
     assert done.returncode != 0 and "Proxer runs as before the update" in done.stdout, done
     assert box.ui == {"index.html": "old"} and box.note == ""
+    assert box.point == f"- {box.points[-1].name} undone"
     assert git(box.root / "opt/proxer/src", "rev-parse", "HEAD") == box.old
 
 
@@ -229,13 +236,15 @@ def test_an_update_that_replaces_the_whole_source_folder(box: Installed, way: st
 
 def test_an_update_after_one_that_was_cut_off_after_its_rollback_point(box: Installed):
     """The half installed Proxer is what the next point saves, as it is. The good one stays, however few are kept."""
-    assert box.update(last='kill -KILL "$INSTALLER"').returncode == -9
+    assert box.update(last='kill -KILL "$INSTALLER"', PROXER_UPDATE_RUN="7").returncode == -9
     good = box.points[-1]
+    assert box.point == f"7 {good.name}"
     assert box.ui["index.html"] == "new" and box.note == ""
     time.sleep(1)  # the names of the points are seconds
     assert box.update(last='kill -KILL "$INSTALLER"', PROXER_ROLLBACK_KEEP="1").returncode == -9
     assert f"commit={box.new}" in (box.points[-1] / "meta").read_text() and box.saved_ui() == "new"
     assert good in box.points and len(box.points) == 2
+    assert box.point == f"- {box.points[-1].name}"
     box.script("bin/sleep", ":")
     assert rollback(box, good.name).returncode == 0
     assert box.ui == {"index.html": "old"}
@@ -244,6 +253,23 @@ def test_an_update_after_one_that_was_cut_off_after_its_rollback_point(box: Inst
     time.sleep(1)
     assert box.update(PROXER_ROLLBACK_KEEP="1").returncode == 0
     assert box.points == [p for p in box.points if p != good] and len(box.points) == 1
+
+
+def test_a_rollback_says_where_it_goes(box: Installed):
+    """And that the point is from an earlier update, when the last one was cut off before it had its own."""
+    assert box.update().returncode == 0
+    saved = re.search(r"created=(.*)", (box.points[-1] / "meta").read_text())[1]
+
+    def ask() -> str:
+        done = subprocess.run(["bash", box.root / "opt/proxer/src/install/proxer-rollback.sh"], input="n\n", text=True,
+                              capture_output=True, timeout=60, env=ENV | {"PATH": f"{box.root}/bin:{ENV['PATH']}"})
+        assert done.returncode != 0 and "nothing was changed" in done.stderr, done
+        assert "to Proxer 0.1.0" in done.stdout and saved in done.stdout
+        return done.stdout
+
+    assert "earlier update" not in ask()
+    assert box.update(CUT_SIGNAL="KILL").returncode == -9
+    assert "This rollback point is from an earlier update" in ask()
 
 
 def test_a_second_installer_that_took_over_leaves_the_source_of_the_first(box: Installed):
