@@ -2006,7 +2006,8 @@ secret can read every secret jobs may use; only admins can allow that.
 **AI agents and scripts.** Create an API token with scope **secrets** (Settings > Users > API tokens); it
 reaches only the secret store (`/api/secrets`, `/api/secret-envs`, `/api/secret-approvals`). Grant it access in one or more
 environments. It can then list, read (`POST /api/secrets/<name>/reveal`) or write secrets there and
-nothing else. Other tokens are limited the same way: only admin tokens see every environment.
+nothing else. Other tokens are limited the same way: only admin tokens see every environment. A token with scope **read**
+never changes or deletes a secret, even where an environment grants it *write*: it can list, read and preview a generated value.
 
 The store is one file, `workspace/.proxer/vault.enc`, encrypted with AES-256-GCM; the environments
 and their rules are in the same encrypted file. The key is `/etc/proxer/vault.key`. Without the key
@@ -2880,13 +2881,18 @@ Every token has a **scope** and can **expire**:
 
 | Scope | May |
 |---|---|
-| `read` | `GET` everything except what is for admins (users, tokens, the system log, the audit log, notification tests, machine groups, the login provider, the configuration of Proxer itself) or needs `write` (the import of machines from Proxmox, the proxy hosts read from a proxy), plus the POSTs that change nothing: `/api/preview`, `/api/plan/preview`, `/api/images/preview`, `/api/image-updates/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/hub/refresh`, `/api/apps/preview`, `/api/app-sets/check` and `/api/secrets/generate`. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
+| `read` | `GET` everything except what is for admins (users, tokens, the system log, the audit log, notification tests, machine groups, the login provider, the configuration of Proxer itself) or needs `write` (the import of machines from Proxmox, the proxy hosts read from a proxy), plus the POSTs that change nothing: `/api/preview`, `/api/plan/preview`, `/api/images/preview`, `/api/image-updates/preview`, `/api/job-defs/preview-hosts`, `/api/cron/preview`, `/api/hub/refresh`, `/api/apps/preview`, `/api/app-sets/check`, `/api/secrets/generate` and `/api/secrets/<name>/reveal`. It never changes or deletes a secret, whatever an environment grants it. `POST /api/modules/validate` is **not** among them: validating a module draft needs `write`. |
 | `write` (default) | Everything a deploy needs: VMs, images, modules, jobs, runs. Not users, tokens, the system log, the audit log or `PUT /api/settings` |
 | `admin` | Everything |
 | `secrets` | Only the secret store (`/api/secrets*`, `/api/secret-envs`, `/api/secret-approvals`), within the environments the token is granted; for agents and CI that only fetch secrets |
 
 In the secret store every scope is further limited by the environments' access rules
 ([Secrets: the secret store](#secrets-the-secret-store)).
+
+**Changed after 0.24.0:** up to that version, a token with scope `read` could change and delete secrets where an environment
+granted it *write*. That now needs the scope `write`, `secrets` or `admin`. The answer is 403 "the token
+'x' has scope 'read', which does not allow PUT /api/secrets/…". The scope of a token cannot be changed: create a new token with
+the scope `secrets`, grant it the environment and revoke the old one.
 
 ```bash
 proxer token create dashboard --scope read

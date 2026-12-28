@@ -221,6 +221,41 @@ def _token(c, scope):
     return {"Authorization": f"Bearer {r.json()['token']}"}
 
 
+def test_a_read_token_never_changes_a_secret(env):  # noqa: F811
+    c = env
+    tokens = {s: _token(c, s) for s in ("read", "write", "secrets")}
+    c.post("/api/users", json={"name": "vera", "password": "a long password", "role": "viewer"})
+    grants = [{"subject": s, "level": "write"} for s in (*(f"token:t-{s}" for s in tokens), "user:vera")]
+    assert c.put("/api/secret-envs/default", json={"name": "General", "access": grants}).status_code == 200
+    assert c.post("/api/secrets", json={"name": "app/db", "value": "the-value"}).status_code == 200
+    levels = {t["name"]: t["envs"][0]["level"] for t in c.get("/api/tokens").json()}
+    assert levels == {"t-read": "read", "t-write": "write", "t-secrets": "write"}
+
+    read = tokens["read"]
+    for r in (c.post("/api/secrets", headers=read, json={"name": "new", "value": "yyyyyy"}),
+              c.put("/api/secrets/new", headers=read, json={"value": "yyyyyy"}),
+              c.put("/api/secrets/app/db", headers=read, json={"value": "yyyyyy"}),
+              c.put("/api/secrets/app/db", headers=read, json={"description": "only the words"}),
+              c.put("/api/secrets/x/reveal", headers=read, json={"value": "yyyyyy"}),
+              c.delete("/api/secrets/app/db", headers=read)):
+        assert r.status_code == 403 and "has scope 'read', which does not allow" in r.json()["detail"]
+    # reading stays as it was
+    assert [m["name"] for m in c.get("/api/secrets", headers=read).json()] == ["app/db"]
+    assert c.get("/api/secrets/app/db", headers=read).status_code == 200
+    assert c.post("/api/secrets/app/db/reveal", headers=read).json()["value"] == "the-value"
+    assert c.post("/api/secrets/generate", headers=read, json={"length": 16}).status_code == 200
+    assert c.get("/api/secret-envs", headers=read).json()[0]["level"] == "read"
+    # the other scopes still write
+    for s in ("write", "secrets"):
+        new = {"name": f"by/{s}", "value": "yyyyyy"}
+        assert c.post("/api/secrets", headers=tokens[s], json=new).status_code == 200
+        assert c.delete(f"/api/secrets/by/{s}", headers=tokens[s]).status_code == 200
+    # and so does a person who only looks at everything else: an admin granted it by name
+    c.cookies.clear()
+    assert c.post("/api/auth/login", json={"username": "vera", "password": "a long password"}).status_code == 200
+    assert c.put("/api/secrets/app/db", json={"value": "zzzzzz"}).status_code == 200
+
+
 def test_secrets_api_and_scopes(env):  # noqa: F811
     c = env
     r = c.post("/api/secrets", json={"name": "db/main", "kind": "password", "value": "api-secret-1",

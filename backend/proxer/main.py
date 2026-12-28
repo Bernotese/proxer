@@ -413,7 +413,8 @@ def _admin_only(method: str, path: str) -> bool:
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith("/subjects")))
 
 
-# The secret store decides itself, per environment, who may list, read or write (see vault.access_level).
+# The secret store decides itself, per environment, who may list, read or write (see vault.access_level). Only a
+# token with scope "read" is held to reading here, whatever an environment grants it.
 SECRET_PATHS = ("/api/secrets", "/api/secret-envs", "/api/secret-approvals")
 # A token with scope "secrets" (AI agents, CI) reaches only these.
 SECRETS_SCOPE_PATHS = (*SECRET_PATHS, "/api/auth/me", "/api/deletions")
@@ -429,6 +430,8 @@ def _scope_allows(scope: str, method: str, path: str, token: bool = True) -> boo
         return token and path.startswith(SECRETS_SCOPE_PATHS) and not _admin_only(method, path)
     if _admin_only(method, path):
         return False
+    if token and scope == "read" and path.startswith("/api/secrets") and method not in SAFE_METHODS:
+        return path in READ_ONLY_POSTS or method == "POST" and path.endswith("/reveal")
     if path.startswith(SECRET_PATHS) or path in ("/api/auth/password", "/api/auth/me", "/api/auth/logout"):
         return True
     if path.startswith("/api/deletions/") and not token:
@@ -1978,13 +1981,17 @@ class TokenChange(BaseModel):
 
 @app.get("/api/tokens")
 def list_tokens() -> list[dict]:
-    """Every token with its scope and the secret environments it was granted."""
+    """Every token with its scope and the secret environments it was granted, with what it may do there."""
     grants: dict[str, list[dict]] = {}
+    found = tokens.list()
+    scopes = {t["name"]: t["scope"] for t in found}
     for e in vault.envs():
         for g in e.get("access", []):
             if g["subject"].startswith("token:"):
-                grants.setdefault(g["subject"][6:], []).append({"env": e["id"], "name": e["name"], "level": g["level"]})
-    return [t | {"envs": grants.get(t["name"], [])} for t in tokens.list()]
+                name = g["subject"][6:]
+                level = access_level(e, Principal("token", name, scopes[name])) if name in scopes else g["level"]
+                grants.setdefault(name, []).append({"env": e["id"], "name": e["name"], "level": level})
+    return [t | {"envs": grants.get(t["name"], [])} for t in found]
 
 
 @app.post("/api/tokens")

@@ -778,7 +778,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/deletions`, `/api/deletions/{id}` | What tokens with `approve_deletes` asked to delete: `title`, `lines`, `notes`, `status`, `run`, `can_decide`. A token sees its own requests |
 | POST | `/api/deletions/{id}/approve`, `/reject` | Decide (a login with the rights for it, never a token) |
 | GET, POST | `/api/secrets` | Vault entries as metadata (`?prefix=`, `?kind=`); create one (`value`/`fields`, or `generate: true` with `length`, `charset`) |
-| GET, PUT, DELETE | `/api/secrets/{name}` | One entry's metadata; create or change it (no `value` = metadata only); delete it |
+| GET, PUT, DELETE | `/api/secrets/{name}` | One entry's metadata; create or change it (no `value` = metadata only); delete it. A token with scope `read` never creates, changes or deletes one |
 | POST | `/api/secrets/{name}/reveal` | Value and fields (read access to the entry's environment; audited) |
 | POST | `/api/secrets/generate` | A random password or SSH key for the form; stores nothing |
 | GET | `/api/secrets/audit` | Who did what to which entry, newest first (`?name=`); non-admins see their environments only |
