@@ -2706,9 +2706,11 @@ uses it. It only reads.
   lock out an address that keeps failing. After you changed the connection or its secret, Proxer asks at once. So does **Test connection**.
 - **Once an hour: is it as wanted?** The same comparison as **Check**, without a run. A new **conflict** (something that is not
   Proxer's has the name) is told once and stays on the overview until it is settled. Differences wait for you: nothing is applied.
-- **Alerts of the NAS** (from *warning* up) are on the overview and are told once, with the same event.
+- **Alerts of the NAS** (from *warning* up) are on the overview and are told once, with the same event. When they cannot be
+  read, the last ones stay and Proxer says so.
 - While a run works on a connection, or on the machine behind it, Proxer waits.
 - The trail of the secret store has one line per connection and start of Proxer for these looks, not one every 5 minutes.
+  The comparison of a proxy reads the certificates its hosts use, with their keys: each of these reads has a line.
 - Existing notification channels do not have the new event. Tick it under *Settings › Notifications*.
 
 ### Schedules

@@ -8,11 +8,12 @@ import pytest
 from fakedns import FakeAdGuard
 from faketruenas import RpcError
 from test_api import env  # noqa: F401 - pytest fixture
+from test_npm_proxy import host, make_cert, put_cert, px, save  # noqa: F401 - px is a pytest fixture
 from test_truenas import conn as nas_conn
 from test_truenas import nas, tls  # noqa: F401 - pytest fixtures
 
 from proxer import integrations
-from proxer.connectionchecks import ConnectionMonitor, heard, view
+from proxer.connectionchecks import ConnectionMonitor, heard, target_of, view
 from proxer.integrations import IntegrationError
 
 ADGUARD = {"id": "home", "name": "AdGuard", "type": "adguard", "endpoint": "http://adguard.lab.example:3000",
@@ -230,13 +231,21 @@ def test_alerts_of_a_nas(env, nas):  # noqa: F811
     state = c.main.store.integration_state("nas")
     c.main.store.update_integration_state("nas", nas_alerts={"checked": now, "items": state["nas_alerts"]["items"]})
     assert m.run_due(now + 400) == ["nas"]
-    # they cannot be read for once: nothing is known, and the next look tells nothing twice
+    # they cannot be read for once: the last ones stay, it is said, and the next look tells nothing twice
     nas.answers["alert.list"] = RpcError("not today")
-    assert m.run_due(now + 700) == ["nas"] and row(c, "nas")["health"]["state"] == "ok"
+    assert m.run_due(now + 700) == ["nas"]
+    got = row(c, "nas")
+    assert got["health"]["state"] == "ok" and got["alerts"] and "alerts" in got["alerts_error"]
+    check = next(x for x in c.get("/api/checks").json()["checks"] if x["id"] == "connections")
+    assert "The alerts of NAS could not be read" in check["result"]["text"]
     del nas.answers["alert.list"]
     assert m.run_due(now + 1000) == ["nas"] and row(c, "nas")["alerts"] and c.told == []
+    assert row(c, "nas")["alerts_error"] is None
     check = next(x for x in c.get("/api/checks").json()["checks"] if x["id"] == "connections")
     assert check["on"] and check["result"] == {"state": "warn", "text": "1 alert of the NAS"} and check["next"]
+    # another address: the alerts are about another NAS
+    c.put("/api/integrations/nas", json={**nas_conn(nas, name="NAS"), "endpoint": "https://192.0.2.9"})
+    assert row(c, "nas")["alerts"] == []
 
 
 def test_messages(lab):
@@ -256,6 +265,9 @@ def test_messages(lab):
     assert b.title == "2 external services cannot be used" and b.path == "integrations"
     assert up.title == "NPM answers again" and up.lines == [] and up.level == "info"
     assert d.title == "New conflict on AdGuard" and d.path == "dns/home" and d.level == "warn"
+    n.connections_changed([{**base, "what": "down"}, {**npm, "name": "AdGuard", "what": "down"}])  # the same name twice
+    assert sent[-1][1].title == "2 external services cannot be used"
+    assert sent[-1][1].lines == ["AdGuard (home): refused", "AdGuard (npm): refused"]
 
 
 def test_checks_and_requirements(lab):
@@ -267,11 +279,67 @@ def test_checks_and_requirements(lab):
     dns = {f["id"]: f for f in c.get("/api/needs").json()["features"]}
     assert dns["dns"]["state"] == "ready" and dns["connection_checks"]["used"]
     integ = c.main.store.get_integration("home")
+    c.main.store.update_integration_state("home", health=None)
     for ago in (100, 1):
         heard(c.main.store, integ, IntegrationError("gone", kind="connect"), now=time.time() - ago)
     checks = {x["id"]: x for x in c.get("/api/checks").json()["checks"]}
     assert checks["connections"]["result"]["state"] == "bad" and "AdGuard" in checks["connections"]["result"]["text"]
     assert {f["id"]: f for f in c.get("/api/needs").json()["features"]}["dns"]["state"] == "missing"
+
+
+def test_what_is_ready_after_one_failure(lab):
+    c, now = lab, time.time()
+
+    def dns():
+        return {f["id"]: f for f in c.get("/api/needs").json()["features"]}["dns"]
+
+    # the first try ever is refused: nothing says that this connection works
+    c.put("/api/secrets/dns/adguard", json={"value": "wrong-pass-22"})
+    assert c.post("/api/integrations/home/test").json()["ok"] is False
+    assert row(c)["health"]["state"] == "failing" and dns()["state"] == "missing"
+    c.put("/api/secrets/dns/adguard", json={"value": "adguard-pass-1"})
+    c.monitor.run_due(now)
+    c.fake.raise_error = DOWN
+    c.monitor.run_due(now + 300)
+    assert row(c)["health"]["state"] == "failing" and dns()["state"] == "ready"  # one dropped answer
+
+
+def test_an_answer_about_what_was_before_is_thrown_away(lab):
+    c, now, store = lab, time.time(), lab.main.store
+    integ = store.get_integration("home")
+    old = target_of(store, integ)
+    c.put("/api/secrets/dns/adguard", json={"value": "adguard-pass-2"})
+    heard(store, integ, None, "with the old secret", now=now, target=old)
+    assert row(c)["health"] is None
+    heard(store, integ, None, "later", now=now)
+    heard(store, integ, IntegrationError("earlier", kind="connect"), now=now - 5)
+    assert row(c)["health"]["message"] == "later"
+    heard(store, integ, None, "clock ahead", now=now + 9000)
+    heard(store, integ, None, "clock set back", now=now + 1)
+    assert row(c)["health"]["message"] == "clock set back"
+
+
+def test_a_run_that_came_and_went_meanwhile(lab):
+    c, now = lab, time.time()
+    integ = c.main.store.get_integration("home")
+    run = SimpleNamespace(status="succeeded", action="upgrade", target=None, machines=["dns-vm"], pipeline=None,
+                          finished=now)
+    c.monitor.runner = SimpleNamespace(all=lambda: [run])
+    assert c.monitor.worked_on(integ, {"dns-vm"}, now - 1)
+    assert not c.monitor.worked_on(integ, {"dns-vm"}, now + 1) and not c.monitor.worked_on(integ, {"dns-vm"})
+    run.never_started = True
+    assert not c.monitor.worked_on(integ, {"dns-vm"}, now - 1)
+
+
+def test_who_is_told_while_it_is_switched_off(lab):
+    c = lab
+    s = c.get("/api/settings").json()
+    channel = {"name": "phone", "type": "ntfy", "url": "https://ntfy.example", "topic": "lab",
+               "events": ["connection"]}
+    for minutes, told_ in ((5, ["phone"]), (0, [])):
+        r = c.put("/api/settings", json={**s, "notifications": [channel], "connection_check_interval_min": minutes})
+        assert r.status_code == 200, r.text
+        assert next(x for x in c.get("/api/checks").json()["checks"] if x["id"] == "connections")["channels"] == told_
 
 
 def test_the_secret_trail_is_not_flooded(lab):
@@ -281,3 +349,13 @@ def test_the_secret_trail_is_not_flooded(lab):
         c.monitor.run_due(now + i * 300)
     lines = c.get("/api/secrets/audit?name=dns/adguard").json()
     assert len(lines) == before + 1 and any(x["actor"] == "connection check" for x in lines)
+
+
+def test_the_comparison_leaves_a_trail_of_the_certificates_it_reads(px):  # noqa: F811
+    c = px
+    put_cert(c, "certs/web", *make_cert())
+    save(c, host("web.example.com", certificate="certs/web"))
+    m = ConnectionMonitor(c.main.store, c.main.engine, SimpleNamespace(all=lambda: []))
+    assert m.run_due(time.time()) == ["npm"]
+    reads = [a for a in c.main.vault.audit_log(name="certs/web") if a["action"] == "read"]
+    assert [a["actor"] for a in reads] == ["connection check"]

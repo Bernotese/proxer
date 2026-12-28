@@ -11,7 +11,7 @@ What was found is in ``.proxer/integrations.json``, next to what the runs keep t
 
     "health": {"state": "ok" | "failing" | "down" | "unknown", "kind": null, "message": "...", "checked": ...,
                "since": ..., "failures": 0, "failed_since": null, "last_ok": ..., "target": "..."}
-    "nas_alerts": {"checked": ..., "items": [{"id", "level", "text", "since"}], "error": null}
+    "nas_alerts": {"checked": ..., "items": [{"id", "level", "text", "since"}], "error": null, "target": "..."}
     "told": {"down": false, "conflicts": ["..."], "alerts": ["..."]}
 
 ``failing`` is one failure. It becomes ``down`` when the next one, at least CONFIRM seconds later, fails as well: one
@@ -69,10 +69,10 @@ def target_of(store: Store, integ: Integration) -> str:
 
 
 def heard(store: Store, integ: Integration, error: IntegrationError | None, message: str = "",
-          alerts: dict[str, Any] | None = None, now: float | None = None) -> None:
+          alerts: dict[str, Any] | None = None, now: float | None = None, target: str | None = None) -> None:
     """Somebody talked to the service: ``error`` is why it failed, None when it answered. ``alerts``: ``items`` of a
-    NAS, or the ``error`` that kept them from being read. Thrown away when the connection was changed or removed
-    meanwhile."""
+    NAS, or the ``error`` that kept them from being read: then the last ones stay. ``target``: target_of() before the
+    service was asked. Thrown away when the connection or its secret was changed meanwhile, or somebody looked later."""
     now = now or time.time()
     with store.lock:
         try:
@@ -81,10 +81,15 @@ def heard(store: Store, integ: Integration, error: IntegrationError | None, mess
         except Exception:  # noqa: BLE001 - edited by hand into something that does not load
             return
         state = store.integration_state(integ.id)
-        target = target_of(store, integ)
+        seen, target = target, target_of(store, integ)
+        if seen is not None and seen != target:
+            return
         old = state.get("health") or {}
         if old.get("target") != target:
             old = {}
+        # a time ahead of the clock is no later look, the clock was set back
+        if now < (old.get("checked") or 0) <= time.time():
+            return
         new = {"state": "ok", "kind": None, "message": message or old.get("message") or "answers", "checked": now,
                "since": old.get("since") if old.get("state") == "ok" else now, "failures": 0, "failed_since": None,
                "last_ok": now, "target": target}
@@ -103,14 +108,16 @@ def heard(store: Store, integ: Integration, error: IntegrationError | None, mess
             new["message"] = message or "answers"  # not the old reason
         values: dict[str, Any] = {"health": new}
         if alerts is not None:
-            values["nas_alerts"] = {"checked": now, "items": [], "error": None, **alerts}
+            was = state.get("nas_alerts") or {}
+            values["nas_alerts"] = {"checked": now, "error": None, "target": target,
+                                    "items": was.get("items") or [] if was.get("target") == target else [], **alerts}
         store.update_integration_state(integ.id, **values)
 
 
-def heard_by_run(store: Store, integ: Integration, error: IntegrationError | None) -> None:
+def heard_by_run(store: Store, integ: Integration, error: IntegrationError | None, target: str) -> None:
     """What a check or an apply learned about the service. An error about what it wanted there says nothing."""
     if error is None or error.kind in CONTACT:
-        heard(store, integ, error)
+        heard(store, integ, error, target=target)
 
 
 def wait(health: dict[str, Any], minutes: int) -> float:
@@ -159,9 +166,14 @@ def _conflicts(report: dict[str, Any]) -> dict[str, str]:
     return out
 
 
-def serious(state: dict[str, Any]) -> list[dict[str, Any]]:
-    """The alerts of a NAS a person should see."""
-    return [a for a in (state.get("nas_alerts") or {}).get("items") or [] if a.get("level") not in QUIET_LEVELS]
+def nas_alerts(store: Store, integ: Integration, state: dict[str, Any]) -> dict[str, Any]:
+    """The alerts of the NAS as it is connected now: ``items`` a person should see, and why they could not be read last
+    time (``error``; the items are then from before)."""
+    kept = state.get("nas_alerts") or {}
+    if not kept or capability(integ) != "nas" or kept.get("target") != target_of(store, integ):
+        return {"items": [], "error": None}
+    return {"items": [a for a in kept.get("items") or [] if a.get("level") not in QUIET_LEVELS],
+            "error": kept.get("error")}
 
 
 def problem_word(kind: str | None) -> str:
@@ -200,12 +212,15 @@ class ConnectionMonitor:
                 log.warning("the checks of the connections failed: %s", type(e).__name__, exc_info=True)
 
     # --- who is in the way ---
-    def worked_on(self, integ: Integration, behind: set[str]) -> bool:
-        """Whether a run is using this connection or changing the machine behind it (``behind``), or may be."""
+    def worked_on(self, integ: Integration, behind: set[str], since: float | None = None) -> bool:
+        """Whether a run is using this connection or changing the machine behind it (``behind``), or may be. With
+        ``since`` also whether one did that has ended after this time."""
         from .servicechecks import READ_ONLY
 
         for j in self.runner.all():
-            if j.status not in ("queued", "running") or getattr(j, "waiting", False):
+            ended = since is not None and (getattr(j, "finished", None) or 0) >= since \
+                and not getattr(j, "never_started", False)
+            if not ended and (j.status not in ("queued", "running") or getattr(j, "waiting", False)):
                 continue
             if j.action in INTEGRATION_ACTIONS and j.target in (None, "", integ.id):
                 return True
@@ -256,7 +271,7 @@ class ConnectionMonitor:
 
     def _ask(self, integ: Integration, behind: set[str], now: float) -> None:
         error, message, alerts, provider = None, "", None, None
-        target = target_of(self.store, integ)
+        target, begun = target_of(self.store, integ), time.time()
         # One line in the secret store's trail says that the monitor uses it; 288 a day would bury the others.
         actor = "connection check" if self._read.get(integ.id) != target else None
         try:
@@ -280,9 +295,9 @@ class ConnectionMonitor:
                     provider.close()
                 except Exception as e:  # noqa: BLE001 - closing must not change the result
                     log.debug("connection %s: close failed: %s", integ.id, type(e).__name__)
-        # A run that started meanwhile may have restarted the service: such an answer says nothing.
-        if not self.worked_on(integ, behind):
-            heard(self.store, integ, error, message, alerts, now)
+        # A run that worked there meanwhile may have restarted the service: such an answer says nothing.
+        if not self.worked_on(integ, behind, begun):
+            heard(self.store, integ, error, message, alerts, now, target)
 
     # --- as wanted? ---
     def _compare_due(self, integ: Integration, state: dict, now: float) -> bool:
@@ -300,12 +315,15 @@ class ConnectionMonitor:
         from .engine.proxy import ProxyRunner
 
         self._tried[integ.id] = now
+        target, begun = target_of(self.store, integ), time.time()
         kind = capability(integ)
         assert kind is not None
         before = report_of(integ, self.store.integration_state(integ.id)).get("checked")
         try:
             runner: Any = PbsRunner(self.engine, None) if kind == "backup" else \
                 {"dns": DnsRunner, "proxy": ProxyRunner, "nas": NasRunner}[kind](self.store, self.engine.address, None)
+            if kind == "proxy":  # it reads the certificates with their keys: each time a line in the trail
+                runner.cert_actor = "connection check"
             report = runner.one(NullReporter(), integ, apply=False, save=False)
         except Exception as e:  # one service must not end the round for the others
             log.warning("connection %s: the comparison failed: %s", integ.id, type(e).__name__, exc_info=True)
@@ -313,11 +331,11 @@ class ConnectionMonitor:
         if report["error"] and not report["items"]:
             log.info("connection %s could not be compared: %s", integ.id, report["error"])
             return
-        if self.worked_on(integ, behind):
+        if self.worked_on(integ, behind, begun):
             return
         with self.store.lock:
             try:
-                same = self.store.get_integration(integ.id) == integ
+                same = self.store.get_integration(integ.id) == integ and target_of(self.store, integ) == target
             except Exception:  # noqa: BLE001 - edited by hand into something that does not load
                 same = False
             state = self.store.integration_state(integ.id)
@@ -352,8 +370,9 @@ class ConnectionMonitor:
                     out += [{**row, "what": "conflict", "text": text, "level": "warn",
                              "page": page if kind == "backup" else f"{page}/{integ.id}"}
                             for key, text in found.items() if key not in old["conflicts"]]
-                alerts = {str(a.get("id") or a["text"]): a for a in serious(state)}
-                if not (state.get("nas_alerts") or {}).get("error"):  # else they were not read
+                nas = nas_alerts(self.store, integ, state)
+                alerts = {str(a.get("id") or a["text"]): a for a in nas["items"]}
+                if not nas["error"]:  # else they were not read
                     new["alerts"] = sorted(alerts)
                 out += [{**row, "what": "alert", "text": a["text"], "page": f"storage/{integ.id}",
                          "level": "bad" if a["level"] in BAD_LEVELS else "warn"}

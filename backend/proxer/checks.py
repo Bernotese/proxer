@@ -104,6 +104,8 @@ class Checks:
         if ident == "connections" and every:  # and so has each connection
             nxt += [max(h["next"], time.time()) for _, h, _ in self._health() if h and h["next"]]
         nxt += [max(own, time.time())] if own is not None else []
+        # nobody but the monitor sends its event: switched off, only the runs of a job tell somebody
+        events = () if ident == "connections" and not every else info.events
         return {
             "id": ident, "title": info.title, "text": info.text, "href": info.href, "on": on, "automatic": automatic,
             "setting": {"key": info.setting[0], "value": every, "unit": info.setting[1], "max": info.setting[2]}
@@ -113,7 +115,7 @@ class Checks:
             "actions": [*info.actions],
             "next": min(nxt) if nxt else None,
             "last": last,
-            "result": result, "events": [*info.events], "channels": self._told(info.events, timed),
+            "result": result, "events": [*info.events], "channels": self._told(events, timed),
         }
 
     @staticmethod
@@ -224,10 +226,12 @@ class Checks:
         counts = [connectionchecks.report_of(i, st).get("counts") or {} for i, _, st in rows]
         conflicts = sum(c.get("conflict", 0) for c in counts)
         open_ = sum(c.get(k, 0) for c in counts for k in ("create", "update", "delete", "error"))
-        alerts = sum(len(connectionchecks.serious(st)) for _, _, st in rows)
+        nas = [(i.name or i.id, connectionchecks.nas_alerts(self.store, i, st)) for i, _, st in rows]
+        alerts = sum(len(a["items"]) for _, a in nas)
         text = [f"Cannot be used: {', '.join(down)}"] if down else []
         text += [_n(conflicts, "conflict")] if conflicts else []
         text += [f"{_n(alerts, 'alert')} of the NAS"] if alerts else []
+        text += [f"The alerts of {name} could not be read" for name, a in nas if a["error"]]
         text += [f"{_n(open_, 'difference')} to apply"] if open_ else []
         text += [f"Failed once, asked again: {', '.join(once)}"] if once else []
         if missing := len(rows) - len(known) + len(old):

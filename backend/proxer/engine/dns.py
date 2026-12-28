@@ -32,7 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from ..connectionchecks import heard_by_run
+from ..connectionchecks import heard_by_run, target_of
 from ..integrations import DnsProvider, IntegrationError, open_provider, parse_config, provider_class
 from ..integrations.dns import (
     DnsConfig,
@@ -511,6 +511,7 @@ class DnsRunner:
                                   "changed": 0, "failed": 0}
         provider = None
         failure: IntegrationError | None = None
+        target = target_of(self.store, integ)
 
         def about(items: list[dict]) -> list[dict]:
             # the log and the event of a step are about its names; the saved report has everything
@@ -590,7 +591,7 @@ class DnsRunner:
                 integ.id, dns=report,
                 status={"ok": report["ok"], "checked": report["checked"],
                         "message": report["error"] or _summary(report["counts"])})
-            heard_by_run(self.store, integ, failure)
+            heard_by_run(self.store, integ, failure, target)
         r.event("dns", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
                 zone=report["zone"], counts=_counts(about(report["items"])),
                 notes=[n for n in report["notes"] if about_note(n)],

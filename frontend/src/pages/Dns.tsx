@@ -11,7 +11,7 @@ import { useRole } from '../me'
 import { changeStep } from '../steps'
 import type { DnsConfig, DnsMachinesOpts, DnsRecordOpts, DnsRecordSpec, HostScope, IntegrationDetail, MachineRef, PipelineStep } from '../types'
 import ConnectionPage from './ConnectionPage'
-import { connOf, useConnections } from './connections'
+import { connectionState, connOf, useConnections } from './connections'
 import { dnsRows, fullName, typeFor, type DnsRow, type DnsRowStatus } from './dnsRows'
 import { DnsSummary } from './Integrations'
 import { when } from './jobUtils'
@@ -123,7 +123,7 @@ function Zone({ detail: d, machines, onEdit, onRule, onRemove, onAdopt, onMoved 
     : s.startsWith('vm:') ? <a href={hrefOf(machines, s.slice(3))}>{s.slice(3)}</a> : s.startsWith('app:') ? <a href={`#/apps/${s.slice(4)}`}>app {s.slice(4)}</a> : s)
   return (
     <>
-      {rep?.error && rep.error !== d.status?.message && <div className="error" role="alert"><span>The last {rep.mode} failed: {rep.error}</span></div>}
+      {rep?.error && rep.error !== connectionState(d).why && <div className="error" role="alert"><span>The last {rep.mode} failed: {rep.error}</span></div>}
       {canWrite && <MoveToJob count={recordsOf(d).length + (machinesHere ? 1 : 0)} what={['entry for DNS records', 'entries for DNS records']} job={JOB} where="the DNS server" move={move} />}
       <Card title={<>Zone <span className="mono">{String(d.config.zone ?? '')}</span></>} actions={<span className="muted small">{rep ? `last ${rep.mode} ${when(rep.checked)}` : 'not checked yet'}</span>}>
         {rep && <DnsSummary counts={rep.counts} />}

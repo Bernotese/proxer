@@ -189,7 +189,8 @@ FEATURES: dict[str, Feature] = {
         "backup servers you connected answer, and compares them once an hour with what Proxer wants on them.",
         "#/integrations", "An external service that is down is noticed when the next run fails.",
         ("One failure is no outage: you are told when the next try fails as well.",
-         "Refused credentials are tried again once an hour at most, so that the service does not lock Proxer out.",
+         "Refused credentials are tried again after 15 minutes and then once an hour at most, so that the service does "
+         "not lock Proxer out.",
          "Nothing is changed. Differences wait for you to apply them."),
         "external-services-do-they-answer"),
     "git_remote": Feature(
@@ -304,9 +305,12 @@ class Checker:
         for i in on:
             state = self.store.integration_state(i.id)
             health = connectionchecks.view(self.store, i, state, self.settings.connection_check_interval_min)
-            last = {"ok": health["state"] != "down", "message": health["message"]} if health else state.get("status")
+            last, note = state.get("status"), ""
+            if health and (health["state"] == "down" or health["last_ok"]):  # one failure after an answer is no outage
+                last = {"ok": health["state"] != "down", "message": health["message"]}
+                note = ", not asked lately" if health["stale"] else ""
             if not last or last.get("ok"):
-                return need(True, text, i.name or i.id, f"#/integrations/{i.id}", optional=optional)
+                return need(True, text, (i.name or i.id) + note, f"#/integrations/{i.id}", optional=optional)
             failed.append((i, str(last.get("message") or "the last check failed")))
         i, why = failed[0]
         return need(False, text, f"{i.name or i.id}: {why}", f"#/integrations/{i.id}", optional=optional,

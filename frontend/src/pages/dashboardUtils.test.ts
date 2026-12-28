@@ -44,6 +44,15 @@ describe('external services', () => {
     const jobs = [job('c1', 'failed', { action: 'dns-check', target: 'home', finished: NOW - 60 }), job('c2', 'failed', { action: 'dns-check', target: 'other', finished: NOW - 60 })]
     expect(attention(data({ jobs, connections: [service({ health: health('down') })] }), NOW).map((i) => i.key)).toEqual(['run-c2', 'conn-home'])
   })
+  it('tells a check that failed before the service was last there, for that is another reason', () => {
+    const jobs = [job('c1', 'failed', { action: 'dns-check', target: 'home', created: NOW - 600, finished: NOW - 500 })]
+    expect(attention(data({ jobs, connections: [service({ health: health('down', { last_ok: NOW - 100 }) })] }), NOW).map((i) => i.key)).toEqual(['run-c1', 'conn-home'])
+  })
+  it('counts what the connection is for now, and says when alerts could not be read', () => {
+    const old = { ok: 0, create: 0, update: 0, conflict: 3, delete: 0, foreign: 0 }
+    expect(attention(data({ connections: [service({ capabilities: ['nas'], dns_counts: old, alerts_error: 'no permission' })] }), NOW)
+      .map((i) => [i.text, i.detail])).toEqual([['The alerts of AdGuard could not be read', 'no permission']])
+  })
   it('is silent about one failure, a service that is switched off and one that is fine', () => {
     expect(attention(data({ connections: [service({ health: health('failing') }), service({ enabled: false, health: health('down') }), service()] }), NOW)).toEqual([])
   })

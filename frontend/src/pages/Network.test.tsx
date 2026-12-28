@@ -73,6 +73,17 @@ describe('DNS rows', () => {
 })
 
 describe('DNS records', () => {
+  it('shows an outage that begins while the page is open', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      connections(LAB)
+      await show(<Dns />)
+      expect(box.textContent).not.toContain('refused the connection')
+      connections({ ...LAB, health: { state: 'down', kind: 'connect', message: 'refused the connection', checked: 2, since: 2, last_ok: 1, stale: false, next: null } })
+      await act(async () => { vi.advanceTimersByTime(30_000) }); await flush()
+      expect(box.textContent).toContain('refused the connection')
+    } finally { vi.useRealTimers() }
+  })
   it('shows every connection, and one alone by its address', async () => {
     connections(LAB, conn('public', { enabled: false }), conn('npm', { capabilities: ['proxy'] }))
     await show(<Dns />)

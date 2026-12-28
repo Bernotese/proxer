@@ -8,8 +8,7 @@ import { useRole } from '../me'
 import type {
   DnsConfig, HostScope, Integration, IntegrationDetail, IntegrationTest, IntegrationType, MachineRef, JobDefOut } from '../types'
 import { KeepFields } from './Backups'
-import { connOf } from './connections'
-import { connectionState } from './connections'
+import { connOf, connectionState, useHealth } from './connections'
 import { ago, when } from './jobUtils'
 
 const ID_RE = /^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$/
@@ -49,6 +48,8 @@ export default function IntegrationEditor({ id }: { id?: string }) {
     if (id) api.jobDefs().then((r) => setJobs(r.jobs)).catch(() => {})
     if (id) api.integration(id).then(take).catch((e) => setError(e.message))
   }, [id])
+
+  useHealth((fresh) => setDetail((d) => d && { ...d, ...fresh.get(d.id) }))
 
   const type = useMemo(() => types.find((t) => t.type === draft?.type), [types, draft?.type])
   const isDns = !!type?.capabilities.includes('dns')

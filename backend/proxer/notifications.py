@@ -533,8 +533,11 @@ class Notifier:
             rows = [c for c in changes if c["what"] == what]
             if not rows:
                 continue
-            names = list(dict.fromkeys(c["name"] for c in rows))
-            first, several = rows[0], len(names) > 1
+            ids = dict.fromkeys((c["name"], c["id"]) for c in rows)
+            several = len(ids) > 1
+            twice = {n for n, _ in ids if sum(n == x for x, _ in ids) > 1}  # two services may have the same name
+            rows = [{**c, "name": f"{c['name']} ({c['id']})"} if c["name"] in twice else c for c in rows]
+            first, names = rows[0], list(dict.fromkeys(c["name"] for c in rows))
             if what == "down":
                 head = f"{len(names)} external services cannot be used" if several else \
                     f"{first['name']} {problem_word(first.get('kind'))}"

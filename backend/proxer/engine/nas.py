@@ -38,7 +38,7 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
-from ..connectionchecks import heard_by_run
+from ..connectionchecks import heard_by_run, target_of
 from ..integrations import IntegrationError, open_provider, parse_config, provider_class
 from ..integrations.nas import (
     GIB,
@@ -800,6 +800,7 @@ class NasRunner:
                                   "error": None, "items": [], "counts": _counts([]), "changed": 0, "failed": 0}
         provider, mine = None, None
         failure: IntegrationError | None = None
+        target = target_of(self.store, integ)
 
         def about(kind: str, key: str, action: str) -> bool:
             return only is None or only.changes(kind, key, action)
@@ -856,7 +857,7 @@ class NasRunner:
                 integ.id, nas=report,
                 status={"ok": report["ok"], "checked": report["checked"],
                         "message": report["error"] or _summary(report["counts"])})
-            heard_by_run(self.store, integ, failure)
+            heard_by_run(self.store, integ, failure, target)
         r.event("nas", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
                 counts=report["counts"], items=[it for it in report["items"] if it["status"] not in ("ok", "foreign")])
         if only is not None:

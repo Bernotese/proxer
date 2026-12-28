@@ -47,10 +47,11 @@ export default function Integrations() {
   const [rows, setRows] = useState(() => seen<{ integrations: IntegrationOut[] }>('/api/integrations')?.integrations ?? null)
   const [broken, setBroken] = useState(() => seen<{ broken: Record<string, string> }>('/api/integrations')?.broken ?? {})
   const [error, setError] = useState<string | null>(null)
+  const [unread, setUnread] = useState<string | null>(null)  // the list: gone with the next answer, unlike what a click got
   const [flash] = useState(takeFlash)
   useEffect(() => {
     // the states move on by themselves: ask again while the page is looked at
-    const load = () => api.integrations().then((r) => { setRows(r.integrations); setBroken(r.broken); setError(null) }).catch((e) => setError(e.message))
+    const load = () => api.integrations().then((r) => { setRows(r.integrations); setBroken(r.broken); setUnread(null) }).catch((e) => setUnread(e.message))
     load()
     const timer = window.setInterval(() => { if (!document.hidden) load() }, POLL_MS)
     return () => window.clearInterval(timer)
@@ -79,7 +80,7 @@ export default function Integrations() {
           </div>
         )}
       </header>
-      <ErrorBox error={error} />
+      <ErrorBox error={error ?? unread} />
       {flash && <p className="warn" role="status">{flash}</p>}
       {Object.entries(broken).map(([file, why]) => <div key={file} className="error" role="alert"><code>{file}</code> does not load and is ignored: {why}</div>)}
       {rows && rows.length === 0 ? (
@@ -99,6 +100,7 @@ export default function Integrations() {
                         <span className="row gap center"><IconTile look={connectionLook(i.capabilities)} size={14} /><Led tone={st.tone} label={st.text} /><a href={`#/integrations/${i.id}`}><strong>{i.name || i.id}</strong></a></span>
                         <div className="muted small integ-sub"><span className={st.tone === 'bad' || st.tone === 'warn' ? `${st.tone}-text` : undefined}>{st.text}</span>{st.why && <>. {st.why}</>}</div>
                         {i.enabled && i.alerts.map((a) => <div key={a.id ?? a.text} className="small integ-sub warn-text">Alert: {a.text}</div>)}
+                        {i.enabled && i.alerts_error && <div className="small integ-sub warn-text">Its alerts could not be read: {i.alerts_error}</div>}
                       </td>
                       <td>{i.label}</td>
                       <td className="mono small token">{i.endpoint}</td>

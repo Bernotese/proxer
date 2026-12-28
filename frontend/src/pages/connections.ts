@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { Tone } from '../components/ui'
 import type { Integration, IntegrationDetail, IntegrationOut } from '../types'
@@ -28,8 +28,23 @@ export function connectionState(i: Pick<IntegrationOut, 'enabled' | 'health'>): 
 
 /** The connection as its file has it, without what the API adds to it. Saving needs exactly this. */
 export function connOf(d: IntegrationDetail): Integration {
-  const { label: _l, capabilities: _c, status: _s, health: _h, alerts: _a, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, nas_counts: _nn, nas_checked: _nk, pbs_counts: _bn, pbs_checked: _bk, dns: _d, owned: _o, desired: _w, notes: _t, machines_job: _m, ...conn } = d
+  const { label: _l, capabilities: _c, status: _s, health: _h, alerts: _a, alerts_error: _e, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, nas_counts: _nn, nas_checked: _nk, pbs_counts: _bn, pbs_checked: _bk, dns: _d, owned: _o, desired: _w, notes: _t, machines_job: _m, ...conn } = d
   return conn
+}
+
+const POLL_MS = 30000
+/** The state of the connections again and again while a page is open. What else the page shows, and what is typed, stays. */
+export function useHealth(apply: (fresh: Map<string, Pick<IntegrationOut, 'health' | 'alerts' | 'alerts_error'>>) => void) {
+  const now = useRef(apply)
+  useEffect(() => { now.current = apply })
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      if (document.hidden) return
+      // it failed: what is shown carries its time, and the next try is soon
+      api.integrations().then((r) => now.current(new Map(r.integrations.map(({ id, health, alerts, alerts_error }) => [id, { health, alerts, alerts_error }])))).catch(() => {})
+    }, POLL_MS)
+    return () => window.clearInterval(t)
+  }, [])
 }
 
 /** Every connection that can do one thing (dns, proxy, nas), with its details. One that does not answer does not hold back the others. */
@@ -47,6 +62,7 @@ export function useConnections(capability: string) {
     }).catch((e) => { if (!gone) setError((e as Error).message) })
     return () => { gone = true }
   }, [capability])
+  useHealth((fresh) => setList((l) => l && l.map((x) => ({ ...x, ...fresh.get(x.id) }))))
   const replace = useCallback((d: IntegrationDetail) => setList((l) => l && l.map((x) => (x.id === d.id ? d : x))), [])
   return { list, error, setError, replace }
 }

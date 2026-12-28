@@ -3074,13 +3074,15 @@ def _integration_out(integ: Integration, state: dict | None = None) -> dict:
     nas = st.get("nas") or {}
     pbs = st.get("pbs") or {}
 
+    alerts = connectionchecks.nas_alerts(store, integ, st)
+
     def compared(report: dict) -> dict | None:  # one that ended before anything was read counts nothing
         return None if report.get("error") and not report.get("items") else report.get("counts")
 
     return {**integ.model_dump(mode="json"), "label": cls.label if cls else integ.type,
             "capabilities": sorted(cls.capabilities) if cls else [], "status": st.get("status"),
             "health": connectionchecks.view(store, integ, st, store.load_settings().connection_check_interval_min),
-            "alerts": connectionchecks.serious(st),
+            "alerts": alerts["items"], "alerts_error": alerts["error"],
             "dns_counts": compared(dns), "dns_checked": dns.get("checked"),
             "proxy_counts": compared(proxy), "proxy_checked": proxy.get("checked"),
             "nas_counts": compared(nas), "nas_checked": nas.get("checked"),
@@ -3107,7 +3109,8 @@ def _integration_error(e: IntegrationError) -> HTTPException:
 def list_integrations() -> dict:
     """Connections to external applications, each with its provider's label and capabilities, whether it answers
     (``health``: state ok | failing = one failure so far | down | unknown, kind, message, checked, since, last_ok,
-    ``stale`` = not asked for too long, next), the alerts of a NAS (``alerts``), and the counts of the last comparison.
+    ``stale`` = not asked for too long, next), the alerts of a NAS (``alerts``;
+    ``alerts_error``: why they could not be read last time), and the counts of the last comparison.
     ``status``: how the last run or connection test ended."""
     state = store.load_integration_state()
     return {"integrations": [_integration_out(i, state.get(i.id) or {}) for i in store.list_integrations()],
@@ -3273,10 +3276,11 @@ def test_integration(integration_id: str, request: Request, draft: Integration |
     Answers ``{ok, message}``; a failed test is ``ok: false`` with the reason, not an HTTP error."""
     from .integrations import check_integration, instantiate, open_provider
 
-    provider = saved = failure = None
+    provider = saved = failure = target = None
     try:
         if draft is None:
             saved = _get_integration(integration_id)
+            target = connectionchecks.target_of(store, saved)
             provider = open_provider(store, vault, integration_id, _actor(request))
         else:
             draft = check_integration(draft)
@@ -3296,7 +3300,7 @@ def test_integration(integration_id: str, request: Request, draft: Integration |
         store.update_integration_state(integration_id, status={"ok": result["ok"], "message": result["message"],
                                                                "checked": result["checked"]})
         if saved is not None and saved.enabled:
-            connectionchecks.heard(store, saved, failure, result["message"])
+            connectionchecks.heard(store, saved, failure, result["message"], target=target)
     log.info("connection test %s by %s: %s", integration_id, _actor(request), "ok" if result["ok"] else "failed")
     return result
 

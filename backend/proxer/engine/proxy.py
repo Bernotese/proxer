@@ -43,7 +43,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..connectionchecks import heard_by_run
+from ..connectionchecks import heard_by_run, target_of
 from ..integrations import IntegrationError, open_provider, parse_config, provider_class
 from ..integrations.proxy import (
     CERT_PREFIX,
@@ -219,7 +219,7 @@ class StoreCert:
     key: str = field(repr=False, default="")
 
 
-def load_store_cert(vault: Any, name: str, actor: str) -> StoreCert:
+def load_store_cert(vault: Any, name: str, actor: str | None) -> StoreCert:
     """Read a certificate entry (audited as ``actor``) and check that it can be uploaded. IntegrationError
     (kind config) says what is wrong; the message never contains key material."""
     meta = vault.meta(name)
@@ -286,7 +286,7 @@ def cert_state(state: dict) -> dict[str, dict]:
     return {str(k): dict(v) for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
 
 
-def plan_certs(names: list[str], vault: Any, actor: str, certs: list[ProxyCert], known: dict[str, dict]) -> dict[
+def plan_certs(names: list[str], vault: Any, actor: str | None, certs: list[ProxyCert], known: dict[str, dict]) -> dict[
         str, CertPlan]:
     """For every store certificate the wanted hosts use: is the upload on the proxy the store's current
     version (``ok``), is there none (``upload``) or an older one (``replace``)?"""
@@ -579,6 +579,7 @@ class ProxyRunner:
 
     def __init__(self, store: Any, address: Callable[[Machine], str | None], actor: str | None):
         self.store, self.address, self.actor = store, address, actor
+        self.cert_actor = actor  # who reads the certificates of the secret store
 
     def targets(self, ids: list[str] | None) -> list[Integration]:
         """The connections a run covers: the named ones, else every enabled proxy connection."""
@@ -636,7 +637,7 @@ class ProxyRunner:
                     raise
                 log.info("connection %s: the access lists are not readable", provider.integration.id)
         names = list(dict.fromkeys(w.spec.store_certificate for w in wanted if w.spec.store_certificate))
-        plans = plan_certs(names, self.store.vault, self.actor, certs, cert_state(state))
+        plans = plan_certs(names, self.store.vault, self.cert_actor, certs, cert_state(state))
         return hosts, Lookups(certs, plans, access)
 
     def step(self, r: Reporter, step: PipelineStep) -> bool:
@@ -681,6 +682,7 @@ class ProxyRunner:
                                   "changed": 0, "failed": 0}
         provider = None
         failure: IntegrationError | None = None
+        target = target_of(self.store, integ)
 
         # the log and the event of a step are about its host; the saved report has everything
         def about(items: list[dict]) -> list[dict]:
@@ -762,7 +764,7 @@ class ProxyRunner:
                 integ.id, proxy=report,
                 status={"ok": report["ok"], "checked": report["checked"],
                         "message": report["error"] or _summary(report["counts"])})
-            heard_by_run(self.store, integ, failure)
+            heard_by_run(self.store, integ, failure, target)
         r.event("proxy", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
                 counts=_counts(about(report["items"])), certificates=about_certs(report["certificates"]),
                 items=[it for it in about(report["items"]) if it["status"] not in ("ok", "foreign")])

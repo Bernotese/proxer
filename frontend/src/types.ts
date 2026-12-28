@@ -807,6 +807,8 @@ export type DnsReport = {
 export type IntegrationOut = Integration & {
   label: string; capabilities: IntegrationCapability[]; status: IntegrationStatus | null
   health: IntegrationHealth | null; alerts: NasAlert[]
+  /** why the alerts could not be read last time; `alerts` are then from before */
+  alerts_error?: string | null
   dns_counts: DnsCounts | null; dns_checked: number | null
   proxy_counts: ProxyCounts | null; proxy_checked: number | null
   nas_counts: NasCounts | null; nas_checked: number | null

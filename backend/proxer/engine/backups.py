@@ -27,7 +27,7 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from ..connectionchecks import heard_by_run
+from ..connectionchecks import heard_by_run, target_of
 from ..integrations import IntegrationError, open_provider, parse_config, provider_class
 from ..integrations.pbs import KEEP, PbsConfig, ProxmoxBackupServer, Settings
 from ..models import Host, Integration, JobDef, Machine
@@ -247,6 +247,7 @@ class PbsRunner:
         report: dict[str, Any] = {"checked": time.time(), "mode": "apply" if apply else "check", "ok": False,
                                   "error": None, "items": [], "counts": dict.fromkeys(STATUSES, 0), "changed": 0}
         failure: Exception | None = None
+        target = target_of(self.store, integ)
         r.log(f"── Backup server {integ.id}")
         p: ProxmoxBackupServer | None = None
         try:
@@ -254,6 +255,7 @@ class PbsRunner:
             assert cfg is not None  # checked by run()
             if apply:
                 integ = self.learn_certificate(r, integ, cfg)
+                target = target_of(self.store, integ)
             p = self.open(integ.id)
             items = settings_diff(cfg, p.settings(), p.job_id)
             if apply:
@@ -285,7 +287,7 @@ class PbsRunner:
             self.store.update_integration_state(integ.id, pbs=report, status={
                 "ok": report["ok"], "checked": report["checked"], "message": msg})
             if failure is None or isinstance(failure, IntegrationError):
-                heard_by_run(self.store, integ, failure)
+                heard_by_run(self.store, integ, failure, target)
         r.event("pbs", integration=integ.id, mode=report["mode"], ok=report["ok"], error=report["error"],
                 counts=report["counts"])
         return report
