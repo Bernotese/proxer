@@ -2,7 +2,7 @@ import map from './docTargets.json'
 
 /**
  * Where the UI links to in the documentation. `docTargets.json` is the one place that names the address of the
- * docs and their pages: name -> [page with anchor, what the page is about]. scripts/check-docs-links.mjs says
+ * docs and their pages: name -> [page with anchor, what the page is about]. `npm run docs:check` says
  * whether every page and anchor exists.
  */
 export type DocsPage = keyof typeof map.targets

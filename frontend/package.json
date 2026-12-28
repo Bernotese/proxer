@@ -5,6 +5,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "docs:check": "node scripts/check-docs-links.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",

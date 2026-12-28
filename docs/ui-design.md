@@ -287,6 +287,26 @@ start with its question gets a `title`.
 - What is saved the moment it is chosen (a role, a switch) says so with `saved()` (`components/Saved.tsx`); a form
   with a save button says it on the button.
 
+## Texts and the documentation
+
+The UI says what is there and what happens. Why it is so and how it works is in the
+[documentation](https://bernotese.github.io/proxer-docs/).
+
+- The head of a page has one short sentence at most, the hint of a field one short line. No paragraph explains a
+  mechanism.
+- **What stays in the UI**, however short: a prerequisite that is missing and what to do about it, a loss of data, a
+  downtime or a replace, what a right or a switch means for security, an error with its next step, the state of
+  something, and the next action of an empty state. The place where somebody decides says the consequence itself; a
+  link does not replace it.
+- Background gets a `<DocsLink to="…" />` (`components/DocsLink.tsx`): "Docs", in a new tab, with a name for screen
+  readers. At most one in the head of a page and one in a card. Never in the hint of a `<Field>`: that is inside its
+  label.
+- The pages it leads to are in `src/docTargets.json`, one line each, and nowhere else. The backend's links
+  (`doc` in `needs.py`, `updatecheck.py`) start with `config.DOCS_SITE`, the same address.
+- Before a text goes from the UI, its content has to be on the page of the documentation. `npm run docs:check` (in
+  `frontend/`) says whether every page and heading exists. It asks the published site, or a local build with
+  `npm run docs:check -- <proxer-docs>/dist`. CI does not run it, because the documentation is a repository of its own.
+
 ## Building a page
 
 Reuse the shared classes: `page-head`, `card` (or `<Card>`), `stack`, `split`, `grid`, `table`

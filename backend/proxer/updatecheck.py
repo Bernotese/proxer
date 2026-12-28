@@ -37,11 +37,12 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import releasenotes
+from .config import DOCS_SITE
 from .statefile import load_json
 
 log = logging.getLogger(__name__)
 
-DOCS = "https://github.com/Bernotese/proxer/blob/main/docs/user-guide.md#14-updating-proxer"
+DOCS = DOCS_SITE + "operate/update/"
 HOST_COMMAND = 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/install/proxer.sh)"'
 CACHE_SECONDS = 600
 GIT_TIMEOUT = 20

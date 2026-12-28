@@ -165,6 +165,7 @@ export default function SettingsPage({ section }: { section?: string }) {
         </Card>
         <GitRemoteCard remote={s.git_remote} admin={admin} savedEpoch={epoch} onChange={(git_remote) => set({ git_remote })} />
         <Card id="s-hub" title="Hub" actions={<a className="muted small" href="#/modules/~hub">Open the hub</a>}>
+          <p className="muted small">Modules of a hub run as root on your machines: add only an index you trust. <DocsLink to="hub" /></p>
           <FormArea readOnly={!admin}><div className="form">
             <Field label="Indexes" hint="One address of an index.json per line, searched in this order. Empty = no hub.">
               <ListInput rows={2} className="mono" value={s.hub?.sources ?? []} placeholder="https://…/index.json"
