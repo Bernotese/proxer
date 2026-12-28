@@ -1,5 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
-import type { Documentation, NotesFolder, NotesFolderStatus, NotesFolderTest, RestorePreview, RestoreResult } from './types'
+import type { StepOutput, Documentation, NotesFolder, NotesFolderStatus, NotesFolderTest, RestorePreview, RestoreResult } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
@@ -275,6 +275,7 @@ export const api = {
   startJob: (action: JobAction, target?: string | null, options?: Record<string, unknown>) =>
     start('/api/jobs', { action, target: target ?? null, options: options ?? {}, queue: true }),
   /** `waiting`: only take it out of the queue; 409 when it has started meanwhile. */
+  jobOutput: (id: string, n: number) => req<StepOutput>('GET', `/api/jobs/${id}/output/${n}`),
   cancelJob: (id: string, how: { waiting?: boolean; now?: boolean } = {}) => req<{ ok: boolean }>('POST', `/api/jobs/${id}/cancel`, how),
   rerunJob: (id: string) => start(`/api/jobs/${id}/rerun`, { queue: true }),
   jobDefs: () => req<{ jobs: JobDefOut[]; broken: Record<string, string> }>('GET', '/api/job-defs'),

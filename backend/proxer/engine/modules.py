@@ -43,14 +43,15 @@ from .. import yamlcache
 from ..models import Host
 from . import Reporter, cancelled
 from .bundle import Bundle
+from .masking import Masks
 from .servicechecks import CheckError, ask_all, check_label, lint_checks, normalize
 from .ssh import Connection, Result
+from .steplog import recorded
 from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 
 log = logging.getLogger(__name__)
 
 COPY_SEP = "@"  # compose-app@paperless: the copy "paperless" of the module compose-app on a machine
-MIN_MASKED = 4  # shortest value that is looked for in logs, reports and documentation: a shorter one is everywhere
 MIN_SECRET = 6  # shortest secret input value (shorter ones could not be masked in logs)
 VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
@@ -1146,30 +1147,18 @@ class RunResult:
 
 class MaskingReporter:
     """Replaces secret values with •••• in every log line and event (they can surface in command
-    output, error tails and file diffs)."""
+    output, error tails and file diffs), also where they are quoted or encoded (masking.py)."""
 
     def __init__(self, inner: Reporter, secrets: list[str]):
         self.inner = inner
-        self.secrets = sorted({x for x in secrets if len(x) >= MIN_MASKED}, key=len, reverse=True)
+        self.masks = Masks(secrets)
 
     def add(self, *values: str) -> None:
-        """More values to hide (read from the vault while the run goes on). Multi-line values (keys,
-        certificates) also hide each of their longer lines, in case one is printed on its own."""
-        new = {str(v) for v in values if v is not None and len(str(v)) >= MIN_MASKED}
-        new |= {ln.strip() for v in list(new) if "\n" in v for ln in v.splitlines() if len(ln.strip()) >= 16}
-        if new - set(self.secrets):
-            self.secrets = sorted({*self.secrets, *new}, key=len, reverse=True)
+        """More values to hide (read from the vault while the run goes on)."""
+        self.masks.add(*values)
 
     def mask(self, v: Any) -> Any:
-        if isinstance(v, str):
-            for x in self.secrets:
-                v = v.replace(x, "••••")
-            return v
-        if isinstance(v, dict):
-            return {k: self.mask(x) for k, x in v.items()}
-        if isinstance(v, list):
-            return [self.mask(x) for x in v]
-        return v
+        return self.masks.any(v)
 
     def log(self, line: str) -> None:
         self.inner.log(self.mask(line))
@@ -1329,6 +1318,7 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
     notified: list[str] = list(due or [])
     name = vm.get("name", conn.host)
     inner = getattr(report, "inner", report)
+    masks = report.masks if isinstance(report, MaskingReporter) else Masks()
     steps = mod.remove if remove else mod.steps
     now: Step | None = None  # the step that is being checked
     items: list[Any] = [None]  # of its loop
@@ -1385,26 +1375,33 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
 
     def one(raw: dict, label: str, item: Any = None) -> bool:
         nonlocal now
+        began = time.time()
+        done: dict[str, Any] = {}  # where its output is
+
+        def record(status: str, detail: str = "") -> None:
+            _record(res, report, name, mod.id, label, status, detail, seconds=round(time.time() - began, 1), **done)
+
         try:
             step = now = built(raw, env, item)
             if step is None:
                 return True
         except (TemplateError, UndefinedError, SecurityError, KeyError, OSError, TypeError, ValueError) as e:
-            _record(res, report, name, mod.id, label, "failed", f"cannot render: {e}")
+            record("failed", f"cannot render: {e}")
             return False
         try:
             diff = step.check(asks)
             if diff is None:
-                _record(res, report, name, mod.id, label, "ok")
+                record("ok")
                 return True
             if check_only:
                 if not step.unguarded:
-                    _record(res, report, name, mod.id, label, "drift", diff)
+                    record("drift", diff)
                 return True
             asks.changed()
-            detail = step.fix(conn)
-            _record(res, report, name, mod.id, label, "changed", detail if diff == "runs every time" else
-                    f"{diff.splitlines()[0]} → {detail}")
+            with recorded(conn, inner, masks, step.command(),
+                          lambda n: report.event("doing", vm=name, module=mod.id, step=label, n=n)) as (wire, done):
+                detail = step.fix(wire)
+            record("changed", detail if diff == "runs every time" else f"{diff.splitlines()[0]} → {detail}")
             n = raw.get("notify")
             for h in ([n] if isinstance(n, str) else n or []):
                 if h not in notified:
@@ -1413,11 +1410,11 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
                 ctx["registered"][raw["register"]] = True
             return True
         except StepError as e:
-            _record(res, report, name, mod.id, label, "failed", str(e))
+            record("failed", str(e))
             return False
         except Exception as e:  # an unexpected error fails this step, not the whole job
             log.debug("%s · %s: unexpected %s in a step", name, mod.id, type(e).__name__, exc_info=True)
-            _record(res, report, name, mod.id, label, "failed", f"{type(e).__name__}: {e}")
+            record("failed", f"{type(e).__name__}: {e}")
             return False
 
     for at, raw in enumerate(steps):  # noqa: B007 - ahead() looks at it
@@ -1543,7 +1540,10 @@ def _item_label(item: Any) -> str:
     return text if len(text) <= 80 else text[:77] + "..."
 
 
-def _record(res: RunResult, report: Reporter, vm: str, module: str, step: str, status: str, detail: str = "") -> None:
+def _record(res: RunResult, report: Reporter, vm: str, module: str, step: str, status: str, detail: str = "",
+            **more: Any) -> None:
+    if isinstance(report, MaskingReporter):  # before a line is taken out of it: a secret may go over several
+        detail = report.mask(detail)
     res.results.append(StepResult(module, step, status, detail))
     mark = {"ok": "✔", "changed": "↻", "drift": "≠", "failed": "✘", "skipped": "-"}[status]
     if status != "ok":
@@ -1552,7 +1552,7 @@ def _record(res: RunResult, report: Reporter, vm: str, module: str, step: str, s
         if status == "failed" and first.endswith(":") and len(lines) > 1:  # the reason a command gave comes last
             first += f" {lines[-1].strip()[:300]}"
         report.log(f"{mark} {vm} · {module} · {step}" + (f": {first}" if first else ""))
-    report.event("task", vm=vm, module=module, step=step, status=status, detail=detail)
+    report.event("task", vm=vm, module=module, step=step, status=status, detail=detail, **more)
 
 
 PREVIEW_FACTS: dict[str, Any] = {"os_id": "ubuntu", "os_version": "24.04", "codename": "noble", "arch": "amd64",

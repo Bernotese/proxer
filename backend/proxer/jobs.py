@@ -26,8 +26,10 @@ from .access import MACHINE_ACTIONS, AccessDenied, Machines, check_run, run_mach
 from .claims import ALONE, Claim
 from .engine import EngineError
 from .engine.service import Engine
+from .engine.steplog import StepLogs
+from .engine.steplog import read as read_output
 from .engine.vms import ApplyOptions, confirmed_values
-from .models import PARTS, JobDef, check_options
+from .models import PARTS, JobDef, Settings, check_options
 from .proxmox import ProxmoxError
 
 log = logging.getLogger(__name__)
@@ -44,10 +46,10 @@ Outcome = Literal["succeeded", "notes", "nothing", "cancelled", "failed"]
 # Runs that bring something to a machine: one that changed nothing there says so.
 BRINGS = {"apply", "deploy", "configure", "app-install"}
 DONE = ("succeeded", "failed", "cancelled")
-KEEP_JOBS = 200
 # Of the runs a schedule started that succeeded, this many per schedule (same action, target and job) are kept: a
 # check every 15 minutes is 96 runs a day and must not push the last rollout out of the list.
 KEEP_ROUTINE = 10
+MAX_OUTPUTS = 512 * 2**20  # what the outputs of all runs may take on disk; the oldest go first
 MAX_WAITING = 20  # runs in the queue; one more is refused like any run that does not want to wait
 
 
@@ -63,6 +65,7 @@ class Job:
     created: float = field(default_factory=time.time)
     finished: float | None = None
     lines: list[str] = field(default_factory=list)
+    times: list[float | None] = field(default_factory=list)  # when each line was written; None: from an older version
     events: list[dict] = field(default_factory=list)
     job_def: str | None = None
     actor: str | None = None  # who started it: admin, token:<name>, hook, scheduler
@@ -89,6 +92,8 @@ class Job:
     # What a waiting run would claim, and when that was worked out: the pages ask often what it waits for.
     wants: tuple[float, Claim] | None = field(default=None, repr=False)
     pipeline: dict | None = None  # stages -> steps -> status (+ per-host status) of a pipeline run
+    # What its steps printed (engine/steplog.py), while it goes; None: nobody keeps it.
+    outputs: StepLogs | None = field(default=None, repr=False)
     cond: threading.Condition = field(default_factory=threading.Condition, repr=False)
 
     def again(self) -> tuple[str | None, dict[str, Any]]:
@@ -104,7 +109,9 @@ class Job:
     # Reporter protocol
     def log(self, line: str) -> None:
         with self.cond:
+            self.times += [None] * (len(self.lines) - len(self.times))
             self.lines.append(line.rstrip("\n"))
+            self.times.append(round(time.time(), 3))
             self.notes += line.startswith("! ") and not line.startswith("! cancel")
             self.cond.notify_all()
 
@@ -174,7 +181,8 @@ class Job:
     def to_json(self) -> dict:
         with self.cond:  # a snapshot: the job thread adds lines, events and pipeline keys meanwhile
             return {**self.summary(), **({"renamed": self.renamed} if self.renamed else {}),
-                    "log": list(self.lines), "events": list(self.events),
+                    "log": list(self.lines), "log_times": [*self.times, *[None] * (len(self.lines) - len(self.times))],
+                    "events": list(self.events),
                     "pipeline": copy.deepcopy(self.pipeline)}
 
     @classmethod
@@ -189,6 +197,8 @@ class Job:
         # saved before runs knew their machines: an ad-hoc run names its one, a pipeline counts as unknown
         job.machines = data["machines"] if "machines" in data else run_machines(job.action, job.target)
         job.lines = list(data.get("log") or [])
+        times = data.get("log_times") or []
+        job.times = times if len(times) == len(job.lines) else [None] * len(job.lines)
         job.events = list(data.get("events") or [])
         job.notes = sum(line.startswith("! ") and not line.startswith("! cancel") for line in job.lines)
         # a run saved before there were outcomes: only what its status says
@@ -279,6 +289,13 @@ def _mtime(p: Path) -> float:
         return 0.0
 
 
+def _size(p: Path) -> int:
+    try:
+        return p.stat().st_size
+    except OSError:
+        return 0
+
+
 def load_env_file(path: Path) -> dict[str, str]:
     env: dict[str, str] = {}
     if path.exists():
@@ -346,6 +363,32 @@ class JobRunner:
                 self.interrupted.append(job)
             self.jobs[job.id] = job
 
+    @property
+    def outputs_dir(self) -> Path:
+        return self.root / ".proxer" / "run-output"
+
+    def _settings(self) -> Settings:
+        try:
+            return self.engine.store.load_settings()
+        except Exception as err:  # noqa: BLE001 - settings somebody is repairing by hand
+            log.warning("the settings cannot be read (%s): the defaults count for the runs", type(err).__name__)
+            return Settings()
+
+    def output(self, job: Job, n: int) -> dict[str, Any] | None:
+        """What step ``n`` of the run did in full, None when it is not kept (any more)."""
+        logs = job.outputs
+        return logs.read(n) if logs else read_output(self.outputs_dir / f"{job.id}.jsonl", n)
+
+    def _old_outputs(self, days: int) -> None:
+        """Outputs go with their run, or before it when they are older than ``days`` or all of them take too much."""
+        room = MAX_OUTPUTS
+        for p in sorted(self.outputs_dir.glob("*.jsonl"), key=_mtime, reverse=True):
+            job = self.jobs.get(p.stem)
+            room -= _size(p)
+            if job is None or job.status in DONE and (
+                    not days or room < 0 or _mtime(p) < time.time() - days * 86400):
+                p.unlink(missing_ok=True)
+
     def _write(self, job_id: str, data: dict) -> None:
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.jobs_dir / f".{job_id}.tmp"
@@ -359,12 +402,14 @@ class JobRunner:
                 for gone in self._routine():
                     (self.jobs_dir / f"{gone}.json").unlink(missing_ok=True)
                     self.jobs.pop(gone, None)
-                old = sorted(self.jobs_dir.glob("*.json"), key=_mtime)[:-KEEP_JOBS]
+                s = self._settings()
+                old = sorted(self.jobs_dir.glob("*.json"), key=_mtime)[:-s.keep_runs]
                 for p in old:
                     if p.stem in self.jobs and self.jobs[p.stem].status not in DONE:
                         continue  # it is running or waits: without its entry nobody could follow or stop it
                     p.unlink(missing_ok=True)
                     self.jobs.pop(p.stem, None)
+                self._old_outputs(s.keep_output_days)
         except OSError as err:  # the log is still in memory; never fail a run over this
             log.warning("cannot save job %s to %s: %s", job.id, self.jobs_dir, err)
 
@@ -677,6 +722,7 @@ class JobRunner:
         job.status = "running"
         job.started = time.time()
         final: Status = "failed"
+        job.outputs = StepLogs(self.outputs_dir / f"{job.id}.jsonl", self._settings().keep_output_days > 0)
         e = self.engine
         try:
             job.commit = e.store.head()  # the history page links a run to the state it worked from
@@ -827,6 +873,7 @@ class JobRunner:
             job.outcome = job.ends_as(final)
             self.on_ended(job, final)
             job.status = final  # type: ignore[assignment]
+            job.outputs = None  # from now on they are read from the file
             self._save(job)
             last = job.lines[-1] if job.lines and final == "failed" else ""
             log.log(logging.INFO if final == "succeeded" else logging.WARNING, "job %s %s: %s %s in %.1fs%s",

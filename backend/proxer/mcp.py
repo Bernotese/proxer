@@ -217,11 +217,14 @@ def _job_tail(data: Any, args: dict) -> Any:
         return data
     n = int(args.get("tail") or 200)
     log = data.get("log") or []
-    out = {k: v for k, v in data.items() if k not in ("log", "events")}
+    out = {k: v for k, v in data.items() if k not in ("log", "log_times", "events")}
     out["log_lines"] = len(log)
     out["log"] = log[-n:]
-    keep = ("plan", "change", "vm", "drift", "host", "upgrade", "vm-backup", "vm-restore", "restore-test")
-    results = [e for e in data.get("events") or [] if e.get("type") in keep
+    events = data.get("events") or []
+    ended = {e.get("n") for e in events if e.get("type") != "doing"}
+    keep = ("plan", "change", "vm", "drift", "host", "upgrade", "command", "vm-backup", "vm-restore",
+            "restore-test")
+    results = [e for e in events if e.get("type") in keep or (e.get("type") == "doing" and e.get("n") not in ended)
                or (e.get("type") == "task" and e.get("status") != "ok")]
     out["results"] = results[-200:]
     return out
@@ -715,6 +718,11 @@ TOOLS: list[Tool] = [
          {"id": S, "tail": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "log lines, default 200"},
           "wait": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT}},
          ["id"], post=_job_tail, sample="/api/jobs/x"),
+    Tool("get_job_output", "What one step of a run did in full: its command, everything it printed (secrets are "
+                           "masked) and its exit code. n is in the results of get_job, where `output` is true; for a "
+                           "step that is still going it is what was printed so far.", "GET",
+         lambda a: f"/api/jobs/{_q(a['id'])}/output/{int(a['n'])}",
+         {"id": S, "n": {"type": "integer", "minimum": 1}}, ["id", "n"], sample="/api/jobs/x/output/1"),
     Tool("rerun_job", "Start the same run again: same action, target and options, or the job definition as it is now "
                       "with the same params. Not for vm-restore.", "POST",
          lambda a: f"/api/jobs/{_q(a['id'])}/rerun", {"id": S, "queue": QUEUE}, ["id"],

@@ -2871,16 +2871,31 @@ def get_job(job_id: str, request: Request) -> dict:
     return out
 
 
-def _sse_data(line: str) -> str:
+@app.get("/api/jobs/{job_id}/output/{n}")
+def get_job_output(job_id: str, n: int, request: Request) -> dict:
+    """What one step of a run did in full: ``command``, ``output`` (secrets are masked), ``exit`` code, ``seconds`` and
+    ``cut`` (it was longer than what is kept). ``n`` is in the events of the run. ``running``: it is still going, this
+    is the end of what it has printed so far. 404 when the step has no output or it is not kept any more
+    (``keep_output_days``)."""
+    job = _run(request, job_id)
+    out = runner.output(job, n)
+    if out is None:
+        raise HTTPException(404, "the output of this step is not there (any more)")
+    return out
+
+
+def _sse_data(line: str, at: float | None = None) -> str:
     """One log entry as one SSE message: every physical line gets its own ``data:`` (the browser joins
-    them with newlines again), so a multi-line entry cannot break the framing (review B-17)."""
+    them with newlines again), so a multi-line entry cannot break the framing (review B-17). Its ``id`` is when the
+    line was written, 0 when nobody knows."""
     parts = line.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    return "".join(f"data: {p}\n" for p in parts) + "\n"
+    return f"id: {at or 0}\n" + "".join(f"data: {p}\n" for p in parts) + "\n"
 
 
 @app.get("/api/jobs/{job_id}/stream")
 async def stream_job(job_id: str, request: Request) -> StreamingResponse:
-    """Server-Sent Events: `data:` log lines, `event: ev` structured events, `event: done` at the end."""
+    """Server-Sent Events: `data:` log lines (`id:` = when each was written), `event: ev` structured events,
+    `event: done` at the end."""
     job = _run(request, job_id)
 
     async def events():
@@ -2890,7 +2905,7 @@ async def stream_job(job_id: str, request: Request) -> StreamingResponse:
             if not _shows_run(request, job):  # it waited, and works on other machines now than when it was asked for
                 return
             while sent < len(job.lines) and _shows_run(request, job):
-                yield _sse_data(job.lines[sent])
+                yield _sse_data(job.lines[sent], job.times[sent] if sent < len(job.times) else None)
                 sent += 1
             while evs < len(job.events) and _shows_run(request, job):
                 yield f"event: ev\ndata: {json.dumps(job.events[evs])}\n\n"
