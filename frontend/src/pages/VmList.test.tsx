@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api'
 import { MeContext } from '../me'
-import { emptyVM, type BackupOverview, type HostOut, type Job, type Me, type Settings, type StatusReport, type UpdateReport, type VMOut } from '../types'
+import { emptyVM, type BackupOverview, type HostOut, type Job, type MachineState, type Me, type Settings, type StatusReport, type UpdateReport, type VMOut } from '../types'
 import VmList from './VmList'
 
 const NOW = Date.now() / 1000
@@ -43,6 +43,7 @@ beforeEach(() => {
   vi.spyOn(api, 'vms').mockResolvedValue(FLEET)
   vi.spyOn(api, 'status').mockResolvedValue(LIVE)
   vi.spyOn(api, 'modules').mockResolvedValue([])
+  vi.spyOn(api, 'states').mockResolvedValue({ proxmox: true, machines: [], apps: [] })
   vi.spyOn(api, 'updates').mockResolvedValue({ vms: { 'db-01': { summary: { packages: 4, security: 0, images_outdated: 0, reboot: false } } as UpdateReport } })
   vi.spyOn(api, 'drift').mockResolvedValue({ checked: null, ok: true, items: [] })
   vi.spyOn(api, 'hosts').mockResolvedValue({ hosts: [], broken: {}, support: { os: [], arch: [] } })
@@ -55,6 +56,37 @@ beforeEach(() => {
   root = createRoot(box)
 })
 afterEach(async () => { await act(async () => root.unmount()); box.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+describe('Machines: the one state', () => {
+  const own = (name: string, over: Partial<MachineState>): MachineState => ({ name, kind: 'vm', appliance: false, power: 'running', module: null, step: null, state: 'ready', reason: '', next: null, busy: null, run: null, ...over })
+  const row = (name: string) => box.querySelector<HTMLElement>(`.mrow[aria-label="${name}"]`)!
+  it('shows the state with its reason and the next step, and filters by it', async () => {
+    vi.mocked(api.states).mockResolvedValue({ proxmox: true, apps: [], machines: [
+      own('gateway', { state: 'incomplete', next: 'continue', reason: 'docker, Packages failed', run: 'r1', module: 'docker' }), own('web-01', {}),
+      own('web-02', { state: 'changes', next: 'rollout', reason: '1 change not rolled out' }), own('db-01', { state: 'incomplete', next: 'continue', busy: { run: 'r2', action: 'deploy' } })] })
+    const start = vi.spyOn(api, 'startJob').mockResolvedValue({ id: 'n1' } as Job)
+    await render()
+    expect(row('gateway').textContent).toContain('Incomplete')
+    expect(row('gateway').querySelector('.state-why a')!.getAttribute('href')).toBe('#/jobs/r1')
+    expect(row('web-01').querySelector('.mrow-status')!.textContent).toContain('Ready')
+    expect(row('web-02').querySelector('.btn-link')!.getAttribute('href')).toBe('#/rollout/web-02')
+    // a run works on it: that, and no button beside it
+    expect(row('db-01').querySelector('.mrow-status a')!.getAttribute('href')).toBe('#/jobs/r2')
+    expect(row('db-01').querySelector('.mrow-status button')).toBeNull()
+    await click(counter('with open changes'))
+    expect(rows()).toEqual(['web-02'])
+    await click(counter('incomplete'))
+    expect(rows()).toEqual(['gateway', 'db-01'])
+    await click(row('gateway').querySelector<HTMLButtonElement>('.mrow-status button')!)
+    expect(start).toHaveBeenCalledWith('deploy', 'gateway', {})
+  })
+  it('has no next step for somebody who only looks', async () => {
+    vi.mocked(api.states).mockResolvedValue({ proxmox: true, apps: [], machines: [own('gateway', { state: 'incomplete', next: 'continue' })] })
+    await render(viewer)
+    expect(row('gateway').textContent).toContain('Incomplete')
+    expect(row('gateway').querySelector('.mrow-status button')).toBeNull()
+  })
+})
 
 describe('Machines: filter', () => {
   it('shows every machine and the counters as switches that are off', async () => {

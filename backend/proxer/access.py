@@ -41,19 +41,20 @@ Machines = dict[str, set[str]] | None
 
 # The runs a limited account may start: they work on the machines they name and on nothing else.
 MACHINE_ACTIONS = {"apply", "deploy", "configure", "check", "updates", "upgrade", "power", "destroy",
-                   "service-check", "space-check", "vm-backup", "vm-restore", "restore-test", "module-remove"}
+                   "service-check", "space-check", "vm-backup", "vm-restore", "restore-test", "module-remove",
+                   "service-user"}
 
 APP_ACTIONS = {"app-install", "app-remove"}  # on the machine of the app they name
 
 # What a limited account may change on a machine. Its name, VM ID, network, login and tags say which machine
 # this is and which jobs reach it: with them a spec could be pointed at somebody else's machine.
 FREE_FIELDS = {"description", "cores", "memory_mb", "disk", "disks", "container", "image", "started", "on_boot",
-               "enabled", "modules", "guest_drift", "baseline", "appliance"}
+               "enabled", "modules", "users", "guest_drift", "baseline", "appliance"}
 
 _NAME = r"[^/]+"
 # Requests that name a machine in their path: the right they need.
 _MACHINE_PATHS: list[tuple[str, re.Pattern[str], str]] = [(m, re.compile(f"^/api/{p}$"), right) for m, p, right in (
-    ("GET", f"vms/({_NAME})(/status|/updates)?", "read"),
+    ("GET", f"vms/({_NAME})(/status|/updates|/login-script)?", "read"),
     ("PUT", f"vms/({_NAME})", "run"),
     ("DELETE", f"vms/({_NAME})", "delete"),
     ("GET", f"hosts/({_NAME})(/analysis)?", "read"),
@@ -73,7 +74,7 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$"))
     ("POST", "apps(/preview|/offers)?"),
     ("(GET|POST)", "survey"),
     ("(PUT|DELETE)", f"apps/{_NAME}"),
-    ("GET", "(vms|hosts|status|plan|rollout|open-changes|drift|updates|vulns|service-checks|backups|space)"),
+    ("GET", "(vms|hosts|status|plan|rollout|open-changes|states|drift|updates|vulns|service-checks|backups|space)"),
     ("GET", "(what-runs|map|needs)"),
     ("GET", f"deletions(/{_NAME})?"),
     ("POST", "(preview|plan/preview|images/preview|cron/preview|drift/adopt)"),

@@ -17,6 +17,7 @@ import re
 from typing import Annotated, Any, ClassVar, Literal, NamedTuple
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -34,6 +35,7 @@ NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
 ID_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$")
 # names the UI uses as routes (#/vms/new, #/modules/new/...): a machine or module with one is unreachable
 RESERVED_NAMES = frozenset({"new", "edit"})
+MODULE_KEY_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?(@[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?)?$")
 INSTANCE_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
 TAG_RE = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*$")
 # Proxmox identifiers that end up in API paths and in comma-separated config strings (net0, scsi0):
@@ -640,6 +642,49 @@ class App(BaseModel):
         return _match(NAME_RE, "machine name", v) or v
 
 
+SERVICE_USER = "proxer"  # the account Proxer works with on a machine; nobody else's
+SSH_KEY_RE = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|"
+                        r"sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?$")
+
+
+class LoginUser(BaseModel):
+    """An account of a person or a program on a machine: made, changed and removed by a rollout of the software,
+    without a restart. Proxer's own login is another one and cannot be listed."""
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    ssh_keys: list[str] = Field(default_factory=list, max_length=50, description=(
+        "Public keys that may log in. One taken out is taken off the machine; keys Proxer never had are left alone."))
+    sudo: bool = Field(False, description="May use sudo, without a password.")
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        if v in ("root", SERVICE_USER):
+            why = ": Proxer itself logs in with it" if v == SERVICE_USER else ""
+            raise ValueError(f"'{v}' cannot be listed here{why}")
+        return _match(USER_RE, "Linux user name", v) or v
+
+    @field_validator("ssh_keys")
+    @classmethod
+    def _keys(cls, v: list[str]) -> list[str]:
+        out = list(dict.fromkeys(" ".join(k.split()) for k in v if k.strip()))
+        if bad := next((k for k in out if not SSH_KEY_RE.match(k)), None):
+            raise ValueError(f"'{bad[:40]}' is not a public SSH key (a line such as 'ssh-ed25519 AAAA... name@laptop')")
+        return out
+
+
+def _check_users(v: list[LoginUser] | None) -> list[LoginUser] | None:
+    names = [u.name for u in v or []]
+    if twice := next((n for n in names if names.count(n) > 1), None):
+        raise ValueError(f"'{twice}' is listed twice")
+    return v
+
+
+# None: nobody has used the area here. An empty list: the accounts that were on it are to go.
+Users = Annotated[list[LoginUser] | None, Field(max_length=100), AfterValidator(_check_users)]
+
+
 class VM(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -671,7 +716,10 @@ class VM(BaseModel):
     container: ContainerOptions | None = None
     # net0, net1, ...: the first card carries the default gateway and is the one Proxer reaches the VM on.
     networks: list[Network] = Field(default_factory=lambda: [Network()], min_length=1, max_length=MAX_NICS)
-    user: str = "proxer"
+    # The account Proxer logs in with: always `proxer` on a new machine. An older one may have another name here until
+    # it is moved over (the run `service-user`).
+    user: str = SERVICE_USER
+    users: Users = None  # accounts of people, next to those of the baseline; the same name here wins
     ssh_port: int = Field(22, ge=1, le=65535)  # the port Proxer connects to (see the ssh module)
     ssh_keys: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
@@ -805,7 +853,8 @@ class Host(BaseModel):
     description: str = ""
     address: str = Field(description="IP address or DNS name Proxer connects to.")
     ssh_port: int = Field(22, ge=1, le=65535)
-    user: str = "proxer"  # the login the bootstrap package sets up (passwordless sudo, Proxer's key only)
+    user: str = SERVICE_USER  # the login the bootstrap package sets up (passwordless sudo, Proxer's key only)
+    users: Users = None  # like VM.users
     tags: list[str] = Field(default_factory=list)
     enabled: bool = True  # false: runs leave the host out
     modules: list[ModuleSelection] = Field(default_factory=list)
@@ -884,6 +933,7 @@ class Baseline(BaseModel):
     modules: list[ModuleSelection] = Field(
         default_factory=lambda: [ModuleSelection(id=i) for i in BASELINE_MODULES])
     exclude: list[str] = Field(default_factory=list)  # VM names that do not get the baseline
+    users: Users = None  # accounts on every machine that gets the baseline
 
 
 class Template(BaseModel):
@@ -1110,7 +1160,17 @@ class DestroyConfirm(_Opts):
     loses: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=64)
 
 
-class ApplyOpts(_Opts):
+class _Several(_Opts):
+    machines: list[StrictStr] | None = Field(None, min_length=1, max_length=500, description=(
+        "Several machines, instead of a target. Not in the steps of a job: there the host scope picks them."))
+
+    @field_validator("machines")
+    @classmethod
+    def _machines(cls, v: list[str] | None) -> list[str] | None:
+        return list(dict.fromkeys(_match(NAME_RE, "machine name", n) or "" for n in v)) if v is not None else None
+
+
+class ApplyOpts(_Several):
     allow_destroy: StrictBool = False
     allow_replace: StrictBool = False
     destroy_vmids: list[StrictInt] | None = None  # the VM IDs from the reviewed plan
@@ -1123,6 +1183,38 @@ class ApplyOpts(_Opts):
     replace_vms: list[ReplaceConfirm] | None = Field(None, max_length=500)
 
 
+PARTS = ("part", "only", "app")
+
+
+class PartOpts(_Several):
+    """Which of each machine's modules a run is about; without any of these all of them. At most one is given."""
+    part: Literal["baseline", "own"] | None = Field(None, description=(
+        "baseline: only what the baseline puts on the machine. own: everything else, with its apps."))
+    only: list[StrictStr] | None = Field(None, min_length=1, max_length=100, description=(
+        "Only these modules (ids), where a machine has them, with the values it has, and what they need."))
+    app: StrictStr | None = Field(None, description="Only the modules of this app, by its id.")
+
+    @field_validator("only")
+    @classmethod
+    def _only(cls, v: list[str] | None) -> list[str] | None:
+        return list(dict.fromkeys(_match(MODULE_KEY_RE, "module", m) or "" for m in v)) if v is not None else None
+
+    @field_validator("app")
+    @classmethod
+    def _app(cls, v: str | None) -> str | None:
+        return _match(ID_RE, "app", v)
+
+    @model_validator(mode="after")
+    def _one(self) -> PartOpts:
+        if sum(x is not None for x in (self.part, self.only, self.app)) > 1:
+            raise ValueError("part, only and app: give one of them")
+        return self
+
+
+class DeployOpts(ApplyOpts, PartOpts):
+    pass
+
+
 class DestroyOpts(_Opts):
     all: StrictBool = False
 
@@ -1131,17 +1223,7 @@ class DriftOpts(_Opts):
     guests: StrictBool = True
 
 
-class _Several(_Opts):
-    machines: list[StrictStr] | None = Field(None, min_length=1, max_length=500, description=(
-        "Several machines, instead of a target. Not in the steps of a job: there the host scope picks them."))
-
-    @field_validator("machines")
-    @classmethod
-    def _machines(cls, v: list[str] | None) -> list[str] | None:
-        return list(dict.fromkeys(_match(NAME_RE, "machine name", n) or "" for n in v)) if v is not None else None
-
-
-class ConfigureOpts(_Several):
+class ConfigureOpts(PartOpts):
     pass
 
 
@@ -1152,6 +1234,10 @@ class RenameOpts(_Opts):
     @classmethod
     def _old(cls, v: str) -> str:
         return _match(NAME_RE, "machine name", v) or ""
+
+
+class ServiceUserOpts(_Several):
+    pass
 
 
 class PowerOpts(_Several):
@@ -1454,10 +1540,10 @@ OPTION_MODELS: dict[str, type[_Opts]] = {"restore-test": RestoreTestOpts,
                                          "vm-backup": VmBackupOpts, "space-check": SpaceCheckOpts,
                                          "command": CommandOpts, "http": HttpOpts, "wait": WaitOpts,
                                          "certificate": CertificateOpts,
-                                         "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
+                                         "apply": ApplyOpts, "deploy": DeployOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
                                          "updates": UpdatesOpts, "configure": ConfigureOpts, "check": ConfigureOpts,
-                                         "vm-rename": RenameOpts,
+                                         "vm-rename": RenameOpts, "service-user": ServiceUserOpts,
                                          "module-remove": ModuleRemoveOpts, "app-install": AppInstallOpts}
 
 
@@ -1578,7 +1664,9 @@ class PipelineStep(BaseModel):
                              "disk; remove the option and confirm the replacement on the Rollout page")
         if self.action == "restore-test" and {"hold_min", "backup"} & set(self.options):
             raise ValueError("options: hold_min and backup are for a restore test started by hand")
-        if self.action in ("power", "updates", "configure", "check") and "machines" in self.options:
+        if self.modules is not None and {"part", "only", "app"} & set(self.options):
+            raise ValueError("options: part, only and app pick from each machine's own modules; this step has a list")
+        if self.action in ("power", "updates", "configure", "check", "deploy", "apply") and "machines" in self.options:
             raise ValueError("options.machines: the host scope picks the machines of a step")
         if self.action == "upgrade" and "all" in self.options:
             raise ValueError("options.all: the host scope picks the machines of a step")
@@ -2251,7 +2339,6 @@ class Settings(BaseModel):
     default_node: str = "pve"
     default_storage: str = "local-lvm"
     default_bridge: str = "vmbr0"
-    ssh_user: str = "proxer"
     default_ssh_keys: list[str] = Field(default_factory=list)
     # Directory storage on the Proxmox host (content: snippets, import), bind-mounted into
     # the container at storage_mount. Needed for image builds and cloud-init vendor data.
@@ -2370,7 +2457,3 @@ class Settings(BaseModel):
     def _pool(cls, v: str | None) -> str | None:
         return _match(STORAGE_RE, "pool id", v) if v else None
 
-    @field_validator("ssh_user")
-    @classmethod
-    def _duser(cls, v: str) -> str:
-        return _match(USER_RE, "Linux user name", v) or v

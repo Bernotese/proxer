@@ -271,6 +271,8 @@ Manual check after a change to the navigation or a list page, in light and dark:
   "Loading…" beside the title. A failed load shows the error instead; a later reload never covers content.
 - Errors go through `<ErrorBox>` / `<ErrorText>`: a "[run <id>]" marker in the message (the API
   client adds it to "another job is still running") becomes a link to that run.
+- The state of a machine or an app comes from `useStates()` (`src/states.ts`, `GET /api/states`): `<StateLine s={…} />` shows it,
+  `<NextStep s={…} />` is the one button for it. No page works out a state of its own.
 - A run that waits in the queue has the hollow lamp and the word **waiting** (`stateWord()` in `jobUtils.ts`), says what
   it waits for, shows no duration, and its button is **Take back**.
 - Words: a **job** is a job definition, a **run** is one execution; see the glossary in

@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
@@ -81,6 +82,7 @@ from .engine.backups import rule_clashes, rules_of
 from .engine.certs import deploy_again, start_pending_deploys
 from .engine.cron import validate as validate_cron
 from .engine.declared import change_step
+from .engine.hosts import bootstrap_script
 from .engine.modules import (
     Module,
     base_id,
@@ -123,6 +125,7 @@ from .models import (
     INTEGRATION_ACTIONS,
     NODE_RE,
     RESERVED_NAMES,
+    SERVICE_USER,
     VM,
     App,
     Baseline,
@@ -166,6 +169,7 @@ from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
 from .selfupdate import CannotUpdate, ReleaseWatch, SelfUpdate
 from .servicechecks import ServiceMonitor
+from .states import States
 from .store import (
     BASELINE_SECRETS,
     FILE_NAME_RE,
@@ -358,6 +362,8 @@ async def lifespan(_: FastAPI):
         for name, why in broken.items():  # the name already carries its folder (vms/x.yaml)
             log.warning("%s: %s does not load and is ignored: %s", kind, name, str(why)[:300])
     _resume_restores()
+    if engine.open.half_made():  # a run was interrupted while Proxmox made a machine
+        threading.Thread(target=engine.tidy_half_made, daemon=True).start()
     for job in runner.all():  # by the run the certificate waits for, whoever started that first
         if job.interrupted_in_queue:
             deploy_again(store, job)
@@ -1267,6 +1273,8 @@ def put_baseline(b: Baseline, request: Request) -> BaselineOut:
     if len(ids) != len(set(ids)):
         raise HTTPException(422, "a module can be in the baseline only once")
     _validate_selections(b.modules, set(store.secret_keys(BASELINE_SECRETS)))
+    if "users" not in b.model_fields_set:  # a client that does not know the area takes nobody's account away
+        b.users = store.load_baseline().users
     _check_secret_rights(request, _selection_secrets(b.modules), _selection_secrets(store.load_baseline().modules))
     with _commit(request, "proxer: update baseline"), _approvals(request, BASELINE_SECRETS, b.modules):
         store.save_baseline(b, actor=_actor(request))
@@ -1363,6 +1371,7 @@ class VMOut(BaseModel):
     # in run order, plus dependency and conflict warnings for that set.
     modules_effective: list[EffectiveModule] = Field(default_factory=list)
     module_warnings: list[str] = Field(default_factory=list)
+    login_fixed: bool = False  # Proxer's login user is settled: a save with another one is refused
 
 
 def _vm_out(vm: VM, baseline: Baseline | None = None, mods: dict[str, Module] | None = None) -> VMOut:
@@ -1391,7 +1400,7 @@ def _machine_out(vm: Machine, baseline: Baseline | None = None, mods: dict[str, 
                     "not installed (install it from the hub, then add it to the machine or to the baseline)"]
     warnings = [*warnings, *_place_warnings(vm, sels), *store.app_problems(vm.name)]
     return {"secrets_set": store.secret_keys(vm.name), "drift": drift, "modules_effective": eff,
-            "module_warnings": warnings}
+            "module_warnings": warnings, "login_fixed": engine.open.login_fixed(vm)[0]}
 
 
 @app.get("/api/vms")
@@ -1418,6 +1427,41 @@ def get_vm(name: str, live: bool = False) -> VMOut:
     return _vm_out(vm)
 
 
+@app.get("/api/vms/{name}/login-script")
+def login_script(name: str) -> Response:
+    """The script that sets up Proxer's login on a machine Proxer cannot get into, such as an imported one: run it there
+    as root (`sudo bash`). It holds Proxer's public key and no secret. A VM Proxer makes needs none."""
+    vm = store.try_vm(name)
+    if vm is None:
+        raise HTTPException(404, "VM not found")
+    if vm.appliance:
+        raise HTTPException(409, f"{name} is an appliance: Proxer never logs in to it")
+    who = Host(name=vm.name, address="0.0.0.0", user=SERVICE_USER, ssh_port=vm.ssh_port)
+    try:
+        text = bootstrap_script(who, engine.proxer_key() or "")
+    except EngineError as e:
+        raise HTTPException(503, str(e)) from None
+    return Response(text, media_type="text/x-shellscript", headers={
+        "Content-Disposition": f'attachment; filename="proxer-login-{name}.sh"'})
+
+
+def _keep_login(old: Machine | None, new: Machine) -> None:
+    """The user Proxer logs in with is not a choice: SERVICE_USER on every machine it sets up. One from before 0.26
+    keeps its name until the run `service-user` has moved it: another name in the spec makes no account, it only locks
+    Proxer out. Free is only what nobody has worked on yet: an imported machine, whose user may be the wrong one."""
+    if old is not None and isinstance(old, Host) and isinstance(new, Host) and old.address != new.address:
+        old = None  # another machine; runs leave it alone until its connection check works
+    settled, known = engine.open.login_fixed(old) if old else (False, None)
+    if (old and new.user in (old.user, known)) or not settled and (
+            new.user == SERVICE_USER or getattr(new, "imported", False)):
+        return
+    own = "For accounts of your own use the list 'users' of the machine or of the baseline"
+    if settled and old:
+        raise HTTPException(422, f"user: Proxer logs in to {old.name} as '{old.user}', and that cannot be changed on a "
+                                 f"machine that is set up. The run 'service-user' moves it to '{SERVICE_USER}'. {own}")
+    raise HTTPException(422, f"user: Proxer logs in as '{SERVICE_USER}' on every machine it sets up. {own}")
+
+
 def _validate_vm(name: str, vm: VM) -> None:
     if vm.name != name:
         raise HTTPException(400, "name in path and body differ (renaming is not supported yet)")
@@ -1433,6 +1477,7 @@ def _validate_vm(name: str, vm: VM) -> None:
     if old and old.vmid and old.type != vm.type:
         raise HTTPException(422, f"type: {name} exists as a {old.type}; a machine cannot change between VM and "
                                  f"container. Make a new one")
+    _keep_login(old, vm)
     if vm.is_container:
         if not vm.imported and not containers.TEMPLATE_ID_RE.match(vm.image):
             raise HTTPException(422, f"image: '{vm.image}' is not a system template for containers (such as "
@@ -1636,6 +1681,25 @@ def get_open_changes(request: Request) -> dict:
     return engine.open.report(_machines(request))
 
 
+def _app_states(found: States) -> list[dict]:
+    return [found.app(a, describe_app(a)) for a in store.list_apps() if found.only is None or a.machine in found.only]
+
+
+def _states(request: Request) -> States:
+    return States(store, engine, status.cluster(store.load_settings()),
+                  [j for j in runner.all() if _shows_run(request, j)], _machines(request))
+
+
+@app.get("/api/states")
+def get_states(request: Request) -> dict:
+    """The one state of every machine and every app, as each page shows it (states.py): ``state`` (new, incomplete,
+    changes, restart, no_access, ready, unmanaged, leftover), ``reason``, ``next`` (what to do about it), ``power``,
+    ``busy`` (the run that works on it) and ``run`` (the one that did not finish). Asks no machine. ``proxmox``: whether
+    Proxmox answered, without it nothing is said about ``power``."""
+    found = _states(request)
+    return {"proxmox": found.live.ok, "machines": found.report(), "apps": _app_states(found)}
+
+
 @app.get("/api/drift")
 def get_drift(request: Request) -> dict:
     d = store.load_drift() or {"checked": None, "items": [], "ok": True}
@@ -1718,6 +1782,7 @@ register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, c
 
 def _validate_host(request: Request, host: Host, old: Host | None) -> None:
     _check_changes(request, old, host)
+    _keep_login(old, host)
     _validate_selections(host.modules, set(store.secret_keys(host.name)))
     _check_secret_rights(request, _selection_secrets(host.modules), _selection_secrets(old.modules) if old else None)
 
@@ -2767,7 +2832,8 @@ def start_job(body: JobIn, request: Request) -> dict:
     machine, options.module = its id, or <id>@<instance> for one of several copies), app-install and app-remove
     (set an app up on its machine, or take it off again; target = app id; app-install takes off what the app's answers
     have switched off, delete = false leaves it), vm-rename (bring the name of a renamed
-    machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it).
+    machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it),
+    service-user (move Proxer's login on a machine that has another one to the account 'proxer').
     configure, check, power and updates take several machines as options.machines = [names] instead of a target.
     apply options: allow_destroy (+ destroy_vmids, destroy_vms: the disks the plan showed), allow_replace
     (+ replace_vms: the replacements of the
@@ -2842,18 +2908,21 @@ async def stream_job(job_id: str, request: Request) -> StreamingResponse:
 
 class CancelIn(BaseModel):
     waiting: bool = False  # only take it out of the queue
+    now: bool = False  # end the step that is going too
 
 
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel_job(job_id: str, request: Request, body: CancelIn | None = None) -> dict:
-    """Stop a running job at the next machine or step boundary (the current one finishes). A run that waits in the
-    queue is taken back: it never starts. With ``waiting: true`` only that: 409 when it has started meanwhile."""
+    """Stop a running job before its next step (the current one finishes). A run that waits in the
+    queue is taken back: it never starts. With ``waiting: true`` only that: 409 when it has started meanwhile.
+    ``now: true`` also ends the command that is running on the machine, which may leave it half done; a task on
+    Proxmox is always waited for. Can be asked for after a plain cancel. The next rollout goes on where it stopped."""
     waiting = bool(body and body.waiting)
     if job_id in runner.jobs:
         run = _run(request, job_id)
         auditlog.note(f"{run.action} {run.target or ''}".strip(), run=job_id)
         need(_machines(request), run.machines or [], "run")
-    if not runner.cancel(job_id, waiting):
+    if not runner.cancel(job_id, waiting, bool(body and body.now)):
         raise HTTPException(409, "this run does not wait any more: it has started or ended" if waiting
                             else "the job is not running")
     return {"ok": True}

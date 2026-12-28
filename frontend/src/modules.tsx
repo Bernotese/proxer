@@ -11,6 +11,7 @@ export const baseId = (key: string) => key.split('@')[0]
 /** `Docker Compose app: paperless` for a copy, the plain name otherwise. */
 export const moduleLabel = (key: string, name: string | undefined) => {
   const [id, copy] = key.split('@')
+  if (id === 'proxer-users') return copy ? 'Users of this machine' : 'Users'  // Proxer's own (backend/proxer/builtin)
   return copy ? `${name ?? id}: ${copy}` : name ?? id
 }
 /** The modules a person can choose: without those Proxer adds by itself for apps, unless one was chosen before. */

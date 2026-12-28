@@ -46,6 +46,7 @@ const value = (v: unknown) => (v === true ? 'on' : v === false ? 'off' : v == nu
 
 /** One change in a few words: "cores 2 → 4", "nginx settings". */
 export function changeText(c: OpenChange): string {
+  if (c.area === 'guest' && c.module.startsWith('proxer-users')) return 'users'
   if (c.area === 'guest') return c.what === 'added' ? `add ${c.module}` : `${c.module} ${GUEST[c.what]}`
   const field = c.field.replace(/^networks\[(\d+)\].*/, (_, i) => `network card ${Number(i) + 1}`)
     .replace(/^disks\[(\d+)\].*/, (_, i) => `data disk ${Number(i) + 1}`)

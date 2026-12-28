@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from .engine import dns, nas, proxy
-from .engine.modules import base_id
+from .engine.modules import BUILTIN_IDS, base_id
 from .integrations import IntegrationError, parse_config, provider_class
 from .integrations.dns import DnsConfig
 from .integrations.nas import NasConfig
@@ -94,7 +94,7 @@ class WhatRuns:
     # --- on the machine ----------------------------------------------------------------------------
     def _modules(self, baseline: Baseline) -> None:
         known = self.store.modules()
-        name = {k: m.name for k, m in known.items()}
+        name = {k: m.name for k, m in known.items()} | {k: known[k].name for k in BUILTIN_IDS}
         for m in self.machines:
             for key, _, origin in self.store.selections(m, baseline):
                 app = origin.removeprefix("app:") if origin.startswith("app:") else ""

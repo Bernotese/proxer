@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ask } from '../components/Confirm'
 import DocsLink from '../components/DocsLink'
 import { api } from '../api'
+import RolloutParts from '../components/RolloutParts'
 import FitWarnings from '../components/FitWarnings'
 import { Icon } from '../components/icons'
 import { show } from '../components/PlanTable'
@@ -293,7 +294,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
       {!data && !loadError && <p className="muted">Reading the spec and Proxmox…</p>}
       {data && (
         <div className="stack">
-          <Card className="ro-card">
+          {!vm && <RolloutParts changes={changes} />}
+          <Card className="ro-card" title={vm ? undefined : 'Everything at once, stage by stage'}>
             <StageFlow views={views} active={active} onPick={scroll} />
             <div className="ro-go" onFocus={() => setSide('roll')}>
               <div className="stack-tight">
@@ -304,7 +306,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
                 {!blocked && hints.length === 0 && <span className="muted small">{roll.text}</span>}
               </div>
               {canWrite
-                ? <StartButton primary label={label} starting={starting === roll.action} disabled={!!blocked || !!starting} why={blocked} onClick={rollOut} />
+                ? <StartButton primary={!!vm} label={label} starting={starting === roll.action} disabled={!!blocked || !!starting} why={blocked} onClick={rollOut} />
                 : <ReadOnlyNote role={role} what={limited && !vm ? 'open the rollout of one of your machines to run it' : 'you can read the plan but not run it'} />}
             </div>
             {rolls.length > 1 && (
@@ -318,7 +320,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
                 {checks.length > 1
                   ? <Choice label="What to compare" name="ro-check" options={checks} disabled={!!starting} value={check.action} onPick={(x) => { setCheck(x); setSide('check') }} />
                   : <span><strong>{check.title}</strong> <code className="muted small">{check.action}</code><span className="muted small ro-opt-text">{check.text}</span></span>}
-                <StartButton label="Check without changing" starting={starting === check.action} disabled={!!starting} onClick={compare} />
+                <StartButton label="Check without changing" icon="eye" starting={starting === check.action} disabled={!!starting} onClick={compare} />
               </div>
             )}
             <span className="sr-only" role="status">{starting ? 'Starting the run…' : ''}</span>
@@ -352,12 +354,12 @@ function Choice({ label, name, options, value, disabled, onPick }: {
 }
 
 /** aria-disabled while starting, not disabled: a disabled button drops the keyboard focus. */
-function StartButton({ label, starting, disabled, primary, why, onClick }: {
-  label: string; starting: boolean; disabled: boolean; primary?: boolean; why?: string | null; onClick: () => void
+function StartButton({ label, icon = 'play', starting, disabled, primary, why, onClick }: {
+  label: string; icon?: string; starting: boolean; disabled: boolean; primary?: boolean; why?: string | null; onClick: () => void
 }) {
   return (
     <button className={[primary && 'primary', starting && 'starting'].filter(Boolean).join(' ') || undefined} disabled={!starting && disabled} aria-disabled={starting || undefined} title={why ?? undefined} onClick={onClick}>
-      <span className="swap-label" data-other={starting ? label : STARTING}><span><Icon name={primary ? 'play' : 'eye'} /> {starting ? STARTING : label}</span></span>
+      <span className="swap-label" data-other={starting ? label : STARTING}><span><Icon name={icon} /> {starting ? STARTING : label}</span></span>
     </button>
   )
 }

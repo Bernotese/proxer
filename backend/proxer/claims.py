@@ -32,7 +32,7 @@ READS = {"plan", "check", "drift", "updates", "service-check", "space-check", "d
          "pbs-check", "wait"}
 OF_MACHINES = {"check", "updates", "service-check", "space-check"}  # the readers whose target is a machine
 # Changes the machines it names and nothing else.
-WRITES = {"apply", "deploy", "configure", "power", "upgrade", "command", "vm-backup"}
+WRITES = {"apply", "deploy", "configure", "power", "upgrade", "command", "vm-backup", "service-user"}
 
 
 @dataclass(frozen=True)

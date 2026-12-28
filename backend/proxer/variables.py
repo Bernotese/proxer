@@ -13,7 +13,7 @@ from typing import Any
 
 from . import yamlcache
 from .engine.appsets import APP_SECRETS
-from .engine.modules import Module, check_inputs, order_modules, secret_refs
+from .engine.modules import BUILTIN_IDS, Module, base_id, check_inputs, order_modules, secret_refs
 from .models import Baseline, Host, Machine, ModuleSelection, Settings
 from .store import BASELINE_SECRETS, VAULT_REF, Store, input_secret_name
 
@@ -23,7 +23,6 @@ SETTINGS_HELP: dict[str, str] = {
     "default_node": "Node for machines and images without their own",
     "default_storage": "Disk storage for machines without their own",
     "default_bridge": "Network bridge for NICs without their own",
-    "ssh_user": "Default login user on new machines",
     "default_ssh_keys": "SSH keys of a machine that has none of its own, next to Proxer's key",
     "proxer_storage": "Directory storage for snippets and imported images",
     "storage_mount": "Where proxer_storage is mounted in the container (set by the installer)",
@@ -210,6 +209,8 @@ def collect(store: Store) -> dict[str, Any]:
             "opted out (baseline: false)" if not vm.baseline else "excluded in baseline.yaml"
         mods_out = []
         for mid, given, origin in store.selections(vm, baseline):
+            if base_id(mid) in BUILTIN_IDS:  # the area Users has no values to look up
+                continue
             # A module from the baseline gets the baseline's values; one the VM lists gets the VM's only.
             # Secrets too: a baseline module gets the baseline's stored secrets, the VM's own modules its own.
             if origin == "baseline":

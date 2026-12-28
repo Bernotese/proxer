@@ -10,7 +10,7 @@ CHANGED = "@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verifi
 def connection(tmp_path, monkeypatch, answers):
     known, rekey = tmp_path / "known", tmp_path / "rekey"
     known.write_text("old")
-    monkeypatch.setattr(ssh, "_run_capped", lambda argv, script, timeout: answers.pop(0))
+    monkeypatch.setattr(ssh, "_run_capped", lambda argv, script, timeout, **kw: answers.pop(0))
     return ssh.SSHConnection("10.0.0.5", "proxer", tmp_path / "k", known, tmp_path / "c", alias="web-100",
                              rekey=rekey), known, rekey
 

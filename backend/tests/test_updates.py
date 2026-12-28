@@ -334,7 +334,7 @@ def test_updates_and_upgrade_jobs(env):  # noqa: F811
 
     j = run(c, "upgrade", "db01")
     assert j["status"] == "failed"
-    assert run(c, "updates", "ghost")["status"] == "failed"
+    assert c.post("/api/jobs", json={"action": "updates", "target": "ghost"}).status_code == 422
 
     # deleting the VM forgets its update status
     time.sleep(0.5)  # let the after-job commit of the last job finish

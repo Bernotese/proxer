@@ -11,11 +11,19 @@ const STEP_LABELS: Record<string, string> = Object.fromEntries(
 /** Actions that are no step of a job, or whose title reads better than the label in the picker. */
 const WORDS: Record<string, string> = {
   deploy: 'Roll out', apply: 'Roll out', configure: 'Roll out', check: 'Check', plan: 'Plan', destroy: 'Destroy',
-  'vm-restore': 'Restore', 'vm-rename': 'Rename', 'module-remove': 'Remove a module from', 'app-install': 'Install the app',
+  'vm-restore': 'Restore', 'vm-rename': 'Rename', 'service-user': 'Move the login on', 'module-remove': 'Remove a module from', 'app-install': 'Install the app',
   'app-remove': 'Remove the app', power: 'Power', updates: 'Update check', upgrade: 'Upgrade',
 }
 /** The part of a rollout a run is limited to, as on the Rollout page. */
 const ONLY: Record<string, string> = { apply: 'infrastructure only', configure: 'software only' }
+
+/** Which of the modules a run or a job step is about (`part`, `only`, `app`), in words; '' for all of them. */
+export function partText(o: Record<string, unknown> | undefined): string {
+  if (o?.part === 'baseline') return 'baseline only'
+  if (o?.part === 'own') return 'without the baseline'
+  if (Array.isArray(o?.only) && o.only.length) return `only ${o.only.join(', ')}`
+  return o?.app ? `only the app ${String(o.app)}` : ''
+}
 
 /** The label of a job step, as in the picker of the job editor. */
 export const stepLabel = (action: string) => STEP_LABELS[action] ?? action
@@ -29,7 +37,8 @@ export const runTitle = (j: Titled) => {
   if (j.action === 'pipeline') return j.job_def ?? j.target ?? 'job'
   const several = Array.isArray(j.options?.machines) ? j.options.machines.map(String) : []
   const on = j.target ?? (several.length > 3 ? `${several.length} machines` : several.join(', '))
-  return `${actionWord(j.action)}${on ? ` ${on}` : ''}${ONLY[j.action] ? ` (${ONLY[j.action]})` : ''}`
+  const limits = partText(j.options) || ONLY[j.action]
+  return `${actionWord(j.action)}${on ? ` ${on}` : ''}${limits ? ` (${limits})` : ''}`
 }
 
 const SOURCES: Record<string, string> = {

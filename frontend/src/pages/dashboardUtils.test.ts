@@ -187,3 +187,16 @@ describe('mergedHistory', () => {
       .toEqual([[0, 3, 0, 0, null], [900, 4, 2, 0, null]])
   })
 })
+
+describe('attention: the state of machines', () => {
+  const own = (over: object) => ({ name: 'web', kind: 'vm', appliance: false, power: 'running', module: null, step: null, state: 'incomplete', reason: 'docker failed', next: 'continue', busy: null, run: 'r1', ...over }) as never
+  const items = (machine: never) => attention(data({ vms: [vm('web')], live: live({ web: st('running') }), jobs: [job('r1', 'failed')], states: { proxmox: true, machines: [machine], apps: [] } }), NOW)
+  it('tells an incomplete machine once, instead of the run that left it so', () => {
+    expect(items(own({})).map((i) => [i.key, i.text, i.detail])).toEqual([['state-web', 'web is incomplete', 'docker failed']])
+    expect(items(own({ run: 'r0' })).map((i) => i.key)).toEqual(['state-web', 'run-r1'])
+    expect(items(own({ state: 'no_access' }))[0].text).toBe('Proxer cannot log in to web')
+  })
+  it('is quiet while a run is at it', () => {
+    expect(items(own({ busy: { run: 'r2', action: 'deploy' } })).map((i) => i.key)).toEqual(['run-r1'])
+  })
+})

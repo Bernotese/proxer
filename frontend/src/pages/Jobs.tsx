@@ -3,12 +3,14 @@ import { plural } from '../hub'
 import { api } from '../api'
 import DocsLink from '../components/DocsLink'
 import { Badge, Card, Empty, ErrorBox, Led, Modal } from '../components/ui'
+import { ask } from '../components/Confirm'
 import { Icon } from '../components/icons'
 import UsageCard from '../components/UsageCard'
 import PlanTable from '../components/PlanTable'
 import { go } from '../router'
 import { useRole } from '../me'
 import { loadOpenChanges } from '../openChanges'
+import { loadStates } from '../states'
 import type { Change, JobDefOut, JobEvent, JobFull, PipelineState } from '../types'
 import JobEditor from './JobEditor'
 import { failures, lastWord, type Failure } from './runFailures'
@@ -112,7 +114,7 @@ function JobsHome() {
                   <div className="jobdef-runs">
                     <RunStrip runs={o.runs} />
                     <div className="muted small">
-                      {last ? <>last: <span className={`status-${stateWord(last)}`}>{stateWord(last)}</span> {ago(last.created)}</> : 'never ran'}
+                      {last ? <>last: <span className={`status-${last.waiting ? 'waiting' : last.status}`}>{stateWord(last)}</span> {ago(last.created)}</> : 'never ran'}
                       {o.next && <> · next {when(o.next)}</>}
                     </div>
                   </div>
@@ -342,7 +344,7 @@ function RunView({ id }: { id: string }) {
     return () => { stop = true; es.close(); window.clearInterval(t); window.clearTimeout(timer) }
   }, [id])
   // A short run can begin and end between two looks at the list of runs: the bar on top would still name what it rolled out.
-  useEffect(() => { if (ended) loadOpenChanges() }, [ended])
+  useEffect(() => { if (ended) { loadOpenChanges(); void loadStates() } }, [ended])
   // the side bar says the same as this page: it takes the answer (src/runs.ts)
   useEffect(() => { if (status) api.jobs().catch(() => {}) }, [status])
 
@@ -351,11 +353,14 @@ function RunView({ id }: { id: string }) {
   const waiting = status === 'queued' && !!job?.waiting
   // The run stops between two machines or steps, not in the middle of one: say so until its status changes.
   const [cancelling, setCancelling] = useState(false)
-  useEffect(() => { if (!running) setCancelling(false) }, [running])
-  const cancel = async () => {
-    setCancelling(true)
-    try { await api.cancelJob(id, waiting) } catch (e) { setCancelling(false); setError((e as Error).message) }
+  useEffect(() => { if (!running) { setCancelling(false); setEnding(false) } }, [running])
+  const [ending, setEnding] = useState(false)  // "End now" was asked for on this page
+  const cancel = async (now = false) => {
+    if (now && !await ask('End the step in work now? What it does on the machine stops halfway, such as an installation of packages or a copy of files.\n\nThe machine is “Incomplete” then, and the next rollout goes on from there. A task on Proxmox itself is still waited for.', { action: 'End now', danger: true })) return
+    if (now) setEnding(true); else setCancelling(true)
+    try { await api.cancelJob(id, now ? { now } : { waiting }) } catch (e) { setCancelling(false); setEnding(false); setError((e as Error).message) }
   }
+  const endingNow = ending || !!job?.end_now
   const stopping = running && !waiting && (cancelling || !!job?.cancel_requested)
   const rerun = async () => { try { const r = await api.rerunJob(id); go(`/jobs/${r.id}`) } catch (e) { setError((e as Error).message) } }
   const title = job ? (job.job_def ? pipeline?.name || job.job_def : runTitle(job)) : `Run ${id}`
@@ -367,7 +372,7 @@ function RunView({ id }: { id: string }) {
           <div className="muted small">
             <a href="#/runs">Runs</a> / {job?.job_def && <><a href={`#/jobs/def/${job.job_def}`}>{job.job_def}</a> / </>}run <code>{id}</code>
           </div>
-          <h1>{title} {status && <StatusPill status={waiting ? 'waiting' : status} />} {conn !== 'live' && <Badge tone={conn === 'lost' ? 'bad' : 'busy'}>{conn === 'lost' ? 'connection lost, retrying…' : 'reconnected (polling)'}</Badge>}</h1>
+          <h1>{title} {status && <StatusPill status={job && job.status === status ? stateWord(job) : status} />} {conn !== 'live' && <Badge tone={conn === 'lost' ? 'bad' : 'busy'}>{conn === 'lost' ? 'connection lost, retrying…' : 'reconnected (polling)'}</Badge>}</h1>
           {job && (
             <p className="muted small">
               {startedBy(job, ' · ')} · {waiting || neverStarted(job) ? <>asked for {when(job.created)}, not started</> : <>started {when(job.started ?? job.created)} · {duration(job.started ?? job.created, running ? null : job.finished)}</>}
@@ -378,8 +383,9 @@ function RunView({ id }: { id: string }) {
           )}
         </div>
         {job && canOn(job.machines) && status && <div className="row gap">
-          {stopping && <span className="muted small" role="status">Stops after the machine or step in work.</span>}
-          {running && <button disabled={cancelling || job?.cancel_requested} title={waiting ? 'It has not started: take it out of the queue' : undefined} onClick={cancel}>{waiting ? 'Take back' : stopping ? 'Cancelling…' : '■ Cancel'}</button>}
+          {stopping && <span className="muted small" role="status">{endingNow ? 'The step in work is being ended.' : 'Stops after the step in work.'}</span>}
+          {running && <button disabled={cancelling || job?.cancel_requested} title={waiting ? 'It has not started: take it out of the queue' : undefined} onClick={() => void cancel()}>{waiting ? 'Take back' : stopping ? 'Cancelling…' : '■ Cancel'}</button>}
+          {stopping && <button className="danger" disabled={endingNow} onClick={() => void cancel(true)}>End now…</button>}
           {!running && job.action !== 'vm-restore' && <button title="Start a new run with the same action, target and options" onClick={rerun}>↻ Rerun</button>}
         </div>}
       </header>

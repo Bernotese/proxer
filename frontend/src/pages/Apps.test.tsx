@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { appState, chain, freeId, mountPath, suggestAddress, waitingVersion } from '../apps'
+import { appLook, appState, chain, freeId, mountPath, suggestAddress, waitingVersion } from '../apps'
 import { MeContext } from '../me'
 import { emptyAddress, type AppOffers, type AppOut, type AppPreview, type AppSetDetail, type AppSpec, type BackupOverview, type Me, type ServiceCheck, type StatusReport } from '../types'
 import AppForm, { PickSet } from './AppForm'
@@ -44,6 +44,17 @@ describe('how an app is', () => {
     expect(appState(app({ status: 'failed', checks: [check('Page', 'failed')] }))).toMatchObject({ tone: 'bad', detail: 'Page: refused' })
     expect(appState(app({ status: 'unknown', checks: [check('Page', 'unknown')] })).tone).toBe('none')
     expect([waitingVersion(app()), waitingVersion(app({ app: spec({ version: '1.1.0' }) }))]).toEqual([null, '1.1.0'])
+  })
+
+  it('says the one state of an app, and beside it whether it answers', () => {
+    const own = (state: string, over = {}) => ({ id: 'x', machine: 'web', state, reason: 'docker failed', next: null, busy: null, run: 'r1', ...over }) as never
+    expect(appLook(app(), own('ready'))).toMatchObject({ tone: 'ok', text: 'Ready', sub: { text: 'answers in 12 ms' } })
+    // a failed update: incomplete although it answers; down: the worse of the two counts
+    expect(appLook(app({ last_run: run('failed') }), own('incomplete'))).toMatchObject({ tone: 'bad', text: 'Incomplete', detail: 'docker failed', sub: { tone: 'ok' } })
+    expect(appLook(app({ status: 'failed', checks: [check('Page', 'failed')] }), own('ready'))).toMatchObject({ tone: 'bad', text: 'Ready', sub: { tone: 'bad' } })
+    expect(appLook(app({ running: null, checks: [] }), own('new'))).toEqual({ tone: 'none', text: 'Not rolled out', detail: 'docker failed' })
+    expect(appLook(app({ last_run: run('running') }), own('incomplete')).tone).toBe('busy')
+    expect(appLook(app())).toEqual(appState(app()))  // the states are not known yet
   })
 
   it('shows the chain from the address to the backup', () => {

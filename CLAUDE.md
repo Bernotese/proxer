@@ -54,6 +54,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          /api/plan/preview and /api/rollout, they stop nothing
   proxer/openchanges.py  What is saved but not rolled out (GET /api/open-changes, the bar on every page): the note
                          .proxer/rolled-out.json, kept by runs, plans and guest checks
+  proxer/states.py       The one state of every machine and app, with the reason and the next step (GET /api/states); src/states.ts has the
+                         words. Every page takes it from there
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again
   proxer/connectionchecks.py  Do the external services behind the connections answer, are they as wanted, has the NAS an alert: the
                          thread that asks, what is known (`health` in integrations.json) and what is news. Reads only
@@ -130,6 +132,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          name, the handler adds with `auditlog.note(...)`, never a value; audit_api.py: its route
   proxer/doctor.py, backup.py, config.py
   proxer/statefile.py    The small JSON state files (users, tokens, ...): a corrupt one is moved aside and not read; the caller gets the default, so e.g. no API token works until it is recovered
+  proxer/builtin/        Modules that are part of Proxer and in no list: proxer-users (the area Users; Store.selections adds it)
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
   proxer/engine/
     vms.py               Desired vs actual per VM (incl. data disks on scsi10+), plan, VMApplier, replace, destroy,
@@ -197,6 +200,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/jobActions.json    The actions of a job step in groups, one line each; src/jobTemplates.json: the templates of "New job"
                          (backend/tests/test_job_templates.py saves each through the API). A new action = a line in the first
   src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
+  src/pages/rolloutParts.ts  What is open, by baseline, apps and machines, and the runs a selection takes; components/RolloutParts.tsx
   src/runs.ts            useActiveRuns(): the runs in the side bar, from every answer of the list of runs whoever asked
   src/labmap.ts          The page Map without its looks: what stands where, needs and needed by, what to look at first, the lines
   src/proxerUpdate.ts    The newer release of Proxer for the line in the side bar (admins)

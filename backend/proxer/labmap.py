@@ -29,6 +29,7 @@ from .integrations import provider_types
 from .models import VM, App, Host, Machine
 from .pipelines import resolve_hosts, substitute
 from .proxmox import ClusterView, match_vm
+from .states import States as OwnStates
 from .whatruns import WhatRuns
 
 if TYPE_CHECKING:
@@ -248,6 +249,11 @@ def _state(state: str, text: str, **more: Any) -> dict[str, Any]:
     return {"state": state, "text": text, **{k: v for k, v in more.items() if v is not None}}
 
 
+# the states of states.py that need a look, with their lamp and the word of frontend/src/states.ts
+OWN = {"incomplete": ("bad", "incomplete"), "no_access": ("bad", "no access"), "changes": ("warn", "changes open"),
+       "restart": ("warn", "restart needed")}
+
+
 class States:
     """How the parts are, for one answer. ``describe``: an app as /api/apps shows it; ``runs``: every run."""
 
@@ -272,6 +278,11 @@ class States:
         # after an outage begins, a machine stays where it was seen last
         self.placed = self.rows if live.ok else match(live.last)
         self.hosts = store.load_host_states()
+        self.own: OwnStates | None = None
+        try:
+            self.own = OwnStates(store, engine, live, runs)
+        except Exception as e:  # a file that does not load must not take the map away
+            log.warning("the states of the machines could not be worked out: %s", type(e).__name__, exc_info=True)
 
     def node_of(self, m: Machine) -> str | None:
         """Where Proxmox has it, or had it last; else where the spec wants it."""
@@ -286,7 +297,7 @@ class States:
                     return self.node(part["name"])
                 case "machine":
                     m = machines[part["name"]]
-                    return self.host(m) if isinstance(m, Host) else self.vm(m)
+                    return self.with_own(m, self.host(m) if isinstance(m, Host) else self.vm(m))
                 case "app":
                     return self.app(self.there.apps[part["id"].partition(":")[2]])
                 case "database":
@@ -303,6 +314,18 @@ class States:
             return _state("none", "not known")
         return _state("ok", "online") if said == "online" else \
             _state("bad", "offline") if said == "offline" else _state("none", "not known")
+
+    def with_own(self, m: Machine, seen: dict[str, Any]) -> dict[str, Any]:
+        """What is seen of a machine, with the state it has on every other page (states.py) when that needs a look."""
+        if not self.own or seen["state"] == "busy" or not (self.live.ok or isinstance(m, Host)):
+            return seen
+        if (own := self.own.machine(m.name))["busy"] or own["state"] not in OWN:
+            return seen
+        tone, text = OWN[own["state"]]
+        if tone == "warn" and seen["state"] == "bad":
+            return seen
+        return {**seen, "state": tone, "text": f"{seen['text']}, {text}",
+                "detail": "; ".join(x for x in (seen.get("detail"), own["reason"]) if x)}
 
     def vm(self, m: VM) -> dict[str, Any]:
         if not self.live.ok:

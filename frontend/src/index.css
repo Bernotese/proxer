@@ -215,7 +215,7 @@ button.primary { background: var(--primary); border-color: var(--primary); color
 button.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
 button.danger { color: var(--crit-ink); }
 button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--led-crit) 10%, var(--panel)); border-color: var(--led-crit); }
-button.small { min-height: 32px; padding: 0 12px; font-size: var(--fs-sm); }
+button.small, a.btn-link.small { min-height: 32px; padding: 0 12px; font-size: var(--fs-sm); }
 button.link { background: none; border: none; padding: 0; min-height: 0; color: var(--accent-ink); border-radius: 6px; }
 button.link:hover:not(:disabled) { background: none; text-decoration: underline; }
 .icon-btn { width: var(--control); min-height: var(--control); padding: 0; flex: none; background: none; border-color: transparent; color: var(--muted); display: inline-grid; place-items: center; }
@@ -550,6 +550,7 @@ a.mrow-label:hover { color: var(--accent-ink); text-decoration: underline; text-
 .sub-line { font-size: var(--fs-xs); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub-line > a { display: inline-block; padding-block: 3px; }
 .sub-line.wrap { white-space: normal; overflow-wrap: anywhere; }
+.sub-line.state-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .sub-line.warn-text { color: var(--warn-ink); } .sub-line.bad-text { color: var(--crit-ink); }
 .ip { font-family: var(--mono); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 1240px) {
@@ -1722,3 +1723,22 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
 
 /* --- History: bringing an older version back ----------------------------------------------- */
 .restore-notes { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+
+/* The rollout by where a change comes from: baseline, apps, machines (components/RolloutParts.tsx) */
+.rp-group { padding: 10px 0; border-top: 1px solid var(--rule); }
+.rp-group:first-of-type { border-top: 0; padding-top: 0; }
+.rp-group h3 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; }
+.rp-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rp-group li { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2.4fr) auto; align-items: center; gap: 4px 14px; min-height: 32px; }
+.rp-text { overflow-wrap: anywhere; }
+.rp-text.bad { color: var(--crit-ink); }
+@media (max-width: 640px) {
+  .rp-group li { grid-template-columns: minmax(0, 1fr) auto; }
+  .rp-group li .rp-text { grid-column: 1 / -1; grid-row: 2; padding-left: 26px; }
+}
+.rp .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.baseline-row + .baseline-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
+
+/* The accounts of people on a machine (components/UsersEditor.tsx) */
+.users { display: grid; gap: 10px; }
+.users-one { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--r-2); }

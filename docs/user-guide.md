@@ -76,6 +76,7 @@ The UI, the API and this guide use these words in one meaning each.
 | **Apply** (`apply`) | Carry out the plan on Proxmox; nothing runs inside the machines. In the web UI: **Infrastructure only**. |
 | **Configure** (`configure`) | Run the modules inside the guests (check each step, fix what differs); nothing changes on Proxmox. In the web UI: **Software only**; on a machine or host the button is **Roll out software**. |
 | **Deploy** (`deploy`) | Apply, then configure. In the web UI: the button **Roll out**. |
+| **State** | What is to be done about a machine or an app, in one word: Ready, Incomplete, Changes open and so on ([States](#states-of-machines-and-apps)). |
 | **Rollout** | Getting a change from the spec onto Proxmox and into the guests; the **Rollout page** shows it stage by stage and starts it. **Review and roll out** in the [bar with open changes](#changes-not-rolled-out) opens that page; opening it changes nothing. |
 | **Check** | A configure in check mode: logs in and reports what the modules would change, changes nothing. Rollout page: **Check without changing** with "Software on the machines"; on a machine or host the button is **Check software**. Not the same as the *update check* (Updates page) or the *readiness checks* (Settings, `proxer doctor`). |
 | **Drift** | A difference between the spec and reality, on Proxmox (infrastructure) or in a guest. |
@@ -680,7 +681,6 @@ the list, marked *not on Proxmox*; while Proxmox does not answer they are text f
 | Bridge | The network bridge for new VMs (`default_bridge`, e.g. `vmbr0`) |
 | Default image | The image a new machine starts with in the editor, and the image of a `vms/*.yaml` file or an API request that names none (`default_image`). One of your images or static templates; "none" leaves the choice to each machine. |
 | Default disk layout | What a new machine starts with (`default_layout`): the size of its boot disk (`root_gb`) and its data disks with partitions, file systems and mount points. See [Disks and partitions](#disks-and-partitions). |
-| SSH user | The login user that cloud-init creates and that Proxer uses over SSH |
 | Default SSH public keys | One per line. Used for machines that have no keys of their own. |
 
 Changing the default image never changes an existing machine: every spec Proxer writes names its
@@ -944,8 +944,8 @@ machines): move those machines to another image first. The same goes for the **d
 ## 6. Machines
 
 The **Machines** page lists everything Proxer looks after: virtual machines and containers, grouped by
-Proxmox node, and below them the [hardware](#19-physical-hosts) it reaches over SSH. Each row shows the state
-(running or stopped, for hardware whether Proxer can log in), the address, the size, CPU and memory in use, drift,
+Proxmox node, and below them the [hardware](#19-physical-hosts) it reaches over SSH. Each row shows the
+[state](#states-of-machines-and-apps) with its next step, whether it runs, the address, the size, CPU and memory in use, drift,
 pending updates and how old the last backup is.
 
 The tile in front of the name says what it is: blue for a virtual machine, teal for a container, orange for hardware;
@@ -970,7 +970,7 @@ a new tab. The page of the machine has the same links under *On Proxmox*. They u
 **All**, **Virtual machines**, **Containers** and **Hardware** above the list show one kind only (while
 there is more than one).
 
-The counters beside the title (running, stopped, not as specified, with drift, with updates and
+The counters beside the title (running, stopped, incomplete, with open changes, with drift, with updates and
 so on) are switches: click one and the list shows only those machines, click it again to take the
 filter off. One state at a time; "with drift" and "with updates" add to it. The numbers always
 count all machines.
@@ -984,6 +984,29 @@ everything off. The filter stays for the browser tab: it is still set when you c
 machine, a run or another page. It only narrows the list: **Check drift** still covers all
 machines. "No machine matches the filter" means
 the filter is too narrow; an empty inventory shows "Create the first machine" instead.
+
+### States of machines and apps
+
+Every machine and every app is in exactly one state, the same on every page. Whether a machine is switched on stands
+beside it.
+
+| State | What it means | Next step |
+|---|---|---|
+| **Not rolled out** | Saved, not on Proxmox yet (an app: not installed yet) | **Roll out** opens the plan |
+| **Incomplete** | A run did not get to its end: something failed, somebody cancelled it, or Proxer stopped. The reason names the module and the step, **see the run** opens its log | **Continue** rolls it out again. The machine is not created again, and what is done already stays |
+| **No access** | It is on Proxmox and runs, but Proxer could not log in the last time | **Try again** logs in and compares the software, it changes nothing |
+| **Changes open** | Something is saved that is [not rolled out](#changes-not-rolled-out) | **Roll out** |
+| **Restart needed** | Rolled out, but it takes effect with the next start: new cores or memory, or installed updates | **Restart…** |
+| **Not handed over** | [Imported](#import-vms-that-already-exist-on-proxmox), and Proxer leaves it alone so far | **Hand over** |
+| **Only on Proxmox** | Out of the spec, but still there | **Review** the rollout that removes it |
+| **Ready** | Nothing to do | |
+
+While a run works on a machine, the row says so instead, with a link to the run. The states come from what runs left
+behind and from the list of Proxmox: showing them asks no machine. `GET /api/states` has the same.
+
+If Proxer stops at the very moment it makes a VM, the VM may be there without Proxer's tag. Proxer notes which one it
+was making, recognises it by a mark in its description and puts the tag on with the next start or rollout. A VM without
+that mark is never touched.
 
 ### Create a machine
 
@@ -1159,7 +1182,8 @@ networks:
 
 **Login.** A container has no cloud-init. Proxmox puts the SSH keys into root's account when it creates
 the container, and Proxer's first run then sets up the user of the spec with `sudo`. A later change
-of user or SSH keys in the spec does not reach a container that exists; use the module `users` for that.
+of SSH keys in the spec does not reach a container that exists; list people under
+[Users](#users-and-proxers-own-login) for that.
 
 **Address.** With DHCP, Proxer reads the address from Proxmox. No guest agent is needed.
 
@@ -1252,7 +1276,22 @@ reachable under **Machines > Rollout**.
 
 **Review and roll out** in the bar with open changes, or **Review rollout** in the editor of one machine, opens the
 **Rollout** page (always there under **Machines** in the navigation; the list at its top picks one machine or all).
-It shows how a change travels, in four stages:
+
+On the page of all machines the card **What to roll out** comes first. It has everything that is open, by where it comes from:
+
+| Group | What is in it | What a rollout of it does |
+|---|---|---|
+| **Baseline** | The machines the [baseline](#baseline-what-every-machine-gets) reaches, those where something of it is not rolled out yet marked *outdated*, and what changed. Any machine can be picked, also one that is up to date. | Sets up only the modules of the baseline there |
+| **Apps** | Apps that are not installed, have changes or were not finished | Installs or updates the app |
+| **Machines** | New machines, machines with changes of their own (Proxmox and modules), and those a run did not finish, each with the cause | A new machine is created and gets everything; an existing one only what is its own |
+
+What is open is ticked. **Check selection** says what the modules would change and changes nothing; **Roll out selection** starts one
+run per group. They go in the right order and wait for each other where they meet on a machine. A machine that would be rebuilt or
+destroyed cannot be ticked there: that is confirmed in the plan below, or on the page of that machine.
+
+After a change of the baseline the Modules page has the same as a button: **Roll out to N machines**.
+
+Below that the page shows how a change travels, in four stages:
 
 | Stage | What it is | Run by |
 |---|---|---|
@@ -1261,8 +1300,7 @@ It shows how a change travels, in four stages:
 | **3 Guests** | Software: per machine the modules that would run, in order, baseline first. Each step checks first and fixes only what differs. | configure, check, deploy |
 | **4 Verify** | The last drift check: does Proxmox and every guest still match the spec? | drift |
 
-Below the diagram is the button **Roll out** (`deploy`): stage 2, then stage 3. It is the one you use
-most. When stage 2 fails for one machine (it cannot be created, say), the others still get their software; the run counts
+Below the diagram is the button **Roll out** (`deploy`): stage 2, then stage 3, for everything at once. When stage 2 fails for one machine (it cannot be created, say), the others still get their software; the run counts
 as failed and names the machines it left out.
 
 **More options** keeps the rollout to one part, and the button then says which:
@@ -1464,7 +1502,8 @@ keys and removes tags the spec does not list. Review the plan first. The key rea
 its next boot, so **reboot the VM once** before you configure software on it; cloud-init also
 creates new SSH host keys then, which your own SSH client will notice. To take a VM back, remove
 the tag in Proxmox. An imported container needs an SSH server and Proxer's public key in
-`/root/.ssh/authorized_keys`; the first run then sets up the user.
+`/root/.ssh/authorized_keys`; the first run then sets up the user. Without a reboot, the **Login script** on the machine's page does
+the same.
 
 An imported machine stays marked `imported: true`. Proxer did not build it, so there is no
 image to build it from: **it is never replaced**, whatever Image, Storage or Node say (a node
@@ -1880,6 +1919,34 @@ files* and kept as they are when you save.
 Input values are checked when a machine is saved (pattern, min/max, choice, required) and again
 before a run, so a typo in a port or a database name is caught before it reaches a guest.
 
+### Users, and Proxer's own login
+
+**Users** are the accounts of people, and of programs that log in. There is a list in the baseline, for every machine that gets the
+baseline, and one on each machine; the same name on the machine wins there. Each has a name, any number of SSH public keys and a tick for
+`sudo` without a password. Nobody gets a password: they log in with a key.
+
+- A rollout sets them up on the running machine, without a restart. After a change of the baseline that is
+  **Roll out to N machines** on the Modules page.
+- A key you take out of the list is taken off the machine with the next rollout. Proxer only ever removes keys it was given
+  in this list; a key somebody added by hand stays, and so do the accounts it does not know.
+- A user you remove can no longer log in. An account Proxer made is deleted, its home directory stays; one that was there
+  before only loses these keys and the right to use `sudo`. When programs of that user are still running, the run fails and says so.
+- A machine that leaves the baseline keeps the accounts it has.
+
+**Proxer's own login** is something else: the account `proxer`, with Proxer's key and `sudo`. It is the same on every
+machine and cannot be changed, listed as a user or taken away with one. cloud-init creates it on a new VM, the first run on a new
+container, the [bootstrap package](#hosts-machines-without-proxmox) on a physical host.
+
+A machine from before 0.26 may still have another name there. It goes on working. **Move it to proxer** on its page logs in with the
+old account, creates `proxer`, tests login and `sudo`, and only then switches; when that fails, everything stays as it was. The old
+account stays on the machine. Look first whether a module on it uses the login's name, such as the group of Docker or files in its
+home directory: with the next rollout those go to `proxer`.
+
+On an imported VM without Proxer's key, **Login script** on its page downloads what the run cannot do from outside. Run it there once
+with `sudo bash`; it holds Proxer's public key and no secret.
+
+The hub module `users` still works, for example for extra groups or another shell. Do not list the same person in both.
+
 ### Baseline: what every machine gets
 
 The baseline (`baseline.yaml` in the workspace) is a list of modules, with values, that every
@@ -1895,6 +1962,11 @@ The modules an [app](#apps-finished-applications) brings run on its machine too.
 **From apps**, by app, with a link to the app: their values are set there, not on the machine. A module that is
 ticked on the machine as well runs with the machine's values when it is the same copy (the same module and the
 same name of the copy); another copy of the module runs beside it.
+
+After saving, the card says on how many machines the change is not there yet, with **Roll out to N machines**. The
+[Rollout page](#rollout-plan-apply-configure-deploy) lets you pick them, and the job template **Roll out the baseline** does it from a
+job, by hand or on a schedule. A module that leaves the baseline stays installed on the machines: Proxer takes nothing off by itself.
+Remove it on the machine's page if it should go.
 
 Configure, check and guest drift all include the baseline, so a machine without any modules of
 its own still gets its base configuration. Nothing configures a guest outside of modules: what a
@@ -2500,6 +2572,9 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
   [section 21](#21-backups-of-the-machines)), `certificate` (issues or renews certificates,
   see [Certificates](#certificates)), or a step of your own: `command`, `http` and `wait`, see
   [Steps of your own](#steps-of-your-own-commands-a-url-waiting).
+- A step that rolls software out (`configure`, `check`, `deploy`) does everything a machine has, or a part: only the baseline
+  (`part: baseline`), all but the baseline (`part: own`), certain modules (`only: [nginx]`) or one app (`app: wiki`), as options
+  of the step. Or it runs a list of modules with values of its own (`modules`).
 - **Host scope:** *all machines*, or machines by name and/or tag, minus *except*. The editor shows
   which machines match right now. Machines that are not started in the spec are skipped, unless
   you named them.
@@ -2625,7 +2700,7 @@ page or the API. Narrow it to what is running, what waits for its turn or what f
   that the log has it. Below it the pipeline with a lamp per stage, step and machine, updated live. Click a step
   or a machine to see only its part of the log. The log is split into collapsible sections per
   step and machine (successful long sections start collapsed) and has a filter box. **Cancel**
-  stops the run after the machines in work or the current step; **Rerun** starts it again (a job definition
+  stops the run [before its next step](#cancel-a-run); **Rerun** starts it again (a job definition
   as it is now, with the same parameters).
 
 Up to two runs go at the same time, but only when they [cannot get in each other's way](#several-runs-at-once). Any
@@ -2638,12 +2713,23 @@ still waited then is shown as failed, and its log says that it had not started; 
 only with `"queue": true`; without it the answer is 409 with the run in the way as `job`, and a job's trigger
 token always gets that answer.
 
-A run ends as `succeeded`, `failed` or `cancelled` (**Cancel** was used; what was done up
-to then stays done). Runs are kept in `workspace/.proxer/jobs/` (the last 200; of the successful
+A run ends in one of five ways: **succeeded**, **with notes** (it worked, but left something out or has something to look
+at: the lines of the log that begin with `!`), **nothing to do** (everything was as it should be already), **cancelled** or
+**failed**. Over the API that is `outcome` (`succeeded`, `notes`, `nothing`, `cancelled`, `failed`); `status` is
+`succeeded` for the first three. A run on a machine that is not in the spec is refused. Runs are kept in `workspace/.proxer/jobs/` (the last 200; of the successful
 runs of one schedule, such as the drift check, the newest 10) and survive
 restarts; a run that was going when Proxer stopped is shown as failed. A run only counts as succeeded when everything in
 it did: a skipped replacement, a plan with errors, a drift check that could not reach Proxmox or
 a failed git commit afterwards all fail it.
+
+#### Cancel a run
+
+**Cancel** lets the step in work finish and stops before the next one. What was done stays done; the machine is
+[Incomplete](#states-of-machines-and-apps) then, and **Continue** goes on from there.
+
+If the step takes too long, **End now…** ends it as well. What it was doing on the machine stops halfway, such as an
+installation of packages; the next rollout repairs that first. A task on Proxmox itself, such as a clone, is still waited
+for: stopping it would leave half a disk behind.
 
 #### Several runs at once
 
@@ -2667,7 +2753,7 @@ A run that only reads works on up to four machines at the same time: check, drif
 vulnerability scan), space check and service check, also as a step of a job. *Settings › Runs › Machines checked at
 once* changes the number; `1` takes one after the other. Then the log of a machine appears in one piece when that
 machine is done, so the order is the one in which they finish. After **Cancel** no further machine starts, and those in
-work are finished. A run that changes something (configure, deploy, upgrade, backup, restore) always takes one machine
+work finish their step. A run that changes something (configure, deploy, upgrade, backup, restore) always takes one machine
 after the other.
 
 ### Triggers
@@ -3150,7 +3236,7 @@ route of the API that is not on the short list below.
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `get_what_runs`, `get_map`, `get_documentation`, `get_documentation_folder`, `test_documentation_folder`, `set_documentation_folder`, `write_documentation`, `choose_documentation_version`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `get_what_runs`, `get_map`, `get_documentation`, `get_documentation_folder`, `test_documentation_folder`, `set_documentation_folder`, `write_documentation`, `choose_documentation_version`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `get_login_script`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
@@ -3158,6 +3244,7 @@ route of the API that is not on the short list below.
 | Apps | `list_apps`, `get_app`, `get_survey`, `make_survey`, `app_offers`, `preview_app`, `save_app`, `forget_app`, `list_app_sets`, `get_app_set`, `check_app_set`, `save_app_set`, `delete_app_set`, `list_running_apps`, `draft_app_set`, `share_app_set`, `submit_app_set` |
 | Hub | `hub_search`, `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
+| States | `list_states` |
 | Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Deletions that wait for a person | `list_deletions`, `get_deletion` |
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_checks`, `list_schedules`, `cron_preview` |
@@ -3213,18 +3300,20 @@ The tools of the last row need an `admin` token, and so do `manage_imported_vm`,
 | `GET /api/vms`, `GET /api/vms/{name}` | Spec, stored secret names, address, drift count |
 | `PUT /api/vms/{name}` | Create or change a VM (validated, committed) |
 | `DELETE /api/vms/{name}` | Remove a VM from the spec |
+| `GET /api/vms/{name}/login-script` | The script that sets up [Proxer's login](#users-and-proxers-own-login) on a VM Proxer cannot get into |
 | `GET /api/vms/{name}/copy` | A draft for another machine like this one, with notes on what it leaves out. Saves nothing |
 | `POST /api/machines/{name}/rename` | Another name, everywhere: `{"name": "shop"}`. Starts the run `vm-rename`; `"run": false` does not |
 | `POST /api/machines/tags` | Tags of several machines in one commit: `{"machines": ["web01", "web02"], "add": ["prod"], "remove": []}` |
 | `POST /api/preview` | What a VM spec would mean (YAML, Proxmox settings, module steps) |
 | `GET /api/plan` | Current plan |
 | `GET /api/open-changes` | What is saved but not rolled out yet, per machine |
+| `GET /api/states` | The one state of every machine and app, the reason and the next step ([States](#states-of-machines-and-apps)) |
 | `GET /api/documentation`, `GET /api/documentation/zip` | The homelab as notes for Obsidian: the pages, and all of them as a ZIP |
 | `GET /api/rollout[?vm=]` | Rollout preview by stage (spec, Proxmox, guests, verify) |
 | `POST /api/mcp` | MCP server (JSON-RPC) for AI agents, see above |
 | `POST /api/jobs` | Start an ad-hoc run: `{"action": "deploy", "target": "web01", "options": {}}`. 409 when another run is in the way; the body names it (`job: {id, action, target}`). With `"queue": true` the run waits instead (`waiting`, `position`, `waits_for`, `waits_why`); 409 then only when 20 runs wait already |
 | `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Result of a run (`status`: `queued`, `running`, `succeeded`, `failed`, `cancelled`), live log (Server-Sent Events) |
-| `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/rerun` | Cancel a run (it stops after the current machine or step; a waiting one never starts); start it again |
+| `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/rerun` | Cancel a run (it stops before its next step, with `{"now": true}` the step in work is ended too; a waiting one never starts); start it again |
 | `GET /api/job-defs`, `PUT /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | Job definitions; create or change one; start a run of it |
 | `GET /api/secrets`, `POST /api/secrets` | Secret store: metadata of every entry; create one (`{"name": "db/main", "kind": "password", "generate": true}`) |
 | `POST /api/secrets/{name}/reveal` | The value (needs read access to the entry's environment; every reveal is audited) |
@@ -3766,7 +3855,7 @@ Proxer is built for a trusted home network. Know these points:
 - **Host keys belong to the machine.** Proxer remembers a guest's SSH host key under the machine's
   name and VM ID, not its address, so a guest that reports another machine's address is refused.
   The first contact with a new machine is trusted (it was just created from your image). After Proxer
-  changed the login user, SSH keys or address of a VM, cloud-init creates new host keys at the next
+  changed the SSH keys or the address of a VM, cloud-init creates new host keys at the next
   boot: Proxer then accepts one new key.
 - **The git remote** (*Settings › Git remote*) is reached with a key pair of its own and only over
   SSH; git and ssh get no other configuration than Proxer's. The remote's host key is stored at the
@@ -4289,8 +4378,7 @@ stays until you run `bootstrap.sh --remove` there.
 
 ### Users on a host
 
-The module `users` (from the hub) creates login users with SSH keys, groups and sudo, and removes the ones you
-list. It works on VMs too.
+Like on a VM: list them under **Users** on the host's page, see [Users, and Proxer's own login](#users-and-proxers-own-login).
 
 ### Find and import applications
 

@@ -606,6 +606,17 @@ steps have succeeded on the machine, then one commit takes it out, with its secr
 entries. It refuses modules of the baseline, those without `remove`, and those another module on the machine requires.
 A job definition cannot run it.
 
+### Users and Proxer's own login (`builtin/proxer-users`, `Engine.service_user`)
+
+`users` of the baseline, a machine or a host is worked off by a module that is part of the package, `proxer-users`. `ModuleMap` finds
+it by its id but lists it nowhere, and `Store.selections` adds it: once for the baseline, once as `proxer-users@own` for the machine.
+So runs, plans, drift and open changes need no special case. What it was given stands on the machine, in `/var/lib/proxer/users`: only keys
+and accounts noted there are ever taken away.
+
+The login is `SERVICE_USER` (`proxer`). It is written to cloud-init when a VM is made and is no part of the comparison afterwards.
+The action `service-user` moves a machine from before 0.26: log in with a name that works, run the bootstrap script, test the
+new login and `sudo`, then save the spec.
+
 ### Apps (`engine/appsets.py`, `apps_api.py`)
 
 `Store.selections` adds the modules of a machine's apps to its own (origin `app:<id>`), worked out by `appsets.derive`
@@ -788,6 +799,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/import/vms` | VMs on Proxmox (no templates): `managed_by` (in the spec, matched by VM ID) or `importable`. Write scope |
 | POST | `/api/import/vms/preview` | For `vmids` (optional `names` per VM ID): the spec that would be written, `unmapped` (what a spec cannot hold or what is missing) and `conflicts` (name or VM ID taken, invalid name, MAC or address clash). Read-only towards the workspace and Proxmox |
 | POST | `/api/import/vms` | With `confirm: true`: write `vms/<name>.yaml` (`imported: true`, the VM ID) in one commit; 409 and nothing written when any VM has a conflict. Changes nothing on Proxmox |
+| GET | `/api/vms/{name}/login-script` | The script that sets up Proxer's login `proxer` on a VM it cannot get into; holds the public key only |
 | GET | `/api/vms/{name}/copy` | A draft for a copy (`machines_api.py`): `vm` without VM ID, MAC, fixed addresses and DNS names, a card in a known subnet with `subnet`; `notes` on secrets, jobs and apps. Saves nothing. Not for limited accounts |
 | POST | `/api/machines/{name}/rename` `{name, run}` | Another name for a VM, container or host (see [Rename](#rename)). `files`, `mentions` (free text with the old name) and the `run`. 409 while a run is going. Not for limited accounts |
 | POST | `/api/machines/tags` `{machines, add, remove}` | Tags of several machines in one commit, all or none. Not for limited accounts |
@@ -859,6 +871,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/logs[?level=&after=&limit=&q=]` | The service log (admins): last 2000 lines in memory, redacted (`proxer/logs.py`); level from `log_level` in `proxer.yaml` or `PROXER_LOG_LEVEL` |
 | GET | `/api/audit[?limit=&before=&actor=&area=&via=&q=]` | The audit log (admins, `proxer/auditlog.py`): who changed or started what, newest first; `more`, `actors`. The outermost middleware records each request that changes something, `JobRunner` each run with its result. A new writing route needs a line in `auditlog.ACTIONS`, or in `NOT_RECORDED` with the reason (a test checks it) |
 | GET | `/api/open-changes` | What is saved but not rolled out yet, per machine (`proxer/openchanges.py`): the spec against the note of the last rollout in `.proxer/rolled-out.json`, which runs, plans and guest checks keep. Asks no machine |
+| GET | `/api/states` | The one state of every machine and app (`proxer/states.py`), worked out from the same note, the runs and the last list of machines. Asks no machine |
 | GET | `/api/rollout[?vm=]` | Rollout preview by stage: spec commits since the last rollout, Proxmox plan with `warnings` (what does not fit), modules per guest, last drift check, and which stages each action runs |
 | GET | `/api/space` | Disks of the machines and storages of Proxmox at the last space check: size, used, free, percent, limit, `low`; `jobs` with a `space-check` step |
 | GET | `/api/service-checks[?history=true]` | Service checks per machine: last result, reason, answer time, since when, modules whose checks start with the next configure run (`waiting`); with `history` the last 24 hours |
@@ -906,7 +919,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET, POST | `/api/app-sets/{id}/share`, `.../archive`, `.../submit` | What others would get, the archive for another Proxer, the pull request to the hub (admins) |
 | POST | `/api/jobs` `{action, target, options, queue}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`, `options.delete`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `restore-test` (target = machine, or `options.count` machines), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the `job` that is in the way when it cannot start now. `configure`, `check`, `power` and `updates` take several machines as `options.machines` instead of a target; `vm-rename` (target = the new name, `options.old`) is started by the rename |
 | GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE. A waiting run has `position`, `waits_for` and `waits_why` |
-| POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel, or take a waiting run out of the queue (`{waiting}`: only that); run again (`{queue}`) |
+| POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel before the next step (`{now}`: the step in work is ended too), or take a waiting run out of the queue (`{waiting}`: only that); run again (`{queue}`) |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
 | POST | `/api/job-defs/{id}/step` `{step, options}` | Change the options of one declaring step (`step`: as it is now), or remove it (`options: null`), without touching the rest; 409 when the job does not have it any more |
 | POST | `/api/job-defs/{id}/run` `{params, queue}` | Start a run (operator or admin, or a write token) |

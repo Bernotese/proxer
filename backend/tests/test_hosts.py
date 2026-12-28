@@ -148,12 +148,12 @@ def test_guest_agent_module_does_nothing_on_a_host(c):
 
 # --- bootstrap package ---------------------------------------------------------------------------
 def test_bootstrap_download(c):
-    add(c, user="admin", ssh_port=2222)
+    add(c, ssh_port=2222)
     r = c.get("/api/hosts/pi/bootstrap")
     assert r.status_code == 200 and "proxer-bootstrap-pi.tar.gz" in r.headers["content-disposition"]
     with tarfile.open(fileobj=io.BytesIO(r.content)) as t:
         text = t.extractfile("proxer-bootstrap-pi/bootstrap.sh").read().decode()
-    assert "HOST_USER='admin'" in text and "AAAAPROXERKEY" in text
+    assert "HOST_USER='proxer'" in text and "AAAAPROXERKEY" in text
     (c.tmp / "etc/ssh/id_ed25519.pub").unlink()
     assert c.get("/api/hosts/pi/bootstrap").status_code == 503
 

@@ -116,10 +116,7 @@ export default function SettingsPage({ section }: { section?: string }) {
               </div>
               <DataDisksEditor disks={s.default_layout.disks} onChange={(disks) => set({ default_layout: { ...s.default_layout, disks } })} defaultStorage={s.default_storage} />
             </div>
-            <Field label="SSH user" hint="Default login user created on new machines.">
-              <input value={s.ssh_user} onChange={(e) => set({ ssh_user: e.target.value })} />
-            </Field>
-            <Field label="Default SSH public keys" hint="One per line, for machines without keys of their own. Proxer's own key is always added.">
+            <Field label="Further SSH keys for Proxer's login" hint="One per line, for machines without keys of their own. People belong under Users in the baseline or on a machine.">
               <ListInput rows={3} value={s.default_ssh_keys} onChange={(default_ssh_keys) => set({ default_ssh_keys })} />
             </Field>
             {info?.ssh_public_key && (

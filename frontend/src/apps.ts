@@ -1,5 +1,6 @@
 import type { Tone } from './components/ui'
-import type { AddressItem, AppAddress, AppOffers, AppOut, AppPreview, BackupMachine, BackupOverview, ServiceMachine, StatusReport } from './types'
+import { stateLook } from './states'
+import type { AddressItem, AppAddress, AppOffers, AppOut, AppPreview, AppState as OwnState, BackupMachine, BackupOverview, ServiceMachine, StatusReport } from './types'
 import { backupText } from './pages/machineItems'
 
 export const appHref = (id: string) => `#/apps/${encodeURIComponent(id)}`
@@ -26,6 +27,21 @@ export function appState(a: AppOut): AppState {
     return { tone: 'ok', text: ms != null ? `answers in ${ms} ms` : 'answers' }
   }
   return a.status === 'unknown' ? { tone: 'none', text: 'could not be asked' } : { tone: 'none', text: 'installed, nothing checks it' }
+}
+
+const RANK: Record<string, number> = { bad: 0, busy: 1, warn: 2, none: 3, off: 3, ok: 4 }
+/**
+ * What the pages say about an app: its one state (src/states.ts), and beside it whether it answers. `tone`: the worse of the two, for the
+ * order and the counters. While the states are not known, only how it answers.
+ */
+export function appLook(a: AppOut, own?: OwnState): AppState & { sub?: AppState } {
+  const now = appState(a)
+  if (!own || now.tone === 'busy' || a.last_run?.waiting || a.problem) return now
+  const { tone, text } = stateLook(own)
+  if (!a.running) return { tone, text, detail: own.reason || undefined }
+  // installed, and what the last run left behind is said by the state: beside it stands how it answers
+  const sub = appState({ ...a, last_run: null })
+  return { tone: RANK[sub.tone] < RANK[tone] ? sub.tone : tone, text, detail: own.reason || undefined, sub }
 }
 
 /** What was saved but is not on the machine yet: the version app-install would bring. */

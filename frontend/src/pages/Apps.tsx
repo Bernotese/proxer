@@ -3,8 +3,8 @@ import { seen } from '../answers'
 import { api } from '../api'
 import DocsLink from '../components/DocsLink'
 import GoodToKnow, { NoBackupPlace } from '../components/GoodToKnow'
-import { appBackup, appState, chain, waitingVersion } from '../apps'
-import { AppIcon, AppTable, Chain } from '../components/AppParts'
+import { appBackup, appLook, appState, chain, waitingVersion } from '../apps'
+import { AppIcon, AppNow, AppTable, Chain } from '../components/AppParts'
 import { Icon } from '../components/icons'
 import { useLiveStatus } from '../components/LiveStatus'
 import { IconTile, runLook } from '../components/looks'
@@ -13,6 +13,7 @@ import ServiceChecks from '../components/ServiceChecks'
 import { Badge, Card, Empty, ErrorBox, ErrorText, Led, Modal } from '../components/ui'
 import { useRole } from '../me'
 import { blocker, useNeeds } from '../needs'
+import { appStateOf, useStates } from '../states'
 import { go, setFlash, takeFlash } from '../router'
 import type { AppOut, AppPreview, AppSetOut, AppsReport, BackupOverview, Job, RestoreTestList, ServiceReport } from '../types'
 import { ago, runTitle, tone as runTone } from './jobUtils'
@@ -53,7 +54,9 @@ export default function Apps() {
     const t = window.setInterval(load, POLL_MS)
     return () => { gone = true; window.clearInterval(t) }
   }, [limited])
-  const count = (tone: string) => (apps ?? []).filter((a) => appState(a).tone === tone).length
+  const states = useStates()
+  const looks = (apps ?? []).map((a) => appLook(a, appStateOf(states, a.app.id)))
+  const count = (tone: string) => looks.filter((s) => s.tone === tone).length
   return (
     <>
       <header className="page-head">
@@ -61,7 +64,7 @@ export default function Apps() {
           <h1>Apps</h1>
           {apps && apps.length > 0 && <div className="page-facts" role="status">
             <span className="fact"><strong>{apps.length}</strong> {apps.length === 1 ? 'app' : 'apps'}</span>
-            {count('ok') > 0 && <span className="fact"><Led tone="ok" /><strong>{count('ok')}</strong> {count('ok') === 1 ? 'answers' : 'answer'}</span>}
+            {count('ok') > 0 && <span className="fact"><Led tone="ok" /><strong>{count('ok')}</strong> {count('ok') === 1 ? 'is' : 'are'} fine</span>}
             {count('bad') > 0 && <span className="fact"><Led tone="bad" /><strong>{count('bad')}</strong> with a problem</span>}
           </div>}
           <p>Finished applications on your machines. <DocsLink to="apps" /></p>
@@ -85,6 +88,7 @@ export function AppPage({ id }: { id: string }) {
   const { canOn, canWrite, limited } = useRole()
   const [offered, setOffered] = useState<string | null>(null)  // a newer version that is only in the hub
   const live = useLiveStatus()
+  const own = appStateOf(useStates(), id)
   const [a, setA] = useState(() => seen<AppsReport>('/api/apps')?.apps.find((x) => x.app.id === id) ?? null)
   const [error, setError] = useState<string | null>(null)
   const [set, setSet] = useState<AppSetOut>()
@@ -144,13 +148,14 @@ export function AppPage({ id }: { id: string }) {
           <div>
             {back}
             <h1>{a.name}</h1>
-            <div className="page-facts" role="status"><span className={`mrow-state ${state.tone}`}><Led tone={state.tone} /><span>{state.text}</span></span></div>
+            <div className="page-facts" role="status"><AppNow s={appLook(a, own)} own={own} reason /></div>
           </div>
         </div>
         <div className="row gap wrap">
           {a.url && <a className="btn-link" href={a.url} target="_blank" rel="noreferrer"><Icon name="globe" />Open</a>}
           {may && <button disabled={busy} onClick={() => go(`/apps/${id}/edit`)}><Icon name="edit" />Change</button>}
-          {may && !a.running && <button className="primary" disabled={busy || !!a.problem} onClick={() => start('app-install')}><Icon name="play" />Install</button>}
+          {may && !a.running && <button className="primary" disabled={busy || !!a.problem} onClick={() => start('app-install')}><Icon name="play" />{own?.state === 'incomplete' ? 'Continue' : 'Install'}</button>}
+          {may && a.running && !waiting && own?.next && ['continue', 'rollout'].includes(own.next) && <button className="primary" title="Checks every part and does what is missing" disabled={busy} onClick={() => start('app-install')}><Icon name="play" />{own.next === 'continue' ? 'Continue' : 'Roll out'}</button>}
           {may && waiting && <button className="primary" disabled={busy} onClick={() => setDialog('update')}><Icon name="updates" />Install {waiting}</button>}
           {may && a.running && !waiting && a.update && <button className="primary" disabled={busy} onClick={() => go(`/apps/${id}/edit/${a.update}`)}><Icon name="updates" />Update to {a.update}</button>}
           {may && canWrite && a.running && !waiting && !a.update && offered && <button className="primary" disabled={busy} onClick={() => void getAndUpdate(offered)}><Icon name="updates" />Update to {offered}</button>}

@@ -102,7 +102,7 @@ def test_field_diffs_and_update(pve, client):
     p = plan(client, s, [changed], KEY)
     assert kinds(p) == sorted([("update", "cores"), ("update", "memory"), ("resize", "disk_gb"),
                                ("update", "net0"), ("update", "ipconfig0"),
-                               ("update", "ciuser"), ("update", "sshkeys"), ("update", "tags"),
+                               ("update", "sshkeys"), ("update", "tags"),
                                ("update", "description"), ("update", "onboot")])
     assert any("after a reboot" in c.note for c in p.changes if c.field == "cores")
     ok, r, *_ = apply(client, s, [changed])
@@ -110,7 +110,7 @@ def test_field_diffs_and_update(pve, client):
     cfg = pve.vms[100]["config"]
     assert cfg["net0"].startswith(mac + ",bridge=vmbr1") and "tag=5" in cfg["net0"]
     assert cfg["ipconfig0"] == "ip=192.168.1.5/24,gw=192.168.1.1" and cfg["onboot"] == "0"
-    assert "size=40G" in cfg["scsi0"] and cfg["description"] == "hi" and cfg["ciuser"] == "admin"
+    assert "size=40G" in cfg["scsi0"] and cfg["description"] == "hi" and cfg["ciuser"] == "proxer"  # written once
     assert plan(client, s, [changed], KEY).changes == []
     assert any(p.endswith("/cloudinit") for p in pve.paths("PUT"))
 
@@ -243,7 +243,6 @@ def test_failed_task_is_reported(pve, client):
     ("description", "d", lambda v: v.description == "d"),
     ("onboot", False, lambda v: v.on_boot is False),
     ("started", False, lambda v: v.started is False),
-    ("ciuser", "root", lambda v: v.user == "root"),
     ("ipconfig0", "ip=10.1.1.1/24,gw=10.1.1.254",
      lambda v: v.network.mode == "static" and v.network.address == "10.1.1.1/24" and v.network.gateway == "10.1.1.254"),
     ("ipconfig0", "ip=dhcp", lambda v: v.network.mode == "dhcp" and v.network.address is None),

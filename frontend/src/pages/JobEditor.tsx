@@ -14,7 +14,7 @@ import { AddCopy, inputOf, isStored, moduleKey, moduleLabel, pickable } from '..
 import { go, useDirtyGuard } from '../router'
 import { useRole } from '../me'
 import { useNeeds } from '../needs'
-import type { CommandOpts, DnsMachinesOpts, DnsRecordOpts, HttpOpts, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NasFolder, NotifyChannel, NotifyOn, PbsKeep, PipelineStep, ProxyHostOpts, Stage, WaitOpts } from '../types'
+import type { AppOut, CommandOpts, DnsMachinesOpts, DnsRecordOpts, HttpOpts, ImageOut, IntegrationOut, JobDef, JobDefAction, MachineRef, Module, NasFolder, NotifyChannel, NotifyOn, PbsKeep, PipelineStep, ProxyHostOpts, Stage, WaitOpts } from '../types'
 import { KeepFields } from './Backups'
 import { PipelineGraph } from './JobParts'
 import { KEEP_DEFAULT, copy, curlFor, describeCron, graphFromDef, when } from './jobUtils'
@@ -42,6 +42,7 @@ const idFrom = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[
 
 export default function JobEditor({ id }: { id?: string }) {
   const [jd, setJd] = useState<JobDef | null>(id ? null : emptyJob())
+  const [apps, setApps] = useState<AppOut[]>([])
   const [secretsSet, setSecretsSet] = useState<string[]>([])
   const [token, setToken] = useState<{ created: number; last_used: number | null } | null>(null)
   const [vms, setVms] = useState<MachineRef[]>([])
@@ -65,6 +66,7 @@ export default function JobEditor({ id }: { id?: string }) {
     const learn = (k: Known) => setKnown((was) => ({ ...was, ...k }))
     const machines = api.machines().then((machines) => { setVms(machines); learn({ machines }) }).catch(() => {})
     api.modules().then(setMods).catch(() => {})
+    api.apps().then((r) => setApps(r.apps)).catch(() => {})
     api.images().then((r) => setImages(r.images)).catch(() => {})
     const integrations = api.integrations().then((r) => { setConnections(r.integrations); learn({ connections: r.integrations }) }).catch(() => {})
     if (id) return
@@ -144,7 +146,7 @@ export default function JobEditor({ id }: { id?: string }) {
             <div className="stack tight">
               {stage.steps.map((step, sj) => (
                 <StepEditor key={sj} params={Object.keys(jd.params)} step={step} index={sj} count={stage.steps.length} vms={vms} mods={mods} images={images} connections={connections}
-                  secretsSet={secretsSet}
+                  apps={apps} secretsSet={secretsSet}
                   onChange={(s) => setStage(si, { ...stage, steps: stage.steps.map((x, j) => (j === sj ? s : x)) })}
                   onMove={(d) => setStage(si, { ...stage, steps: move(stage.steps, sj, d) })}
                   onRemove={() => setStage(si, { ...stage, steps: stage.steps.filter((_, j) => j !== sj) })} />
@@ -209,9 +211,9 @@ function OpenPoints({ template, jd, known, onChange }: { template: JobTemplate; 
 }
 
 // --- one step ----------------------------------------------------------------------------------------
-function StepEditor({ params, step, index, count, vms, mods, images, connections, secretsSet, onChange, onMove, onRemove }: {
+function StepEditor({ params, step, index, count, vms, mods, images, connections, apps, secretsSet, onChange, onMove, onRemove }: {
   params: string[]
-  step: PipelineStep; index: number; count: number; vms: MachineRef[]; mods: Module[]; images: ImageOut[]; connections: IntegrationOut[]; secretsSet: string[]
+  step: PipelineStep; index: number; count: number; vms: MachineRef[]; mods: Module[]; images: ImageOut[]; connections: IntegrationOut[]; apps: AppOut[]; secretsSet: string[]
   onChange: (s: PipelineStep) => void; onMove: (d: number) => void; onRemove: () => void
 }) {
   const set = (patch: Partial<PipelineStep>) => onChange({ ...step, ...patch })
@@ -395,27 +397,64 @@ function StepEditor({ params, step, index, count, vms, mods, images, connections
           </select>
         </Field>
       )}
-      {MODULES.includes(step.action) && <ModulePicker step={step} mods={mods} secretsSet={secretsSet} onChange={(modules) => set({ modules })} />}
+      {MODULES.includes(step.action) && <ModulePicker step={step} mods={mods} apps={apps} secretsSet={secretsSet} onChange={set} />}
       <label className="check small"><input type="checkbox" checked={step.continue_on_error} onChange={(e) => set({ continue_on_error: e.target.checked })} /> continue the pipeline when this step fails</label>
     </div>
   )
 }
 
-function ModulePicker({ step, mods, secretsSet, onChange }: { step: PipelineStep; mods: Module[]; secretsSet: string[]; onChange: (m: PipelineStep['modules']) => void }) {
+const PICKS = [
+  ['all', 'Everything', 'All modules each machine has, baseline first.'],
+  ['baseline', 'Only the baseline', 'What the baseline puts on each machine, not its own modules.'],
+  ['own', 'Everything but the baseline', "Each machine's own modules and apps."],
+  ['only', 'Certain modules', 'On the machines that have them, with the values they have there.'],
+  ['app', 'One app', 'The modules of the app, on its machine.'],
+  ['modules', 'Modules with values from here', 'On every matched machine, whether it lists them or not.'],
+] as const
+
+/** What of its machines a rollout step is about: `part`, `only` and `app` in its options, or `modules` of its own. */
+function ModulePicker({ step, mods, apps, secretsSet, onChange }: {
+  step: PipelineStep; mods: Module[]; apps: AppOut[]; secretsSet: string[]; onChange: (p: Partial<PipelineStep>) => void
+}) {
   const list = step.modules
   const byId = Object.fromEntries(mods.map((m) => [m.id, m]))
+  const o = step.options
+  const only = Array.isArray(o.only) ? o.only.map(String) : null
+  const now = list !== null ? 'modules' : o.part ? String(o.part) : only ? 'only' : o.app !== undefined ? 'app' : 'all'
+  const setModules = (modules: PipelineStep['modules']) => onChange({ modules })
+  const pick = (to: string) => {
+    const { part: _p, only: _o, app: _a, ...rest } = o
+    onChange({
+      modules: to === 'modules' ? list ?? [] : null,
+      options: { ...rest, ...(to === 'baseline' || to === 'own' ? { part: to } : to === 'only' ? { only: [] } : to === 'app' ? { app: apps[0]?.app.id ?? '' } : {}) },
+    })
+  }
   return (
     <div className="module-picker">
-      <div className="row gap center">
-        <span className="field-label">Modules</span>
-        <div className="segmented">
-          <button className={list === null ? 'active' : ''} onClick={() => onChange(null)}>Each machine's own</button>
-          <button className={list !== null ? 'active' : ''} onClick={() => onChange(list ?? [])}>These modules</button>
+      <Field label="What to roll out" hint={PICKS.find(([id]) => id === now)?.[2]}>
+        <select value={now} onChange={(e) => pick(e.target.value)}>
+          {PICKS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </Field>
+      {now === 'app' && (
+        <Field label="App">
+          <select value={String(o.app)} onChange={(e) => onChange({ options: { ...o, app: e.target.value } })}>
+            {!apps.some((a) => a.app.id === o.app) && <option value={String(o.app)}>{o.app ? `${String(o.app)} (unknown)` : 'No app yet'}</option>}
+            {apps.map((a) => <option key={a.app.id} value={a.app.id}>{a.name}</option>)}
+          </select>
+        </Field>
+      )}
+      {only && (
+        <div className="chips">
+          {only.map((id) => <button key={id} type="button" className="pill active" title="Take it out" onClick={() => onChange({ options: { ...o, only: only.filter((x) => x !== id) } })}>{byId[id]?.name ?? id} ✕</button>)}
+          <select aria-label="Add a module" value="" onChange={(e) => e.target.value && onChange({ options: { ...o, only: [...only, e.target.value] } })}>
+            <option value="">+ add module</option>
+            {pickable(mods).filter((m) => !only.includes(m.id)).map((m) => <option key={m.id} value={m.id}>{m.name} ({m.id})</option>)}
+          </select>
         </div>
-      </div>
-      {list === null ? <p className="muted small">The modules each machine has, baseline first.</p> : (
+      )}
+      {list !== null && (
         <>
-          <p className="muted small">Only these modules, with these inputs, on every matched machine.</p>
           {list.map((sel, i) => {
             const mod = byId[sel.id]
             const inputs = Object.entries(mod?.inputs ?? {})
@@ -424,23 +463,23 @@ function ModulePicker({ step, mods, secretsSet, onChange }: { step: PipelineStep
                 <div className="row between center">
                   <span><strong>{moduleLabel(moduleKey(sel), mod?.name)}</strong> <code>{moduleKey(sel)}</code>{!mod && <Badge tone="bad">unknown</Badge>}</span>
                   <span className="row gap">
-                    <button className="small" disabled={i === 0} onClick={() => { const n = [...list]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; onChange(n) }}>↑</button>
-                    <button className="small" onClick={() => onChange(list.filter((_, j) => j !== i))}>Remove</button>
+                    <button className="small" disabled={i === 0} onClick={() => { const n = [...list]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; setModules(n) }}>↑</button>
+                    <button className="small" onClick={() => setModules(list.filter((_, j) => j !== i))}>Remove</button>
                   </span>
                 </div>
                 {inputs.length > 0 && (
                   <div className="app-vars">
                     {inputs.map(([key]) => (
                       <InputField key={key} name={key} module={sel.id} spec={inputOf(mod, sel, key)} value={sel.inputs[key]} isSet={isStored(secretsSet, sel, key)}
-                        onChange={(v) => onChange(list.map((x, j) => (j === i ? { ...x, inputs: { ...x.inputs, [key]: v } } : x)))} />
+                        onChange={(v) => setModules(list.map((x, j) => (j === i ? { ...x, inputs: { ...x.inputs, [key]: v } } : x)))} />
                     ))}
                   </div>
                 )}
-                {mod?.instances && <AddCopy mod={mod} taken={list.map(moduleKey)} onAdd={(n) => onChange([...list.slice(0, i + 1), n, ...list.slice(i + 1)])} />}
+                {mod?.instances && <AddCopy mod={mod} taken={list.map(moduleKey)} onAdd={(n) => setModules([...list.slice(0, i + 1), n, ...list.slice(i + 1)])} />}
               </div>
             )
           })}
-          <select value="" onChange={(e) => e.target.value && onChange([...list, { id: e.target.value, inputs: {} }])}>
+          <select value="" onChange={(e) => e.target.value && setModules([...list, { id: e.target.value, inputs: {} }])}>
             <option value="">+ add module</option>
             {pickable(mods).filter((m) => !list.some((s) => s.id === m.id)).map((m) => <option key={m.id} value={m.id}>{m.name} ({m.id})</option>)}
           </select>

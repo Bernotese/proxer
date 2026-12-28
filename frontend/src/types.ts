@@ -71,9 +71,11 @@ export type ModuleCheck = {
   spec: ModuleSpec  // an unparsable draft returns {} here: check `parsed` first
   module: Omit<Module, 'used_by' | 'in_baseline' | 'drift_on' | 'overrides' | 'hub'>
 }
+/** An account of a person on a machine (models.LoginUser). `users: null`: the area was never used there. */
+export interface LoginUser { name: string; ssh_keys: string[]; sudo: boolean }
 export type StepParam = { key: string; type: 'string' | 'text' | 'bool' | 'int' | 'list' | 'choice' | 'mode' | 'map'; help: string; required: boolean; default: unknown; options: string[] }
 export type StepTypes = Record<string, { label: string; help: string; params: StepParam[] }>
-export type Baseline = { enabled: boolean; modules: ModuleSelection[]; exclude: string[] }
+export type Baseline = { enabled: boolean; modules: ModuleSelection[]; exclude: string[]; users?: LoginUser[] | null }
 
 export type Network = {
   bridge?: string | null; vlan?: number | null; mode: 'dhcp' | 'static'; address?: string | null; gateway?: string | null
@@ -158,12 +160,16 @@ export type VM = {
   replace_backup?: 'off' | 'warn' | 'block' | null
   /** further DNS names next to the one a DNS connection builds from its pattern */
   dns_names?: string[]
+  /** accounts of people, next to those of the baseline */
+  users?: LoginUser[] | null
 }
 export type VMOut = {
   vm: VM; secrets_set: string[]; address: string | null; drift: number
   /** What runs on the VM in run order: baseline modules (unless excluded) and its own. */
   modules_effective: { id: string; source: 'baseline' | 'vm' | `app:${string}` }[]
   module_warnings: string[]
+  /** Proxer's login user is settled: a save with another one is refused */
+  login_fixed?: boolean
 }
 
 /** One target of modules, updates and job scopes: a VM or a physical host (names are unique across both). */
@@ -182,6 +188,7 @@ export type Host = {
   /** off by default, unlike a VM: the machine existed before */
   baseline: boolean
   dns_names: string[]
+  users?: LoginUser[] | null
 }
 export type HostFacts = {
   os_id: string; os_version: string; os_name: string; arch: string; kernel: string; hostname: string
@@ -194,7 +201,7 @@ export type HostConnection = {
 }
 export type HostOut = {
   host: Host; connection: HostConnection; secrets_set: string[]; drift: number
-  modules_effective: VMOut['modules_effective']; module_warnings: string[]
+  modules_effective: VMOut['modules_effective']; module_warnings: string[]; login_fixed?: boolean
 }
 export type HostSupport = { os: { id: string; label: string; versions: string[]; note: string }[]; arch: { id: string; label: string }[] }
 export type HostList = { hosts: HostOut[]; broken: Record<string, string>; support: HostSupport }
@@ -232,7 +239,6 @@ export type Settings = {
   default_node: string
   default_storage: string
   default_bridge: string
-  ssh_user: string
   default_ssh_keys: string[]
   proxer_storage: string
   storage_mount: string
@@ -629,13 +635,17 @@ export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, un
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
   | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'vm-restore' | 'restore-test' | 'certificate' | 'service-check' | 'space-check' | 'module-remove'
-  | 'app-install' | 'app-remove' | 'vm-rename'
+  | 'app-install' | 'app-remove' | 'vm-rename' | 'service-user'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string
   status: JobStatus; created: number; finished: number | null; lines: number
   job_def: string | null; actor: string | null; params: Record<string, unknown>; rerun_of: string | null
   started: number | null; cancel_requested: boolean; stages: { name: string; status: string }[]
+  /** "End now" was asked for: the step in work is ended as well. */
+  end_now?: boolean
+  /** How it ended: it worked, with notes, found nothing to do, was cancelled or failed. null while it goes. */
+  outcome?: 'succeeded' | 'notes' | 'nothing' | 'cancelled' | 'failed' | null
   /** The workspace commit (full hash) the run started from; runs of older versions have none. */
   commit?: string | null
   /** The machines it works on; null: not (only) about machines it names. */
@@ -1138,9 +1148,21 @@ export type UpdateRun = {
 /** GET /api/open-changes: what is saved but not rolled out yet (proxer/openchanges.py). */
 export type OpenChange =
   | { area: 'proxmox'; field: string; from?: unknown; to?: unknown }
-  | { area: 'guest'; module: string; what: 'added' | 'inputs' | 'module' | 'secret' }
+  | { area: 'guest'; module: string; what: 'added' | 'inputs' | 'module' | 'secret'; part?: 'baseline' | 'own' | `app:${string}` }
 export interface OpenMachine { name: string; kind: 'new' | 'changed' | 'removed'; type: 'vm' | 'container' | 'host'; changes: OpenChange[] }
-export interface OpenChanges { count: number; machines: OpenMachine[] }
+/** `baseline`: the machines a run of the baseline reaches, and those of them where something of it is not rolled out. */
+export interface OpenChanges { count: number; machines: OpenMachine[]; baseline?: { machines: string[]; outdated: string[] } }
+
+/** GET /api/states (states.py): the one state of every machine and every app. */
+export type StateId = 'new' | 'incomplete' | 'changes' | 'restart' | 'no_access' | 'ready' | 'unmanaged' | 'leftover'
+export type NextStep = 'manage' | 'rollout' | 'access' | 'continue' | 'restart' | 'remove'
+type StateOut = { state: StateId; reason: string; next: NextStep | null; busy: { run: string; action: string } | null; run: string | null }
+/** `run`: the one that did not finish, `module` and `step`: where it stopped. `power`: what Proxmox says, null when unknown or for a host. */
+export type MachineState = StateOut & {
+  name: string; kind: 'vm' | 'container' | 'host'; appliance: boolean; power: string | null; module: string | null; step: string | null; vmid?: number | null
+}
+export type AppState = StateOut & { id: string; machine: string }
+export type States = { proxmox: boolean; machines: MachineState[]; apps: AppState[] }
 
 /** Where the database of an app is; fixed with the first save. */
 export type DatabaseChoice = { use: 'bundled' | 'existing' | 'new'; machine?: string; container?: string; engine?: string | null; port?: number | null }

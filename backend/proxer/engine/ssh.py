@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import secrets
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -14,9 +16,42 @@ log = logging.getLogger(__name__)
 MAX_OUTPUT = 32 * 2**20
 
 
-def _run_capped(argv: list[str], script: str, timeout: float, limit: int = MAX_OUTPUT) -> tuple[int, str, str]:
+ENDED = "ended at once, as asked: this step may be half done"
+# Ends a script that runs on the guest with everything it started, whoever its parent is by now. $1 names it: the
+# scripts are sent to `bash -s <name>`. No pgrep, a small container does not have it.
+END_SCRIPT = r"""
+kids() {
+  local s p rest
+  for s in /proc/[0-9]*/stat; do
+    read -r p rest 2>/dev/null < "$s" || continue
+    set -- "$1" ${rest##*)}
+    [ "$3" = "$1" ] || continue
+    ( kids "$p" ); echo "$p"
+  done
+}
+found=
+for d in /proc/[0-9]*; do
+  [ "$(tr '\0' ' ' 2>/dev/null < "$d/cmdline")" = "bash -s @NAME@ " ] || continue
+  found="$found $(kids "${d#/proc/}" | tr '\n' ' ') ${d#/proc/}"
+done
+[ -n "$found" ] || exit 0
+kill -TERM $found 2>/dev/null
+for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 $found 2>/dev/null || exit 0; sleep 0.5; done
+kill -KILL $found 2>/dev/null
+exit 0
+"""
+
+
+class Ended(Exception):
+    """The run was ended while the command was going."""
+
+
+def _run_capped(argv: list[str], script: str, timeout: float, limit: int = MAX_OUTPUT,
+                stop: Callable[[], bool] | None = None, on_stop: Callable[[], None] | None = None,
+                ) -> tuple[int, str, str]:
     """Like subprocess.run(capture_output=True), but stdout and stderr together never grow past
-    ``limit`` bytes in memory (the process is killed), and undecodable bytes never raise."""
+    ``limit`` bytes in memory (the process is killed), and undecodable bytes never raise. ``stop``: asked while the
+    command runs; when it says yes, ``on_stop`` ends the other side, the process is killed and ``Ended`` raised."""
     import threading
 
     p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -50,7 +85,10 @@ def _run_capped(argv: list[str], script: str, timeout: float, limit: int = MAX_O
     for t in threads:
         t.start()
     try:
-        rc = p.wait(timeout=timeout)
+        if stop is None:
+            rc = p.wait(timeout=timeout)
+        else:
+            rc = _wait(p, timeout, stop, on_stop)
     except subprocess.TimeoutExpired:
         p.kill()
         p.wait()
@@ -62,6 +100,24 @@ def _run_capped(argv: list[str], script: str, timeout: float, limit: int = MAX_O
     if state["over"]:
         return 1, out, err + f"\noutput larger than {limit // 2**20} MiB: stopped"
     return rc, out, err
+
+
+def _wait(p: subprocess.Popen, timeout: float, stop: Callable[[], bool], on_stop: Callable[[], None] | None) -> int:
+    end = time.monotonic() + timeout
+    while True:
+        try:
+            return p.wait(timeout=min(0.5, max(0.01, end - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            if time.monotonic() >= end:
+                raise
+        if stop():
+            try:
+                if on_stop:
+                    on_stop()
+            finally:
+                p.kill()
+                p.wait()
+            raise Ended
 
 
 @dataclass
@@ -94,6 +150,8 @@ class SSHConnection:
         # machine's IP presents the wrong key and is refused instead of silently trusted.
         self.alias = alias
         self.known_hosts, self.control_dir = known_hosts, control_dir
+        # Asked while a command runs: whether the run is to end in the middle of it (engine.cut_short)
+        self.stop: Callable[[], bool] | None = None
 
     def control_path(self) -> Path:
         """One socket per machine, not per address: two VM entries with the same user, host and port
@@ -129,8 +187,18 @@ class SSHConnection:
     def run(self, script: str, timeout: float = 900) -> Result:
         # Never log the script or its output: both can carry secret module inputs.
         t0 = time.monotonic()
+        argv, end = self.argv(), None
+        if self.stop is not None:
+            name = f"proxer-{secrets.token_hex(8)}"  # by which the script is found on the guest
+            argv = [*argv[:-1], f"{argv[-1]} {name}"]
+
+            def end() -> None:
+                _run_capped(self.argv(), END_SCRIPT.replace("@NAME@", name), 30)
         try:
-            rc, out, err = _run_capped(self.argv(), script, timeout)
+            rc, out, err = _run_capped(argv, script, timeout, stop=self.stop, on_stop=end)
+        except Ended:
+            log.info("ssh %s@%s: ended after %.1fs, on request", self.user, self.host, time.monotonic() - t0)
+            return Result(130, "", ENDED)
         except subprocess.TimeoutExpired:
             log.warning("ssh %s@%s: timed out after %ds", self.user, self.host, int(timeout))
             return Result(124, "", f"timed out after {int(timeout)}s")

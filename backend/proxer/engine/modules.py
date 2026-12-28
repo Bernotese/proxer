@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import difflib
+import functools
 import hashlib
 import ipaddress
 import json
@@ -588,19 +589,37 @@ def load_module(folder: Path, source: str) -> Module:
     return mod
 
 
+# Modules that are part of Proxer (proxer/builtin/<id>/): found by their id, but in no list, no hub and no editor.
+BUILTIN = Path(__file__).resolve().parent.parent / "builtin"
+USERS_MODULE = "proxer-users"  # the area Users of the baseline and of a machine (Store.selections)
+OWN_USERS = f"{USERS_MODULE}{COPY_SEP}own"
+BUILTIN_IDS = (USERS_MODULE,)
+
+
+@functools.cache
+def builtin_module(mid: str) -> Module:
+    return load_module(BUILTIN / mid, "proxer")
+
+
 class ModuleMap(dict[str, Module]):
     """The modules by id. A lookup with the key of a copy (``compose-app@paperless``) gives that module with the
     key as its id and the copy's name as the default of the input named by ``instances``; iterating yields the
     modules themselves only."""
 
     def __contains__(self, key: object) -> bool:
-        return dict.__contains__(self, base_id(key) if isinstance(key, str) else key)
+        base = base_id(key) if isinstance(key, str) else key
+        return dict.__contains__(self, base) or base in BUILTIN_IDS
 
     def __missing__(self, key: str) -> Module:
         base, sep, name = str(key).partition(COPY_SEP)
-        if not sep or not dict.__contains__(self, base):
+        if dict.__contains__(self, base) and sep:
+            mod = dict.__getitem__(self, base)
+        elif base in BUILTIN_IDS:
+            mod = builtin_module(base)
+        else:
             raise KeyError(key)
-        mod = dict.__getitem__(self, base)
+        if not sep:
+            return mod
         spec = mod.inputs.get(mod.instances)
         if spec is None:
             return mod.model_copy(update={"id": key, "errors": [
@@ -1057,14 +1076,18 @@ def _still_starting(r: Result) -> bool:
 
 
 def gather_facts(conn: Connection, sleep: Callable[[float], None] = time.sleep,
-                 on_wait: Callable[[], None] | None = None) -> dict[str, Any]:
-    """``on_wait``: wait for an SSH server that is still starting, and call this once before."""
+                 on_wait: Callable[[], None] | None = None,
+                 stop: Callable[[], bool] = lambda: False) -> dict[str, Any]:
+    """``on_wait``: wait for an SSH server that is still starting, and call this once before. ``stop``: asked while
+    it waits, ends the waiting."""
     r = conn.run(FACTS_SCRIPT, timeout=960)
     for i in range(SSH_START_WAIT // 3 if on_wait else 0):
         if not _still_starting(r):
             break
         if i == 0 and on_wait:
             on_wait()
+        if stop():
+            break
         sleep(3)
         r = conn.run(FACTS_SCRIPT, timeout=960)
     if not r.ok:
@@ -1103,6 +1126,12 @@ class RunResult:
     # {module id: [check with its result]} of the modules that were applied without an error (not in check mode)
     service_checks: dict[str, list[dict]] = field(default_factory=dict)
     error: str = ""
+    reached: bool = True  # whether anybody could log in
+    # The modules that ran to their end (also one that is not for this system), and of the others the handlers that
+    # are still owed: a step changed something and the restart that belongs to it did not come.
+    done: set[str] = field(default_factory=set)
+    owed: dict[str, list[str]] = field(default_factory=dict)
+    cancelled: bool = False
 
     @property
     def failed(self) -> bool:
@@ -1154,7 +1183,7 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
                 actor: str = "job", check: Callable[[str, str], str | None] | None = None,
                 stored: dict[str, list[str]] | None = None,
                 sleep: Callable[[float], None] = time.sleep, remove: bool = False,
-                stop: bool = False) -> RunResult:
+                stop: bool = False, owed: dict[str, list[str]] | None = None) -> RunResult:
     """Apply (or with ``check_only`` just check) the modules on one guest. ``secrets``: stored secret
     inputs per module ({module id: {key: value}}, see Store.run_secrets). ``vault`` serves ``secret()``
     and ``vault:<name>`` inputs; ``actor`` (job:<id>) is recorded for what the run reads or generates.
@@ -1162,6 +1191,8 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
     ``stored``: the vault names behind ``secrets``, asked about before a module gets them.
     ``remove`` runs the modules' `remove` steps instead, the last module first.
     ``stop``: after a module that failed, the others do not run (the modules of an app build on each other).
+    ``owed``: the handlers a run before this one left out ({module id: [handler]}, see RunResult.owed); they run now.
+    A cancel takes effect before the next step.
     At the end the service checks of the applied modules run; one that does not succeed fails its module.
     The result (errors, step labels, details) is masked like the log, so drift.json and the job keep
     no secret either."""
@@ -1177,9 +1208,10 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
     res = RunResult(vm=vm.get("name", conn.host))
     try:
         _run_all(conn, vm, selections, mods, secrets, masker, check_only, access, res, stored or {}, remove,
-                 stop, sleep)
-        if not check_only and not remove and not res.error:
+                 stop, sleep, owed or {})
+        if not check_only and not remove and not res.error and not res.cancelled:
             _service_checks(conn, vm, selections, mods, res, masker, sleep)
+            res.cancelled = res.failed and cancelled(report)
     except Exception as e:  # noqa: BLE001 - anything unexpected: never let a secret out in the message
         raise StepError(masker.mask(f"{type(e).__name__}: {e}")) from None
     finally:
@@ -1193,7 +1225,8 @@ def run_modules(conn: Connection, vm: dict, selections: list[tuple[str, dict]], 
 def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mods: dict[str, Module],
              secrets: dict[str, dict[str, Any]], report: MaskingReporter, check_only: bool, access: SecretAccess,
              res: RunResult, stored: dict[str, list[str]], remove: bool = False,
-             stop: bool = False, sleep: Callable[[float], None] = time.sleep) -> None:
+             stop: bool = False, sleep: Callable[[float], None] = time.sleep,
+             owed: dict[str, list[str]] | None = None) -> None:
     name = res.vm
     given = dict(selections)
     order, warnings = order_modules([s[0] for s in selections], mods)
@@ -1204,9 +1237,10 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
     try:
         # a run that only looks says at once that nobody can log in
         res.facts = gather_facts(conn, sleep, None if check_only else
-                                 lambda: report.log(f"… {name}: waiting for its SSH server"))
+                                 lambda: report.log(f"… {name}: waiting for its SSH server"),
+                                 stop=lambda: cancelled(report.inner))
     except StepError as e:
-        res.error = str(e)
+        res.error, res.reached = str(e), False
         report.log(f"✘ {name}: {e}")
         report.event("host", vm=name, status="unreachable", error=str(e))
         return
@@ -1214,8 +1248,16 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
     report.log(f"… {name}: {f['os_id']} {f['os_version']} ({f['arch']}), {len(order)} module(s)"
                + (" [check only]" if check_only else " [remove]" if remove else ""))
     seen: dict[tuple[str, str], str] = {}
-    for mid in reversed(order) if remove else order:
+    todo = list(reversed(order) if remove else order)
+    for at, mid in enumerate(todo):
         mod = mods[mid]
+        if cancelled(report.inner):
+            res.cancelled = True
+            left = [i for i in todo if i not in res.done]
+            report.log(f"■ {name}: cancelled before {mid}" + (f"; left out: {', '.join(todo[at:])}" if at else ""))
+            res.results += [StepResult(i, "module", "skipped", "cancelled before it") for i in todo[at:]]
+            res.owed |= {i: h for i, h in (owed or {}).items() if i in left}
+            return
         if stop and res.failed:
             res.results.append(StepResult(mid, "module", "skipped", "a module before it failed"))
             report.log(f"! {name} · {mid}: skipped, a module before it failed")
@@ -1227,6 +1269,7 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
         if mod.os and f["os_id"] not in mod.os:
             res.results.append(StepResult(mid, "module", "skipped", f"not for {f['os_id']}"))
             report.log(f"! {name} · {mid}: skipped, supports {', '.join(mod.os)} only")
+            res.done.add(mid)
             continue
         mine = access.for_module(mid)
         try:
@@ -1251,7 +1294,13 @@ def _run_all(conn: Connection, vm: dict, selections: list[tuple[str, dict]], mod
             res.results.append(StepResult(mid, "module", "failed", "; ".join(bad)))
             report.log(f"✘ {name} · {mid}: {'; '.join(bad)}")
             continue
-        _run_module(conn, vm, mod, inputs, f, res, report, check_only, mine.secret, remove)
+        # by its key: a module that is there more than once has one for each copy
+        due = [h for h in (owed or {}).get(mid, []) if h in mod.handlers] if not remove else []
+        finished, left_over = _run_module(conn, vm, mod, inputs, f, res, report, check_only, mine.secret, remove, due)
+        if finished:
+            res.done.add(mid)
+        elif not check_only and left_over:
+            res.owed[mid] = left_over
 
 
 class _NotYet(Exception):
@@ -1270,13 +1319,16 @@ def _with_modules(vm: dict, order: list[str]) -> dict:
 
 def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: dict, res: RunResult,
                 report: Reporter, check_only: bool, secret: Callable[..., str] | None = None,
-                remove: bool = False) -> None:
+                remove: bool = False, due: list[str] | None = None) -> tuple[bool, list[str]]:
+    """``due``: handlers that are owed from an earlier run. Returns whether the module ran to its end, and the
+    handlers that are owed when it did not."""
     folder = Path(mod.path)
     env = make_env(folder, secret)
     ctx: dict[str, Any] = {"inputs": inputs, "vm": vm, "facts": facts, "registered": {},
                            **NicResolver(vm, facts).helpers()}
-    notified: list[str] = []
+    notified: list[str] = list(due or [])
     name = vm.get("name", conn.host)
+    inner = getattr(report, "inner", report)
     steps = mod.remove if remove else mod.steps
     now: Step | None = None  # the step that is being checked
     items: list[Any] = [None]  # of its loop
@@ -1322,6 +1374,15 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
 
     asks = Bundle(conn, ahead, check_only)
 
+    def stopped() -> bool:
+        """Asked before every step: a cancel lets the step that is going finish, and no other one start."""
+        if not cancelled(inner):
+            return False
+        if not res.cancelled:
+            res.cancelled = True
+            report.log(f"■ {name} · {mod.id}: cancelled, the steps after this one are left out")
+        return True
+
     def one(raw: dict, label: str, item: Any = None) -> bool:
         nonlocal now
         try:
@@ -1360,6 +1421,8 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
             return False
 
     for at, raw in enumerate(steps):  # noqa: B007 - ahead() looks at it
+        if stopped():
+            return False, notified
         label = describe_step(raw)
         items, item_at = [None], 0
         if raw.get("loop") is not None:
@@ -1368,19 +1431,30 @@ def _run_module(conn: Connection, vm: dict, mod: Module, inputs: dict, facts: di
             except (TemplateError, UndefinedError, SecurityError, KeyError, TypeError, ValueError) as e:
                 _record(res, report, name, mod.id, label, "failed", f"cannot render loop: {e}")
                 report.log(f"✘ {name} · {mod.id}: stopped after a failed step")
-                return
+                return False, notified
             ok = True
-            for item_at, it in enumerate(items):  # noqa: B007 - ahead() looks at it
+            for item_at, it in enumerate(items):
+                if item_at and stopped():
+                    return False, notified
                 if not (ok := one(raw, f"{label} ({_item_label(it)})", it)):
                     break
         else:
             ok = one(raw, label)
         if not ok:
             report.log(f"✘ {name} · {mod.id}: stopped after a failed step")
-            return
+            return False, notified
     at = len(steps)
-    for h in notified:
-        one(mod.handlers[h], f"handler {h}")
+    if check_only:
+        for h in due or []:  # not a difference in a file: something was changed and never took effect
+            _record(res, report, name, mod.id, f"handler {h}", "drift", "still to run, an earlier run left it out")
+        return True, []
+    left: list[str] = []
+    for i, h in enumerate(notified):
+        if stopped():
+            return False, [*left, *notified[i:]]
+        if not one(mod.handlers[h], f"handler {h}"):
+            left.append(h)
+    return not left, left
 
 
 def with_checks(mods: dict[str, Module], more: dict[str, list[dict]]) -> dict[str, Module]:

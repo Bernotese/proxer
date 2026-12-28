@@ -1,0 +1,114 @@
+id: proxer-users
+name: Users
+description: The accounts of the area Users, with their SSH keys and sudo. Part of Proxer, not a module of the workspace.
+category: System
+icon: users
+version: 1.0.0
+order: 5
+instances: scope
+inputs:
+  users: {type: list, default: [], label: Users}  # [{name, ssh_keys, sudo}], models.LoginUser
+  keep: {type: list, default: [], label: Accounts the other list has}
+  scope: {type: string, default: baseline, label: Whose list}
+# What Proxer manages is noted on the machine, one file per account in /var/lib/proxer/users: `<name>` has the keys
+# it put there, `<name>.scope` whose list the account is on and `<name>.created` stands for an account it made.
+steps:
+  - name: Account
+    loop: "{{ inputs.users }}"
+    command:
+      unless: id -u {{ item.name | quote }} >/dev/null 2>&1
+      cmd: |
+        set -eu
+        useradd --create-home --shell /bin/bash --password '*' {{ item.name | quote }}
+        install -d -m 0755 /var/lib/proxer/users
+        : > /var/lib/proxer/users/{{ item.name }}.created
+  - name: SSH keys
+    loop: "{{ inputs.users }}"
+    command:
+      # each key once by type and body: another comment is the same key
+      unless: |
+        n={{ item.name | quote }}; s=/var/lib/proxer/users
+        f="$(getent passwd "$n" | cut -d: -f6)/.ssh/authorized_keys"
+        [ "$(cat "$s/$n.scope" 2>/dev/null)" = {{ inputs.scope | quote }} ] || exit 1
+        [ "$(cat "$s/$n" 2>/dev/null)" = {{ item.ssh_keys | join('\n') | quote }} ] || exit 1
+        while read -r t k _; do
+          [ -n "$k" ] || continue
+          grep -qsF -- "$t $k" "$f" || exit 1
+        done < "$s/$n"
+      cmd: |
+        set -eu
+        n={{ item.name | quote }}; s=/var/lib/proxer/users
+        h="$(getent passwd "$n" | cut -d: -f6)"; f="$h/.ssh/authorized_keys"
+        [ -d "$h" ] || { echo "$n has no home directory" >&2; exit 1; }
+        # this runs as root in a directory the user can write to: a link could lead anywhere
+        for p in "$h/.ssh" "$f"; do
+          if [ -L "$p" ]; then echo "$p is a link: replace it with a real one" >&2; exit 1; fi
+        done
+        if [ -L "$h/.ssh" ] || [ -L "$f" ]; then echo "$h/.ssh is a link: the keys are left alone" >&2; exit 1; fi
+        install -d -m 0755 "$s"
+        install -d -m 0700 -o "$n" -g "$(id -gn "$n")" "$h/.ssh"
+        want="$(mktemp)"; new="$(mktemp "$h/.ssh/.proxer.XXXXXX")"
+        printf '%s\n' {{ item.ssh_keys | join('\n') | quote }} > "$want"
+        touch "$s/$n" "$f"
+        # out goes what was on the list and is not any more; a key nobody put there with Proxer stays
+        awk -v want="$want" -v had="$s/$n" '
+          BEGIN { while ((getline l < want) > 0) { split(l, a, " "); if (a[2] != "") keep[a[1] " " a[2]] = 1 }
+                  while ((getline l < had) > 0) { split(l, a, " "); k = a[1] " " a[2]
+                    if (a[2] != "" && !(k in keep)) gone[k] = 1 } }
+          !(($1 " " $2) in gone)' "$f" > "$new"
+        while read -r t k rest; do
+          [ -n "$k" ] || continue
+          grep -qF -- "$t $k" "$new" || printf '%s\n' "$t $k${rest:+ $rest}" >> "$new"
+        done < "$want"
+        chown "$n:$(id -gn "$n")" "$new"; chmod 0600 "$new"
+        mv "$new" "$f"
+        cat "$want" > "$s/$n"
+        rm -- "${want:?}"
+        printf '%s\n' {{ inputs.scope | quote }} > "$s/$n.scope"
+  - name: sudo
+    loop: "{{ inputs.users }}"
+    when: item.name != vm.user
+    file:
+      dest: "/etc/sudoers.d/80-proxer-user-{{ item.name }}"
+      state: "{{ 'present' if item.sudo else 'absent' }}"
+      mode: "0440"
+      content: |
+        # Managed by Proxer (area Users)
+        {{ item.name }} ALL=(ALL) NOPASSWD: ALL
+  - name: Removed users
+    command:
+      onlyif: |
+        for p in /var/lib/proxer/users/*.scope; do
+          [ -f "$p" ] && [ "$(cat "$p")" = {{ inputs.scope | quote }} ] || continue
+          n="$(basename "$p" .scope)"
+          case {{ (' ' ~ (inputs.users | map(attribute='name') | list + inputs.keep) | join(' ') ~ ' ') | quote }} in *" $n "*) continue ;; esac
+          exit 0
+        done
+        exit 1
+      cmd: |
+        set -u
+        s=/var/lib/proxer/users; bad=0
+        for p in "$s"/*.scope; do
+          [ -f "$p" ] && [ "$(cat "$p")" = {{ inputs.scope | quote }} ] || continue
+          n="$(basename "$p" .scope)"
+          case {{ (' ' ~ (inputs.users | map(attribute='name') | list + inputs.keep) | join(' ') ~ ' ') | quote }} in *" $n "*) continue ;; esac
+          f="$(getent passwd "$n" | cut -d: -f6)/.ssh/authorized_keys"
+          if [ -f "$f" ] && [ ! -L "$f" ] && [ ! -L "${f%/*}" ]; then
+            new="$(mktemp "$f.XXXXXX")"
+            awk -v had="$s/$n" '
+              BEGIN { while ((getline l < had) > 0) { split(l, a, " "); if (a[2] != "") gone[a[1] " " a[2]] = 1 } }
+              !(($1 " " $2) in gone)' "$f" > "$new"
+            chown --reference="$f" "$new"; chmod 0600 "$new"; mv "$new" "$f"
+          fi
+          if [ "$n" != {{ vm.user | quote }} ]; then
+            rm -f "/etc/sudoers.d/80-proxer-user-${n:?}"
+            # only an account made here goes, its home directory stays
+            if [ -f "$s/$n.created" ] && id -u "$n" >/dev/null 2>&1; then
+              loginctl terminate-user "$n" >/dev/null 2>&1 && sleep 1
+              if ! userdel "$n"; then echo "$n can no longer log in, but the account could not be deleted" >&2; bad=1; continue; fi
+            fi
+          fi
+          rm -f "/var/lib/proxer/users/${n:?}" "/var/lib/proxer/users/${n:?}.created" "/var/lib/proxer/users/${n:?}.scope"
+          echo "removed $n"
+        done
+        exit $bad

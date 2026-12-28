@@ -39,6 +39,7 @@ def held(env, monkeypatch):  # noqa: F811
         return []
 
     no_schedules(c)
+    monkeypatch.setattr(JobRunner, "_still_there", lambda *a: None)  # the machines here are only names
     monkeypatch.setattr(e, "plan", plan)
     monkeypatch.setattr(e, "configure", configure)
     yield c
@@ -367,6 +368,7 @@ def test_many_starts_at_once_never_run_together(env, monkeypatch):  # noqa: F811
         return []
 
     monkeypatch.setattr(c.main.engine, "configure", configure)
+    monkeypatch.setattr(JobRunner, "_still_there", lambda *a: None)
     runner, out = c.main.runner, []
     threads = [threading.Thread(target=lambda n=n: out.append(runner.submit("check", f"m{n}", queue=True)))
                for n in range(12)]

@@ -14,6 +14,8 @@ import { useRole } from '../me'
 import type { AppOut, AppSetOut, BackupOverview, Job, NodesInfo, RestoreTestBrief, ScheduleRow, ServiceMachine, StatusReport } from '../types'
 import { ago, duration, runTitle, stateWord, tone as runTone } from './jobUtils'
 import { isGoing } from './runList'
+import StateLine from '../components/StateLine'
+import { machineState, stateLook, useStates } from '../states'
 import { backupText, hostItem, vmItem, type MachineItem } from './machineItems'
 import {
   attention, headline, mergedHistory, nextSchedules, nodeUsage, pendingUpdates, startOfDay, todaysRuns, until,
@@ -77,6 +79,7 @@ const clock = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: '
 /** The start page: what needs a person, how the machines are, where there is room, and the day. It only reads; every part links on. */
 export default function Dashboard() {
   const live = useLiveStatus()
+  const states = useStates()
   const vms = usePolled(api.vms, 'vms')
   const hosts = usePolled(api.hosts, 'hosts')
   const jobs = usePolled(api.jobs, 'jobs', 10000)
@@ -103,13 +106,13 @@ export default function Dashboard() {
   const data: DashboardData = {
     live, vms: vms.data ?? [], hosts: hosts.data?.hosts ?? [], jobs: jobs.data ?? [], updates: reports, drift: drift.data,
     services: services.data?.machines ?? [],
-    certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [], backups: backups.data, apps: apps.data?.apps, nas: nas.data?.nas, space: space.data, deletions: deletions.data ?? [], connections: connections.data?.integrations ?? NONE,
+    certificates: certs.data?.certificates ?? [], schedules: schedules.data ?? [], backups: backups.data, apps: apps.data?.apps, nas: nas.data?.nas, space: space.data, deletions: deletions.data ?? [], connections: connections.data?.integrations ?? NONE, states,
     broken: { hosts: hosts.data?.broken ?? {}, certificates: certs.data?.broken ?? {}, integrations: connections.data?.broken ?? {}, apps: apps.data?.broken ?? {} },
   }
   const machines = useMemo(() => [
-    ...(vms.data ?? []).map((v) => vmItem(v, live, reports[v.vm.name])),
-    ...(hosts.data?.hosts ?? []).map((h) => hostItem(h, reports[h.host.name])),
-  ], [vms.data, hosts.data, live, reports])
+    ...(vms.data ?? []).map((v) => vmItem(v, live, reports[v.vm.name], machineState(states, v.vm.name))),
+    ...(hosts.data?.hosts ?? []).map((h) => hostItem(h, reports[h.host.name], machineState(states, h.host.name))),
+  ], [vms.data, hosts.data, live, reports, states])
   const needs = attention(data, now)
   // the heading makes a claim: only once everything it rests on has answered
   const loading = !live || !vms.data || !hosts.data || !jobs.data
@@ -211,7 +214,8 @@ function answers(s?: ServiceMachine): { text: string; tone: '' | 'bad' | 'warn' 
 function Machines({ items, live, services, backups }: { items: MachineItem[]; live: StatusReport | null; services: ServiceMachine[]; backups: BackupOverview | null }) {
   const down = (m: MachineItem) => services.find((s) => s.name === m.name)?.checks.some((c) => c.status === 'failed')
   // what needs a look comes first, then the order of the workspace
-  const rank = (m: MachineItem) => (m.tone === 'bad' || down(m) ? 0 : m.tone === 'warn' ? 1 : m.drift > 0 ? 2 : 3)
+  const own = (m: MachineItem) => m.own && stateLook(m.own).tone
+  const rank = (m: MachineItem) => (m.tone === 'bad' || own(m) === 'bad' || down(m) ? 0 : m.tone === 'warn' || own(m) === 'warn' ? 1 : m.drift > 0 ? 2 : 3)
   const shown = [...items].sort((a, b) => rank(a) - rank(b)).slice(0, MACHINES_SHOWN)
   // a column that would stay empty is left out
   const checked = shown.some((m) => services.some((s) => s.name === m.name && s.checks.length))
@@ -230,7 +234,7 @@ function Machines({ items, live, services, backups }: { items: MachineItem[]; li
             return (
               <tr key={m.name}>
                 <td className="fold-mid"><div className="over-who"><IconTile look={KIND_LOOK[m.kind]} size={14} /><div><a className="over-name" href={m.href}>{m.name}</a><div className="sub-line">{m.address || (m.st?.found ? 'no address yet' : '')}</div></div></div></td>
-                <td className="fold-mid"><span className={`mrow-state ${m.tone}`}><Led tone={m.tone} /><span>{m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span></td>
+                <td className="fold-mid">{m.own && <StateLine s={m.own} reason={false} />}{m.own?.state !== 'new' && !(m.kind === 'host' && m.own?.state === 'no_access') && <span className={`mrow-state ${m.own && m.tone === 'ok' ? '' : m.tone}`}><Led tone={m.tone} /><span>{m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span>}</td>
                 {checked && <td>{checks && says.text ? <><History rows={mergedHistory(checks)} /><div className={`small ${says.tone ? `${says.tone}-text` : 'muted'}`}>{says.text}</div></> : null}</td>}
                 <td className="over-load">{m.st?.status === 'running' ? <MiniUsage st={m.st} vm={m.kind === 'vm'} /> : null}</td>
                 {saved && <td className="small">{backup.text ? <a className={backup.tone ? `${backup.tone}-text` : 'muted'} href="#/backups"><span className="fold-word">backup </span>{backup.text.replace(/^backup /, '')}</a> : null}</td>}
@@ -312,7 +316,7 @@ function Today({ jobs, schedules, now }: { jobs: Job[] | null; schedules: Schedu
         </ul>
       </>}
       {jobs && <h3 className="over-part">So far</h3>}
-      {jobs && runs.length === 0 && <p className="dash-note muted">{last ? <>Nothing ran today. The last run: <a href={`#/jobs/${last.id}`}>{runTitle(last)}</a>, {last.status} {ago(last.finished ?? last.created)}.</> : 'No runs yet. A run starts from the rollout page, a job or a schedule.'}</p>}
+      {jobs && runs.length === 0 && <p className="dash-note muted">{last ? <>Nothing ran today. The last run: <a href={`#/jobs/${last.id}`}>{runTitle(last)}</a>, {stateWord(last)} {ago(last.finished ?? last.created)}.</> : 'No runs yet. A run starts from the rollout page, a job or a schedule.'}</p>}
       {runs.length > 0 && <ul className="dash-list">
         {runs.slice(0, RUNS_SHOWN).map(({ job: j, times }) => {
           const going = isGoing(j), word = stateWord(j)
@@ -320,7 +324,7 @@ function Today({ jobs, schedules, now }: { jobs: Job[] | null; schedules: Schedu
             <li key={j.id}><a className="dash-row over-line" href={`#/jobs/${j.id}`}>
               <Led tone={runTone(word)} label={word} />
               <IconTile look={runLook(j.action)} size={12} /><span className="dash-row-main"><span>{runTitle(j)}{times > 1 && <> <Badge title={`${times} runs today that ended like this; the link opens the last one`}>{times} times</Badge></>}</span></span>
-              <span className="over-when">{j.status !== 'succeeded' && <span className={`status-${word}`}>{word}</span>} {j.waiting ? '' : going ? `for ${duration(j.started ?? j.created)}` : clock(j.finished ?? j.created)}</span>
+              <span className="over-when">{word !== 'succeeded' && <span className={`status-${j.waiting ? 'waiting' : j.status}`}>{word}</span>} {j.waiting ? '' : going ? `for ${duration(j.started ?? j.created)}` : clock(j.finished ?? j.created)}</span>
             </a></li>
           )
         })}

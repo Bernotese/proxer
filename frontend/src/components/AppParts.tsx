@@ -1,8 +1,9 @@
 import { Fragment } from 'react'
-import { appBackup, appChecks, appHref, appState, waitingVersion, type ChainNode } from '../apps'
+import { appBackup, appChecks, appHref, appLook, waitingVersion, type ChainNode } from '../apps'
+import { appStateOf, stateLook, useStates } from '../states'
 import { mergedHistory } from '../pages/dashboardUtils'
 import { LastTest } from '../pages/RestoreTests'
-import type { AppOut, AppSetOut, BackupOverview, RestoreTestBrief, ServiceMachine } from '../types'
+import type { AppState, AppOut, AppSetOut, BackupOverview, RestoreTestBrief, ServiceMachine } from '../types'
 import { ModIcon } from './looks'
 import { History } from './ServiceChecks'
 import { Badge, Led } from './ui'
@@ -15,7 +16,9 @@ export function AppIcon({ set, size }: { set?: Pick<AppSetOut, 'id' | 'category'
 /** Every app: does it answer, did it all day, where is it, and is it backed up. Used on the Apps page and on the overview. */
 export function AppTable({ apps, offered = {}, sets, services, backups, tests }: { apps: AppOut[]; offered?: Record<string, string>; sets: AppSetOut[]; services: ServiceMachine[]; backups: BackupOverview | null; tests: RestoreTestBrief[] }) {
   // what needs a look comes first; a column that would stay empty is left out
-  const rank = (a: AppOut) => ({ bad: 0, warn: 1 } as Record<string, number>)[appState(a).tone] ?? 2
+  const states = useStates()
+  const look = (a: AppOut) => appLook(a, appStateOf(states, a.app.id))
+  const rank = (a: AppOut) => ({ bad: 0, warn: 1 } as Record<string, number>)[look(a).tone] ?? 2
   const shown = [...apps].sort((a, b) => rank(a) - rank(b))
   const backup = (a: AppOut) => appBackup(backups?.machines.find((b) => b.name === a.app.machine), backups)
   const saved = shown.some((a) => backup(a).text), tested = shown.some((a) => tests.some((t) => t.machine === a.app.machine))
@@ -25,13 +28,13 @@ export function AppTable({ apps, offered = {}, sets, services, backups, tests }:
       <thead><tr><th>App</th><th>Now</th>{checked && <th>Last 24 hours</th>}<th>Machine</th>{saved && <th>Backup</th>}{tested && <th>Restore test</th>}</tr></thead>
       <tbody>
         {shown.map((a) => {
-          const s = appState(a), b = backup(a), update = a.update ?? (a.running ? offered[a.app.set] : null)
+          const own = appStateOf(states, a.app.id), s = look(a), b = backup(a), update = a.update ?? (a.running ? offered[a.app.set] : null)
           return (
             <tr key={a.app.id}>
               <td className="fold-mid"><div className="over-who"><AppIcon set={sets.find((x) => x.id === a.app.set)} size={14} /><div>
                 <a className="over-name" href={appHref(a.app.id)}>{a.name}</a>
                 {a.url && <div className="sub-line"><a href={a.url} target="_blank" rel="noreferrer">{a.url.replace(/^https?:\/\//, '')}</a></div>}</div></div></td>
-              <td className="fold-mid"><span className={`mrow-state ${s.tone}`} title={s.detail}><Led tone={s.tone} /><span>{s.text}</span></span>
+              <td className="fold-mid"><AppNow s={s} own={own} />
                 {(update || waitingVersion(a)) && <div className="chips"><Badge tone="warn">{update ? `version ${update} is there` : `${waitingVersion(a)} not installed`}</Badge></div>}</td>
               {checked && <td>{a.checks.length > 0 && <History rows={mergedHistory(appChecks(a, services))} />}</td>}
               <td><span className="fold-word muted small">on </span>{a.app.machine}</td>
@@ -42,6 +45,19 @@ export function AppTable({ apps, offered = {}, sets, services, backups, tests }:
         })}
       </tbody>
     </table>
+  )
+}
+
+/** The state of an app and, once it is installed, whether it answers. */
+export function AppNow({ s, own, reason }: { s: ReturnType<typeof appLook>; own?: AppState; reason?: boolean }) {
+  // the lamp of the state is its own: an app that does not answer is told on the line below
+  const tone = s.sub && own ? stateLook(own).tone : s.tone
+  return (
+    <>
+      <span className={`mrow-state ${tone}`} title={s.detail}><Led tone={tone} /><span>{s.text}</span></span>
+      {reason && s.detail && own && !own.busy && <span className="sub-line state-why" title={s.detail}>{s.detail}{own.run && <> <a className="text-link" href={`#/jobs/${own.run}`}>see the run</a></>}</span>}
+      {s.sub && <span className={`mrow-state ${s.sub.tone}`} title={s.sub.detail}><Led tone={s.sub.tone} /><span>{s.sub.text}</span></span>}
+    </>
   )
 }
 

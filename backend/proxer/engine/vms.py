@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 import threading
 import time
 from collections.abc import Callable, Container
@@ -128,6 +129,7 @@ class VMPlan:
     actual: dict = field(default_factory=dict)
     config: dict = field(default_factory=dict)  # raw Proxmox config of an existing VM
     status: str | None = None
+    resume: bool = False  # a create that was interrupted: the machine is there and only has to be finished
 
     @property
     def new_cloudinit(self) -> bool:
@@ -249,9 +251,10 @@ def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]
         **{f"disk{i + 1}_gb": d.size_gb for i, d in enumerate(vm.disks or [])},
         **nics,
         # A container has no cloud-init: its login is set up over SSH (containers.ensure_login). An appliance has
-        # neither: nothing of Proxer's gets into it.
+        # neither: nothing of Proxer's gets into it. The user of cloud-init is written once, when a VM is made: later
+        # it would make cloud-init treat the next boot as the first one, and the login is moved over SSH (service_user).
         **(ct.desired(vm) if vm.is_container else {} if vm.appliance else
-           {"ciuser": vm.user, "sshkeys": ssh_keys_for(vm, s, proxer_key)}),
+           {"sshkeys": ssh_keys_for(vm, s, proxer_key)}),
         "tags": sorted({*own_tags(vm), *vm.tags}),
         "description": vm.description.strip(),
         "onboot": vm.on_boot,
@@ -473,9 +476,10 @@ def resolve_source(vm: VM, s: Settings, rows: list[dict]) -> tuple[int, str] | s
 # --- planning -------------------------------------------------------------------------------
 def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | None,
          known_vmids: dict[str, int] | None = None, broken: dict[str, str] | None = None,
-         files: list[str] | None = None) -> Plan:
+         files: list[str] | None = None, half_made: dict[str, dict] | None = None) -> Plan:
     """``files``: the spec file of each entry of ``vms`` (same order), for messages. A file's name and
-    the name inside it are not tied to each other, so two files can describe the same machine."""
+    the name inside it are not tied to each other, so two files can describe the same machine.
+    ``half_made``: machines a run began to make and may not have finished (OpenChanges.half_made)."""
     known_vmids = known_vmids or {}
     files = files if files is not None else [f"vms/{vm.name}.yaml" for vm in vms]
     rows = [r for r in (client.get("/cluster/resources", type="vm") or []) if r.get("type") in ("qemu", "lxc")]
@@ -486,7 +490,8 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
                                                      f"destroyed while a spec file is broken"))
     claimed: set[int] = set()
     # Every spec is matched to its VM first: a VM that two files claim is found before any change is planned.
-    found = [find_row(vm, rows, known_vmids.get(vm.name)) for vm in vms]
+    begun = {vm.name: x for vm in vms if (x := _begun(client, vm, rows, (half_made or {}).get(vm.name)))}
+    found = [begun[vm.name][0] if vm.name in begun else find_row(vm, rows, known_vmids.get(vm.name)) for vm in vms]
     conflicts = mapping_conflicts(vms, files, found)
     for i, (vm, row) in enumerate(zip(vms, found, strict=True)):
         node = vm.node or s.default_node
@@ -525,6 +530,16 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
 
         vmid = int(row["vmid"])
         claimed.add(vmid)
+        if vm.name in begun:
+            busy = begun[vm.name][1]
+            p = VMPlan(vm=vm, vmid=vmid, node=str(row.get("node")), exists=False, resume=True)
+            p.changes.append(Change(vm.name, "error", vmid=vmid, note=f"Proxmox is still making {vmid}. Try again when "
+                                    "its task is done; if there is none, unlock and remove it on Proxmox")
+                             if busy else
+                             Change(vm.name, "create", vmid=vmid, note=f"finishes {vmid}, which an interrupted run "
+                                                                       "has begun"))
+            out.vms.append(p)
+            continue
         p = VMPlan(vm=vm, vmid=vmid, node=str(row.get("node")), exists=True, status=row.get("status"))
         out.vms.append(p)
         if row.get("type") != api_of(vm) or row.get("template"):
@@ -615,6 +630,30 @@ def _source(client: ProxmoxClient, vm: VM, s: Settings, qemu: list[dict],
             node: str) -> tuple[int, str] | ct.SystemTemplate | str:
     """What the machine is built from, or why it cannot be."""
     return ct.resolve_template(client, vm.image, node) if vm.is_container else resolve_source(vm, s, qemu)
+
+
+def making_mark() -> str:
+    """What a machine has in its description until it is finished, so that it can be told from anybody else's."""
+    return f"Proxer is making this machine ({secrets.token_hex(8)})"
+
+
+def is_ours(config: dict, mark: str) -> bool:
+    return bool(mark) and mark in str(config.get("description") or "")
+
+
+def _begun(client: ProxmoxClient, vm: VM, rows: list[dict], note: dict | None) -> tuple[dict, bool] | None:
+    """The row of a machine that a run began to make and did not finish, and whether Proxmox still works on it. Only
+    with the mark of that run in its description: the VM ID alone may belong to another machine by now."""
+    if not note or vm.imported or (vm.vmid and vm.vmid != note.get("vmid")):
+        return None
+    row = next((r for r in rows if r.get("vmid") == note.get("vmid") and r.get("type") == api_of(vm)
+                and not r.get("template")), None)
+    if row is None:
+        return None
+    config = client.get(f"/nodes/{row.get('node')}/{api_of(vm)}/{row['vmid']}/config") or {}
+    if config.get("lock") in ("clone", "create"):
+        return row, True  # its description comes with the end of the task
+    return (row, False) if is_ours(config, str(note.get("mark"))) else None
 
 
 def needed_tags(vm: VM) -> str:
@@ -836,12 +875,17 @@ def unconfirmed_replaces(p: Plan, opts: ApplyOptions) -> list[str]:
 class VMApplier:
     def __init__(self, client: ProxmoxClient, s: Settings, proxer_key: str | None, report: Reporter,
                  on_vmid: Callable[[str, int], None], on_address: Callable[[str, int, list[str]], None],
-                 opts: ApplyOptions, on_login: Callable[[VM, str], None] | None = None, http: Any = None):
+                 opts: ApplyOptions, on_login: Callable[[VM, str], None] | None = None, http: Any = None,
+                 on_making: Callable[[str, int, str], None] | None = None,
+                 on_made: Callable[[str], None] | None = None):
         """``on_login``: called with a new container and its address, to set up the login on it.
+        ``on_making``: called with the VM ID and the mark before Proxmox makes a machine, ``on_made`` once it has
+        everything of its spec: in between, a run that is interrupted leaves a machine the next one finishes.
         ``http``: the client a container template is downloaded with (tests)."""
         self.on_login, self.http = on_login, http
         self.c, self.s, self.key, self.r = client, s, proxer_key, report
         self.on_vmid, self.on_address, self.opts = on_vmid, on_address, opts
+        self.on_making, self.on_made = on_making or (lambda *_: None), on_made or (lambda *_: None)
         self.failed: list[str] = []
         self.done: list[VMPlan] = []  # the machines that are now as their spec says
         self.blocked = False  # set by run(): the plan has spec files that claim the same VM
@@ -1086,19 +1130,28 @@ class VMApplier:
 
     def create_container(self, vp: VMPlan) -> None:
         vm, s, node = vp.vm, self.s, vp.node
-        assert vp.template
-        template = ct.fetch_template(self.c, s, node, vp.template, self.r, self.http)
         want = desired_state(vm, s, self.key)
-        with _NEW_VMID:
-            vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
-            self.r.log(f"… {vm.name}: creating container {vmid} on {node} from {template.file}")
-            task = self.c.post(f"/nodes/{node}/lxc", **ct.create_payload(vm, s, vmid, template, want,
-                                                                         ssh_keys_for(vm, s, self.key)))
-        self.c.wait_task(node, task, timeout=self.opts.task_timeout)
+        if vp.resume:
+            vmid = int(vp.vmid or 0)
+            self.r.log(f"… {vm.name}: finishing container {vmid} on {node}")
+        else:
+            assert vp.template
+            template = ct.fetch_template(self.c, s, node, vp.template, self.r, self.http)
+            with _NEW_VMID:
+                vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
+                self.r.log(f"… {vm.name}: creating container {vmid} on {node} from {template.file}")
+                mark = making_mark()
+                self.on_making(vm.name, vmid, mark)
+                task = self.c.post(f"/nodes/{node}/lxc", **{
+                    **ct.create_payload(vm, s, vmid, template, want, ssh_keys_for(vm, s, self.key)),
+                    "description": mark})
+            self.c.wait_task(node, task, timeout=self.opts.task_timeout)
         self.on_vmid(vm.name, vmid)
         # In a call of its own: Proxmox checks the right to set tags on the container itself, not on the pool,
         # so the token gets it once the container is in the pool.
-        self.c.put(f"/nodes/{node}/lxc/{vmid}/config", tags=";".join(want["tags"]))
+        self.c.put(f"/nodes/{node}/lxc/{vmid}/config", tags=";".join(want["tags"]),
+                   **({"description": want["description"]} if want["description"] else {"delete": "description"}))
+        self.on_made(vm.name)
         self.r.event("change", vm=vm.name, kind="create", vmid=vmid, status="applied", machine="container",
                      note=f"container {vmid} on {node}")
         if vm.started:
@@ -1114,16 +1167,22 @@ class VMApplier:
         if vm.is_container:
             self.create_container(vp)
             return
-        assert vp.source
-        src_vmid, src_node = vp.source
         node = vm.node or s.default_node
         storage = vm.disk.storage or s.default_storage
-        with _NEW_VMID:
-            vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
-            self.r.log(f"… {vm.name}: cloning template {src_vmid} to VM {vmid} on {node}")
-            task = self.c.post(f"/nodes/{src_node}/qemu/{src_vmid}/clone", newid=vmid, name=vm.name, full=True,
-                               target=node, storage=storage, pool=s.proxmox_pool or None)
-        self.c.wait_task(src_node, task, timeout=self.opts.task_timeout)
+        if vp.resume:
+            vmid, node = int(vp.vmid or 0), vp.node
+            self.r.log(f"… {vm.name}: finishing VM {vmid} on {node}")
+        else:
+            assert vp.source
+            src_vmid, src_node = vp.source
+            with _NEW_VMID:
+                vmid = vm.vmid or vp.vmid or int(self.c.get("/cluster/nextid"))
+                self.r.log(f"… {vm.name}: cloning template {src_vmid} to VM {vmid} on {node}")
+                mark = making_mark()
+                self.on_making(vm.name, vmid, mark)
+                task = self.c.post(f"/nodes/{src_node}/qemu/{src_vmid}/clone", newid=vmid, name=vm.name, full=True,
+                                   target=node, storage=storage, pool=s.proxmox_pool or None, description=mark)
+            self.c.wait_task(src_node, task, timeout=self.opts.task_timeout)
         self.on_vmid(vm.name, vmid)
         base = f"/nodes/{node}/qemu/{vmid}"
         want = desired_state(vm, s, self.key)
@@ -1137,7 +1196,7 @@ class VMApplier:
             "tags": ";".join(want["tags"]), "onboot": want["onboot"], "agent": "enabled=1",
         }
         if not vm.appliance:
-            data |= {"ciuser": want["ciuser"], "sshkeys": encode_keys(want["sshkeys"])}
+            data |= {"ciuser": vm.user, "sshkeys": encode_keys(want["sshkeys"])}
         for i in range(len(vm.networks)):
             data[f"net{i}"] = net_value(config.get(f"net{i}", ""), want[f"net{i}"])
             if not vm.appliance:
@@ -1158,6 +1217,7 @@ class VMApplier:
             if not config.get(data_slot(i)):
                 data[data_slot(i)] = data_volume(d, s)
         self.c.wait_task(node, self.c.post(f"{base}/config", **data), timeout=self.opts.task_timeout)
+        self.on_made(vm.name)
         disk = boot_disk(config) or "scsi0"
         if want["disk_gb"] > size_gb(config.get(disk, "")):
             self.r.log(f"… {vm.name}: growing {disk} to {want['disk_gb']} GB")
@@ -1185,6 +1245,8 @@ class VMApplier:
                 self.on_address(name, vmid, ips)
                 self.r.log(f"✔ {name}: address {ips[0]}")
                 return ips
+            if cancelled(self.r):
+                return []
             if time.monotonic() > deadline:
                 if not quick:
                     self.r.log(f"! {name}: no address after {int(self.opts.ip_timeout)}s (is there a DHCP server on "
@@ -1260,7 +1322,7 @@ def adopt(vm: VM, change: dict) -> VM:
     elif key == "started":
         data["started"] = bool(cur)
     elif key == "ciuser":
-        data["user"] = cur
+        raise EngineError("the user Proxer logs in with is not taken over from Proxmox")
     elif nic_index(key) is not None:
         _adopt_nic(data["networks"], str(key), cur)
     else:

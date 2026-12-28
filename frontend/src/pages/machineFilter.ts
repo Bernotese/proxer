@@ -1,20 +1,21 @@
-import type { UpdateReport } from '../types'
+import { STATE } from '../states'
+import type { StateId, UpdateReport } from '../types'
 
 /**
  * The filter of the Machines page: a search text plus the status counters used as switches.
  * `state` is an LED tone of liveState() (`ok` running, `off` stopped, `busy`, `warn` not as specified, `bad` unknown,
  * `none` not created or without status) or, for a host, `up` connected, `away` not connected, `lost` last check failed; one
- * at a time, as a machine has one state. `drift`, `updates` and `kind` add to it.
+ * at a time. `is` is the one state of src/states.ts. `drift`, `updates` and `kind` add to it.
  * Everything that is set must match.
  */
 export type MachineKind = 'vm' | 'container' | 'host'
-export interface MachineFilter { q: string; kind: MachineKind | null; state: string | null; drift: boolean; updates: boolean }
-export const NO_FILTER: MachineFilter = { q: '', kind: null, state: null, drift: false, updates: false }
+export interface MachineFilter { q: string; kind: MachineKind | null; state: string | null; is: StateId | null; drift: boolean; updates: boolean }
+export const NO_FILTER: MachineFilter = { q: '', kind: null, state: null, is: null, drift: false, updates: false }
 
 /** What the filter looks at, per machine. */
-export interface MachineFacts { name: string; kind: MachineKind; ips: string[]; vmid: number | null; tags: string[]; state: string; drift: number; updates: boolean }
+export interface MachineFacts { name: string; kind: MachineKind; ips: string[]; vmid: number | null; tags: string[]; state: string; is?: StateId; drift: number; updates: boolean }
 
-export const isFiltered = (f: MachineFilter) => f.q.trim() !== '' || f.kind !== null || f.state !== null || f.drift || f.updates
+export const isFiltered = (f: MachineFilter) => f.q.trim() !== '' || f.kind !== null || f.state !== null || f.is !== null || f.drift || f.updates
 
 /** Does this machine have something on the Updates page: packages, outdated images or a pending reboot. */
 export function hasUpdates(report: UpdateReport | undefined): boolean {
@@ -36,7 +37,7 @@ export function matchesSearch(m: MachineFacts, q: string): boolean {
 }
 
 export const matches = (m: MachineFacts, f: MachineFilter) =>
-  (f.kind === null || m.kind === f.kind) && (f.state === null || m.state === f.state) && (!f.drift || m.drift > 0) && (!f.updates || m.updates) && matchesSearch(m, f.q)
+  (f.kind === null || m.kind === f.kind) && (f.state === null || m.state === f.state) && (f.is === null || m.is === f.is) && (!f.drift || m.drift > 0) && (!f.updates || m.updates) && matchesSearch(m, f.q)
 
 // Kept for the browser tab, so the filter is still there after a look into a machine, a run or another page.
 const KINDS: MachineKind[] = ['vm', 'container', 'host']
@@ -45,7 +46,7 @@ export function loadFilter(): MachineFilter {
   try {
     const f = JSON.parse(window.sessionStorage.getItem(KEY) ?? 'null')
     if (!f || typeof f !== 'object') return NO_FILTER
-    return { q: typeof f.q === 'string' ? f.q : '', kind: KINDS.includes(f.kind) ? f.kind : null, state: typeof f.state === 'string' ? f.state : null, drift: f.drift === true, updates: f.updates === true }
+    return { q: typeof f.q === 'string' ? f.q : '', kind: KINDS.includes(f.kind) ? f.kind : null, state: typeof f.state === 'string' ? f.state : null, is: f.is in STATE ? f.is : null, drift: f.drift === true, updates: f.updates === true }
   } catch { return NO_FILTER } // no storage (private mode) or not JSON: start without a filter
 }
 export function saveFilter(f: MachineFilter) {

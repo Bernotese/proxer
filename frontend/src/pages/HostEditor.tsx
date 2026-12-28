@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { ask } from '../components/Confirm'
+import { ServiceLogin, UsersEditor } from '../components/UsersEditor'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote, Led } from '../components/ui'
 import { useRole } from '../me'
 import { savedLabel, useLastSave } from '../saveState'
 import { SaveNote } from '../components/SaveNote'
 import RenameMachine from '../components/RenameMachine'
+import StateLine, { NextStep } from '../components/StateLine'
+import { machineState, useStates } from '../states'
 import ServiceChecks from '../components/ServiceChecks'
 import UsageCard from '../components/UsageCard'
 import { usageQuestion } from '../usage'
@@ -36,6 +39,7 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
   const [saved, setSaved] = useState(false)
   const lastSave = useLastSave()
   const [renaming, setRenaming] = useState(false)
+  const states = useStates(), own = name ? machineState(states, name) : undefined
   const { can, canWrite: canRename, limited, role } = useRole()
   const canWrite = can(name)
   const dirty = !!host && JSON.stringify(host) !== clean
@@ -109,9 +113,10 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
       <header className="page-head">
         <div>
           <a className="muted small" href="#/machines">← Machines</a>
-          <h1>{isNew ? 'New host' : name}</h1>
+          <div className="title-row"><h1>{isNew ? 'New host' : name}</h1>{own && <span className="page-facts" role="status"><StateLine s={own} /></span>}</div>
         </div>
         <div className="row gap wrap">
+          {own && !dirty && own.state !== 'no_access' && own.state !== 'new' && <NextStep s={own} />}
           {name && canRename && <button disabled={dirty} title={dirty ? 'Save or drop your changes first' : 'Another name, everywhere at once'} onClick={() => setRenaming(true)}>Rename…</button>}
           {can(name, 'delete') && !isNew && <button className="danger" title="Remove the host from the inventory. The machine itself is not touched." onClick={remove}>Remove</button>}
           {canWrite
@@ -145,14 +150,9 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
                   <Field label="Address" hint="IP address or DNS name, without port. It should not change.">
                     <input className="mono" value={host.address} placeholder="192.168.1.60" onChange={(e) => set({ address: e.target.value.trim() })} />
                   </Field>
-                  <div className="row gap">
-                    <Field label="User" hint="The bootstrap package creates it.">
-                      <input className="mono" value={host.user} onChange={(e) => set({ user: e.target.value.trim() })} />
-                    </Field>
-                    <Field label="SSH port">
-                      <input type="number" min={1} max={65535} value={host.ssh_port || ''} onChange={(e) => set({ ssh_port: Number(e.target.value) })} onBlur={() => { if (!host.ssh_port) set({ ssh_port: 22 }) }} />
-                    </Field>
-                  </div>
+                  <Field label="SSH port">
+                    <input type="number" className="narrow" min={1} max={65535} value={host.ssh_port || ''} onChange={(e) => set({ ssh_port: Number(e.target.value) })} onBlur={() => { if (!host.ssh_port) set({ ssh_port: 22 }) }} />
+                  </Field>
                   <Field label="Tags" hint="Comma separated. Jobs can pick machines by tag.">
                     <ListInput value={host.tags} onChange={(tags) => set({ tags })} />
                   </Field>
@@ -161,6 +161,10 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
                   </Field>
                   <label className="check"><input type="checkbox" checked={host.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled: runs on all machines include this host</label>
                   <label className="check"><input type="checkbox" checked={host.guest_drift} onChange={(e) => set({ guest_drift: e.target.checked })} /> Check the modules on this host during drift checks</label>
+                  <h2 className="form-section">Users</h2>
+                  <UsersEditor value={host.users} onChange={(users) => set({ users })} baseline={host.baseline ? baseline : null} name={host.name} />
+                  <h2 className="form-section">Proxer’s login</h2>
+                  <ServiceLogin name={isNew ? null : host.name} user={host.user} />
                 </div>
               )}
               {tab === 'modules' && (

@@ -37,10 +37,10 @@ def save(c, name="web01", **change):
 
 
 def test_new_machine_until_it_is_deployed(env):  # noqa: F811
-    assert open_changes(env) == {"count": 0, "machines": []}
+    assert open_changes(env) == {"count": 0, "machines": [], "baseline": {"machines": [], "outdated": []}}
     env.put("/api/vms/web01", json=WEB)
     assert open_changes(env) == {"count": 1, "machines": [
-        {"name": "web01", "kind": "new", "type": "vm", "changes": []}]}
+        {"name": "web01", "kind": "new", "type": "vm", "changes": []}], "baseline": {"machines": [], "outdated": []}}
     deploy(env)
     assert open_changes(env)["count"] == 0
 
@@ -162,7 +162,7 @@ def test_hosts_an_import_and_a_limited_account(web):
     store.save_host(Host(name="pi", address="10.0.0.9", modules=[{"id": "timezone"}]))
     assert of(web, "pi") is None  # runs leave it alone until it is connected
     store.save_host_state("pi", {"connected": 1.0, "endpoint": store.get_host("pi").endpoint})
-    assert of(web, "pi")["changes"] == [{"area": "guest", "module": "timezone", "what": "added"}]
+    assert of(web, "pi")["changes"] == [{"area": "guest", "module": "timezone", "what": "added", "part": "own"}]
     assert run(web, "configure", "pi")["status"] == "succeeded"
     assert of(web, "pi") is None
 
@@ -171,7 +171,8 @@ def test_hosts_an_import_and_a_limited_account(web):
     assert of(web, "web01") is None  # not handed over: no run touches it
     engine.open.managed("web01")
     assert {x["what"] for x in of(web, "web01")["changes"]} == {"added"}
-    assert engine.open.report({"other": {"read"}}) == {"count": 0, "machines": []}
+    assert engine.open.report({"other": {"read"}}) == {
+        "count": 0, "machines": [], "baseline": {"machines": [], "outdated": []}}
     assert engine.open.report({"web01": {"read"}})["machines"][0]["name"] == "web01"
 
 
@@ -180,7 +181,8 @@ def test_a_check_settles_the_modules_it_finds_right(web):
     engine = web.main.engine
     engine.open.forget_modules("web01", ["timezone", "postgresql"])
     now = engine.open.guest_of(web.main.store.get_vm("web01"))
-    res = RunResult("web01", results=[StepResult("timezone", "zone", "ok"), StepResult("postgresql", "db", "drift")])
+    res = RunResult("web01", results=[StepResult("timezone", "zone", "ok"), StepResult("postgresql", "db", "drift")],
+                    done={"timezone", "postgresql"})
     engine.open.configured("web01", now, now, res, check_only=True)
     assert [x["module"] for x in of(web, "web01")["changes"]] == ["postgresql"]
     engine.open.configured("web01", now, now, RunResult("web01", error="unreachable"), check_only=False)

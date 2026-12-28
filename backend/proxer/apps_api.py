@@ -544,7 +544,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     def describe(spec: App) -> dict[str, Any]:
         found = store.get_set(spec.set, spec.version)
         problem, own, shared, images, off = "", [], [], set(), []
-        running, backed_up = store.app_running(spec.id) or {}, False
+        running, backed_up, outdated = store.app_running(spec.id) or {}, False, False
         if lost := [name for name in spec.machines if store.try_machine(name) is None]:
             problem = f"the machine '{lost[0]}' is not in the spec"
         try:
@@ -554,6 +554,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             off = [m.module.key for m in store.app_leftovers(spec, found_modules)]
             images = {s["image"] for s in compose_services([m.module for m in found_modules.own])}
             change = appupdate.compare(running, spec, found_modules)
+            outdated = change is not None
             backed_up = change is not None and appupdate.has_backup(running, spec, change)
         except AppSetError as e:
             problem = problem or str(e)
@@ -573,6 +574,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                                                                          else spec.id),
                 "running": running.get("version") if running.get("installed") else None,
                 "url": address_out(spec)["url"], "problem": problem, "modules": own, "shared": shared, "update": update,
+                "outdated": outdated,  # an app-install would bring another version or image
                 "switched_off": off,  # and still on the machine: the next app-install takes them off
                 # an earlier try of the update that waits made its backup: the next one uses it
                 "backed_up": backed_up,

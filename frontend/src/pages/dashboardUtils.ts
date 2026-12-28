@@ -1,7 +1,7 @@
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
 import { appHref, appState, waitingVersion } from '../apps'
-import type { AppOut, BackupOverview, CertificateOut, Deletion, Drift, HostOut, IntegrationOut, Job, NasUpdate, ScheduleRow, ServiceMachine, SpaceReport, StatusReport, UpdateReport, VMOut } from '../types'
+import type { AppOut, BackupOverview, CertificateOut, Deletion, Drift, HostOut, IntegrationOut, Job, NasUpdate, ScheduleRow, ServiceMachine, SpaceReport, States, StatusReport, UpdateReport, VMOut } from '../types'
 import { problemWord } from './connections'
 import { runTitle } from './jobUtils'
 
@@ -96,6 +96,8 @@ export type DashboardData = {
   space?: SpaceReport | null
   /** workspace files Proxer cannot read: kind → file → error */
   broken: Record<string, Record<string, string>>
+  /** the one state of every machine and app */
+  states?: States | null
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -124,7 +126,12 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     ...(d.space?.storages?.disks ?? []).filter((x) => x.low).map((x) => `storage ${x.name} (${x.percent}%)`)]
   if (full.length) items.push({ key: 'space', tone: 'warn', text: full.length === 1 ? 'A disk is almost full' : `${full.length} disks are almost full`, detail: names(full), href: '#/storage', action: 'See the storage' })
   const unread = [...(d.space?.machines ?? []), d.space?.storages].some((x) => x?.error)
+  const stuck = (d.states?.machines ?? []).filter((m) => !m.busy && (m.state === 'incomplete' || m.state === 'no_access'))
+  for (const m of stuck) {
+    items.push({ key: `state-${m.name}`, tone: 'bad', text: m.state === 'incomplete' ? `${m.name} is incomplete` : `Proxer cannot log in to ${m.name}`, detail: m.reason, href: machineHref(m.name, m.kind === 'host' ? 'host' : undefined), action: m.state === 'incomplete' ? 'Go on with it' : 'Open the machine' })
+  }
   for (const j of failedRuns(d.jobs, now)) {
+    if (stuck.some((m) => m.run === j.id)) continue  // told by the machine it left behind
     if (j.action === 'space-check' && full.length && !unread) continue  // told with the disks
     if (CONNECTION_CHECKS.has(j.action) && d.connections?.some((c) => c.id === j.target && c.enabled && c.health?.state === 'down' && j.created > (c.health.last_ok ?? 0))) continue  // it failed after the last answer: told by the service
     if (j.action.startsWith('app-') && d.apps?.some((a) => a.last_run?.id === j.id && appState(a).tone === 'bad')) continue  // told by the app
@@ -138,7 +145,7 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     }
   }
   for (const { host, connection } of d.hosts) {
-    if (host.enabled && connection.ok === false) {
+    if (host.enabled && connection.ok === false && !stuck.some((m) => m.name === host.name)) {
       items.push({ key: `host-${host.name}`, tone: 'bad', text: `Host ${host.name}: the last connection check failed`, detail: connection.error ?? undefined, href: machineHref(host.name, 'host'), action: 'Open the machine' })
     }
   }

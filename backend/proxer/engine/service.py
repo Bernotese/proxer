@@ -17,15 +17,27 @@ from pydantic import ValidationError
 
 from .. import claims
 from ..grants import freeze
-from ..models import SPACE_LIMIT, VM, App, Certificate, Host, Machine, ModuleSelection, PipelineStep
+from ..models import (
+    SERVICE_USER,
+    SPACE_LIMIT,
+    VM,
+    App,
+    Baseline,
+    Certificate,
+    Host,
+    Machine,
+    ModuleSelection,
+    PipelineStep,
+)
 from ..openchanges import OpenChanges
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..restoretests import RestoreTests
 from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
-from . import EngineError, Reporter, appupdate, cancelled, imageversions, publish, space
+from . import EngineError, Reporter, appupdate, cancelled, cut_short, imageversions, publish, space
 from .appsets import APP_SECRETS, AppSetError, Derived, Placed, with_requires
-from .containers import ensure_login
+from .containers import CONTAINER_TAG, ensure_login
+from .hosts import bootstrap_script
 from .images import ImageBuilder
 from .modules import RunResult, base_id, run_modules, vm_context, with_checks
 from .parallel import each
@@ -45,6 +57,7 @@ from .updates import (
     wait_healthy,
 )
 from .vms import (
+    MANAGED_TAG,
     ApplyOptions,
     Change,
     Plan,
@@ -52,6 +65,7 @@ from .vms import (
     VMPlan,
     api_of,
     is_managed,
+    is_ours,
     needed_tags,
     nic_mac,
     plan,
@@ -112,7 +126,7 @@ class Engine:
 
     def _ssh(self, vm: Machine, host: str) -> Connection:
         st = self.store.state_dir / "ssh"
-        return SSHConnection(host, vm.user or self.store.load_settings().ssh_user, self.ssh_key,
+        return SSHConnection(host, vm.user, self.ssh_key,
                              known_hosts=st / "known_hosts" / f"{vm.name}-{vm.vmid or 0}",
                              control_dir=Path("/tmp") / f"proxer-ssh-{self.store.root.stat().st_ino}",
                              port=vm.ssh_port, alias=f"{vm.name}-{vm.vmid or 0}",
@@ -122,6 +136,8 @@ class Engine:
         """The connection to a machine for a run. A container gets its login here when it has none yet
         (``change``: not in a run that only looks)."""
         conn = self.connect(vm, host)
+        if isinstance(conn, SSHConnection):
+            conn.stop = lambda: cut_short(r)
         if change and not isinstance(vm, Host) and vm.is_container:
             key = self.proxer_key()
             ensure_login(conn, lambda: self.connect(vm.model_copy(update={"user": "root"}), host), vm, host, key,
@@ -185,7 +201,8 @@ class Engine:
             specs = self.store.vm_files()
             s = self.store.load_settings()
             p = plan(c, s, [vm for _, vm in specs], self.proxer_key(),
-                     self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs])
+                     self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs],
+                     half_made=self.open.half_made())
             self.open.planned(p, s)
             return p
         finally:
@@ -197,6 +214,7 @@ class Engine:
         (``replace``, ``cancelled``, ``destroy``), for a deploy that goes on with the other machines."""
         c = self.client()
         try:
+            self.tag_half_made(c, r)
             p = self.plan(c)
             self._report_plan(r, p, opts.only)
             created: list[str] = []
@@ -206,7 +224,7 @@ class Engine:
                 self.forget_host_key(name, vmid)
                 self.service_state.forget(name)  # nothing of what was checked is installed there yet
                 self.space_state.forget(name)
-                self.open.created(name, vmid)
+                self.open.created(name, vmid, getattr(r, "id", None))
                 self.store.record_address(name, vmid, [])
                 self.store.set_vmid(name, vmid)
                 created.append(name)
@@ -232,7 +250,8 @@ class Engine:
                 self.guest(self.store.get_vm(vm.name) or vm, host, r, wait=90)
 
             s = self.store.load_settings()
-            applier = VMApplier(c, s, self.proxer_key(), r, on_vmid, on_address, opts, on_login, self.template_http)
+            applier = VMApplier(c, s, self.proxer_key(), r, on_vmid, on_address, opts, on_login, self.template_http,
+                                self.open.making, self.open.tagged)
             ok = applier.run(p)
             if failed is not None:
                 failed.extend(applier.failed)
@@ -240,6 +259,10 @@ class Engine:
             for vp in p.vms:
                 if vp.exists and vp.new_cloudinit and vp.vm.name not in applier.failed:
                     self.expect_new_host_key(vp.vm.name, vp.vmid)
+            for vp in applier.done:
+                if vp.exists and vp.status == "running" and \
+                        (due := [ch.field for ch in vp.changes if ch.field and "after a reboot" in ch.note]):
+                    self.open.reboot_due(vp.vm.name, due)
             if applier.destroyed:  # VMs removed from the spec: forget their address and host key too
                 with self.store.lock:
                     out = self.store.load_outputs()
@@ -261,6 +284,43 @@ class Engine:
             return ok
         finally:
             c.close()
+
+    def tag_half_made(self, c: ProxmoxClient, r: Reporter) -> None:
+        """Machines an interrupted run made and that no spec stands for any more get Proxer's tag: from then on they
+        are listed as no longer in the spec, instead of being lost on Proxmox. One that has its spec is finished
+        by the next rollout (vms.plan)."""
+        for name, note in self.open.half_made().items():
+            vm = self.store.try_vm(name)
+            if vm is not None and vm.vmid in (None, note["vmid"]) or f"vms/{name}.yaml" in self.store.broken_vms():
+                continue
+            row = next((x for x in (c.get("/cluster/resources", type="vm") or []) if x.get("vmid") == note["vmid"]
+                        and not x.get("template")), None)
+            if row is None:
+                self.open.tagged(name)
+                continue
+            base = f"/nodes/{row.get('node')}/{row.get('type')}/{row['vmid']}/config"
+            config = c.get(base) or {}
+            if config.get("lock"):
+                continue
+            if is_ours(config, note["mark"]):
+                tags = [MANAGED_TAG, *([CONTAINER_TAG] if row.get("type") == "lxc" else [])]
+                if row.get("type") == "lxc":
+                    c.put(base, tags=";".join(tags))
+                else:
+                    c.wait_task(str(row.get("node")), c.post(base, tags=";".join(tags)))
+                r.log(f"! {name} (VM {row['vmid']}): made by a run that was interrupted, and no longer in the spec")
+            self.open.tagged(name)
+
+    def tidy_half_made(self) -> None:
+        """The same after Proxer has started. Without an answer from Proxmox the next rollout does it."""
+        try:
+            c = self.client()
+            try:
+                self.tag_half_made(c, _Quiet())
+            finally:
+                c.close()
+        except (ProxmoxError, EngineError) as e:
+            log.warning("a machine an interrupted run has made is not looked at yet: %s", e)
 
     def _report_plan(self, r: Reporter, p: Plan, only: set[str] | None = None) -> None:
         plan = p.to_dict(only)
@@ -388,6 +448,85 @@ class Engine:
                 ok = ok and not report["error"] and not report["failed"]
         return ok
 
+    def service_user(self, r: Reporter, names: list[str]) -> bool:
+        """Moves Proxer's login on machines that were set up with another user name to SERVICE_USER: in with the old
+        one, make the account, test login and sudo, and only then switch. The old account stays as it is."""
+        if not names:
+            raise EngineError("service-user needs a target machine, or options.machines")
+        key = self.proxer_key()
+        if not key:
+            raise EngineError("Proxer has no SSH key")
+        ok, c = True, self._client_or_none()
+        for name in names:
+            if cancelled(r):
+                r.log("! cancelled: the remaining machines are left as they are")
+                break
+            vm = self.store.get_machine(name)
+            if vm is None:
+                raise EngineError(f"unknown machine '{name}'")
+            if vm.user == SERVICE_USER:
+                r.log(f"✔ {name}: Proxer already logs in as '{SERVICE_USER}'")
+                r.event("host", vm=name, status="done")
+                continue
+            why = self.hands_off(vm, c) or self._move_login(r, vm, key, c)
+            r.event("host", vm=name, status="failed" if why else "done", **({"error": why} if why else {}))
+            if why:
+                r.log(f"✘ {name}: {why}")
+                ok = False
+        return ok
+
+    def _move_login(self, r: Reporter, vm: Machine, key: str, c: ProxmoxClient | None) -> str:
+        """One machine for service_user. Returns why it was left as it is, '' when Proxer works as SERVICE_USER now."""
+        host = self.address(vm, c)
+        if not host:
+            return "no address yet (static IP, or a running guest agent, is needed)"
+
+        def login(user: str) -> Connection:
+            conn = self.connect(vm.model_copy(update={"user": user}), host)
+            if isinstance(conn, SSHConnection):
+                conn.unshare()  # a login from before says nothing about now
+            return conn
+
+        new = login(SERVICE_USER)
+        if not new.run("true", timeout=60).ok:
+            # the name in the spec, or the one the machine was made with when somebody changed the spec since
+            tried = list(dict.fromkeys(u for u in (vm.user, self.open.login_fixed(vm)[1]) if u and u != SERVICE_USER))
+            for user in tried:
+                old = login(user)
+                if (res := old.run("true", timeout=60)).ok:
+                    break
+            else:
+                return f"no login as {' or '.join(tried)}: {_last_line(res.err)}"
+            r.log(f"… {vm.name}: logged in as '{user}', setting up '{SERVICE_USER}'")
+            who = Host(name=vm.name, address=host, user=SERVICE_USER, ssh_port=vm.ssh_port)
+            res = old.run("set -- --force\n" + bootstrap_script(who, key), timeout=900)
+            if not res.ok:
+                return f"the account '{SERVICE_USER}' could not be set up: {_last_line(res.err or res.out)}"
+            new = login(SERVICE_USER)
+        # every command goes through sudo (ssh.py), so this tests both
+        res = new.run("id -u", timeout=60)
+        if not res.ok or res.out.strip() != "0":
+            return (f"'{SERVICE_USER}' is set up but cannot log in and use sudo ({_last_line(res.err)}). Proxer stays "
+                    f"with '{vm.user}'. Often the SSH server limits who may log in (AllowUsers, AllowGroups)")
+        with self.store.lock:
+            now = self.store.get_machine(vm.name)
+            if now is None:
+                return "it is no longer in the spec"
+            moved = now.model_copy(update={"user": SERVICE_USER})
+            if isinstance(moved, Host):
+                state = self.store.load_host_states().get(vm.name)
+                self.store.save_host(moved, _actor(r))
+                if state:
+                    self.store.save_host_state(vm.name, {**state, "endpoint": moved.endpoint})
+            else:
+                self.store.save_vm(moved, _actor(r))
+            folder = "hosts" if isinstance(moved, Host) else "vms"
+            self.store.commit(f"proxer: {vm.name} logs in as {SERVICE_USER}", paths=[f"{folder}/{vm.name}.yaml"])
+        self.open.login(vm.name, SERVICE_USER)
+        self.open.access(vm.name, True)
+        r.log(f"✔ {vm.name}: Proxer logs in as '{SERVICE_USER}' now. The account '{vm.user}' stays as it is")
+        return ""
+
     def power_all(self, r: Reporter, names: list[str], action: str) -> bool:
         """One after the other; a machine that does not do it is no reason to leave out the others."""
         if len(names) == 1:
@@ -441,7 +580,8 @@ class Engine:
     def configure(self, r: Reporter, names: list[str] | None = None, check_only: bool = False,
                   modules: list[ModuleSelection] | None = None, secrets: dict | None = None,
                   place: str | None = None, remove: bool = False, only: set[str] | None = None,
-                  stop: bool = False, addresses: bool = True, skip: set[str] | None = None) -> list[RunResult]:
+                  stop: bool = False, addresses: bool = True, skip: set[str] | None = None,
+                  part: dict[str, Any] | None = None) -> list[RunResult]:
         """Run modules on guests. ``modules=None``: each VM's own modules (baseline first). A list: exactly
         these modules with these inputs on every VM in ``names`` (a job's own module list); ``secrets``
         then holds the stored secret inputs of that list and wins over the VM's own;
@@ -450,12 +590,17 @@ class Engine:
         (keys); ``remove``: run their `remove` steps instead (see remove_module);
         ``stop``: after a module that failed, the others of that machine do not run; ``addresses``: ask the addresses
         of the machine's apps too (app-install does it itself, after it has set them up); ``skip``: machines that are
-        left out whatever ``names`` says (a deploy whose Proxmox part failed for them)."""
+        left out whatever ``names`` says (a deploy whose Proxmox part failed for them); ``part``: which of each
+        machine's modules, as models.PartOpts says it (``part``, ``only`` or ``app``)."""
         baseline = self.store.load_baseline()
         vms = [v for v in self.store.list_machines() if (names is None or v.name in names)
                and v.name not in (skip or ()) and (modules is not None or self.store.selections(v, baseline))]
         if names is None:
             vms = [v for v in vms if v.started]
+        if part and modules is None:
+            if missing := self._no_such_part(part):
+                raise EngineError(missing)
+            vms = [v for v in vms if self.part_of(v, part, baseline)]
         if not vms or modules == []:
             r.log(f"{', '.join(names)}: no modules to configure" if names else "No machine with modules to configure")
             return []
@@ -465,6 +610,7 @@ class Engine:
         copies = tempfile.TemporaryDirectory(prefix="proxer-run-")
         mods = freeze(self.store.modules(), ids, Path(copies.name))
         c = self._client_or_none()
+        picked = only
         claim = None if check_only else getattr(getattr(r, "job", r), "claim", None)
 
         def one(r: Reporter, vm: Machine) -> RunResult | None:
@@ -475,17 +621,22 @@ class Engine:
             host = self.address(vm, c)
             if not host:
                 r.log(f"✘ {vm.name}: no address yet (static IP, or a running guest agent, is needed)")
+                self.open.access(vm.name, False, "no address yet")
                 return RunResult(vm=vm.name, error="no address")
             conn = self.guest(vm, host, r, change=not check_only)
+            only = picked if picked is not None else self.part_of(vm, part, baseline) if part else None
             waiting: set[str] = set()  # modules of apps whose update is for app-install
             ran_apps: list[tuple[App, Derived, bool]] = []
             if modules is None:
                 chosen = self.store.selections(vm, baseline)
                 for problem in self.store.app_problems(vm.name):
                     r.log(f"! {vm.name}: {problem}")
-                if only is None and not check_only:
-                    waiting, ran_apps = self._app_updates(r, vm)
+                if picked is None and not check_only:
+                    waiting, ran_apps = self._app_updates(r, vm, only)
                 sels = [(i, inp) for i, inp, _ in chosen if (only is None or i in only) and i not in waiting]
+                if not sels:
+                    r.log(f"– {vm.name}: nothing to do in this part")
+                    return None
                 places = {i: BASELINE_SECRETS if origin == "baseline" else
                           APP_SECRETS + origin[4:] if origin.startswith("app:") else vm.name
                           for i, _, origin in chosen}
@@ -499,6 +650,11 @@ class Engine:
                 r.log(f"✘ {vm.name}: {why}")
                 r.event("host", vm=vm.name, status="failed", error=why)
                 return RunResult(vm=vm.name, error=why)
+            keys = [i for i, _ in sels if i in mods]
+            note = modules is None and not check_only and not remove
+            run_id = getattr(r, "id", None)
+            if note:
+                self.open.begins(vm.name, run_id, keys)
             stored = {i: [input_secret_name(places[i], i, k) for k in keys
                           if i in mods and k in mods[i].inputs] for i, keys in run_secrets.items()}
             try:
@@ -511,19 +667,25 @@ class Engine:
                                   run_secrets, r, check_only=check_only, vault=self.store.vault,
                                   actor=_actor(r), check=self.store.grants.checker(places, mods),
                                   stored=stored, sleep=self.health_sleep, remove=remove,
-                                  stop=stop)
+                                  stop=stop, owed=self.open.owed(vm.name) if modules is None else None)
             except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others
                 # run_modules raises a masked StepError for anything unexpected; other types stay unnamed
                 msg = str(e) if isinstance(e, StepError) else f"unexpected {type(e).__name__}"
                 log.warning("configure %s: %s", vm.name, msg)
                 r.log(f"✘ {vm.name}: {msg}")
                 r.event("host", vm=vm.name, status="failed", error=msg)
-                return RunResult(vm=vm.name, error=msg)
+                res = RunResult(vm=vm.name, error=msg)
+                if note:
+                    self.open.ended(vm.name, run_id, res)
+                return res
+            self.open.access(vm.name, res.reached, res.error)
+            if note:
+                self.open.ended(vm.name, run_id, res)
             if not check_only and not remove and not res.error:
                 source = "" if modules is None else "job:" + (place or "").removeprefix(JOB_SECRETS)
-                self._services_applied(vm, source, res, [i for i in assigned if i not in only] if only
+                self._services_applied(vm, source, res, [i for i in assigned if i not in only or i in waiting] if only
                                        else sorted(waiting))
-                if not res.failed and not cancelled(r):
+                if not res.failed and not res.cancelled:
                     for app, found, new in ran_apps:
                         left = self.store.app_leftovers(app, found)
                         self.store.save_app_running(app.id, appupdate.record(app, found, left) if new else {
@@ -534,7 +696,7 @@ class Engine:
                 self.open.configured(vm.name, was, self.open.guest_of(vm, mods, baseline), res, check_only)
             counts = ", ".join(f"{n} {k}" for k, n in sorted(res.counts().items())) or "nothing to do"
             if not res.error:
-                r.log(f"{'✘' if res.failed else '✔'} {vm.name}: {counts}")
+                r.log(f"{'✘' if res.failed else '■' if res.cancelled else '✔'} {vm.name}: {counts}")
             return res
 
         try:
@@ -727,7 +889,33 @@ class Engine:
         self.store.save_app_running(app.id, appupdate.backed_up(running, app, update))
         return True
 
-    def _app_updates(self, r: Reporter, vm: Machine) -> tuple[set[str], list[tuple[App, Derived, bool]]]:
+    def part_of(self, vm: Machine, part: dict[str, Any], baseline: Baseline | None = None) -> set[str]:
+        """The modules of a machine a run with this ``part`` is about (keys). What the picked ones need goes with
+        them, except for the baseline: that never reaches into the machine's own list."""
+        rows = [(i, origin) for i, _, origin in self.store.selections(vm, baseline)]
+        if which := part.get("part"):
+            return {i for i, origin in rows if (origin == "baseline") == (which == "baseline")}
+        if app := part.get("app"):
+            out = {i for i, origin in rows if origin == f"app:{app}"}
+        else:
+            wanted = set(part.get("only") or ())  # an id means every copy of the module, a key that copy
+            out = {i for i, _ in rows if i in wanted or base_id(i) in wanted}
+        mods, size = self.store.modules(), -1
+        while size != len(out):
+            size = len(out)
+            needs = {n for i in out if i in mods for n in mods[i].requires}
+            out |= {i for i, _ in rows if base_id(i) in needs}
+        return out
+
+    def _no_such_part(self, part: dict[str, Any]) -> str | None:
+        if (app := part.get("app")) and not any(a.id == app for a in self.store.list_apps()):
+            return f"no app '{app}'"
+        mods = self.store.modules()
+        gone = [m for m in part.get("only") or () if m not in mods]
+        return f"no module {', '.join(gone)} in the workspace" if gone else None
+
+    def _app_updates(self, r: Reporter, vm: Machine, only: set[str] | None = None) \
+            -> tuple[set[str], list[tuple[App, Derived, bool]]]:
         """For a run of all modules of a machine: the modules of apps whose update waits for app-install, because only
         that makes a backup first, and the other apps on the machine (True: not set up yet)."""
         waiting: set[str] = set()
@@ -739,12 +927,15 @@ class Engine:
                 found = self.store.app_modules(app)
             except AppSetError:
                 continue  # it has no modules either
+            mine = {m.key for m in found.on(vm.name)}
+            if only is not None and not mine & only:
+                continue  # this run is not about the app
             running = self.store.app_running(app.id)
             if update := appupdate.compare(running, app, found):
-                waiting |= {m.key for m in found.on(vm.name)}
+                waiting |= mine
                 r.log(f"! {vm.name}: the app '{app.id}' stays as it is. Its update{_moves(app, update)} "
                       "needs a backup first: run app-install")
-            elif app.machine == vm.name:
+            elif app.machine == vm.name and (only is None or mine <= only):
                 left = self.store.app_leftovers(app, found)
                 if left:
                     r.log(f"! {vm.name}: the app '{app.id}' has {', '.join(p.module.key for p in left)} switched off, "
@@ -925,8 +1116,10 @@ class Engine:
             found = ask_all(self.connect(vm, str(host)), [ch for _, _, ch in checks], wait=wait,
                             sleep=self.health_sleep, stop=lambda: cancelled(r))
             results = {k: res for (k, _, _), res in zip(checks, found, strict=True)}
-            if all(x["status"] == "unknown" for x in found):
+            lost = all(x["status"] == "unknown" for x in found)
+            if lost:
                 down = found[0]["reason"]
+            self.open.access(name, not lost, str(down or ""))
         if not keep():
             return None
         for key, module, ch in checks:
@@ -980,6 +1173,7 @@ class Engine:
                 down = down or "no address yet (static IP, or a running guest agent, is needed)"
             else:
                 disks, down = space.ask(self.connect(vm, str(host)))
+                self.open.access(name, bool(disks) or "not reachable" not in str(down), str(down or ""))
             return self._space_found(r, name, disks, down, opts)
 
         try:
@@ -1590,6 +1784,10 @@ class _Quiet:
 
     def event(self, etype: str, **data: object) -> None:
         pass
+
+
+def _last_line(text: str) -> str:
+    return (text.strip().splitlines() or ["no answer"])[-1][:200]
 
 
 def _actor(r: Reporter) -> str:
