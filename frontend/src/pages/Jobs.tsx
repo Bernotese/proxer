@@ -13,11 +13,13 @@ import { loadOpenChanges } from '../openChanges'
 import { loadStates } from '../states'
 import type { Change, JobDefOut, JobEvent, JobFull, PipelineState } from '../types'
 import JobEditor from './JobEditor'
-import { failures, lastWord, type Failure } from './runFailures'
+import RunResult from '../components/RunResult'
+import RunSteps from '../components/RunSteps'
+import { runSteps } from './runSteps'
 import { RunStages } from './Rollout'
 import { PipelineGraph, RunStrip, StatusPill } from './JobParts'
 import {
-  applyEvent, ago, curlFor, describeCron, duration, graphFromDef, graphFromState, neverStarted, runTitle, stagedUpdates, startedBy, stateWord, tone, when,
+  applyEvent, ago, clock, curlFor, describeCron, duration, graphFromDef, graphFromState, neverStarted, runTitle, stagedUpdates, startedBy, stateWord, tone, when,
   type Sel, type StagedState,
 } from './jobUtils'
 
@@ -280,6 +282,7 @@ function RunView({ id }: { id: string }) {
   const { canOn } = useRole()
   const [job, setJob] = useState<JobFull | null>(null)
   const [lines, setLines] = useState<string[]>([])
+  const [times, setTimes] = useState<(number | null)[]>([])
   const [events, setEvents] = useState<JobEvent[]>([])
   const [pipeline, setPipeline] = useState<PipelineState | null>(null)
   // What the API said last; undefined until the first answer, so the page never claims a state it does not know.
@@ -312,7 +315,7 @@ function RunView({ id }: { id: string }) {
       setError(e.message)
       if (queued && !done) timer = window.setTimeout(meta, 5000)
     })
-    const replace = (j: JobFull) => { setJob(j); setLines(j.log); setEvents(j.events); setPipeline(j.pipeline); setStatus(j.status); setEnded(j.status !== 'running' && j.status !== 'queued') }
+    const replace = (j: JobFull) => { setJob(j); setLines(j.log); setTimes(j.log_times ?? []); setEvents(j.events); setPipeline(j.pipeline); setStatus(j.status); setEnded(j.status !== 'running' && j.status !== 'queued') }
     // After a stream hiccup: poll the whole run until it ends (each answer replaces the state, so
     // nothing is shown twice), with a growing pause; never just freeze (review B-16).
     const poll = (wait: number) => {
@@ -330,7 +333,7 @@ function RunView({ id }: { id: string }) {
     }
     meta()
     const es = new EventSource(`/api/jobs/${id}/stream`)
-    es.onmessage = (e) => setLines((l) => [...l, e.data])
+    es.onmessage = (e) => { setLines((l) => [...l, e.data]); setTimes((l) => [...l, Number(e.lastEventId) || null]) }
     es.addEventListener('ev', (e) => {
       try {
         const ev = JSON.parse((e as MessageEvent).data) as JobEvent
@@ -351,6 +354,9 @@ function RunView({ id }: { id: string }) {
   const sections = useMemo(() => events.filter((e) => e.type === 'section') as unknown as Section[], [events])
   const running = status === 'running' || status === 'queued'
   const waiting = status === 'queued' && !!job?.waiting
+  const steps = useMemo(() => runSteps(events, running), [events, running])
+  const [asText, setAsText] = useState(false)
+  const text = asText || !steps.length
   // The run stops between two machines or steps, not in the middle of one: say so until its status changes.
   const [cancelling, setCancelling] = useState(false)
   useEffect(() => { if (!running) { setCancelling(false); setEnding(false) } }, [running])
@@ -400,59 +406,44 @@ function RunView({ id }: { id: string }) {
         {status === 'succeeded' && job?.action === 'image-build' && (
           <p className="status-line ok-text"><Led tone="ok" /><span>The template is on Proxmox. Next: <a href="#/vms/new">create a machine</a> from this image.</span></p>
         )}
-        {status === 'failed' && <WhatFailed events={events} lines={lines} pipeline={pipeline} onOpen={(at) => { setSel(at); setFilter(''); document.getElementById('run-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />}
+        {status && !waiting && <RunResult events={events} lines={lines} steps={steps} pipeline={pipeline} machines={job?.machines} status={status} onOpen={(at, where) => {
+          setSel(at); setFilter(at ? '' : where); if (!steps.some((x) => x.vm === where)) setAsText(true)
+          document.getElementById('run-log')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }} />}
         {pipeline && (
           <Card title="Pipeline" actions={sel ? <button className="link small" onClick={() => setSel(null)}>show all</button> : <span className="muted small">click a step or a host to see its log</span>}>
             <PipelineGraph stages={graphFromState(pipeline)} sel={sel} onSelect={setSel} />
           </Card>
         )}
         {!pipeline && job && status && !waiting && <RunStages job={job} status={status} events={events} />}
-        {job && <AdhocResults events={events} />}
+        <PlanAndDrift events={events} />
         {stagedUpdates(events).map((st, i) => <StagedUpdate key={i} state={st} />)}
-        {!waiting && <Card id="run-log" title="Log" actions={<input className="log-filter" placeholder="filter lines…" value={filter} onChange={(e) => setFilter(e.target.value)} />}>
-          <LogView lines={lines} sections={sections} pipeline={pipeline} sel={sel} filter={filter} follow={!ended} />
+        {!waiting && <Card id="run-log" title="Log" actions={<div className="log-tools">
+          {steps.length > 0 && <div className="segmented" role="group" aria-label="Show the log as">
+            <button className={text ? '' : 'active'} aria-pressed={!text} onClick={() => setAsText(false)}>Steps</button>
+            <button className={text ? 'active' : ''} aria-pressed={text} onClick={() => setAsText(true)}>Text</button>
+          </div>}
+          <input className="log-filter" placeholder="filter…" aria-label="Filter the log" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        </div>}>
+          {text ? <LogView lines={lines} times={times} sections={sections} pipeline={pipeline} sel={sel} filter={filter} follow={!ended} />
+            : <RunSteps run={id} steps={steps} sel={sel} filter={filter} />}
         </Card>}
       </div>
     </>
   )
 }
 
-/**
- * On top of a failed run: what failed where, and the reason the run gave, so nobody has to find the line in the log.
- * Only what the events and the last line of the log say; without either, the card says that the log has it.
- */
-function WhatFailed({ events, lines, pipeline, onOpen }: {
-  events: JobEvent[]; lines: string[]; pipeline: PipelineState | null; onOpen: (at: NonNullable<Failure['at']>) => void
-}) {
-  const rows = useMemo(() => failures(events, pipeline), [events, pipeline])
-  const last = useMemo(() => lastWord(lines), [lines])
-  const MAX = 20
-  return (
-    <Card title="What failed">
-      {last && <p className="bad-text">{last}</p>}
-      {rows.slice(0, MAX).map((f, i) => (
-        <div key={i} className="task-row">
-          <span className={f.allowed ? 'status-skipped' : 'status-failed'} title={f.allowed ? 'The step may fail: this did not stop the run' : undefined}>{f.allowed ? 'failed (allowed)' : 'failed'}</span>
-          <span>
-            {f.where && <><code>{f.where}</code> · </>}{f.what}
-            {f.at && <> <button className="link small" title="Show this part of the log" onClick={() => onOpen(f.at!)}>log</button></>}
-            {f.why ? <pre>{f.why}</pre> : <span className="muted"> the reason is in the log</span>}
-          </span>
-        </div>
-      ))}
-      {rows.length > MAX && <p className="muted small">and {rows.length - MAX} more, all in the log below.</p>}
-      {!rows.length && !last && <p className="muted">The run did not say in one line why it failed. The end of the log below has it.</p>}
-    </Card>
-  )
-}
+type Line = { text: string; t?: number | null }
+/** Lines with the time in front, where one is known: runs of older versions have none. */
+const Lines = ({ lines }: { lines: Line[] }) => lines.map((l, i) => <div key={i} className={l.t ? 'log-line' : undefined}>{l.t ? <time className="log-time">{clock(l.t)} </time> : null}{l.text || ' '}</div>)
 
-function LogView({ lines, sections, pipeline, sel, filter, follow }: {
-  lines: string[]; sections: Section[]; pipeline: PipelineState | null; sel: Sel; filter: string; follow: boolean
+function LogView({ lines, times, sections, pipeline, sel, filter, follow }: {
+  lines: string[]; times: (number | null)[]; sections: Section[]; pipeline: PipelineState | null; sel: Sel; filter: string; follow: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => { if (follow) ref.current?.scrollTo(0, ref.current.scrollHeight) }, [lines, follow])
   const groups = useMemo(() => {
-    const out: { key: string; ctx: Section | null; from: number; lines: string[] }[] = []
+    const out: { key: string; ctx: Section | null; from: number; lines: Line[] }[] = []
     let si = 0
     let ctx: Section | null = null
     lines.forEach((line, i) => {
@@ -460,19 +451,20 @@ function LogView({ lines, sections, pipeline, sel, filter, follow }: {
       const run = !ctx || ctx.stage === null
       const key = run ? 'run' : `${ctx!.stage}/${ctx!.step}/${ctx!.host ?? ''}`
       const last = out[out.length - 1]
-      if (last && last.key === key) last.lines.push(line)
-      else out.push({ key, ctx: run ? null : ctx, from: i, lines: [line] })
+      const said = { text: line, t: times[i] }
+      if (last && last.key === key) last.lines.push(said)
+      else out.push({ key, ctx: run ? null : ctx, from: i, lines: [said] })
     })
     return out
-  }, [lines, sections])
+  }, [lines, times, sections])
   const q = filter.trim().toLowerCase()
   const shown = groups
     .filter((g) => !sel || (g.ctx && g.ctx.stage === sel.stage && g.ctx.step === sel.step && (!sel.host || g.ctx.host === sel.host)))
-    .map((g) => ({ ...g, lines: q ? g.lines.filter((l) => l.toLowerCase().includes(q)) : g.lines }))
+    .map((g) => ({ ...g, lines: q ? g.lines.filter((l) => l.text.toLowerCase().includes(q)) : g.lines }))
     .filter((g) => g.lines.length > 0)
 
   if (!pipeline) {
-    return <div ref={ref} className="code log">{shown.flatMap((g) => g.lines).join('\n')}</div>
+    return <div ref={ref} className="code log"><Lines lines={shown.flatMap((g) => g.lines)} /></div>
   }
   const label = (c: Section | null) => {
     if (!c || c.stage === null || c.step === null) return { text: 'run', status: undefined }
@@ -489,7 +481,7 @@ function LogView({ lines, sections, pipeline, sel, filter, follow }: {
         return (
           <details key={`${g.key}@${g.from}`} open={!!sel || !!q || l.status !== 'succeeded' || g.lines.length < 30} className="log-section">
             <summary><Led tone={tone(l.status)} /> {l.text} <span className="muted small">{plural(g.lines.length, 'line')}</span></summary>
-            <pre className="code log-body">{g.lines.join('\n')}</pre>
+            <pre className="code log-body"><Lines lines={g.lines} /></pre>
           </details>
         )
       })}
@@ -526,68 +518,21 @@ export function StagedUpdate({ state }: { state: StagedState }) {
   )
 }
 
-/** What each machine is. The events `vm` and `host` are named after where they come from, not after the kind of the machine. */
-function useMachineKinds(wanted: boolean) {
-  const [kinds, setKinds] = useState<Record<string, string>>({})
-  useEffect(() => {
-    if (!wanted) return
-    let gone = false
-    const add = (more: [string, string][]) => { if (!gone) setKinds((k) => ({ ...k, ...Object.fromEntries(more) })) }
-    api.vms().then((l) => add(l.map(({ vm }) => [vm.name, vm.type === 'container' ? 'container' : 'VM']))).catch(() => {})
-    api.hosts().then((l) => add(l.hosts.map(({ host }) => [host.name, 'host']))).catch(() => {})
-    return () => { gone = true }
-  }, [wanted])
-  return kinds
-}
-
-/** Structured results of an ad-hoc run: plan, VM changes, module steps, drift. */
-function AdhocResults({ events }: { events: JobEvent[] }) {
-  const kinds = useMachineKinds(events.some((e) => e.type === 'vm' || e.type === 'host'))
+/** The plan and the drift report a run brought. What it did on the machines is in the result and in the log. */
+function PlanAndDrift({ events }: { events: JobEvent[] }) {
   const plan = [...events].reverse().find((e) => e.type === 'plan') as (JobEvent & { changes: Change[] }) | undefined
-  const tasks = events.filter((e) => e.type === 'task' && e.status !== 'ok')
-  const okCount = events.filter((e) => e.type === 'task' && e.status === 'ok').length
-  const applied = events.filter((e) => e.type === 'change' || e.type === 'vm' || e.type === 'image' || e.type === 'host')
   const drift = [...events].reverse().find((e) => e.type === 'drift') as (JobEvent & { items: { vm: string; note?: string; spec_field?: string; step?: string; level: string }[] }) | undefined
-  if (!plan && !applied.length && !tasks.length && !okCount && !drift) return null
   return (
-    <Card title="Results">
-      {plan && <><h3 className="muted">Plan</h3><PlanTable changes={plan.changes} /></>}
-      {applied.length > 0 && (
-        <>
-          <h3 className="muted">Changes</h3>
-          {applied.map((e, i) => (
-            <div key={i} className="task-row">
-              <span className={`status-${e.status}`}>{String(e.status ?? '')}</span>
-              <span>
-                {e.type === 'image' ? <>image <code>{String(e.image)}</code> · {String(e.step)}{e.vmid ? ` · VM ${e.vmid}` : ''}</>
-                  : <><code>{String(e.vm)}</code> · {e.type === 'change' ? String(e.kind ?? '') : kinds[String(e.vm)] ?? 'machine'} {e.spec_field ? String(e.spec_field) : ''} {e.note ? <span className="muted">{String(e.note)}</span> : null} {e.error ? <span className="bad-text">{String(e.error)}</span> : null}</>}
-              </span>
-            </div>
-          ))}
-        </>
-      )}
-      {(tasks.length > 0 || okCount > 0) && (
-        <>
-          <h3 className="muted">Module steps <span className="small">({okCount} already as wanted)</span></h3>
-          {tasks.map((e, i) => (
-            <div key={i} className="task-row">
-              <span className={`status-${e.status}`}>{String(e.status)}</span>
-              <span><code>{String(e.vm)}</code> · {String(e.module)} · {String(e.step)}
-                {e.detail ? <pre>{String(e.detail)}</pre> : null}
-              </span>
-            </div>
-          ))}
-        </>
-      )}
+    <>
+      {plan && <Card title="Plan"><PlanTable changes={plan.changes} /></Card>}
       {drift && (
-        <>
-          <h3 className="muted">Drift ({drift.items.length})</h3>
+        <Card title={`Drift (${drift.items.length})`}>
           {drift.items.length === 0 ? <p className="muted">Everything matches the spec.</p> : drift.items.map((it, i) => (
             <div key={i} className="task-row"><span className="status-drift">{it.level}</span>
               <span><code>{it.vm}</code> · {it.spec_field ?? it.step ?? ''} <span className="muted">{it.note}</span></span></div>
           ))}
-        </>
+        </Card>
       )}
-    </Card>
+    </>
   )
 }

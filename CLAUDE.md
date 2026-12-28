@@ -36,7 +36,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/vault.py        Secret store: .proxer/vault.enc (AES-256-GCM), environments, access levels, audit
   proxer/grants.py       Approvals: which module (in which version) may use which secret where; asked by every run
   proxer/proxmox.py      httpx client for the Proxmox REST API
-  proxer/jobs.py         JobRunner: the runs, several at once when they cannot meet, a queue for those that wait (`queue`), log + structured events, last 200 kept (successful scheduled runs: 10 per schedule), SSE
+  proxer/jobs.py         JobRunner: the runs, several at once when they cannot meet, a queue for those that wait (`queue`), log + structured events, the last ones kept (`keep_runs`; successful scheduled runs: 10 per schedule), SSE
   proxer/claims.py       What a run has for itself while it goes, and which runs go together (`parallel_runs`). A new action goes
                          alone until it is in one of the tables there (a test lists those that do)
   proxer/pipelines.py    Runs a job definition (stages, steps, host scopes, params), trigger tokens, hook limiter
@@ -156,6 +156,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     offers.py            Which of it fits an app, with reasons (POST /api/apps/offers)
     publish.py           The address of an app: its DNS record, proxy host and certificate (added to dns.py and proxy.py)
     images.py            Cloud image → verified download → build VM (import-from) → template, one per image
+    steplog.py           What each step of a run printed (`.proxer/run-output/<run>.jsonl`, route /api/jobs/{id}/output/{n}), also while it
+                         goes: whatever changes something on a machine runs it through `recorded(...)`
+    masking.py           Secrets out of a text before it is logged, saved or shown: plain, quoted, base64, hex, wrapped over lines
     freesteps.py         Job steps of one's own: command, http, wait; where params and secrets may go in them
     declared.py          What job steps declare (nas-share, dns-record, dns-machines, proxy-host): find it in all jobs, add, move
     dns.py               DNS records on connections: wanted records, diff with ownership, apply, take over
@@ -201,6 +204,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
                          (backend/tests/test_job_templates.py saves each through the API). A new action = a line in the first
   src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
   src/pages/rolloutParts.ts  What is open, by baseline, apps and machines, and the runs a selection takes; components/RolloutParts.tsx
+  src/pages/runSteps.ts  The steps and the line per machine of a run, from its events; components/RunResult.tsx, RunSteps.tsx
   src/runs.ts            useActiveRuns(): the runs in the side bar, from every answer of the list of runs whoever asked
   src/labmap.ts          The page Map without its looks: what stands where, needs and needed by, what to look at first, the lines
   src/proxerUpdate.ts    The newer release of Proxer for the line in the side bar (admins)

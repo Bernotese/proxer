@@ -143,6 +143,10 @@ class StepReporter:
     def cancelled(self) -> bool:
         return self.job.cancelled()
 
+    @property
+    def outputs(self) -> Any:  # where a step writes down what it printed (engine/steplog.py)
+        return getattr(self.job, "outputs", None)
+
     def cut_short(self) -> bool:
         fn = getattr(self.job, "cut_short", None)
         return bool(callable(fn) and fn())

@@ -26,6 +26,7 @@ from jinja2 import TemplateError
 from ..models import FREE, JobDef, PipelineStep
 from . import EngineError, cancelled
 from .modules import SECRET_REF_RE, MaskingReporter, SecretAccess, SecretLookupError, parse_ref_options
+from .steplog import END, recorded
 from .steps import q
 
 if TYPE_CHECKING:
@@ -36,7 +37,6 @@ MAX_LINES, MAX_LINE = 400, 2000
 MAX_ANSWER = 2**20
 PLACEHOLDER = re.compile(SECRET_REF_RE.pattern + r"|\$\{([a-z_][a-z0-9_]{0,39})\}")
 CONTROL = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x00-\x08\x0b-\x1f\x7f]")
-END = "@@proxer-rc"
 TRANSPORT: httpx.BaseTransport | None = None  # tests put an httpx.MockTransport here
 
 
@@ -130,7 +130,11 @@ def command(engine: Engine, rep: Any, host: str, opts: dict[str, Any], filled: F
         raise EngineError(down or "no address yet (static IP, or a running guest agent, is needed)")
     timeout = int(opts.get("timeout", 300))
     env = {k: _text(v) for k, v in filled.params.items()} | {k: filled(v) for k, v in (opts.get("env") or {}).items()}
-    res = engine.connect(vm, str(address)).run(command_script(opts["run"], env, timeout), timeout=timeout + 30)
+    script, t0 = command_script(opts["run"], env, timeout), time.time()
+    # the command as the job has it: a value a param or the environment brings is not in it
+    with recorded(engine.connect(vm, str(address)), rep, filled.log.masks, opts["run"],
+                  lambda n: rep.event("doing", vm=host, module="command", step="commands", n=n)) as (wire, seen):
+        res = wire.run(script, timeout=timeout + 30)
     out, _, end = res.out.rpartition(f"\n{END} ")
     if not end.strip().isdigit():
         raise EngineError("the connection to the machine ended before the commands did" if res.rc in (0, 255)
@@ -141,6 +145,8 @@ def command(engine: Engine, rep: Any, host: str, opts: dict[str, Any], filled: F
     for line in lines[-MAX_LINES:]:
         rep.log(f"  {line}")
     rc = int(end)
+    rep.event("command", vm=host, status="failed" if rc else "succeeded", exit=rc,
+              seconds=round(time.time() - t0, 1), **seen)
     if rc in (124, 137):
         rep.log(f"✘ {host}: not finished within {timeout} seconds, stopped")
     else:

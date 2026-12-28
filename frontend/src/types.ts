@@ -252,6 +252,8 @@ export type Settings = {
   parallel_machines: number
   /** How many runs go at once when they cannot meet; 1 = one at a time. */
   parallel_runs: number
+  keep_runs: number
+  keep_output_days: number
   /** before a replace: look for the VM's newest backup. warn = say it, block = no replace without a current one */
   replace_backup: 'off' | 'warn' | 'block'
   replace_backup_max_age_hours: number
@@ -665,7 +667,9 @@ export type PipelineStepState = {
   started?: number; finished?: number; allowed_failure?: boolean
 }
 export type PipelineState = { name: string; stages: { name: string; status: string; steps: PipelineStepState[] }[] }
-export type JobFull = Job & { log: string[]; events: JobEvent[]; pipeline: PipelineState | null }
+/** what one step of a run did in full; `running`: what it has printed so far */
+export type StepOutput = { n: number; command: string; output: string; exit: number | null; cut: boolean; seconds: number; running: boolean }
+export type JobFull = Job & { log: string[]; log_times?: (number | null)[]; events: JobEvent[]; pipeline: PipelineState | null }
 
 // Job definitions (jobs/<id>.yaml)
 export type JobDefAction = 'configure' | 'check' | 'apply' | 'deploy' | 'plan' | 'drift' | 'updates' | 'upgrade'

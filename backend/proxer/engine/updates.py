@@ -33,8 +33,10 @@ from typing import Any
 
 from . import Reporter
 from .imageversions import has_version, newer, parse_ref
+from .masking import Masks
 from .servicechecks import ask_all
 from .ssh import Connection, Result
+from .steplog import recorded
 from .steps import APT_ENV
 
 UNREACHABLE_RC = 255  # what ssh returns when it cannot connect
@@ -432,26 +434,37 @@ def upgrade(conn: Connection, vm: str, r: Reporter, opts: UpgradeOptions,
             before: UpdateReport | None = None, sleep: Callable[[float], None] = time.sleep) -> bool:
     """Apply updates on one guest. Returns False when a part failed (the rest still runs)."""
     ok = True
+    masks = Masks()  # no secret of Proxer's goes into these commands
+
+    def run(script: str, timeout: float, command: str, **what: Any) -> tuple[Result, dict[str, Any]]:
+        """The answer, and what the event says about where the whole output is."""
+        t0 = time.time()
+        with recorded(conn, r, masks, command, lambda n: r.event("doing", vm=vm, module="upgrade", n=n, **what)) \
+                as (wire, seen):
+            res = wire.run(script, timeout=timeout)
+        return res, {**seen, "seconds": round(time.time() - t0, 1)}
+
     if opts.apt:
         if opts.packages:
             r.log(f"… {vm}: apt-get install --only-upgrade {' '.join(opts.packages)}")
-            res = conn.run(apt_only_upgrade(opts.packages), timeout=3600)
+            res, seen = run(apt_only_upgrade(opts.packages), 3600,
+                            f"apt-get install --only-upgrade {' '.join(opts.packages)}", step="apt")
         else:
             r.log(f"… {vm}: apt-get upgrade --with-new-pkgs")
-            res = conn.run(APT_UPGRADE, timeout=3600)
+            res, seen = run(APT_UPGRADE, 3600, "apt-get upgrade --with-new-pkgs", step="apt")
         if res.rc == UNREACHABLE_RC:
             r.log(f"✘ {vm}: unreachable: {_fail(res)}")
-            r.event("upgrade", vm=vm, part="apt", status="failed", error=_fail(res))
+            r.event("upgrade", vm=vm, part="apt", status="failed", error=_fail(res), **seen)
             return False
         summary = next((x for x in res.out.splitlines() if re.match(r"^\d+ upgraded,", x)), "")
         if res.ok:
             r.log(f"✔ {vm}: apt {summary or 'done'}")
             r.event("upgrade", vm=vm, part="apt", status="changed" if summary and not
-                    summary.startswith("0 upgraded, 0 newly") else "ok", note=summary)
+                    summary.startswith("0 upgraded, 0 newly") else "ok", note=summary, **seen)
         else:
             ok = False
             r.log(f"✘ {vm}: apt-get upgrade failed (exit {res.rc}):\n{_tail(res)}")
-            r.event("upgrade", vm=vm, part="apt", status="failed", error=_tail(res, 4))
+            r.event("upgrade", vm=vm, part="apt", status="failed", error=_tail(res, 4), **seen)
     if opts.docker:
         stacks = (before.stacks if before else None)
         if stacks is None:
@@ -472,14 +485,15 @@ def upgrade(conn: Connection, vm: str, r: Reporter, opts: UpgradeOptions,
                         error="working directory unknown")
                 continue
             r.log(f"… {vm}: stack {st.name}: docker compose pull && up -d")
-            res = conn.run(stack_script(st), timeout=1800)
+            res, seen = run(stack_script(st), 1800, "docker compose pull && docker compose up -d --remove-orphans",
+                            step=f"stack {st.name}")
             if res.ok:
                 r.log(f"✔ {vm}: stack {st.name} is up to date")
-                r.event("upgrade", vm=vm, part="stack", stack=st.name, status="ok")
+                r.event("upgrade", vm=vm, part="stack", stack=st.name, status="ok", **seen)
             else:
                 ok = False
                 r.log(f"✘ {vm}: stack {st.name} failed (exit {res.rc}):\n{_tail(res)}")
-                r.event("upgrade", vm=vm, part="stack", stack=st.name, status="failed", error=_tail(res, 4))
+                r.event("upgrade", vm=vm, part="stack", stack=st.name, status="failed", error=_tail(res, 4), **seen)
         if chosen and opts.prune:
             res = conn.run("docker image prune -f 2>&1 | tail -n 1", timeout=600)
             r.log(f"  {vm}: docker image prune: {res.out.strip() or 'done'}")

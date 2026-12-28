@@ -10,6 +10,7 @@ from test_api import env, run  # noqa: F401 - pytest fixture
 from proxer import jobs
 from proxer.access import AccessDenied
 from proxer.jobs import DONE, JobBusy, JobRunner
+from proxer.models import Settings
 from proxer.scheduler import all_schedules
 
 
@@ -277,7 +278,7 @@ def test_take_back_does_not_stop_a_run_that_has_started(held):
 
 def test_what_runs_or_waits_is_never_pruned(held, monkeypatch):
     c = held
-    monkeypatch.setattr(jobs, "KEEP_JOBS", 2)
+    monkeypatch.setattr(c.main.runner, "_settings", lambda: Settings.model_construct(keep_runs=2, keep_output_days=30))
     first, a = start(c, "plan"), start(c, "check", "web01")
     for n in range(4):
         j = start(c, "check", f"m{n}")

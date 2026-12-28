@@ -296,7 +296,8 @@ def create_backup(workspace: Path, config_dir: Path, dest: Path, keep: int = 14,
                 tar.add(state, arcname="workspace/.proxer", recursive=False)
                 # The audit log may move on to its next file while the archive is written.
                 for p in sorted(state.iterdir()):
-                    if p.name not in (AUDIT_LOG, f"{AUDIT_LOG}.1"):
+                    # what the steps of runs printed can be large and is not worth restoring; their logs are in it
+                    if p.name not in (AUDIT_LOG, f"{AUDIT_LOG}.1", "run-output"):
                         tar.add(p, arcname=f"workspace/.proxer/{p.name}")
                 for name, f in AuditLog(state / AUDIT_LOG).open_files():
                     with f:
