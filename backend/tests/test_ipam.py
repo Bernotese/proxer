@@ -126,6 +126,24 @@ def test_an_address_of_ones_own_choice(env):  # noqa: F811
         assert r.status_code == 422 and why in r.json()["detail"], r.text
 
 
+def test_a_gateway_that_leads_nowhere_is_refused(env):  # noqa: F811
+    c = env
+
+    def put(address, gateway):
+        return c.put("/api/vms/a01", json=vm("a01", {"mode": "static", "address": address, "gateway": gateway}))
+
+    for gateway, why in (("192.168.1.60", "gateway 192.168.1.60 is the machine's own address"),
+                         ("192.168.1.0", "not the address of a device in 192.168.1.0/24"),
+                         ("192.168.1.255", "not the address of a device in 192.168.1.0/24")):
+        r = put("192.168.1.60/24", gateway)
+        assert r.status_code == 422 and "network card 0" in r.json()["detail"] and why in r.json()["detail"], r.text
+    assert not (c.ws / "vms" / "a01.yaml").exists()
+    # a point-to-point network, a gateway outside of the network, none at all, the right one
+    for address, gateway in (("10.0.0.0/31", "10.0.0.1"), ("203.0.113.5/32", "10.0.0.1"), ("192.168.1.60/24", None),
+                             ("192.168.1.60/24", "192.168.1.1")):
+        assert put(address, gateway).status_code == 200, (address, gateway)
+
+
 def test_an_address_of_a_physical_host_is_refused(env):  # noqa: F811
     c = env
     assert c.post("/api/hosts", json={"name": "pi", "address": "192.168.1.60"}).status_code == 201

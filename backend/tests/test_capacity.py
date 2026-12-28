@@ -4,6 +4,7 @@ The fake node has 32 GB of memory and 8 cores, each storage 60 of 100 GB free.""
 from ipaddress import IPv4Address
 
 import pytest
+import yaml
 from test_api import env, run  # noqa: F401 - the fixture is used by name
 
 from proxer.proxmox import ProxmoxError
@@ -139,6 +140,35 @@ def test_an_address_that_is_taken(env, quiet_network):  # noqa: F811
                           ("10.0.0.50", "something answers on 10.0.0.50 already")):
         assert texts(preview(env, vm("new01", networks=static(f"{address}/24"))), "address") == [text]
     assert preview(env, vm("new01", networks=static("10.0.0.60/24"))) == []
+
+
+def test_a_file_with_a_gateway_that_leads_nowhere(env, quiet_network):  # noqa: F811
+    """Saved by an older Proxer or by hand: it stays readable, the rollout says what is wrong, also when the machine
+    is there already and Proxmox has nothing to change."""
+    save(env, **vm(networks=static("10.0.0.60/24")))
+    path = env.ws / "vms" / "web01.yaml"
+    spec = yaml.safe_load(path.read_text())
+    spec["networks"][0]["gateway"] = "10.0.0.60"
+    path.write_text(yaml.safe_dump(spec))
+    assert env.get("/api/vms/web01").json()["vm"]["networks"][0]["gateway"] == "10.0.0.60"
+    for _ in range(2):
+        warnings = env.get("/api/rollout").json()["proxmox"]["warnings"]
+        assert ["own address" in t for t in texts(warnings, "address")] == [True]
+        assert run(env, "apply")["status"] == "succeeded"
+    # it is in nobody's way: the list loads, other machines are saved and rolled out
+    save(env, **vm("db01", networks=static("10.0.0.61/24")))
+    assert {m["vm"]["name"] for m in env.get("/api/vms").json()} == {"web01", "db01"}
+    assert run(env, "apply")["status"] == "succeeded"
+    # the editor opens it, refuses another change with the reason, and takes the correction, which is rolled out
+    body = env.get("/api/vms/web01").json()["vm"]
+    assert ["own address" in t for t in texts(preview(env, body), "address")] == [True]
+    r = env.put("/api/vms/web01", json={**body, "cores": 3})
+    assert r.status_code == 422 and "network card 0: gateway 10.0.0.60" in r.json()["detail"]
+    body["networks"][0]["gateway"] = "10.0.0.1"
+    save(env, **body)
+    assert texts(env.get("/api/rollout").json()["proxmox"]["warnings"], "address") == []
+    assert run(env, "apply")["status"] == "succeeded"
+    assert env.pve.vms[body["vmid"]]["config"]["ipconfig0"] == "ip=10.0.0.60/24,gw=10.0.0.1"
 
 
 def test_a_machine_does_not_collide_with_itself(env, quiet_network):  # noqa: F811
