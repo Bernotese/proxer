@@ -48,7 +48,13 @@ pct() {
       ;;
     listsnapshot) grep -oE '^\[proxer-pre-update-[0-9-]+\]' "$CONF" | tr -d '[]' | sed 's/^/`-> /' ;;
     delsnapshot) sed -i "/^\[$2\]\$/,/^snaptime/d" "$CONF" ;;
-    exec) [[ "$*" == *mountpoint* && "$CT_MOUNTED" == yes ]] ;;
+    exec)
+      if [[ "$*" == *"test -x"* ]]; then # sh -c '...' in the container, whose files are in $WORK/ct
+        bash -c "${5//-x \//-x $WORK/ct/}"
+        return
+      fi
+      [[ "$*" == *mountpoint* && "$CT_MOUNTED" == yes ]]
+      ;;
     *) return 1 ;;
   esac
 }
@@ -92,6 +98,15 @@ out="$(
   proxer_containers
 )"
 check "not the containers it manages" 150 "$out"
+
+echo "A container whose update was cut off still holds Proxer"
+mkdir -p "$WORK/ct/usr/local/bin" "$WORK/ct/opt/proxer/venv/bin"
+holds_proxer; check "an empty one does not" 1 $?
+touch "$WORK/ct/usr/local/bin/proxer-update" && chmod +x "$WORK/ct/usr/local/bin/proxer-update"
+holds_proxer; check "the program is missing" 0 $?
+rm "$WORK/ct/usr/local/bin/proxer-update"
+touch "$WORK/ct/opt/proxer/venv/bin/proxer" && chmod +x "$WORK/ct/opt/proxer/venv/bin/proxer"
+holds_proxer; check "the program is there" 0 $?
 
 echo "A new container: the storage is an lxc.mount.entry line"
 conf
