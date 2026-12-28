@@ -626,6 +626,20 @@ a changing run works on, and drops answers that a run started in between may hav
 result go to the notification event `service`. The checks are kept per source: the machine's own modules, or
 `job:<id>` for the module list of a job. Deleting, destroying or replacing a machine forgets them.
 
+### Documentation (`documentation.py`, `markdown.py`, `pagesecrets.py`)
+`Documentation(...).build()` turns the workspace into Markdown files (path to text) and knows nothing of where they go. What
+stands where comes from `whatruns.py`, what depends on what from `labmap.connections()`, the note "not rolled out" from
+`openchanges.py`. No time and no live state is written, so the same workspace gives the same files.
+
+- **Every value on a page is named in the code.** There is no loop over the fields of a model, so a new field is not
+  published by accident. Module inputs, app values, commands, URLs of steps and webhooks are not read.
+- **Every value goes through `markdown.py`:** `text()` for free text, `name()` for ids, `link()`, `table()`, `front_matter()`,
+  `label()` for the diagram. They escape what Markdown, HTML, Obsidian and Mermaid would act on. File names are valid on every system Obsidian
+  runs on and differ in more than upper and lower case.
+- **Every page is compared with the secret store** (`pagesecrets.py`), also URL, hex, base64 and JSON encoded. A page with a
+  hit is held back, and other pages do not repeat its texts. Free text is compared strictly; an id that happens to be a
+  plain word is not a leak. Without a readable store nothing is given out. The log names the page and never the secret.
+
 ### Watching the connections
 
 `ConnectionMonitor` (`connectionchecks.py`, its own thread, not a run) asks every enabled connection each
@@ -793,6 +807,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/auth/me` | Who the request is: user and role, or token and scope, and the machines it is limited to (`machines`, null = every machine); `approve_deletes` of a token |
 | GET | `/api/what-runs` | Per machine: `apps`, `modules`, `dns`, `proxy`, `nas`, `jobs`, each entry with `by` (the job, app, connection, machine or baseline it is written in; apps and jobs have their own `id` instead); `elsewhere` for what leads to no machine. From the workspace alone. `?machine=` = this one only |
 | GET | `/api/map` | The lab as a map (`labmap.py`): `parts` (nodes, machines, apps, database servers, external services), `connections` between them (`from` needs `to`; `kind` runs-on, database, proxy, dns, nas, backup; `reason`) and `states` per part. The connections come from the workspace alone (`labmap.connections(store)`, always in the same order). The states come from what is known already: the list of Proxmox (kept for 3 seconds; when it does not answer, for 10), the service checks, the connection checks and the last run of an app. No check is started, and what is not known or too old is `none`, never `ok`. `unread`: files that do not load |
+| GET | `/api/documentation` | The homelab as notes for Obsidian (`documentation.py`): `pages` (`path`, `kind`, `id`, `title`; with `?text=true` the `text` too, `?page=` = one page with its text), `folder`, `own_folder`, `held` (pages that are not given out: `path`, `kind`, `id`, `leak`, and the names of the `secrets` if the caller may see them), `unread`. From the workspace alone, not for accounts limited to machines |
+| GET | `/api/documentation/zip` | The same pages as a ZIP. The same workspace gives the same bytes |
 | GET | `/api/needs` | What each function needs (`needs.py`): `state` (ready, partly, missing, unused, unknown), `needs` with their state and where to set them up, `without`, `notes`, `doc`. From the workspace and one look at Proxmox, kept for 15 seconds (`?fresh=true` asks again); other applications are not asked |
 | GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |
 | GET | `/api/machine-groups` | Machine groups and the accounts and tokens they limit (admin) |

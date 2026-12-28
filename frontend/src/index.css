@@ -1616,14 +1616,15 @@ details.tl-body > summary:hover .tl-open { color: var(--text); }
 a.tree-file { text-decoration: none; }
 .doc-split .tree-file { font-family: inherit; }
 .doc-split .tree-dir { font-family: inherit; }
-.doc-page { min-width: 0; scroll-margin-top: var(--sticky-top); outline-offset: -2px; }
+.doc-page { min-width: 0; scroll-margin-top: var(--sticky-top); }
+.doc-page:focus { outline: none; }
 .doc-path { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; margin: 0 0 12px; overflow-wrap: anywhere; }
-.doc-held ul { margin: 6px 0 0; padding-left: 18px; } .doc-held li { overflow-wrap: anywhere; }
+.doc-held a { color: inherit; text-decoration: underline; } .doc-held ul { margin: 6px 0 0; padding-left: 18px; } .doc-held li { overflow-wrap: anywhere; }
 .md { overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
 .md h2 { font-size: var(--fs-xl); margin: 14px 0 10px; } .md h3 { margin: 26px 0 8px; }
 .md .table { width: auto; min-width: min(100%, 420px); } .md .table td { vertical-align: top; }
-.md .table td, .md .table th { overflow-wrap: normal; }
+.md .table td, .md .table th { overflow-wrap: normal; padding-block: 6px; }
 .md ul { margin: 8px 0; padding-left: 20px; }
 .md-callout { background: var(--panel-2); border-radius: var(--r-box); padding: 10px 14px; margin: 10px 0; font-size: var(--fs-sm); }
 .md-callout strong { display: flex; align-items: center; gap: 7px; } .md-callout p { margin: 2px 0 0; color: var(--muted); }

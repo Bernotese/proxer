@@ -300,7 +300,7 @@ class Documentation:
         """Where an entry is written down."""
         kind = {"job": "job", "app": "app", "connection": "service"}.get(by["kind"])
         if (kind, by["id"]) == self.now:
-            return "here"
+            return "" if kind == "job" else "here"  # a job has nothing else on its page
         return self.to(kind, by["id"]) if kind else {"baseline": "the baseline"}.get(by["kind"], "the machine")
 
     # --- parts of a page ---------------------------------------------------------------------------------
