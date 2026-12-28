@@ -1103,7 +1103,9 @@ def test_cli(api, monkeypatch, capsys):
     assert cli.main(["hub", "update", "hello", "tiny", "--replace"]) == 0
     out = capsys.readouterr().out
     assert "hello: now at 1.2.0 (hub)" in out and "tiny: now at 1.2.0 (hub)" in out
-    assert cli.main(["hub", "remove", "hello"]) == 0 and "removed: hello" in capsys.readouterr().out
+    assert cli.main(["hub", "remove", "hello"]) == 0
+    out = capsys.readouterr()  # hello-web needs it: said, not refused
+    assert "removed: hello" in out.out and "warning: the module 'hello-web' needs 'hello'" in out.err
     assert cli.main(["hub", "remove", "hello"]) == 1
 
 

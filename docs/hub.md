@@ -247,7 +247,7 @@ All routes need a login; the ones that change the workspace need write access (`
 | GET | `/api/hub/modules/{id}?version=` | | preview of a version (default: latest), see below |
 | POST | `/api/hub/modules/{id}/install` | `{version?, with_requires?: true}` | `{installed: [{id, version}], commit}`; 409 when the module exists |
 | POST | `/api/hub/modules/{id}/update` | `{version?, mode?: "replace" \| "keep"}` | `{id, version, state, installed: [{id, version}], commit}` (`installed`: requirements the new version brought) |
-| DELETE | `/api/hub/modules/{id}` | | `{removed: id, commit}`; 409 `{detail, used_by: [..]}` while in use; 409 for a module with the state `own` |
+| DELETE | `/api/hub/modules/{id}` | | `{removed: id, commit, warnings}`; 409 `{detail, used_by: [..]}` while in use; 409 for a module with the state `own` |
 | POST | `/api/hub/sets/{id}/install` | `{images?: false, baseline?: false}` | `{installed: [{id, version}], images: [id], baseline: [id], commit}`; what is there already is skipped |
 | GET | `/api/hub/app-sets/{id}?version=` | | preview: `{id, version, source, set, texts: {file: text}, files, compared_with, services, modules: [{id, installed, in_hub}], installed}` |
 | POST | `/api/hub/app-sets/{id}/install` | `{version?, replace?: false}` | `{id, version, commit}`; 409 when that version is there (changed here: `replace` puts the hub's back) |
@@ -375,7 +375,9 @@ belong to the same commit.
 deleted with `DELETE /api/modules/{id}`. It is refused while a machine, a physical host, the
 baseline, a job definition, an image's `vm_defaults` or the set of an app names the module; `used_by` lists them as
 strings: `vm:<name>`, `host:<name>`, `baseline`, `job:<id>`, `image:<id>`, `app:<id>`.
-`DELETE /api/modules/{id}` keeps working and drops the lock entry too.
+A module that another one has in its `requires` can be removed: `warnings` names each module that needs it, the dialog says so
+before, and `proxer hub remove` prints it.
+`DELETE /api/modules/{id}` keeps working, drops the lock entry too and answers with the same `warnings`.
 
 **Other routes:** every item of `GET /api/modules` and `GET /api/modules/{id}` gains
 `"hub": {"state": "hub" | "modified" | "own", "version": "1.0.0" | null, "source": "…" | null, "update": "1.1.0" | null}`.

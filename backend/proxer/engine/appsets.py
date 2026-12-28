@@ -37,6 +37,7 @@ from .modules import (
     Module,
     base_id,
     check_inputs,
+    input_warnings,
     lint,
     make_env,
     render_value,
@@ -253,6 +254,7 @@ class LoadedSet(BaseModel):
     path: str
     spec: AppSet | None = None
     errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)  # keys of a question that nothing reads
 
 
 def secret_name(app_id: str, key: str) -> str:
@@ -277,6 +279,7 @@ def load_set(folder: Path) -> LoadedSet:
     if (out.spec.id, out.spec.version) != (out.id, out.version):
         out.errors.append(f"{SET_FILE} says {out.spec.id} {out.spec.version}, but the folder is {out.id}/{out.version}")
     out.errors += _lint_once(out.spec, folder, before)
+    out.warnings = input_warnings(data.get("ask"), "question", Question)
     return out
 
 

@@ -20,6 +20,7 @@ docs/modules.md for the full reference.
 from __future__ import annotations
 
 import copy
+import difflib
 import hashlib
 import ipaddress
 import json
@@ -35,7 +36,7 @@ from typing import Any, Literal
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError, UndefinedError
 from jinja2.sandbox import ImmutableSandboxedEnvironment, SecurityError
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError, field_validator
 
 from .. import yamlcache
 from ..models import Host
@@ -173,6 +174,12 @@ class Module(BaseModel):
     source: str = "workspace"  # where it was loaded from; always the workspace (modules/<id>/) since the hub
     path: str = ""
     errors: list[str] = Field(default_factory=list)
+    # What is odd in the file but keeps nothing from working. Not a field: a file may have a key of this name
+    _warnings: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def warnings(self) -> list[str]:
+        return self._warnings
 
     @field_validator("version", mode="before")
     @classmethod
@@ -208,6 +215,7 @@ class Module(BaseModel):
         from .explain import Explainer, input_use
 
         d = self.model_dump(exclude={"steps", "handlers", "remove", "path"})
+        d["warnings"] = self.warnings
         d["steps"] = [describe_step(s) for s in self.steps]
         d["step_info"] = [step_info(s) for s in self.steps if isinstance(s, dict)]
         d["remove"] = [describe_step(s) for s in self.remove if isinstance(s, dict)]
@@ -534,6 +542,35 @@ def check_inputs(mod: Module, given: dict[str, Any], secrets_set: set[str] | Non
     return errors
 
 
+def unknown_keys(data: Any, known: Iterable[str], where: str = "") -> list[str]:
+    """A warning per key that nothing reads, with the key that was probably meant. Not an error: the file may be
+    written for a newer Proxer, and it loaded without a word before."""
+    if not isinstance(data, dict):
+        return []
+    known = list(known)
+    out = []
+    for key in data:
+        if key not in known:
+            near = difflib.get_close_matches(str(key), [k for k in known if k not in data], n=1, cutoff=0.75)
+            out.append(f"{where}unknown key '{str(key)[:60]}' is ignored"
+                       + (f": is '{near[0]}' meant?" if near else ""))
+    return out
+
+
+def input_warnings(inputs: Any, what: str = "input", spec: type[Input] = Input) -> list[str]:
+    """``unknown_keys`` of every input of a module, or question of an app set."""
+    return [w for key, given in (inputs.items() if isinstance(inputs, dict) else [])
+            for w in unknown_keys(given, spec.model_fields, f"{what} '{key}': ")]
+
+
+def module_warnings(data: dict) -> list[str]:
+    """What a module.yaml has that Proxer does not read."""
+    ports = data.get("ports")
+    return [*unknown_keys(data, SPEC_ORDER), *input_warnings(data.get("inputs")),
+            *(w for i, p in enumerate(ports if isinstance(ports, list) else [], 1)
+              for w in unknown_keys(p, Port.model_fields, f"port {i}: "))]
+
+
 def load_module(folder: Path, source: str) -> Module:
     meta = folder / "module.yaml"
     try:
@@ -546,6 +583,7 @@ def load_module(folder: Path, source: str) -> Module:
     if mod.id != folder.name:
         mod.errors.append(f"id '{mod.id}' must match the folder name '{folder.name}'")
     mod.errors.extend(lint(mod, folder))
+    mod._warnings = module_warnings(data)
     return mod
 
 

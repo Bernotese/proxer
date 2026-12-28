@@ -675,6 +675,8 @@ def _hub(args: argparse.Namespace) -> int:
                 res = call(c, "DELETE", f"/api/hub/modules/{args.id}")
                 if res:
                     print(f"removed: {res['removed']}")
+                    for w in res["warnings"]:
+                        print(f"warning: {w}", file=sys.stderr)
     except httpx.HTTPError as e:
         print(f"cannot reach Proxer at {url}: {e} (is the service running?)", file=sys.stderr)
         return 1

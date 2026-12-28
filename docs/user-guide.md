@@ -1736,6 +1736,10 @@ The right side shows a live preview, the checks (the same lint as `modules:lint`
 types and parameters, missing templates, unknown handlers, bad patterns), what the module does on a machine and the run order.
 **Save & commit** is only enabled when the module is valid; it writes `modules/<id>/` in the
 workspace and commits it. A module that is still used cannot be removed.
+When only another module needs it, the dialog warns and leaves the choice to you.
+
+A key that Proxer does not know, at the top of the file, in an input or in a port, is ignored. The checks and the page of the
+module show a warning with the key that was probably meant; the module stays valid.
 
 A new module or a duplicate cannot take the id of an existing one; to change a module from the
 hub, open it and use **Edit source**. While you edit the YAML by hand, the other tabs

@@ -175,7 +175,7 @@ export const api = {
   hubUpdate: (id: string, body: { version?: string; mode?: 'replace' | 'keep' } = {}) =>
     req<HubUpdateResult>('POST', `/api/hub/modules/${encodeURIComponent(id)}/update`, body),
   /** 409 while something still names the module: the error carries `usedBy`. */
-  hubRemove: (id: string) => req<{ removed: string; commit: string }>('DELETE', `/api/hub/modules/${encodeURIComponent(id)}`),
+  hubRemove: (id: string) => req<{ removed: string; commit: string; warnings: string[] }>('DELETE', `/api/hub/modules/${encodeURIComponent(id)}`),
   /** `images`: add the set's images too. `baseline`: put its modules into the baseline. */
   hubInstallSet: (id: string, opts: { images?: boolean; baseline?: boolean } = {}) =>
     req<HubInstallResult>('POST', `/api/hub/sets/${encodeURIComponent(id)}/install`, { images: !!opts.images, baseline: !!opts.baseline }),
@@ -206,7 +206,7 @@ export const api = {
   /** ``create``: a new module (or a duplicate); the API answers 409 when the id is taken. */
   saveModule: (id: string, body: ModuleBody, create = false) =>
     req<ModuleDetail>('PUT', `/api/modules/${encodeURIComponent(id)}${create ? '?create=true' : ''}`, body),
-  deleteModule: (id: string) => req<{ ok: boolean; note: string }>('DELETE', `/api/modules/${encodeURIComponent(id)}`),
+  deleteModule: (id: string) => req<{ ok: boolean; note: string; warnings: string[] }>('DELETE', `/api/modules/${encodeURIComponent(id)}`),
   baseline: () => req<{ baseline: Baseline; secrets_set: string[] }>('GET', '/api/baseline'),
   saveBaseline: (b: Baseline) => req<{ baseline: Baseline; secrets_set: string[] }>('PUT', '/api/baseline', b),
   settings: () => req<Settings>('GET', '/api/settings'),

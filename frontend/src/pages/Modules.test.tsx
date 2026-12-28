@@ -6,7 +6,7 @@ import type { Me, Module } from '../types'
 import { workspaceModule } from './hubFixtures'
 import Modules from './Modules'
 
-const calls = vi.hoisted(() => ({ modules: vi.fn(), baseline: vi.fn(), machines: vi.fn(), variables: vi.fn(), module: vi.fn(), usage: vi.fn(), hub: vi.fn() }))
+const calls = vi.hoisted(() => ({ modules: vi.fn(), baseline: vi.fn(), machines: vi.fn(), variables: vi.fn(), module: vi.fn(), usage: vi.fn(), hub: vi.fn(), integrationTypes: vi.fn() }))
 vi.mock('../api', () => ({ api: calls, ApiError: class extends Error {} }))
 
 const me: Me = { kind: 'user', name: 'ops', role: 'operator', scope: 'write', admin: false }
@@ -68,5 +68,22 @@ describe('modules overview', () => {
     const line = document.querySelector('.card.baseline')!
     expect(line.querySelector('a.chip')?.getAttribute('href')).toBe('#/modules/ufw')
     expect(line.textContent).toContain('Not on: pi.')
+  })
+})
+
+describe('the page of a module', () => {
+  it('shows the keys of its file that nothing reads, and does not call it invalid', async () => {
+    const warning = "unknown key 'require' is ignored: is 'requires' meant?"
+    const odd = { ...mod('odd', { warnings: [warning] }), yaml: '', files: [], spec: {}, templates: {}, static_files: {} }
+    calls.modules.mockResolvedValue([odd])
+    calls.module.mockResolvedValue(odd)
+    calls.usage.mockResolvedValue({ uses: [], used_by: [] })
+    calls.machines.mockResolvedValue([])
+    calls.hub.mockResolvedValue({ sources: [] })
+    calls.integrationTypes.mockResolvedValue([])
+    calls.variables.mockRejectedValue(new Error('not asked here'))
+    await act(async () => root.render(<MeContext.Provider value={me}><Modules selected="odd" /></MeContext.Provider>))
+    expect(document.querySelector('.warn')?.textContent).toBe(warning)
+    expect(document.querySelector('.error')).toBeNull()
   })
 })

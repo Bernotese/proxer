@@ -462,6 +462,7 @@ export function RemoveModuleDialog({ m, onClose, onRemoved }: { m: Module; onClo
   // jobs, images and modules that name it: the list of a hub module's API answer has them too, this one is there first
   const [refs, setRefs] = useState<UsageRef[]>([])
   useEffect(() => { api.usage('module', m.id).then((u) => setRefs(u.used_by.filter((r) => !['vm', 'host', 'baseline'].includes(r.kind)))).catch(() => { /* the removal does not depend on it */ }) }, [m.id])
+  const needing = refs.filter((r) => r.kind === 'module')
   const kindOf = (n: string) => machines.find((x) => x.name === n)?.kind ?? 'vm'
   const known = [...(m.in_baseline ? ['baseline'] : []), ...m.used_by.map((n) => `${kindOf(n)}:${n}`)]
   const blocked = (usedBy ?? (known.length ? known : null))?.map(moduleUse) ?? null
@@ -494,6 +495,7 @@ export function RemoveModuleDialog({ m, onClose, onRemoved }: { m: Module; onClo
       </> : <>
         <p>Remove <strong>{m.name}</strong> (<code>{m.id}</code>) from the workspace? {refs.length ? 'No machine uses it, but it is still named here:' : 'Nothing uses it.'}</p>
         {refs.length > 0 && <ul className="hub-used">{refs.map((r) => <li key={`${r.kind}:${r.id}`}><a className="accent" href={usageHref(r)}>{usageLabel(r)}</a>{r.how.length > 0 && <span className="muted">{r.how.join(', ')}</span>}</li>)}</ul>}
+        {needing.length > 0 && <div className="warn small">{needing.length === 1 ? 'A module needs' : `${needing.length} modules need`} {m.name}: a machine with {needing.map((r) => r.id).join(' or ')} lacks what it builds on until {m.name} is back.</div>}
         <p className="muted small">{state === 'hub' ? 'It stays in the hub and can be installed again.'
           : state === 'modified' ? 'Your changes to it go away with it (they stay in the git history). The hub\'s version can be installed again.'
             : 'It is a module of your own: it exists only in this workspace and its git history.'} Machines are not touched: what the module set up on them stays.</p>

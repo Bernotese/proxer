@@ -319,7 +319,7 @@ and, step by step, in its [AGENTS.md](https://github.com/Bernotese/proxer-hub/bl
 | GET | `/api/hub/app-sets/{id}[?version=]` | one version of the hub before it is installed |
 | POST | `/api/hub/app-sets/{id}/install` `{version?, replace?}` | write it into the workspace; 409 when it is there |
 | GET | `/api/app-sets`, `/api/app-sets/{id}[?version=]` | every version with the apps on it; one with questions and files |
-| POST | `/api/app-sets/check` `{yaml \| spec, files}` | is it written correctly; saves nothing |
+| POST | `/api/app-sets/check` `{yaml \| spec, files}` | is it written correctly; saves nothing. A key of a question that nothing reads is in `warnings` |
 | PUT | `/api/app-sets/{id}[?create=true]` | the same body; writes the version named in it |
 | DELETE | `/api/app-sets/{id}?version=` | 409 while an app uses it |
 | POST | `/api/app-sets/running` `{machine}` | what runs in Docker on a machine |

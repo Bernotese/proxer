@@ -508,6 +508,48 @@ MOD = {
 }
 
 
+def test_a_key_of_a_module_that_nothing_reads_is_a_warning(env):
+    c = env
+    text = """id: odd
+name: Odd
+require: [docker]
+warnings: 5
+"on": true
+ports: [{port: 80, lable: Web}]
+inputs:
+  greeting: {type: string, helpp: What it says}
+steps:
+  - directory: {path: /opt/odd}
+"""
+    said = ["unknown key 'require' is ignored: is 'requires' meant?", "unknown key 'warnings' is ignored",
+            "unknown key 'on' is ignored", "input 'greeting': unknown key 'helpp' is ignored: is 'help' meant?",
+            "port 1: unknown key 'lable' is ignored: is 'label' meant?"]
+    r = c.post("/api/modules/validate", json={"yaml": text}).json()
+    assert r["ok"] and r["parsed"] and r["errors"] == [] and r["warnings"] == said
+    r = c.put("/api/modules/odd", json={"yaml": text})  # valid as before: saved, listed and usable
+    assert r.status_code == 200 and r.json()["warnings"] == said and "warnings" not in r.json()["spec"]
+    assert next(m for m in c.get("/api/modules").json() if m["id"] == "odd")["warnings"] == said
+    clean = c.post("/api/modules/validate", json={"spec": {**MOD, "steps": []}}).json()
+    assert clean["warnings"] == []
+
+
+def test_every_key_of_a_module_is_a_known_one():
+    from proxer.engine.modules import SPEC_ORDER, Module
+
+    assert set(Module(id="a", name="a").spec()) == set(SPEC_ORDER)
+
+
+def test_deleting_a_module_another_one_needs_warns(env):
+    c = env
+    top = {"id": "top", "name": "Top", "requires": ["base"]}
+    for spec in ({"id": "base", "name": "Base"}, top):
+        assert c.put(f"/api/modules/{spec['id']}", json={"spec": spec}).status_code == 200
+    assert c.delete("/api/modules/top").json()["warnings"] == []
+    assert c.put("/api/modules/top", json={"spec": top}).status_code == 200
+    r = c.delete("/api/modules/base")
+    assert r.status_code == 200 and len(r.json()["warnings"]) == 1 and "'top' needs 'base'" in r.json()["warnings"][0]
+
+
 def test_module_crud_from_the_ui(env):
     c = env
     types = c.get("/api/step-types").json()

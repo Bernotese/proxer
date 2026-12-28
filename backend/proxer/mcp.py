@@ -407,7 +407,8 @@ TOOLS: list[Tool] = [
          body=lambda a: {k: a[k] for k in ("version", "mode") if a.get(k) is not None},
          sample="/api/hub/modules/x/update", read_only=False, destructive=True),
     Tool("hub_remove", "Remove a module from the workspace. Refused while a machine, a physical host, the baseline, a "
-                       "job definition, an image's defaults or the set of an app uses it (the answer lists them).",
+                       "job definition, an image's defaults or the set of an app uses it (the answer lists them). "
+                       "`warnings` names the modules that need it: tell the user.",
          "DELETE", lambda a: f"/api/hub/modules/{_q(a['id'])}", {"id": S}, ["id"],
          sample="/api/hub/modules/x", read_only=False, destructive=True),
     # --- apps -----------------------------------------------------------------------------------
@@ -456,7 +457,8 @@ TOOLS: list[Tool] = [
     Tool("get_app_set", "One app set: its questions (set.ask), modules, files and versions.",
          "GET", lambda a: f"/api/app-sets/{_q(a['id'])}", {"id": S, "version": S}, ["id"], query=_pick("version"),
          sample="/api/app-sets/x"),
-    Tool("check_app_set", "Check a set you wrote; saves nothing. guide('apps') has the format.",
+    Tool("check_app_set", "Check a set you wrote; saves nothing. `warnings`: keys nothing reads, mostly typing errors. "
+                          "guide('apps') has the format.",
          "POST", lambda a: "/api/app-sets/check", {"yaml": S, "spec": OBJ, "files": OBJ},
          body=_pick("yaml", "spec", "files"), sample="/api/app-sets/check"),
     Tool("save_app_set", "Write a version of a set (sets/<id>/<version>/, committed): set.yaml as yaml text or as "
@@ -1097,8 +1099,8 @@ TOOLS: list[Tool] = [
          body=_pick("spec", "yaml", "templates", "files"), query=_create, sample="/api/modules/x",
          read_only=False, destructive=True),
     Tool("delete_module", "Remove a module written in this workspace. Refused while a machine uses it. A module "
-                          "from the hub is removed with hub_remove.", "DELETE",
-         lambda a: f"/api/modules/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/modules/x", read_only=False,
+                          "from the hub is removed with hub_remove. `warnings` names the modules that need it.",
+         "DELETE", lambda a: f"/api/modules/{_q(a['id'])}", {"id": S}, ["id"], sample="/api/modules/x", read_only=False,
          destructive=True),
     Tool("hub_refresh", "Fetch the index of every hub source now (network), then return the catalog like hub_list.",
          "POST", lambda a: "/api/hub/refresh", body=lambda a: None, sample="/api/hub/refresh"),

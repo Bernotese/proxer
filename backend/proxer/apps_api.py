@@ -736,7 +736,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     def set_out(s: LoadedSet, full: bool = False) -> dict[str, Any]:
         used = sorted(a.id for a in store.list_apps() if (a.set, a.version) == (s.id, s.version))
         state = hub.app_set_state(s.id, s.version)
-        out: dict[str, Any] = {"id": s.id, "version": s.version, "errors": s.errors, "used_by": used,
+        out: dict[str, Any] = {"id": s.id, "version": s.version, "errors": s.errors, "warnings": s.warnings,
+                               "used_by": used,
                                "state": state["state"] if state else "own",
                                **{k: getattr(s.spec, k) if s.spec else "" for k in (
                                    "name", "description", "category", "icon", "homepage", "min_proxer")}}
@@ -790,10 +791,10 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
 
     @app.post("/api/app-sets/check")
     def check_set(body: SetIn) -> dict:
-        """Whether a set is written correctly. Saves nothing."""
+        """Whether a set is written correctly. Saves nothing. ``warnings``: keys of a question that nothing reads."""
         found, _ = checked(body)
         return {"ok": not found.errors, "id": found.id, "version": found.version, "errors": found.errors,
-                "set": found.spec.model_dump(mode="json") if found.spec else None}
+                "warnings": found.warnings, "set": found.spec.model_dump(mode="json") if found.spec else None}
 
     # --- a set of your own ------------------------------------------------------------------------------
     def ask_machine(name: str, request: Request, ask: Callable[[Any], Any]) -> Any:
