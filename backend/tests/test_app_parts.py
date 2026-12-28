@@ -331,3 +331,18 @@ def test_take_over_switches_on_what_is_there(c):
     p = preview(c, dhcp=False)
     assert p["ok"] and [m["module"] for m in p["takes_over"]["modules"]] == ["core"]
     assert "range" not in p["app"]["values"]
+
+
+def test_the_preview_shows_a_module_next_to_the_others_of_the_app(c):
+    who = "{{ 'both' if 'dns' in vm.machine_modules and 'dns' in vm.all_modules else 'alone' }}"
+    module(c, "core", checks=[{"name": "Who", "command": f"echo {who}"}])
+
+    def core(**values):
+        r = c.post("/api/apps/preview", json=APP | {"values": values})
+        return next(m["steps"][-1] for m in r.json()["modules"] if m["module"] == "core")
+
+    assert "echo both" in core() and "echo alone" in core(dns=False)
+    assert c.post("/api/apps", json={"app": APP}).status_code == 201
+    assert "echo alone" in core(dns=False)  # saved with it, but not installed yet
+    _job(c, "app-install", "net")
+    assert "echo alone" in core(dns=False)  # on the machine now, and about to leave it
