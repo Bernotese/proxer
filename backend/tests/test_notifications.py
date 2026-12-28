@@ -364,7 +364,7 @@ def test_drift_message_only_when_new(env):  # noqa: F811
     assert check() == 1
     assert got[0][2]["title"] == "New drift on 1 machine" and "web01: cores" in got[0][2]["message"]
     assert "7" not in got[0][2]["message"]  # names and counts, no values
-    assert got[0][2]["click"] == "https://proxer.lab/#/drift/web01"
+    assert got[0][2]["click"] == "https://proxer.lab/#/rollout/~drift/web01"
     assert check() == 1
     c.pve.vms[vmid]["config"]["cores"] = 2
     assert check() == 1
@@ -430,7 +430,7 @@ def test_physical_hosts(env, monkeypatch):  # noqa: F811
     c.main.notifier.flush()
     news = [b for _, _, b in got if b["title"] == "New drift on 1 machine"]
     assert len(news) == 1 and news[0]["message"].startswith("pi: motd") and \
-        news[0]["click"] == "https://proxer.lab/#/drift/pi"
+        news[0]["click"] == "https://proxer.lab/#/rollout/~drift/pi"
 
     got.clear()
     guest_conn.run = lambda script, timeout=900: Result(255, "", "No route to host")
@@ -443,7 +443,7 @@ def test_drift_links():
     def path(*vms):
         return drift_message([guest(v, "x") for v in vms], 1).path
 
-    assert path("pi") == "drift/pi" and path("pi", "web") == "drift"
+    assert path("pi") == "rollout/~drift/pi" and path("pi", "web") == "rollout/~drift"
 
 
 # --- webhook ------------------------------------------------------------------------------------------

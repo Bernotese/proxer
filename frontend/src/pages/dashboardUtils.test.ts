@@ -110,7 +110,7 @@ describe('attention', () => {
   })
   it('asks for the deletions this account may decide on, and only for those', () => {
     const del = (id: string, can_decide = true) => ({ id, status: 'waiting' as const, title: `Destroy ${id} on Proxmox`, lines: [], notes: [], request: '', token: 'agent', created: NOW, expires: NOW + 60, decided: null, decided_by: null, run: null, error: null, can_decide })
-    expect(attention(data({ deletions: [del('web'), del('db', false)] }), NOW)).toEqual([expect.objectContaining({ key: 'deletions', text: 'Waits for you: Destroy web on Proxmox', href: '#/deletions' })])
+    expect(attention(data({ deletions: [del('web'), del('db', false)] }), NOW)).toEqual([expect.objectContaining({ key: 'deletions', text: 'Waits for you: Destroy web on Proxmox', href: '#/rollout/~deletions' })])
     expect(attention(data({ deletions: [del('web'), del('db')] }), NOW)[0].text).toBe('2 deletions wait for your approval')
     expect(attention(data({ deletions: [del('db', false)] }), NOW)).toEqual([])
   })
@@ -149,7 +149,7 @@ describe('attention', () => {
     expect(by.security).toMatchObject({ text: '2 security updates pending', detail: 'a', href: '#/updates' })
     expect(by.updates).toMatchObject({ text: '1 update pending', detail: 'b' })
     expect(by['cert-web'].text).toBe('Certificate web expires in 6 days')
-    expect(by.drift).toMatchObject({ text: '3 differences between spec and reality', detail: 'a, b', href: '#/drift' })
+    expect(by.drift).toMatchObject({ text: '3 differences between spec and reality', detail: 'a, b', href: '#/rollout/~drift' })
   })
 })
 

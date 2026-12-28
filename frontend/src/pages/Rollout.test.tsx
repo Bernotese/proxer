@@ -12,7 +12,7 @@ const hosts = vi.fn<() => Promise<{ hosts: unknown[] }>>()
 vi.mock('../api', () => ({
   api: {
     rollout: (vm?: string) => rollout(vm), startJob: (...a: Parameters<typeof startJob>) => startJob(...a),
-    vms: () => vms(), hosts: () => hosts(),
+    vms: () => vms(), hosts: () => hosts(), deletions: () => Promise.resolve([]),
   },
 }))
 const role = { me: null, canWrite: true, can: (() => true) as (machine?: unknown) => boolean, limited: false, admin: true, role: 'admin' }

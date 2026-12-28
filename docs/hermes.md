@@ -80,7 +80,7 @@ these lines to the rules of step 4:
 
 > [!NOTE]
 > Proxer before 0.21.0 does not have this, and the rules of [step 4](#4-connection-and-rules) are what asks you. Your version
-> has it when **Activity > Deletions** is there.
+> has it when the page of a token (**Settings > Users**) offers *Deletions need approval*.
 
 Proxer can hold back deletions itself: a token whose
 [deletions need approval](user-guide.md#deletions-that-need-your-approval) creates and changes on its own, and what it deletes waits
@@ -104,7 +104,7 @@ first that `whoami` says `approve_deletes: true`; without it nothing would ask a
 ```
 
 Set **Settings > This Proxer > Public URL** to the address you open Proxer with, for example `https://192.168.1.20:8443`. The agent
-and the messages can then give you a link to the page; without it the agent only says *Activity > Deletions*.
+and the messages can then give you a link to the page; without it the agent only says *Machines > Rollout > Deletions*.
 
 Turn on *Deletion waits for approval* in a [notification channel](user-guide.md#notifications) to hear of it on your phone.
 

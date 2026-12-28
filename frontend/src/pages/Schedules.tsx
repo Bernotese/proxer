@@ -3,6 +3,7 @@ import { seen } from '../answers'
 import { api } from '../api'
 import DocsLink from '../components/DocsLink'
 import { Badge, Card, ErrorBox } from '../components/ui'
+import { CheckViews } from '../components/Views'
 import { Icon } from '../components/icons'
 import { go } from '../router'
 import { useRole } from '../me'
@@ -33,7 +34,8 @@ export default function Schedules() {
           <h1>Schedules</h1>
           <p className="muted">When runs start by themselves, next one first. <DocsLink to="schedules" /></p>
         </div>
-        {canWrite && <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button>}
+        <div className="row gap wrap"><CheckViews at="checks/schedules" />
+          {canWrite && <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button>}</div>
       </header>
       <ErrorBox error={error} />
       <Card>

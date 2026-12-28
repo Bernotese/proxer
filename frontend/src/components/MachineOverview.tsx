@@ -129,7 +129,7 @@ export function WhatHappens({ name, kind, row, failed, appliance }: { name: stri
   const last = backupText(backups?.machines.find((b) => b.name === name), backups)
   const rollsOut = jobs.some((j) => j.enabled && j.schedules.length > 0 && j.actions.some((a) => SOFTWARE.includes(a)))
   return (
-    <Card title="What happens when" actions={<a className="dash-more" href="#/schedules">Schedules<Icon name="right" size={14} /></a>}>
+    <Card title="What happens when" actions={<a className="dash-more" href="#/checks/schedules">Schedules<Icon name="right" size={14} /></a>}>
       {!row && !failed ? <p className="muted small" role="status">Reading…</p> : (
         <ul className="mo-list">
           {!rollsOut && !appliance && <Row look={['play', 'teal']} title="Rollout">Only when you start one. No schedule changes this machine.</Row>}

@@ -5,6 +5,7 @@ import { seen } from '../answers'
 import { api } from '../api'
 import Drafts from '../components/Drafts'
 import ForeignMachines, { Leftovers } from '../components/ForeignMachines'
+import { DeletionsWait } from '../components/Views'
 import GoodToKnow from '../components/GoodToKnow'
 import { ErrorBox, Led } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -214,6 +215,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
           </div>
         </section>
       )}
+      <DeletionsWait />
       <Drafts kind="machine" />
       {groups.map(([node, list]) => (
         <section key={node} className="mlist" aria-label={node ? `Node ${node}` : 'Machines'}>
@@ -267,7 +269,7 @@ function MachineRow({ m, mods, backups, checking, entries, ticked, onTick, onSpe
         {(!m.own || checking || (m.own.state !== 'new' && !(m.kind === 'host' && m.own.state === 'no_access'))) && <span className={`mrow-state${m.own && m.tone === 'ok' ? '' : ` ${m.tone}`}`}><Led tone={checking ? 'busy' : m.tone} />
           <span>{checking ? 'checking…' : m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span>}
         {m.error && !m.own?.reason && <span className="sub-line wrap">{m.error}</span>}
-        {m.drift > 0 && <a className="badge drift" href={`#/drift/${encodeURIComponent(m.name)}`} title="Differences between spec and reality: see them and decide">{m.drift} drift</a>}
+        {m.drift > 0 && <a className="badge drift" href={`#/rollout/~drift/${encodeURIComponent(m.name)}`} title="Differences between spec and reality: see them and decide">{m.drift} drift</a>}
         <UpdateBadges report={m.report} />
       </div>
       <div className="mrow-net">

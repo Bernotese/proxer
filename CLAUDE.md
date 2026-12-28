@@ -194,7 +194,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
                          src/types.ts mirrors the Pydantic models
   src/nav.ts             The areas of the side bar and their pages (tabs); components/Navigation.tsx draws them. A new page
-                         = a line there
+                         = a line there, an address that
+                         moves = a line in MOVED; components/Views.tsx: the switch between the sides of one page
   src/lazyPages.tsx      Every page is a file of its own, loaded when it is opened or when the browser is idle. A new page = a line there
   src/answers.ts         The last answers of the lists: `seen(url)` is what a page starts with, forgotten with every write
   src/motion.ts          The sliding marker of tabs and side bar, the fade of a new page
@@ -215,8 +216,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
-  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, Documentation, VmList (`#/machines`: VMs, containers and hosts), LabMap (`#/map`), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
-                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Deletions, Drift, Modules + ModuleEditor + Hub, Secrets,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, Documentation, VmList (`#/machines`: VMs, containers and hosts), LabMap + WhatRuns (`#/map`, `#/map/list`), VmEditor, HostEditor (+ Host*), Rollout + Drift + Deletions, Checks + Schedules,
+                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= External services) + PickService + IntegrationEditor, Variables, CodeBrowser,
                          HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login
   src/workspacePaths.ts  From a file of the workspace to the page that edits it (the links of History and Code)

@@ -1401,7 +1401,7 @@ The page itself is the plan: it is read-only until you click the run button. Whi
 not reachable or the plan has an error, the run button of the actions that touch Proxmox
 (deploy, apply) is disabled and the page says why; **Software only** and the checks still work. The run's own
 page shows the same stage line and lights each stage as the run gets there. **Check drift** is also a
-button on the page Drift. The API behind the page is `GET /api/rollout[?vm=NAME]`.
+button under **Drift**, the second side of this page. The API behind the page is `GET /api/rollout[?vm=NAME]`.
 
 #### Does it fit?
 
@@ -1594,7 +1594,7 @@ the plan lists it as `destroy` like any other VM that left the spec.
 
 ### What runs where
 
-**Overview > What runs where** shows every machine with all that Proxer puts on it or points at it, and where each part is
+**Overview > Map > What runs where** (`#/map/list`) shows every machine with all that Proxer puts on it or points at it, and where each part is
 written down, so you know which job to open when you want to change it:
 
 | Part | What is listed | Where it can come from |
@@ -1616,6 +1616,8 @@ stands below. The same list is `GET /api/what-runs` (`?machine=` for one of them
 `GET /api/backups`.
 
 ### What depends on a machine, module or job
+
+The page of a module names the machines it is on right under its title.
 
 The pages of a machine, a module and a job have a card **References** with two linked lists. **Used by**:
 which jobs reach a machine (by name, by tag or because they run on every machine), which DNS and proxy
@@ -1693,7 +1695,7 @@ listed as skipped with the reason. The result is kept in `.proxer/updates.json` 
 
 This starts an `upgrade` run, which checks the machine again at the end. To update on a
 schedule, create a job with an `upgrade` step and a cron schedule (see
-[section 9](#9-jobs-pipelines-runs-and-history)); the Schedules page only lists schedules. An
+[section 9](#9-jobs-pipelines-runs-and-history)); **Checks > Schedules** only lists schedules. An
 automatic update check runs once a day on a new installation (an instance that exists keeps
 what it had, which is off unless it was switched on; the Updates page says so). Change it under **Activity > [Checks](#10-checks-and-schedules)**
 (see [below](#known-vulnerabilities)) or schedule a job with an `updates` step.
@@ -2607,7 +2609,7 @@ A drift check compares two things:
   a real check (plain commands without `creates`/`unless`/`onlyif`, and restarts) are left out.
 
 It runs every 15 minutes (change it under Activity > Checks) and on **Check drift**. Results appear in
-the page **Machines > Drift** and as a badge on each machine, which leads to its differences (`#/drift/<name>`).
+**Machines > Rollout > Drift** and as a badge on each machine, which leads to its differences (`#/rollout/~drift/<name>`).
 
 For each item you can:
 
@@ -3080,7 +3082,7 @@ uses it. It only reads.
 
 ### Schedules
 
-The **Schedules** page is the timetable of all runs that start by themselves, jobs and image rebuilds
+**Activity > Checks > Schedules** (`#/checks/schedules`) is the timetable of all runs that start by themselves, jobs and image rebuilds
 included. It lists every cron trigger, next run first, with its last run and result (and, for a run that failed to start or was missed, the reason). The page is a read-only list;
 schedules are edited where they belong:
 
@@ -3266,9 +3268,9 @@ Logging out ends the session on the server too: a copied session cookie stops wo
 A token can have the property **Deletions need approval**. It then creates and changes on its own, but what deletes is
 kept until a person approves it. That is meant for AI agents.
 
-**Where you decide:** **Activity > Deletions** (`#/deletions`). **Approve and delete** asks once more with the list of what goes. The tab is there from the first request on; before
-that the search and the link on the token card lead to the page. A waiting request is also shown under *What needs you* on the
-overview, and a [notification channel](#notifications) can tell you (*Deletion waits for approval*). The page
+**Where you decide:** **Machines > Rollout > Deletions** (`#/rollout/~deletions`). **Approve and delete** asks once more with the list of what goes. The switch to it is there from the first request on; before
+that the search and the link on the token card lead to it. A waiting request is also shown on the pages Machines and Rollout, under
+*What needs you* on the overview, and a [notification channel](#notifications) can tell you (*Deletion waits for approval*). The page
 shows what goes, which disks or data are lost, which token asked and when the request ends.
 
 - **Approve and delete** sends exactly the stored request, once, with the rights of its token.
@@ -3304,7 +3306,7 @@ Such a token cannot change accounts, tokens, machine groups or the login provide
 itself a token without the property.
 
 **For scripts:** the answer is `202` with `status: waiting_for_approval`, an `id` and the `page`: a link when
-**Settings > This Proxer > Public URL** is set, otherwise just *Activity > Deletions*. Nothing has been deleted then.
+**Settings > This Proxer > Public URL** is set, otherwise just *Machines > Rollout > Deletions*. Nothing has been deleted then.
 `GET /api/deletions/{id}` has the decision: `waiting`, `running`, `done` (with the `run` it started), `failed`, `rejected`,
 `expired` or `changed`. An apply that has nothing to delete answers `409`: send it with `delete: false`, or without
 `allow_destroy` and `allow_replace`. At most 20 requests of a token wait at a time.

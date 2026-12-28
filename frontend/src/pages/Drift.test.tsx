@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { DriftItem } from '../types'
 import Drift from './Drift'
 
-const calls = vi.hoisted(() => ({ drift: vi.fn(), machines: vi.fn() }))
+const calls = vi.hoisted(() => ({ drift: vi.fn(), machines: vi.fn(), deletions: () => Promise.resolve([]) }))
 vi.mock('../api', () => ({ api: calls }))
 vi.mock('../components/GoodToKnow', () => ({ default: () => null }))
 vi.mock('../me', () => ({ useRole: () => ({ can: () => true, canWrite: true, admin: true, limited: false }) }))
