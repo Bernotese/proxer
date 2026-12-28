@@ -176,7 +176,7 @@ export default function AppForm({ set: setId, id, version, draft: draftId }: { s
   // a machine that is made together with the app
   const [vm, setVm] = useState<VM | null>(null)
   const [opened, setOpened] = useState<Draft | null>(null)
-  const draft = useDraft('app', isNew && spec ? { ...spec, new_machine: vm } : null, dirty, opened)
+  const draft = useDraft('app', isNew && canWrite && spec ? { ...spec, new_machine: vm } : null, dirty, opened)
   const leave = useDirtyGuard(dirty && !(isNew && draft.state === 'saved'))
   // what the choice "a new machine" needs: only for who may make one
   const [parts, setParts] = useState<{ settings: Settings; images: ImageOut[]; baseline: Baseline | null; catalog: Module[] } | null>(null)
@@ -333,7 +333,7 @@ export default function AppForm({ set: setId, id, version, draft: draftId }: { s
                   options={[...offers.machines.map((m) => ({ key: m.machine, value: m.machine, ok: true,
                     label: <><strong>{m.machine}</strong> {!m.fits && <Badge tone="warn">too small</Badge>}</>,
                     notes: [m.fits && [m.docker && `Docker ${m.docker}`, m.free_gb != null && `${m.free_gb} GB free`, m.memory_free_mb != null && `${(m.memory_free_mb / 1024).toFixed(1)} GB of memory free`].filter(Boolean).join(', '), ...m.notes].filter((n): n is string => !!n) })),
-                  ...(canWrite ? [{ key: NEW, value: NEW, ok: !!parts, label: <strong>A new machine</strong>, notes: [size ? `Proxer creates it: ${size.cores} cores, ${size.memory_mb / 1024} GB of memory, ${size.root_gb} GB of disk` : 'Proxer creates it'] }] : [])]} />}
+                  ...(canWrite ? [{ key: NEW, value: NEW, ok: !!parts, label: <strong>A new machine</strong>, notes: [size ? `Proxer creates it. The app needs at least ${size.cores} vCPU, ${size.memory_mb / 1024} GB of memory and ${size.root_gb} GB of disk` : 'Proxer creates it'] }] : [])]} />}
                 {vm && parts && <NewMachineFields vm={vm} images={parts.images} settings={parts.settings} onChange={(next) => (next.name === vm.name ? (setVm(next), setDirty(true)) : place(next, next.name))} />}
                 {offers?.machines.length === 0 && !canWrite && <p>There is no machine yet that could run it.</p>}
                 <div className="row gap center wrap">

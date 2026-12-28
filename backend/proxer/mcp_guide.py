@@ -66,7 +66,7 @@ New VM
 5. rollout_preview(vm=name), then start_job('deploy', name) and get_job(id, wait=50).
    deploy = apply (build or change the VM on Proxmox) + configure (run the modules on the guest).
 6. status shows power state and address; get_vm_status(name) for one machine.
-An image that was never built has no template: start_job('image-build', image id) first.
+An image that was never built is built by the deploy itself, which takes minutes longer.
 
 New LXC container: the same steps with `type: container` in the spec. `image` is an id from
 list_container_templates (not from list_images; nothing has to be built), further disks go into

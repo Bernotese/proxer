@@ -480,7 +480,8 @@ images: {ghcr.io/example/notes: v1.2.0}   # optional: image versions newer than 
 ```
 
 The app's modules come from the template on every run: do not add them to the machine. Shared modules (docker) belong
-into its list; the API adds them. See `POST /api/apps/preview`. `address` gives the app a DNS record and a proxy host with the next `app-install`: do not write them
+into its list; the API adds them. See `POST /api/apps/preview`. An app with
+a machine of its own: add `new_machine` (a VM spec) to the body, `app-install` makes both. `address` gives the app a DNS record and a proxy host with the next `app-install`: do not write them
 into the connections. Through the API `certificate: new` has one issued. Runs: `app-install` and `app-remove` (target = app id). Deleting the file only makes Proxer
 forget the app.
 Modules the machine has already: `takes_over` in the preview, then `POST /api/apps` with `take_over_modules: true` and

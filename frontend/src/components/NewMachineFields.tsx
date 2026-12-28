@@ -26,6 +26,7 @@ export default function NewMachineFields({ vm, images, settings, onChange }: { v
   const [subnets, setSubnets] = useState<SubnetOut[]>([])
   useEffect(() => { api.subnets().then((r) => setSubnets(r.subnets.filter((s) => s.ranges.length > 0))).catch(() => {}) }, [])
   const { missing } = imageOf(vm, images, settings)
+  // not held at a size that works while it is typed: 16 begins with 1
   const number = (v: string, least: number) => Math.max(least, Math.round(Number(v)) || least)
   return (
     <fieldset className="new-machine" aria-label="The new machine">
@@ -42,7 +43,7 @@ export default function NewMachineFields({ vm, images, settings, onChange }: { v
       <div className="app-trio">
         <Field label="Cores"><input type="number" min={1} max={512} value={vm.cores} onChange={(e) => onChange({ ...vm, cores: number(e.target.value, 1) })} /></Field>
         <Field label="Memory (GB)"><input type="number" min={0.5} step={0.5} value={vm.memory_mb / 1024} onChange={(e) => onChange({ ...vm, memory_mb: Math.max(256, Math.round((Number(e.target.value) || 0.5) * 1024)) })} /></Field>
-        <Field label="Disk (GB)"><input type="number" min={4} value={vm.disk.size_gb} onChange={(e) => onChange({ ...vm, disk: { ...vm.disk, size_gb: number(e.target.value, 4) } })} /></Field>
+        <Field label="Disk (GB)"><input type="number" min={4} value={vm.disk.size_gb} onChange={(e) => onChange({ ...vm, disk: { ...vm.disk, size_gb: number(e.target.value, 1) } })} /></Field>
       </div>
       {subnets.length > 0 && <Field label="Its address">
         <select value={vm.networks[0]?.subnet ?? ''} onChange={(e) => onChange({ ...vm, networks: [e.target.value ? { mode: 'static', subnet: e.target.value } : { mode: 'dhcp' }] })}>

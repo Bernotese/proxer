@@ -260,7 +260,7 @@ finished system such as Home Assistant OS) is not offered as the image new machi
 default image in the settings.
 
 Until the first machine exists, the overview keeps the way as a list that is ticked off: **Add an OS image**,
-**Build it once**, **Create the first machine**, with the next step as a link. The page of an image build that
+**Create the first machine**, **Roll it out**, with the next step as a link. The page of an image build that
 succeeded also leads on to the new machine.
 
 <picture>
@@ -826,7 +826,9 @@ the CPU type `host`, for the app *AI host*), and `home-assistant-os`, which is a
 
 ### Build an image
 
-**Images > Build now** (or `proxer image build ubuntu-24.04` in the container). The run:
+A rollout that creates a machine from an image that is not built yet builds it first; when that fails, the machine is not
+created and the run says why. **Images > Build now** (or `proxer image build ubuntu-24.04` in the container) does it
+beforehand, or again. The run:
 
 1. reads the checksum from the image's `SHA256SUMS` or `SHA512SUMS` file,
 2. downloads the image into `proxer:import/` and verifies it (skipped if the same file is already
@@ -1023,6 +1025,16 @@ blueprint together with the plan: what a rollout would do on Proxmox. For a new 
 **Save & commit**. A field the API refuses (an address without its prefix, for example) is named in
 the preview and on top of the page; nothing is saved until it is fixed. A size card never shrinks the
 disk of a machine that exists: it says "keeps its N GB disk" and changes cores and memory only.
+
+The last step begins with **This will be created**: the image when it has to be built first, the machine with its size and
+disks, the network, the users and what the baseline and the modules bring. An image that is not built yet stops nothing:
+the form says so at the field, and the rollout [builds it first](#build-an-image).
+
+**Drafts.** What you type is kept as a draft on the server a moment later, so you can leave the page, reload it or go on in another
+browser. The list of machines has unfinished ones under **Drafts**; **Discard draft** throws one away, and saving the machine ends it. A new app
+([Apps](#apps-finished-applications)) has the same. A draft is no part of the workspace: it is not in git, no rollout
+sees it, and nothing exists of it on Proxmox. **Passwords are not kept**: the form names the ones to type again.
+References to the secret store stay. Every account that may write sees the drafts of the others; an account limited to some machines has none.
 
 ### The page of a machine
 
@@ -1373,7 +1385,7 @@ Destructive changes need an explicit tick on the rollout page:
 |---|---|---|
 | `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers, then a second confirmation that lists each VM, every disk that is deleted with it and its newest backup, and has the name typed (as for a replace; a missing backup does not stop a destroy). This only works with an apply for *all* VMs, not for one. |
 | `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM, the reason and every disk that is deleted with it; the name of the machine (or "2 machines") has to be typed before it goes on. The run is bound to exactly that: when the plan it makes at its start replaces anything else, it fails before it changes anything |
-| `error` | E.g. the disk would shrink, there is no template for the image, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
+| `error` | E.g. the disk would shrink, the image is in neither the workspace nor the static templates, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
 | `unmanaged` | An [imported](#import-vms-that-already-exist-on-proxmox) VM that does not carry the `proxer` tag yet. Not an error: runs skip it. | Nothing, or hand it over on its machine page |
 
 **What a replace does, step by step.** (1) Before anything is touched, Proxer checks that the new
@@ -2404,7 +2416,9 @@ archive** takes one from a file. The form asks for
 
 - the **machine**. The one that fits best is at the top, with what speaks against the others. **Look at the machines**
   reads over SSH what is there: free space and memory, Docker, database servers, mounted disks and shares. It changes
-  nothing and only runs when you press it. If nothing fits, the form says which size a new machine should have.
+  nothing and only runs when you press it. **A new machine** at the end of the list makes one
+  for the app: name, image, size and address, the rest as in Settings. Both are saved in one commit, and **Create and
+  install** makes the machine, sets up its baseline and then installs the app, in one run.
 - the **settings** of the app, for example where the data lives: a folder next to the app, a mounted share, or a folder
   you name.
 - the **database**, when the app needs one: in a container of the app, on a server that is there, or on a new one. The
@@ -2412,7 +2426,7 @@ archive** takes one from a file. The form asks for
 - the **address**. Type the DNS name, and Proxer suggests the DNS connection, the proxy and a certificate that fit it.
   Without a name the app is reached at the address and port of its machine.
 
-*What will happen* next to it follows every change: errors, what is set up where, the containers with their ports, and
+*What will happen* (*This will be created* with a new machine) next to it follows every change: errors, what is set up where, the containers with their ports, and
 what the DNS and proxy connections have for the name already. If something else has the address, you decide whether
 Proxer may take it over.
 
@@ -3354,6 +3368,7 @@ The tools of the last row need an `admin` token, and so do `manage_imported_vm`,
 | `GET /api/secrets`, `POST /api/secrets` | Secret store: metadata of every entry; create one (`{"name": "db/main", "kind": "password", "generate": true}`) |
 | `POST /api/secrets/{name}/reveal` | The value (needs read access to the entry's environment; every reveal is audited) |
 | `GET /api/drift`, `POST /api/drift/adopt` | Drift report; adopt one field: `{"vm": …, "field": …, "expected": <the item's current>}`. 409 with `current` when Proxmox has another value by now |
+| `GET /api/drafts`, `GET/PUT/DELETE /api/drafts/{id}` | [Drafts](#create-a-machine) of new machines and apps: `{"kind": "machine", "data": {…}}`; `left_out` names the passwords that were not kept |
 | `POST /api/plan/preview` | The Proxmox plan for one VM spec as given (unsaved): `changes`, `replace`, `unmanaged`, `warnings` ([what does not fit](#does-it-fit)) |
 | `GET /api/import/vms`, `POST /api/import/vms/preview`, `POST /api/import/vms` | Import existing Proxmox VMs: list, preview (`{"vmids": [101], "names": {"101": "web"}}`), write the spec files (`"confirm": true`). Needs write access. Nothing on Proxmox changes |
 | `POST /api/vms/{name}/manage` | Hand an imported VM over: adds the `proxer` tag on Proxmox (`{"vmid": 101, "confirm": true}`); admins only |
@@ -3960,7 +3975,7 @@ written. The log of a single run (what a job did on which machine) is on the run
 | 403 from Proxmox | The token lacks a privilege, or the VM, template or storage is outside the pool and paths the role is granted on. Run `bash proxer.sh --fix-permissions <CTID>` on the host, or check the `Proxer` role and ACLs under Datacenter > Permissions. |
 | "not the one the API token is bound to" | The endpoint in Settings differs from `PROXMOX_VE_ENDPOINT` in `secrets.env`. Run `proxer trust --endpoint URL` in the container. |
 | "certificate verify failed" | The Proxmox certificate does not match the pinned CA. Run `proxer trust` (or copy `/etc/pve/pve-root-ca.pem` to `/etc/proxer/pve-ca.pem`). |
-| Plan error: "no template for image … yet" | Build the image under Images first, or add a static template. |
+| Plan error: "no template for image …" | Proxer has no image and no static template of that id. Pick another image, or add it under Images. An image that is only not built yet is built by the rollout. |
 | Plan error: "VM … exists but is not managed by Proxer" | The VM ID in the spec belongs to a VM without the `proxer` tag. Pick another ID, or add the tag in Proxmox. |
 | Plan error: "disks can only grow" | Set the disk size back, or recreate the VM. |
 | Module `disks`: "disk … not found on the machine" | The disk is in the layout but not attached yet: run **apply** first (a full rollout does both in order). |
