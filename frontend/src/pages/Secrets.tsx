@@ -603,7 +603,7 @@ function AuditLog() {
 const SUBJECT_LABEL = (s: string) => s.startsWith('role:') ? `every ${s.slice(5)}` : s.startsWith('user:') ? `user ${s.slice(5)}` : `token ${s.slice(6)}`
 
 /** Create or change an environment: name, colour, whether jobs may use it, and who may list, read or write. */
-function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | null; onClose: () => void; onSaved: () => void }) {
+export function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | null; onClose: () => void; onSaved: () => void }) {
   const [id, setId] = useState(initial?.id ?? '')
   const [name, setName] = useState(initial?.name ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
@@ -630,7 +630,11 @@ function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | null; o
     } catch (e) { setError((e as Error).message) }
   }
   const remove = async () => {
-    if (!initial || !await ask(`Remove the environment ${initial.name}?`, { action: 'Remove', danger: true })) return
+    if (!initial) return
+    // what still names it would point at nothing: the question lists it. Without an answer it is asked all the same
+    const uses = await api.envUses(initial.id).then((r) => r.uses, () => [])
+    const usedBy = uses.map((u) => (u.kind === u.id ? u.kind : `${u.kind === 'vm' ? 'machine' : u.kind} ${u.id}`))
+    if (!await ask(`Remove the environment ${initial.name}?${usedBy.length ? ' What still names it cannot generate its secret there any more.' : ''}`, { action: 'Remove', danger: true, usedBy })) return
     try { await api.deleteEnv(initial.id); onSaved() } catch (e) { setError((e as Error).message) }
   }
   return (

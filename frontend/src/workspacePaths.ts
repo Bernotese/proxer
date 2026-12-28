@@ -24,3 +24,6 @@ export function editorOf(path: string): { href: string; label: string } | null {
 export const codeHref = (path: string) => `#/code/${path.split('/').map(encodeURIComponent).join('/')}`
 /** The history of one file: the commits that changed it. */
 export const fileHistoryHref = (path: string) => `#/history/file/${path.split('/').map(encodeURIComponent).join('/')}`
+
+/** The files an older version of which can be brought back from the history (history_api.py): one thing, one page. */
+export const restorable = (path: string) => /^(vms|hosts|jobs)\/[^/]+\.yaml$/.test(path) || path === 'baseline.yaml'

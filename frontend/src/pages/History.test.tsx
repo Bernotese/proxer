@@ -1,14 +1,22 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Commit, CommitDetail, PendingCommit } from '../types'
+import { MeContext } from '../me'
+import type { Commit, CommitDetail, Me, PendingCommit, RestorePreview } from '../types'
 import History from './History'
 
-const data = vi.hoisted(() => ({ commits: [] as unknown[], pending: [] as unknown[], details: {} as Record<string, unknown>, asked: [] as string[], paths: [] as string[], files: undefined as string[] | undefined }))
+const data = vi.hoisted(() => ({ commits: [] as unknown[], pending: [] as unknown[], details: {} as Record<string, unknown>, asked: [] as string[], paths: [] as string[], files: undefined as string[] | undefined,
+  preview: null as unknown, previews: [] as string[][], restores: [] as string[][], refuse: '' }))
 vi.mock('../api', () => ({
   api: {
     history: async (path?: string) => { data.paths.push(path ?? ''); return data.commits }, historyPending: async () => data.pending,
     files: async () => data.files ?? ['vms/db01.yaml'],
+    restorePreview: async (hash: string, path: string) => { data.previews.push([hash, path]); return data.preview },
+    restoreVersion: async (hash: string, path: string) => {
+      data.restores.push([hash, path])
+      if (data.refuse) throw new Error(data.refuse)
+      return { ok: true, path, kind: 'machine', id: 'db01', from: hash, changed: true, commit: 'new5678', pending: false, warnings: ['db01 keeps the VM ID 120.'] }
+    },
     commit: async (hash: string) => { data.asked.push(hash); if (!data.details[hash]) throw new Error('no such commit in the workspace'); return data.details[hash] },
   },
 }))
@@ -26,7 +34,7 @@ const click = async (b: HTMLElement) => { await act(async () => { b.click() }); 
 const COMMIT: Commit = { hash: 'abc1234', author: 'user-admin', date: '2026-12-20T10:00:00+00:00', subject: 'proxer: add vm db01' }
 
 beforeEach(() => {
-  Object.assign(data, { details: {}, asked: [], paths: [] })
+  Object.assign(data, { details: {}, asked: [], paths: [], preview: null, previews: [], restores: [], refuse: '' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   box = document.createElement('div')
   document.body.append(box)
@@ -86,9 +94,9 @@ it('asks for the files of a commit only when it is opened, and closes it again',
   expect(files[2].textContent).toContain('A binary file')
   expect(files[3].textContent).toContain('too large to show every file')
   expect(box.textContent).toContain('1 more file is on a protected path and not shown.')
-  // the run that used this state, and no way to put anything back
+  // the run that used this state; one file has a version that can come back: a machine that this commit did not delete
   expect(box.querySelector('.commit-detail a[href="#/jobs/r1"]')!.textContent).toBe('deploy db01')
-  expect(box.querySelectorAll('.commit-detail button')).toHaveLength(0)
+  expect([...box.querySelectorAll('.commit-detail button')].map((b) => b.textContent)).toEqual(['Restore this version…'])
   await click(hashButton('abc1234'))
   expect(box.querySelector('.commit-detail')).toBeNull()
 })
@@ -137,4 +145,77 @@ it('offers nothing to open for a file that is gone', async () => {
   await flush()
   expect(box.querySelector('.commit-file-links')!.textContent).toBe('')
   data.files = undefined
+})
+
+const PREVIEW: RestorePreview = {
+  commit: 'abc1234', path: 'vms/db01.yaml', kind: 'machine', id: 'db01', change: 'modify', truncated: false,
+  diff: '@@ -3,3 +3,3 @@\n name: db01\n-cores: 4\n+cores: 2', problems: [], warnings: ['db01 keeps the VM ID 120.'],
+}
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+const inDialog = (text: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text)!
+const openRestore = async () => {
+  data.details.abc1234 = DETAIL
+  await render([COMMIT], [])
+  await click(hashButton('abc1234'))
+  await click(box.querySelector<HTMLButtonElement>('.commit-file-links button')!)
+}
+
+it('shows what a restore changes before it asks, and saves it as a new commit', async () => {
+  data.preview = PREVIEW
+  await openRestore()
+  expect(data.previews).toEqual([['abc1234', 'vms/db01.yaml']])
+  expect(dialog()!.querySelector('h2')!.textContent).toBe('Restore vms/db01.yaml as of abc1234')
+  expect([...dialog()!.querySelectorAll('.diff span')].map((l) => [l.className, l.textContent])).toEqual([
+    ['hunk', '@@ -3,3 +3,3 @@'], ['', ' name: db01'], ['del', '-cores: 4'], ['add', '+cores: 2'],
+  ])
+  expect(dialog()!.textContent).toContain('nothing is rolled out')
+  expect(dialog()!.textContent).toContain('db01 keeps the VM ID 120.')
+  expect(data.restores).toEqual([])
+  const lists = data.paths.length
+  await click(inDialog('Restore this version'))
+  expect(data.restores).toEqual([['abc1234', 'vms/db01.yaml']])
+  // the list stays as it is under the answer: a new commit must not push the one this dialog hangs on out of it
+  expect(data.paths.length).toBe(lists)
+  expect(dialog()!.querySelector('h2')!.textContent).toBe('Restored')
+  expect(dialog()!.textContent).toContain('It is saved, not rolled out.')
+  expect(dialog()!.querySelector('a[href="#/history/new5678"]')).not.toBeNull()
+  expect(inDialog('Review rollout')).toBeDefined()
+  expect(dialog()!.contains(document.activeElement)).toBe(true)
+  await click(inDialog('Close'))
+  expect(dialog()).toBeNull()
+  expect(data.paths.length).toBeGreaterThan(lists)
+})
+
+it('does not restore what the preview refuses or what is the same already', async () => {
+  data.preview = { ...PREVIEW, problems: ['The stored value of db_password would be lost.'] }
+  await openRestore()
+  expect(dialog()!.textContent).toContain('This stops it')
+  expect(dialog()!.textContent).toContain('The stored value of db_password would be lost.')
+  expect(inDialog('Restore this version').disabled).toBe(true)
+  await click(inDialog('Cancel'))
+  expect(dialog()).toBeNull()
+  data.preview = { ...PREVIEW, change: 'same', diff: '', warnings: [] }
+  await click(box.querySelector<HTMLButtonElement>('.commit-file-links button')!)
+  expect(dialog()!.textContent).toContain('The file is like that already.')
+  expect(inDialog('Restore this version').disabled).toBe(true)
+})
+
+it('says why a restore was refused and stays open', async () => {
+  data.preview = PREVIEW
+  data.refuse = 'vms/db01.yaml: the image debian-11 does not exist'
+  await openRestore()
+  await click(inDialog('Restore this version'))
+  expect(dialog()!.querySelector('h2')!.textContent).toBe('Restore vms/db01.yaml as of abc1234')
+  expect(dialog()!.textContent).toContain('the image debian-11 does not exist')
+  expect(inDialog('Restore this version').disabled).toBe(false)
+})
+
+it('offers no restore to an account that only reads', async () => {
+  data.details.abc1234 = DETAIL
+  Object.assign(data, { commits: [COMMIT], pending: [] })
+  await act(async () => root.render(<MeContext.Provider value={{ kind: 'token', name: 'r', role: 'viewer', admin: false, scope: 'read' } as Me}><History /></MeContext.Provider>))
+  await flush()
+  await click(hashButton('abc1234'))
+  expect(box.querySelectorAll('.commit-file')).toHaveLength(4)
+  expect(box.querySelectorAll('.commit-detail button')).toHaveLength(0)
 })

@@ -2016,6 +2016,9 @@ in place of the cards. An admin creates more with **+ Environment**, for example
   an API token one of **list** (names and details), **read** (also the values) or **write** (also
   create, change, delete). Without a grant an environment and its secrets are invisible.
 
+Only an empty environment can be removed. The question before lists the machines, apps, jobs and modules that still
+name it as the place to generate a secret in (`${secret:…|generate,env=…}`): their runs fail until they name another one.
+
 **Entries** are grouped by the `/` in their names (`db/main`, `certs/example.org`); filter by
 environment, kind, name or creator. Badges show the kind and who created an entry: a user, an API
 token, or a job (linked to the job). Each entry shows where it is used (machines, baseline, jobs,
@@ -2710,7 +2713,8 @@ save links to that commit. What it shows is bounded and cleaned:
 The file of a machine, a physical host, a job or the baseline can go back to the version a commit left
 (`GET /api/history/<hash>/restore?path=…` shows what that would do, `POST /api/history/<hash>/restore` with
 `{"path": "vms/web01.yaml"}` does it; the MCP tools are `preview_restore` and `restore_file`). It is a save of today
-with the older content:
+with the older content. On the page History, open a commit and choose **Restore this version…** under the file: the
+dialog shows what would change and what stops it, and after the save it leads to the rollout.
 
 - **The history only grows.** The result is one new commit, "proxer: restore vms/web01.yaml as of 1a2b3c4", under your
   name. No commit is changed or removed, so you can go back to the version from before in the same way.
@@ -3351,8 +3355,8 @@ The rule is a setting (Settings, or `proxer set replace_backup block`):
   is kept as it is. `unknown` blocks too.
 - `off`: no check.
 
-A machine can have a rule of its own: `replace_backup: block` (or `warn`, `off`) in its file holds for that machine
-instead of the setting. So the one machine whose data must not be lost is never replaced without a current backup
+A machine can have a rule of its own: **Backup before this VM is replaced** (or *container*) under Basics on its page
+(`replace_backup: block`, `warn` or `off` in its file) holds for that machine instead of the setting. So the one machine whose data must not be lost is never replaced without a current backup
 while the rest only warn, or the other way round a test machine is let through. The plan says which rule holds
 (`backup.rule`). A machine that was removed from the spec has no file any more: for its destroy the setting counts,
 and a destroy is never blocked by this rule, only shown with the last backup.

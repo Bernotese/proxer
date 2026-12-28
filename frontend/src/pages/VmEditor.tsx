@@ -31,6 +31,8 @@ import { describeDisk, describeVolume } from '../diskLayout'
 import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type ImageOut, type Module, type ModuleSelection, type Network, type NodesInfo, type PlanPreview, type Settings, type VM, type VMOut } from '../types'
 import { emptyContainer, gb, isContainer, NAME_OK, isAppliance, nounOf, sizeOf, sizesFor, STEPS, stepsFor, withImage, type Step } from './machineSteps'
 
+/** The rule before a replace, in the words of Settings. */
+const BACKUP_RULES = { block: 'Do not replace without a current backup', warn: 'Show the last backup and warn', off: 'Do not check' } as const
 const CIDR = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/
 /** What the API said when it refused the draft itself (422), else nothing: any other failure leaves the plan unknown. */
 const refused = (e: unknown) => (e instanceof ApiError && e.status === 422 ? e.message : undefined)
@@ -557,6 +559,14 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
               <Field label="Tags" hint="Comma separated. Proxmox shows them too.">
                 <ListInput value={vm.tags} onChange={(tags) => set({ tags })} />
               </Field>
+              {!vm.imported && (
+                <Field label={`Backup before this ${noun} is replaced`} hint={vm.replace_backup ? 'Only for this machine.' : undefined}>
+                  <select value={vm.replace_backup ?? ''} onChange={(e) => set({ replace_backup: (e.target.value || null) as VM['replace_backup'] })}>
+                    <option value="">As in Settings ({BACKUP_RULES[settings.replace_backup].toLowerCase()})</option>
+                    {(['block', 'warn', 'off'] as const).map((r) => <option key={r} value={r}>{BACKUP_RULES[r]}</option>)}
+                  </select>
+                </Field>
+              )}
               <label className="check"><input type="checkbox" checked={vm.started} onChange={(e) => set({ started: e.target.checked })} /> Running</label>
               <label className="check"><input type="checkbox" checked={vm.on_boot} onChange={(e) => set({ on_boot: e.target.checked })} /> Start when the Proxmox host boots</label>
             </div>

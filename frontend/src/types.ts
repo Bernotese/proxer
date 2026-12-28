@@ -365,6 +365,17 @@ export type CommitDetail = Commit & {
   id: string; files: CommitFile[]; hidden: number
   runs: { id: string; action: string; target: string | null; job_def: string | null; status: JobStatus; created: number }[]
 }
+/** GET /api/history/<hash>/restore?path=: what bringing a file back to its version of that commit would do.
+ *  `problems` stop it, `warnings` do not; `diff` goes from the file of now to the one of then. */
+export type RestorePreview = {
+  commit: string; path: string; kind: 'machine' | 'host' | 'job' | 'baseline'; id: string
+  change: 'create' | 'modify' | 'same'; diff: string; truncated: boolean; problems: string[]; warnings: string[]
+}
+/** POST /api/history/<hash>/restore: `changed` false when the file was like that already. */
+export type RestoreResult = {
+  ok: boolean; path: string; kind: RestorePreview['kind']; id: string; from: string
+  changed: boolean; commit: string | null; pending: boolean; warnings: string[]
+}
 /** A change that is saved in the workspace but that git could not commit yet (GET /api/history/pending). */
 export type PendingCommit = { message: string; author: string | null; paths: string[] }
 export type RolloutGuest = {

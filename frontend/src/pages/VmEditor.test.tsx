@@ -24,7 +24,7 @@ const { ApiError } = await import('../api')
 
 const SETTINGS = {
   default_node: 'pve', default_storage: 'local-lvm', default_bridge: 'vmbr0', ssh_user: 'proxer', default_ssh_keys: [],
-  default_image: 'debian-13', templates: {},
+  default_image: 'debian-13', templates: {}, replace_backup: 'warn',
 } as unknown as Settings
 const web01 = (): VM => ({ ...emptyVM(), name: 'web01', image: 'debian-13', description: 'first' })
 const out = (vm: VM) => ({ vm, secrets_set: [] }) as unknown as VMOut
@@ -82,6 +82,28 @@ afterEach(async () => {
 })
 
 describe('saving an existing machine', () => {
+  it('gives a machine a backup rule of its own, and takes it away again', async () => {
+    const saveVm = vi.fn(async (vm: VM) => out(vm))
+    calls.saveVm = saveVm as never
+    await render('web01')
+    const rule = [...box.querySelectorAll('.field-label')].find((s) => s.textContent === 'Backup before this VM is replaced')!.closest('.field')!.querySelector('select')!
+    // without a rule of its own the machine follows the setting, which the first choice names
+    expect(rule.value).toBe('')
+    expect(rule.options[0].textContent).toBe('As in Settings (show the last backup and warn)')
+    const choose = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(rule, value)
+      rule.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await choose('block')
+    await click(button('Save & commit'))
+    await flush()
+    expect(saveVm.mock.calls[0][0].replace_backup).toBe('block')
+    await choose('')
+    await click(button('Save & commit'))
+    await flush()
+    expect(saveVm.mock.calls[1][0].replace_backup).toBeNull()
+  })
+
   it('keeps what is typed while the save is on its way, and keeps it unsaved', async () => {
     const answer = deferred<VMOut>()
     const saveVm = vi.fn((_vm: VM) => answer.promise)
@@ -265,7 +287,7 @@ describe('the plan of the machine as edited', () => {
     await act(async () => asked[1].answer.resolve(NO_CHANGE))
     await act(async () => asked[0].answer.resolve({ ...NO_CHANGE, replace: [REPLACE], changes: [REPLACE] }))
     await flush()
-    expect(box.textContent).not.toContain('is replaced')
+    expect(box.textContent).not.toContain('means the VM is replaced')
 
     // and the other way round: the latest answer is the replace, a late "no change" does not take the warning away
     await type(field('Node'), 'pve2')
