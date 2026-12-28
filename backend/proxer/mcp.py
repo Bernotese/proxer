@@ -358,6 +358,18 @@ TOOLS: list[Tool] = [
     Tool("import_candidates", "VMs and containers on Proxmox (templates left out): already in the spec "
                               "(managed_by) or importable.",
          "GET", lambda a: "/api/import/vms", sample="/api/import/vms"),
+    Tool("list_foreign_guests", "VMs and containers on Proxmox that are not in the workspace, to look at only: Proxer "
+                                "never changes them. sees_all=false: Proxer only sees its own pool; `command` is what "
+                                "root runs on the Proxmox host to change that (give it to the user).",
+         "GET", lambda a: "/api/guests", sample="/api/guests"),
+    Tool("link_appliance", "Take a VM or container that is on Proxmox into the workspace as an appliance: a system set "
+                           "up in its own interface, which Proxer never logs in to. Then add_dns_record and "
+                           "add_proxy_host can name it. Nothing on Proxmox changes, it stays read-only until "
+                           "manage_imported_vm. address: its IPv4 address, which Proxer cannot find out for a VM.",
+         "POST", lambda a: f"/api/guests/{int(a['vmid'])}/appliance",
+         {"vmid": {"type": "integer"}, "name": S, "address": S,
+          "web": {"type": "string", "description": "its web interface: http://{address}:8123 or https://name/path"}},
+         ["vmid", "name"], body=_pick("name", "address", "web"), sample="/api/guests/101/appliance", read_only=False),
     Tool("import_preview", "What importing these VM IDs would write: the spec per VM, what cannot be mapped or is "
                            "missing (unmapped) and conflicts (name or VM ID taken, invalid name). names maps a VM ID "
                            "to another machine name. Changes nothing.",

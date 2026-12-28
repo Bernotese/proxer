@@ -504,3 +504,10 @@ def test_tags_of_several_machines_are_one_commit(three):
                         ({"machines": ["test01"], "add": ["a b"]}, 422), ({"machines": [], "add": ["x"]}, 422)):
         assert c.post("/api/machines/tags", json=bad).status_code == status, bad
     assert read(c, "vms/test01.yaml")["tags"] == ["web"]
+
+
+def test_a_copy_does_not_link_to_the_page_of_the_first(shop):
+    for web, kept in (("https://cloud.lab.example", None), ("https://{address}:8443", "https://{address}:8443")):
+        store = shop.main.store
+        store.save_vm(store.get_vm("web01").model_copy(update={"web": web}))
+        assert shop.get("/api/vms/web01/copy").json()["vm"].get("web") == kept

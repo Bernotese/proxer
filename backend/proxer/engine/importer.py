@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import unquote
@@ -66,11 +67,47 @@ def candidates(client: ProxmoxClient, vms: list[VM], known_vmids: dict[str, int]
             pass
         out.append({
             "vmid": vmid, "name": r.get("name") or "", "node": r.get("node"), "type": r.get("type"),
+            "suggested_name": suggest_name(str(r.get("name") or ""), vmid), "pool": r.get("pool") or None,
+            "uptime": int(r.get("uptime") or 0), "disk_gb": int(r.get("maxdisk") or 0) >> 30,
             "status": r.get("status"), "tags": tags, "tagged": row_managed(r),
             "cores": r.get("maxcpu"), "memory_mb": int(r.get("maxmem") or 0) >> 20,
             "managed_by": owners.get(vmid), "importable": not reason, "reason": reason,
         })
     return out
+
+
+READ_ROLE = "ProxerRead"
+
+
+def sees_all(client: ProxmoxClient) -> bool | None:
+    """Whether Proxmox shows Proxer's token every machine, or only those of its pool. None: it does not say."""
+    try:
+        perms = client.get("/access/permissions") or {}
+    except ProxmoxError as e:
+        log.debug("the rights of the token cannot be read: %s", e)
+        return None
+    return any("VM.Audit" in (perms.get(p) or {}) for p in ("/vms", "/"))
+
+
+def read_command(token: str | None) -> str:
+    """What root on the Proxmox host runs so that Proxer sees every machine: a role that can read their configuration
+    and state and do nothing else. What Proxer may change stays with its pool."""
+    user = (token or "proxer@pve!proxer").split("=", 1)[0]
+    # A privilege-separated token has what both its user and the token itself are granted.
+    who = [f"--users {shlex.quote(user.split('!')[0])}", *([f"--tokens {shlex.quote(user)}"] if "!" in user else [])]
+    role = f"{READ_ROLE} --privs VM.Audit"
+    return "\n".join([f"pveum role add {role} 2>/dev/null || pveum role modify {role}",
+                      *(f"pveum acl modify /vms {w} --roles {READ_ROLE}" for w in who)])
+
+
+def as_appliance(vm: dict[str, Any], address: str | None, web: str | None, prefix: int) -> VM:
+    """The spec of an import as an appliance: Proxer never logs in to it. ``address``: what a person says it has;
+    of a VM that Proxer may only read, Proxmox does not tell. The network of a container is left as Proxmox has it."""
+    vm = {**vm, "appliance": True, "web": web, "ssh_keys": []}
+    if address and vm.get("type") != "container":
+        first, *rest = vm["networks"]
+        vm["networks"] = [{**first, "mode": "static", "address": f"{address}/{prefix}", "gateway": None}, *rest]
+    return VM(**vm)
 
 
 def suggest_name(name: str, vmid: int) -> str:

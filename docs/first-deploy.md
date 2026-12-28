@@ -61,7 +61,8 @@ After **Install** it:
   `import` and `vztmpl`) and bind-mounts it into the LXC at `/mnt/proxer-storage` (with an `lxc.mount.entry`
   line in `/etc/pve/lxc/<CTID>.conf`, see below),
 - creates the LXC, the Proxmox user `proxer@pve` with the role `Proxer` on the pool `proxer` (plus
-  the storages, the node and the bridges, not on `/`), a privilege separated API token bound to
+  the storages, the node and the bridges, not on `/`), the right to read the other VMs
+  (role `ProxerRead`, `PROXER_READ_ALL=no` leaves it out), a privilege separated API token bound to
   the host's endpoint, and copies the cluster CA into the container,
 - installs Proxer, makes `/mnt/proxer-storage/snippets` writable for the container's `proxer`
   user, and ends with a `proxer doctor` report, the admin password and the backup passphrase.

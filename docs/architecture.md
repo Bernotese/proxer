@@ -802,6 +802,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/plan` | What an apply would change right now |
 | GET | `/api/drift`, POST `/api/drift/adopt` | Last drift report; adopt one field into the spec. The body carries `expected` (the value on Proxmox the user saw); Proxmox is read again and a different value answers 409 with `current` |
 | POST | `/api/plan/preview` | The Proxmox plan of one unsaved VM spec: `changes`, `replace` (would destroy and rebuild it), `unmanaged`, `warnings` (what does not fit, `capacity.py`). Read-only; the editor's replace warning and the notes in its summary |
+| GET | `/api/guests` | VMs and containers on Proxmox that are not in the workspace, read-only; `sees_all` and the `command` that gives the right to see all. Closed to accounts with machine groups |
+| POST | `/api/guests/{vmid}/appliance` | `{name, address?, web?}`: write `vms/<name>.yaml` as an imported appliance, one commit. Changes nothing on Proxmox |
 | GET | `/api/import/vms` | VMs on Proxmox (no templates): `managed_by` (in the spec, matched by VM ID) or `importable`. Write scope |
 | POST | `/api/import/vms/preview` | For `vmids` (optional `names` per VM ID): the spec that would be written, `unmapped` (what a spec cannot hold or what is missing) and `conflicts` (name or VM ID taken, invalid name, MAC or address clash). Read-only towards the workspace and Proxmox |
 | POST | `/api/import/vms` | With `confirm: true`: write `vms/<name>.yaml` (`imported: true`, the VM ID) in one commit; 409 and nothing written when any VM has a conflict. Changes nothing on Proxmox |

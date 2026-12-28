@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -1783,7 +1784,9 @@ def _may_preview(request: Request, vm: VM) -> None:
 
 register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, commit=_commit, actor=_actor,
                 clear_status=status.clear, may_preview=_may_preview,
-                warnings=lambda request, p: capacity.check(p, names=_sees(request)))
+                warnings=lambda request, p: capacity.check(p, names=_sees(request)), token=status.token,
+                prefix_of=lambda ip: next((s.network.prefixlen for s in store.list_subnets()
+                                           if ipaddress.IPv4Address(ip) in s.network), 24))
 
 
 def _validate_host(request: Request, host: Host, old: Host | None) -> None:

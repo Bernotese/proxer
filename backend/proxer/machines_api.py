@@ -110,6 +110,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, runner: JobRunner, a
         if vm.imported:  # it has no image of its own
             out.pop("image", None)
             out.pop("appliance", None)
+        if "{address}" not in str(out.get("web") or ""):  # the page of this one machine
+            out.pop("web", None)
         subnets = store.list_subnets()
         for card in out["networks"]:
             card.pop("mac", None)

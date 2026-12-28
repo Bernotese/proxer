@@ -41,7 +41,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          alone until it is in one of the tables there (a test lists those that do)
   proxer/pipelines.py    Runs a job definition (stages, steps, host scopes, params), trigger tokens, hook limiter
   proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
-  proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
+  proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview) and of the
+                         machines that are not Proxer's (/api/guests: listed to look at, linked as an appliance)
   proxer/image_api.py    Routes for newer image versions (/api/image-updates): where the workspace has the image, save it
   proxer/history_api.py  An older version of a file back as a save of today, one new commit (/api/history/{commit}/restore): only
                          machines, hosts, jobs and the baseline, nothing is removed, the history is never rewritten

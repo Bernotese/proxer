@@ -77,7 +77,7 @@ def test_a_limited_account_sees_its_machines_only(team):
     assert "test01" in olga.get("/api/plan").text and "test01" in olga.get("/api/modules/timezone").text
     # what lists every machine, or what happened to them, is closed
     for path in ("vms/prod01", "vms/prod01/status", "vms/prod01/updates", "files", "files/content?path=vms/prod01.yaml",
-                 "history", "variables", "schedules", "import/vms", "logs", "machine-groups", "certificates",
+                 "history", "variables", "schedules", "import/vms", "guests", "logs", "machine-groups", "certificates",
                  "integrations", "hub", "rollout?vm=prod01"):
         assert olga.get(f"/api/{path}").status_code == 403, path
     for path in (f"jobs/{hidden['id']}", f"jobs/{hidden['id']}/stream"):

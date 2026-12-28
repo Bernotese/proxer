@@ -7,7 +7,7 @@ import { noteSave } from './saveState'
 import { runTitle } from './runWords'
 import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateRun, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
-  ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
+  ForeignGuests, ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, CheckRow, ScheduleRow, ServiceReport, SpaceReport, NeedsReport, MapReport, WhatRuns, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMDraft, VMOut, RenameResult,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   Certificate, CertificateOut, NextAddress, Subnet, SubnetList, SubnetOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
@@ -298,6 +298,9 @@ export const api = {
   /** expected: the value on Proxmox the user saw (the item's `current`); 409 when Proxmox has another one by now */
   adopt: (vm: string, field: string, expected: unknown) => req<VMOut>('POST', '/api/drift/adopt', { vm, field, expected: expected ?? null }),
   planPreview: (vm: VM) => req<PlanPreview>('POST', '/api/plan/preview', vm),
+  /** what is on Proxmox and not in the workspace */
+  guests: () => req<ForeignGuests>('GET', '/api/guests'),
+  linkAppliance: (vmid: number, body: { name: string; address: string | null; web: string | null }) => req<{ vm: VM; tagged: boolean }>('POST', `/api/guests/${vmid}/appliance`, body),
   importCandidates: () => req<{ vms: ImportCandidate[] }>('GET', '/api/import/vms'),
   importPreview: (vmids: number[], names: Record<number, string> = {}) =>
     req<{ vms: ImportEntry[] }>('POST', '/api/import/vms/preview', { vmids, names }),

@@ -301,6 +301,9 @@ Existing Proxmox VMs and containers
    `proxer-ct`): from then on Proxer may change, stop and
    destroy the VM. This needs an admin token and is the user's decision: ask first.
 An imported VM is never replaced.
+A finished system the user sets up in its own interface (a NAS, a mail or cloud appliance): link_appliance(vmid, name,
+address, web) instead. Proxer never logs in to it; DNS records, proxy hosts and a connection of type web can use it.
+list_foreign_guests shows what is there and whether Proxer may see everything.
 
 Physical hosts
 1. get_schema('host'), preview_host, save_host(host, create=true).
