@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { DocPage, Documentation as Answer } from '../types'
 import Documentation from './Documentation'
 
-const api = vi.hoisted(() => ({ documentation: vi.fn(), documentationZip: vi.fn() }))
+const api = vi.hoisted(() => ({ documentation: vi.fn(), documentationZip: vi.fn(), notesFolder: vi.fn() }))
 vi.mock('../api', () => ({ api }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -25,6 +25,7 @@ const text = () => document.body.textContent
 
 beforeEach(() => {
   api.documentation.mockResolvedValue(answer)
+  api.notesFolder.mockResolvedValue({ enabled: false, machine: null, path: '' })
   root = createRoot(document.body.appendChild(document.createElement('div')))
 })
 afterEach(() => { act(() => root.unmount()); document.body.innerHTML = ''; vi.clearAllMocks() })

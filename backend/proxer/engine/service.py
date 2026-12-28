@@ -1151,6 +1151,22 @@ class Engine:
                 log.debug("%s: status of VM %s not readable: %s", vm.name, vm.vmid, e)
         return None, None
 
+    def reach(self, vm: Machine) -> tuple[Connection | None, str | None, str | None]:
+        """(connection, why the machine is left alone on purpose, why it cannot be reached) for what is no run: one of
+        the three is set. Proxmox is asked, the machine is not."""
+        c = self._client_or_none()
+        try:
+            left_alone, down = self._not_now(vm, c)
+            host = None if left_alone or down else self.address(vm, c)
+        finally:
+            if c:
+                c.close()
+        if left_alone or down:
+            return None, left_alone, down
+        if not host:
+            return None, None, "no address yet (static IP, or a running guest agent, is needed)"
+        return self.connect(vm, host), None, None
+
     def hands_off(self, vm: Machine, c: ProxmoxClient | None) -> str | None:
         """Why runs leave this machine alone, or None. An imported VM: guest included, until it carries the
         ``proxer`` tag on Proxmox (also when Proxmox cannot be asked). A physical host: until its first

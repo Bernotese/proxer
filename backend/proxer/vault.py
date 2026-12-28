@@ -206,6 +206,7 @@ class Vault:
         self.key_file = key_file
         self.audit_file = path.with_name("vault-audit.jsonl")
         self._lock = threading.RLock()
+        self.on_change: Callable[[], None] = lambda: None  # an entry was written or removed
 
     # --- key and file ---------------------------------------------------------------------------
     def init(self) -> None:
@@ -305,6 +306,7 @@ class Vault:
             state = self._load_state()
             yield state
             self._save(state)
+        self.on_change()
 
     # --- something of Proxer's own that may hold a secret and is kept outside the store -----------------
     def seal(self, data: bytes) -> str:

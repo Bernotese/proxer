@@ -23,7 +23,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | `subnets/<id>.yaml` | Networks and the address ranges Proxer assigns from, see below; `/api/schema/subnet` | yes (or `PUT /api/subnets/<id>`) |
 | `apps/<id>.yaml` | Apps: finished applications on a machine (`set`, `version`, `machine`, `values`), see below; `/api/schema/app` | yes (or `POST/PUT /api/apps`) |
 | `sets/<id>/<version>/` | App sets: `set.yaml` and its files; `/api/schema/app-set`. From the hub: `POST /api/hub/app-sets/<id>/install` | yes (or `PUT /api/app-sets/<id>`; give a changed set a higher version) |
-| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), deletions that wait for approval (`deletions.json`), SSH known hosts | **no** |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), pages in the vault (`documentation.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), deletions that wait for approval (`deletions.json`), SSH known hosts | **no** |
 
 ## Notification channels (`proxer.yaml`, `notifications`)
 
@@ -35,7 +35,7 @@ notifications:              # empty = nothing is sent; only admins can change th
     topic: proxer           # or topic_secret: <vault entry that holds the topic>, never both
     secret: ntfy/token      # vault entry with an access token; optional
     events: [run_failed, image_failed, certificate_failed, backup_failed, restore_failed, schedule_missed, git_failed,
-             login_locked, service, connection, drift, vulns, deletion_waiting, space_low, proxer_release]
+             documentation_failed, login_locked, service, connection, drift, vulns, deletion_waiting, space_low, proxer_release]
                                            # = the default; also: updates, machine_changed,
                                            #   certificate_issued, run_succeeded; [] = only jobs that name it
   - type: smtp
@@ -651,6 +651,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/schema/{vm,host,image,module,settings,baseline,job,integration,certificate,subnet,app,app-set}` | JSON Schema of each file type |
 | `GET/PUT /api/settings` | settings |
 | `GET /api/git-remote`, `POST /api/git-remote/{test,sync,key}`, `DELETE /api/git-remote/host-keys` | the workspace's git remote: status (public key, last push, pending commits, last error), connection test, push now, new key pair, forget host keys (all but the GET: admin) |
+| `GET/PUT /api/documentation/folder`, `POST /api/documentation/folder/{test,write,choice}` | a vault on a machine that gets the documentation (all but the GET: admin) |
 | `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
 | `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
 | `GET/PUT /api/baseline` | modules every VM gets |

@@ -1,5 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
-import type { Documentation, RestorePreview, RestoreResult } from './types'
+import type { Documentation, NotesFolder, NotesFolderStatus, NotesFolderTest, RestorePreview, RestoreResult } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
@@ -419,6 +419,11 @@ export const api = {
   revokeToken: (name: string) => req<{ ok: boolean }>('DELETE', `/api/tokens/${encodeURIComponent(name)}`),
   space: () => req<SpaceReport>('GET', '/api/space'),
   documentation: () => req<Documentation>('GET', '/api/documentation?text=true'),
+  notesFolder: () => req<NotesFolderStatus>('GET', '/api/documentation/folder'),
+  saveNotesFolder: (f: NotesFolder) => req<NotesFolderStatus>('PUT', '/api/documentation/folder', f),
+  testNotesFolder: (machine: string, path: string) => req<NotesFolderTest>('POST', '/api/documentation/folder/test', { machine, path }),
+  writeNotesFolder: (again = false) => req<NotesFolderStatus>('POST', '/api/documentation/folder/write', { again }),
+  choosePages: (paths: string[], keep: boolean) => req<NotesFolderStatus>('POST', '/api/documentation/folder/choice', { paths, keep }),
   documentationZip: () => req<Blob>('GET', '/api/documentation/zip', undefined, true),
   map: () => req<MapReport>('GET', '/api/map'),
   whatRuns: () => req<WhatRuns>('GET', '/api/what-runs'),

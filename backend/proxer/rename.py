@@ -33,6 +33,7 @@ from .engine.service import Engine
 from .engine.vms import find_row
 from .jobs import JobRunner
 from .models import NAME_RE, RESERVED_NAMES, Host, JobDef, Machine
+from .notesfolder import NotesFolderWriter
 from .proxmox import ProxmoxError
 from .store import INPUTS_PREFIX, JOB_SECRETS, Store, _write_yaml
 
@@ -99,6 +100,8 @@ def rewrite(rel: str, data: Any, old: str, new: str) -> Any:
         data["name"] = new
     elif rel == "baseline.yaml":
         _set(data, "exclude", old, new)
+    elif rel == "proxer.yaml":
+        _set(data.get("documentation"), "machine", old, new)
     elif folder == "apps":
         _set(data, "machine", old, new)
         needs = data.get("needs")
@@ -148,6 +151,7 @@ def mentions(rel: str, data: Any, name: str) -> list[str]:
 class Renamer:
     def __init__(self, store: Store, engine: Engine, runner: JobRunner, access: Access):
         self.store, self.engine, self.runner, self.access = store, engine, runner, access
+        self.notes: NotesFolderWriter | None = None  # the documentation's folder on a machine
         self._cut_off: tuple[str, str] | None = None  # a rename that began and stopped, until it is finished
 
     def blocked(self) -> str | None:
@@ -380,6 +384,8 @@ class Renamer:
             if isinstance(data, dict) and data.pop(name, None) is not None:
                 self.store._save_json(f, data)
         self.engine.open.renamed(name, None)
+        if self.notes:
+            self.notes.forget(name)
         if self.store.vault.path.exists() and name in (self.store.vault.grants() or {}):
             with self.store.vault.edit_grants() as table:
                 table.pop(name, None)
@@ -408,6 +414,8 @@ class Renamer:
         self.engine.service_state.rename(old, new)
         self.engine.space_state.rename(old, new)
         self.engine.restores.rename(old, new)
+        if self.notes:
+            self.notes.renamed(old, new)
         ssh, a, b = store.state_dir / "ssh", f"{old}-{vmid or 0}", f"{new}-{vmid or 0}"
         for folder in ("known_hosts", "rekey"):
             src = ssh / folder / a

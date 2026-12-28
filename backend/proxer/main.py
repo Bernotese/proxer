@@ -71,6 +71,7 @@ from .deletions import Approved, Deletions, Judge, approved
 from .deletions_api import register as register_deletions
 from .dns_api import register as register_dns
 from .doctor import run_checks
+from .documentation_api import Pages
 from .documentation_api import register as register_documentation
 from .engine import EngineError, containers, restore
 from .engine import dns as dns_engine
@@ -142,6 +143,7 @@ from .models import (
 )
 from .nas_api import register as register_nas
 from .needs import Needs
+from .notesfolder import NotesFolderWriter
 from .notifications import Message, Notifier, channel_secrets
 from .notifications_api import check_channels, check_removed
 from .notifications_api import register as register_notifications
@@ -232,6 +234,7 @@ audit = auditlog.AuditLog(WORKSPACE / ".proxer" / auditlog.FILE_NAME)
 
 def _on_commit() -> None:
     gitsync.notify()
+    notes_folder.notify()
     # Made for a request: its line in the audit log names the commit.
     if auditlog.origin.get() is not None and not store.catching_up:
         auditlog.committed(store.head())
@@ -245,6 +248,7 @@ hook_limiter = HookLimiter()
 def after_job(job) -> None:
     status.clear()
     store.commit(f"proxer: after {job.action}" + (f" {job.target}" if job.target else ""))
+    notes_folder.notify()  # what is not rolled out any more is in no commit
 
 
 DISCORD_TRANSPORT = None  # tests put an httpx.MockTransport here
@@ -261,6 +265,11 @@ engine.on_new_findings = notifier.new_findings
 engine.on_services = notifier.services_changed
 monitor = ServiceMonitor(store, engine, runner)
 monitor.on_changes = notifier.services_changed
+# The documentation in a folder on a machine, written in the background after every commit and every run.
+documentation_pages = Pages(store, engine.open, status.token)
+notes_folder = NotesFolderWriter(store, engine, documentation_pages.build, busy=monitor.worked_on)
+notes_folder.on_failure = notifier.documentation_failed
+vault.on_change = notes_folder.notify  # a page may hold the value of a new entry
 connection_monitor = ConnectionMonitor(store, engine, runner)
 connection_monitor.on_changes = notifier.connections_changed
 scheduler.on_missed = notifier.schedule_missed
@@ -361,6 +370,7 @@ async def lifespan(_: FastAPI):
     connection_monitor.start()
     engine.restores.start()
     gitsync.start()
+    notes_folder.start()
     for job in runner.interrupted:  # failed while nobody was there to say so
         if not (job.never_started and job.source in ("schedule", "certificate")):  # those start again
             notifier.run_ended(job, None, "failed")
@@ -375,6 +385,7 @@ async def lifespan(_: FastAPI):
     connection_monitor.stop()
     engine.restores.stop()
     gitsync.stop()
+    notes_folder.stop()
     notifier.flush(5)
     if in_use is not None:
         os.close(in_use)
@@ -414,7 +425,7 @@ def _admin_only(method: str, path: str) -> bool:
                             "/api/machine-groups", "/api/oidc", "/api/own-config", "/api/update/")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
-        (path.startswith("/api/git-remote") and method not in SAFE_METHODS) or \
+        (path.startswith(("/api/git-remote", "/api/documentation/folder")) and method not in SAFE_METHODS) or \
         path == "/api/own-backup/target" or \
         (path.startswith("/api/app-sets/") and path.endswith("/submit")) or \
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith(("/subjects", "/uses"))))
@@ -1308,6 +1319,8 @@ def put_settings(s: Settings, request: Request) -> Settings:
         s.hub = cur.hub
     if "own_backup" not in s.model_fields_set:
         s.own_backup = cur.own_backup
+    if "documentation" not in s.model_fields_set:
+        s.documentation = cur.documentation
     if s.storage_mount != cur.storage_mount:
         raise HTTPException(422, "storage_mount is set by the installer (the container's bind mount); change it in "
                                  "proxer.yaml from the shell")
@@ -1535,6 +1548,11 @@ def put_vm(name: str, vm: VM, request: Request) -> VMOut:
     return _vm_out(store.try_vm(name))  # type: ignore[arg-type]
 
 
+def _forget_machine(name: str) -> None:
+    access.forget(machine=name)
+    notes_folder.forget(name)
+
+
 @app.delete("/api/vms/{name}")
 def delete_vm(name: str, request: Request) -> dict:
     vm = store.try_vm(name)
@@ -1548,7 +1566,7 @@ def delete_vm(name: str, request: Request) -> dict:
     with _commit(request, f"proxer: remove vm {name}"), _approvals(request, name):
         if not store.delete_vm(name, actor=_actor(request)):
             raise HTTPException(404, "VM not found")
-    access.forget(machine=name)
+    _forget_machine(name)
     note = (f"VM {known} still exists on Proxmox until a rollout that may destroy it "
             "(“Allow destroying”, allow_destroy).") if known else ""
     return {"ok": True, "note": note}
@@ -1747,12 +1765,13 @@ put_host = register_hosts(
     app, store=store, engine=engine, vault=vault, principal=_principal, proxer_key=proxer_public_key,
     commit=_commit, actor=_actor, approvals=lambda *a, **kw: _approvals(*a, **kw),
     describe=_machine_out, preview=_machine_preview, validate=_validate_host, sees=_sees,
-    forget=lambda name: access.forget(machine=name))
+    forget=lambda name: _forget_machine(name))
 
 
 renamer = register_machines(app, store=store, engine=engine, runner=runner, access=access, commit=_commit,
                             actor=_actor)
 runner.blocked = renamer.blocked
+renamer.notes = notes_folder
 register_oidc(app, oidc=oidc, auth=auth, set_session=_set_session, actor=_actor, audit=vault.audit,
               off=AUTH_DISABLED)
 register_access(app, access=access, actor=_actor, audit=lambda *a, **kw: vault.audit(*a, **kw),
@@ -2440,7 +2459,8 @@ def _shown_usage(request: Request) -> dict[str, list[dict]]:
 @app.get("/api/usage/{kind}/{ident}")
 def get_usage(kind: str, ident: str, request: Request) -> dict[str, list[dict]]:
     """What refers to a machine, module or job (``used_by``) and what it refers to (``uses``), each
-    ``{kind, id, how, missing}``: kind is vm, host, baseline, module, job, image, certificate, integration or
+    ``{kind, id, how, missing}``: kind is vm, host, baseline, module, job, image, certificate, integration,
+    documentation (its folder is on the machine) or
     secret (by name, never a value); ``how`` says more ("tag web", "from the baseline"); ``missing`` marks a
     reference that leads nowhere, for a secret also one you may not see. What you may not see is left out."""
     if kind not in SUBJECTS:
@@ -3456,7 +3476,8 @@ def test_integration(integration_id: str, request: Request, draft: Integration |
     return result
 
 
-register_documentation(app, store=store, changes=engine.open, token=status.token, shows_secret=_lists_secret)
+register_documentation(app, store=store, pages=documentation_pages, folder=notes_folder, shows_secret=_lists_secret,
+                       commit=_commit, is_admin=lambda request: _principal(request).admin)
 register_dns(app, store=store, engine=engine, get_integration=_get_integration, show=get_integration, commit=_commit,
              actor=_actor, error=_integration_error, put_jobdef=put_jobdef)
 register_proxy(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,

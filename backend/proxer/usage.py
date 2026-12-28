@@ -23,7 +23,7 @@ from .pipelines import SCOPED, resolve_hosts
 if TYPE_CHECKING:
     from .store import Store
 
-# (kind, id); kind: vm, host, baseline, module, job, image, certificate, integration, secret, app
+# (kind, id); kind: vm, host, baseline, module, job, image, certificate, integration, secret, app, documentation
 Node = tuple[str, str]
 SUBJECTS = {"machine": ("vm", "host"), "module": ("module",), "job": ("job",)}  # what GET /api/usage answers for
 
@@ -73,6 +73,9 @@ class Usage:
             self._add(("baseline", "baseline"), ("module", sel.id), "" if baseline.enabled else "baseline is off")
         for name in baseline.exclude:
             self._machine(("baseline", "baseline"), name, "left out")
+        if settings.documentation.machine:
+            self._machine(("documentation", "documentation"), settings.documentation.machine,
+                          "its folder" if settings.documentation.enabled else "its folder, switched off")
         for mod in modules.values():
             for mid in mod.requires:
                 self._add(("module", mod.id), ("module", mid), "requires it")

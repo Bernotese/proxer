@@ -78,6 +78,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          named there, nothing is written that is not. markdown.py: escaping, links, tables, file names;
                          pagesecrets.py: is a value of the secret store on a page; documentation_api.py: its routes
                          (/api/documentation)
+  proxer/notesfolder.py  Those pages in a vault folder on a machine (`documentation` in proxer.yaml): the thread that writes, what is
+                         known (.proxer/documentation.json), choices of the user; notesfolder_remote.py: the program that runs on
+                         the machine as the owner of the folder (standard library, Python 3.8+)
   proxer/needs.py        What each function needs and what is missing (GET /api/needs, the page Requirements, "Good to know" on
                          the pages): texts in FEATURES, one `needs_<id>` per function; a new function that rests on another part =
                          an entry there and a row in the user guide (a test compares them)
