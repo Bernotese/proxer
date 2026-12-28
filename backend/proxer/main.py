@@ -69,6 +69,7 @@ from .deletions import Approved, Deletions, Judge, approved
 from .deletions_api import register as register_deletions
 from .dns_api import register as register_dns
 from .doctor import run_checks
+from .documentation_api import register as register_documentation
 from .engine import EngineError, containers, restore
 from .engine import dns as dns_engine
 from .engine import nas as nas_engine
@@ -2087,6 +2088,13 @@ def _sees_secret(request: Request) -> Callable[[str], bool]:
         name[len(INPUTS_PREFIX):].split("/")[0] in machines
 
 
+def _lists_secret(request: Request) -> Callable[[str], bool]:
+    """Whether this request may know that an entry exists."""
+    levels, sees = _env_levels(request), _sees_secret(request)
+    envs = {e["name"]: e["env"] for e in _vault_call(vault.list)}
+    return lambda name: sees(name) and allows(levels.get(envs.get(name, ""), "none"), "list")
+
+
 def _need(request: Request, name: str, level: str) -> dict:
     """The entry's metadata if the request may ``level`` it; 404 when it may not even list it."""
     m = _vault_call(vault.meta, name) if _sees_secret(request)(name) else None
@@ -3338,6 +3346,7 @@ def test_integration(integration_id: str, request: Request, draft: Integration |
     return result
 
 
+register_documentation(app, store=store, changes=engine.open, token=status.token, shows_secret=_lists_secret)
 register_dns(app, store=store, engine=engine, get_integration=_get_integration, show=get_integration, commit=_commit,
              actor=_actor, error=_integration_error, put_jobdef=put_jobdef)
 register_proxy(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,
