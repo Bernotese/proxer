@@ -1,21 +1,15 @@
 import { useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
-import { Badge, Card, Empty, ErrorBox, Led, type Tone } from '../components/ui'
+import { Badge, Card, Empty, ErrorBox, Led } from '../components/ui'
 import { connectionLook, IconTile } from '../components/looks'
 import { go, takeFlash } from '../router'
 import { useRole } from '../me'
 import type { DnsCounts, IntegrationOut, PbsCounts } from '../types'
 import { NasSummary } from './IntegrationNas'
 import { ProxySummary } from './IntegrationProxy'
-import { when } from './jobUtils'
-
-/** The lamp of a connection: off when disabled, dashed while never checked, else the last check or test. */
-export function connectionState(i: Pick<IntegrationOut, 'enabled' | 'status'>): { tone: Tone | 'none'; text: string } {
-  if (!i.enabled) return { tone: 'off', text: 'disabled' }
-  if (!i.status) return { tone: 'none', text: 'not checked yet' }
-  return i.status.ok ? { tone: 'ok', text: 'reachable' } : { tone: 'bad', text: 'error' }
-}
+import { connectionState } from './connections'
+import { ago, when } from './jobUtils'
 
 /** "12 ok · 2 missing · 1 conflict": the counts of the last DNS check as badges. */
 export function DnsSummary({ counts }: { counts: DnsCounts | null }) {
@@ -43,15 +37,24 @@ function BackupSummary({ counts }: { counts: PbsCounts | null }) {
   )
 }
 
+/** When it was compared last with what is wanted on it. */
+const compared = (i: IntegrationOut) => i.dns_checked ?? i.proxy_checked ?? i.nas_checked ?? i.pbs_checked
+const POLL_MS = 30000
+
 /** Connections to external applications Proxer manages over their API (DNS servers first). */
 export default function Integrations() {
   const { canWrite } = useRole()
   const [rows, setRows] = useState(() => seen<{ integrations: IntegrationOut[] }>('/api/integrations')?.integrations ?? null)
   const [broken, setBroken] = useState(() => seen<{ broken: Record<string, string> }>('/api/integrations')?.broken ?? {})
   const [error, setError] = useState<string | null>(null)
+  const [unread, setUnread] = useState<string | null>(null)  // the list: gone with the next answer, unlike what a click got
   const [flash] = useState(takeFlash)
   useEffect(() => {
-    api.integrations().then((r) => { setRows(r.integrations); setBroken(r.broken) }).catch((e) => setError(e.message))
+    // the states move on by themselves: ask again while the page is looked at
+    const load = () => api.integrations().then((r) => { setRows(r.integrations); setBroken(r.broken); setUnread(null) }).catch((e) => setUnread(e.message))
+    load()
+    const timer = window.setInterval(() => { if (!document.hidden) load() }, POLL_MS)
+    return () => window.clearInterval(timer)
   }, [])
   const run = async (action: 'dns-check' | 'dns-apply' | 'proxy-check' | 'nas-check') => {
     setError(null)
@@ -77,7 +80,7 @@ export default function Integrations() {
           </div>
         )}
       </header>
-      <ErrorBox error={error} />
+      <ErrorBox error={error ?? unread} />
       {flash && <p className="warn" role="status">{flash}</p>}
       {Object.entries(broken).map(([file, why]) => <div key={file} className="error" role="alert"><code>{file}</code> does not load and is ignored: {why}</div>)}
       {rows && rows.length === 0 ? (
@@ -87,7 +90,7 @@ export default function Integrations() {
       ) : rows && (
         <Card>
           <table className="table fold">
-              <thead><tr><th>Connection</th><th>Type</th><th>Endpoint</th><th>Last check</th><th>Checked</th></tr></thead>
+              <thead><tr><th>Connection</th><th>Type</th><th>Address</th><th>As wanted</th><th>Asked</th></tr></thead>
               <tbody>
                 {rows.map((i) => {
                   const st = connectionState(i)
@@ -95,12 +98,14 @@ export default function Integrations() {
                     <tr key={i.id}>
                       <td>
                         <span className="row gap center"><IconTile look={connectionLook(i.capabilities)} size={14} /><Led tone={st.tone} label={st.text} /><a href={`#/integrations/${i.id}`}><strong>{i.name || i.id}</strong></a></span>
-                        <div className="muted small integ-sub">{i.status && !i.status.ok ? <span className="bad-text">{i.status.message}</span> : st.text}</div>
+                        <div className="muted small integ-sub"><span className={st.tone === 'bad' || st.tone === 'warn' ? `${st.tone}-text` : undefined}>{st.text}</span>{st.why && <>. {st.why}</>}</div>
+                        {i.enabled && i.alerts.map((a) => <div key={a.id ?? a.text} className="small integ-sub warn-text">Alert: {a.text}</div>)}
+                        {i.enabled && i.alerts_error && <div className="small integ-sub warn-text">Its alerts could not be read: {i.alerts_error}</div>}
                       </td>
                       <td>{i.label}</td>
                       <td className="mono small token">{i.endpoint}</td>
-                      <td>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : i.capabilities.includes('nas') ? <NasSummary counts={i.nas_counts} /> : i.capabilities.includes('backup') ? <BackupSummary counts={i.pbs_counts} /> : '—'}</td>
-                      <td className="small">{i.status && <><span className="fold-word muted">checked </span>{when(i.status.checked)}</>}</td>
+                      <td title={compared(i) ? `compared ${when(compared(i))}` : undefined}>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : i.capabilities.includes('nas') ? <NasSummary counts={i.nas_counts} /> : i.capabilities.includes('backup') ? <BackupSummary counts={i.pbs_counts} /> : '—'}</td>
+                      <td className="small">{i.health && <span title={when(i.health.checked)}><span className="fold-word muted">asked </span>{ago(i.health.checked)}</span>}</td>
                     </tr>
                   )
                 })}

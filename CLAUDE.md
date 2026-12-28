@@ -53,6 +53,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/openchanges.py  What is saved but not rolled out (GET /api/open-changes, the bar on every page): the note
                          .proxer/rolled-out.json, kept by runs, plans and guest checks
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again
+  proxer/connectionchecks.py  Do the external services behind the connections answer, are they as wanted, has the NAS an alert: the
+                         thread that asks, what is known (`health` in integrations.json) and what is news. Reads only
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift and update check intervals, certificate renewal)
   proxer/notify.py       Sending to a Discord webhook, and the summary of new findings
   proxer/notifications.py  Global channels (Discord, ntfy, SMTP, webhook) and their events, sent by one worker thread; a new

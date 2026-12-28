@@ -7,7 +7,7 @@ import { IconTile } from '../components/looks'
 import { useRole } from '../me'
 import type { NodesInfo, ProxmoxStorage, SpaceReport } from '../types'
 import ConnectionPage from './ConnectionPage'
-import { connOf, useConnections } from './connections'
+import { connectionState, connOf, useConnections } from './connections'
 import { ago, describeCron } from './jobUtils'
 import NasSection, { NasOverviewPanel } from './IntegrationNas'
 
@@ -21,7 +21,7 @@ export default function Storage({ only }: { only?: string }) {
       empty={{ title: 'No NAS connected', text: 'Connect TrueNAS, and Proxer shows its state here and manages the datasets, volumes and shares your machines use.' }}
       help={{ check: 'Compare the datasets and shares on the NAS with what Proxer wants. Changes nothing.', apply: 'Create and update the datasets, volumes and shares; remove Proxer’s own shares that are no longer wanted (their files stay). Conflicts are left alone, data is never deleted.' }}
       before={only ? undefined : <><ProxmoxStorages /><MachineDisks /></>}>
-      {(d) => <div className="stack"><NasOverviewPanel id={d.id} said={d.status?.message} /><NasSection conn={connOf(d)} said={d.status?.message} canWrite={canWrite} onSaved={data.replace} /></div>}
+      {(d) => <div className="stack"><NasOverviewPanel id={d.id} said={connectionState(d).why} /><NasSection conn={connOf(d)} said={connectionState(d).why} canWrite={canWrite} onSaved={data.replace} /></div>}
     </ConnectionPage>
   )
 }

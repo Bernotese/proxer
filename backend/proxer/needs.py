@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from . import nasbackup
+from . import connectionchecks, nasbackup
 from .engine import EngineError
 from .engine.backups import backup_storages, connections, covering_jobs, pbs_config
 from .engine.modules import base_id
@@ -184,6 +184,15 @@ FEATURES: dict[str, Feature] = {
         ("The checks come with the modules and app sets. A module without checks is not watched.",
          "A new check counts after the next run on the machine."),
         "service-checks-does-it-really-answer"),
+    "connection_checks": Feature(
+        "Watching external services", "Activity", "Asks every few minutes whether the DNS servers, proxies, NAS and "
+        "backup servers you connected answer, and compares them once an hour with what Proxer wants on them.",
+        "#/integrations", "An external service that is down is noticed when the next run fails.",
+        ("One failure is no outage: you are told when the next try fails as well.",
+         "Refused credentials are tried again after 15 minutes and then once an hour at most, so that the service does "
+         "not lock Proxer out.",
+         "Nothing is changed. Differences wait for you to apply them."),
+        "external-services-do-they-answer"),
     "git_remote": Feature(
         "Mirror of the workspace", "Settings", "Pushes every change to a private git repository.", "#/settings/git",
         "The history of the workspace is only on this machine and in Proxer's own backups.",
@@ -294,9 +303,14 @@ class Checker:
             return need(False, text, "", "#/integrations/new", optional=optional, action="Add a connection")
         failed = []
         for i in on:
-            last = self.store.integration_state(i.id).get("status")
+            state = self.store.integration_state(i.id)
+            health = connectionchecks.view(self.store, i, state, self.settings.connection_check_interval_min)
+            last, note = state.get("status"), ""
+            if health and (health["state"] == "down" or health["last_ok"]):  # one failure after an answer is no outage
+                last = {"ok": health["state"] != "down", "message": health["message"]}
+                note = ", not asked lately" if health["stale"] else ""
             if not last or last.get("ok"):
-                return need(True, text, i.name or i.id, f"#/integrations/{i.id}", optional=optional)
+                return need(True, text, (i.name or i.id) + note, f"#/integrations/{i.id}", optional=optional)
             failed.append((i, str(last.get("message") or "the last check failed")))
         i, why = failed[0]
         return need(False, text, f"{i.name or i.id}: {why}", f"#/integrations/{i.id}", optional=optional,
@@ -498,6 +512,15 @@ class Checker:
                 need(bool(watched), "Software with service checks", f"on {watched} of {len(self.machines)} machines"
                      if watched else "", "#/modules", optional=True, action="Open Modules"),
                 self.told("service", what="when a service does not answer")], bool(watched)
+
+    def needs_connection_checks(self) -> tuple[list, bool]:
+        every = self.settings.connection_check_interval_min
+        on = [i for i in self.store.list_integrations() if i.enabled]
+        return [need(bool(every), "A check every few minutes", f"every {every} minutes" if every else "switched off",
+                     "#/checks", action="Switch it on"),
+                need(bool(on), "A connection to an external service", ", ".join(i.name or i.id for i in on),
+                     "#/integrations/new", action="Add a connection"),
+                self.told("connection", what="when a service does not answer")], bool(on)
 
     def needs_git_remote(self) -> tuple[list, bool]:
         url = self.settings.git_remote.url
