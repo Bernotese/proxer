@@ -133,8 +133,9 @@ everything.
  > Machines            +-----------------------------------------------------------------+
    Network             | pve  [ db-01      | gateway |                                  ] |
    Storage and backups | gateway  * running   10.0.0.101   2 CPU, 2 GB   CPU --  RAM - … |
-   Activity            | db-01    * running   10.0.0.105   4 CPU, 8 GB   CPU -   RAM - … |
-   Building blocks     +-----------------------------------------------------------------+
+   External services   | db-01    * running   10.0.0.105   4 CPU, 8 GB   CPU -   RAM - … |
+   Activity            +-----------------------------------------------------------------+
+   Building blocks
 
  * pve
    Settings
@@ -151,7 +152,7 @@ everything.
 - On a phone the tabs scroll sideways when they do not fit, and the open one is brought into sight.
 - A state that other pages link to is part of the address: `#/runs/failed`, `#/drift/<machine>`.
 - A page an account cannot use has no tab, and an area without a page has no entry (`navFor`).
-- Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`6` the areas, `,` settings, `T` light/dark,
+- Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`7` the areas, `,` settings, `T` light/dark,
   `?` the list of keys. They do nothing while typing in a field or while a dialog is open. A text that names the key
   uses `MOD` (`shortcuts.ts`): the command key on a Mac, Ctrl elsewhere. A click beside a `<Modal>` closes it only
   while nothing was entered in it.

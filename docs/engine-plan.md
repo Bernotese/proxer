@@ -256,7 +256,7 @@ The "State" column is brought up to date as of 0.16; the version numbers the pla
 | Backups of VMs (vzdump/PBS jobs) | the brain should also own backup policy | done after 0.13 |
 | Notifications (ntfy, email, webhook) | drift found, build failed, schedule missed | done: global channels (Discord, ntfy, e-mail, webhook), which a job can also name for itself, for failed runs, image builds, certificates and backups, missed schedules, the git mirror, locked logins, new drift, findings and updates, changed machines and successful runs |
 | IP address management | avoid collisions, hand out static IPs from a range | done: subnets (Network > Addresses) |
-| DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under Integrations (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
+| DNS records (Pi-hole/AdGuard/Technitium) | `web01.lab` resolves without manual edits | built in 0.9: connections under External services (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare), `dns-check` / `dns-apply` |
 | LXC guests | many homelab services run better as containers | done: `type: container` |
 | Multi-node and HA | node picker, migrate, shared storage awareness | not planned (one list per node is shown; a node change replaces the VM) |
 | Dependencies between VMs | DB before app; outputs of one module as inputs of another | decided against (2026-12): app sets declare what they need |
@@ -305,7 +305,7 @@ check with Discord alerts on new findings, image or storage change as a real rep
 the expected value, import of existing Proxmox VMs, encrypted backups, installs pinned to
 releases with a dependency lockfile, the default image as a setting, session expiry as a dialog.
 
-Done in 0.9 (integrations): connections to external applications under Integrations
+Done in 0.9 (integrations): connections to external applications under External services
 (`integrations/<id>.yaml`), with DNS records for VMs on Pi-hole, AdGuard Home, Technitium, UniFi
 and Cloudflare (`dns-check` / `dns-apply`, #5); Let's Encrypt certificates over DNS-01 with
 Certbot, stored as certificate secrets, renewed every night and rolled out by the `ssl` module

@@ -37,7 +37,7 @@ function move<T>(list: T[], i: number, d: number): T[] {
 }
 
 /** A name as the ID of a job: what its file may be called. */
-export const idFrom = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60)
+const idFrom = (name: string) => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60)
 
 export default function JobEditor({ id }: { id?: string }) {
   const [jd, setJd] = useState<JobDef | null>(id ? null : emptyJob())

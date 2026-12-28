@@ -359,7 +359,6 @@ p.warn, div.warn {
   background: var(--l);
   vertical-align: 0;
 }
-.led-lg { width: 12px; height: 12px; }
 .led-ok { --l: var(--led-ok); }
 .led-busy { --l: var(--led-busy); animation: led-pulse 1.4s ease-in-out infinite; }
 .led-warn { --l: var(--led-warn); }

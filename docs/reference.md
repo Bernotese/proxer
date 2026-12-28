@@ -290,7 +290,7 @@ that release; `PROXER_VERSION=latest` follows releases.
 | `proxer set KEY VALUE` | change one setting in `proxer.yaml` (validated and committed) |
 | `proxer plan`, `proxer apply [VM]`, `proxer deploy [VM]` (`--allow-destroy`, `--allow-replace` with a VM name or `--replace-vmid ID`), `proxer configure [VM] [--check]`, `proxer drift`, `proxer image build ID` | start a run through the local API and follow its log |
 | `proxer services [VM]` | ask the service checks of the modules now, through the local API |
-| `proxer dns check\|apply [CONNECTION]`, `proxer proxy check\|apply [CONNECTION]`, `proxer nas check\|apply [CONNECTION]`, `proxer pbs check\|apply [CONNECTION]` | compare or apply DNS records, proxy hosts, NAS datasets and shares, and a backup server's retention and checks ([user guide](user-guide.md#17-integrations-dns-records-for-your-machines)); `apply --keep` (DNS, proxy, NAS) removes nothing |
+| `proxer dns check\|apply [CONNECTION]`, `proxer proxy check\|apply [CONNECTION]`, `proxer nas check\|apply [CONNECTION]`, `proxer pbs check\|apply [CONNECTION]` | compare or apply DNS records, proxy hosts, NAS datasets and shares, and a backup server's retention and checks ([user guide](user-guide.md#17-external-services-dns-records-for-your-machines)); `apply --keep` (DNS, proxy, NAS) removes nothing |
 | `proxer vm-backup [VM] [--storage S]` | back up machines with Proxmox |
 | `proxer cert issue ID [--force]`, `proxer cert renew [--force]`, `proxer cert list` | Let's Encrypt certificates |
 | `proxer app list`, `proxer app install ID`, `proxer app remove ID` | apps ([app-sets.md](app-sets.md)), through the local API: list them, set one up on its machine, take it off again |

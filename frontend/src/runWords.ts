@@ -21,7 +21,7 @@ const ONLY: Record<string, string> = { apply: 'infrastructure only', configure: 
 export const stepLabel = (action: string) => STEP_LABELS[action] ?? action
 
 /** What an action is called: "Roll out" for `deploy`, "Machine backup" for `vm-backup`; an unknown one keeps its name. */
-export const actionWord = (action: string) => WORDS[action] ?? STEP_LABELS[action] ?? action
+const actionWord = (action: string) => WORDS[action] ?? STEP_LABELS[action] ?? action
 
 type Titled = { action: string; target?: string | null; job_def?: string | null; options?: Record<string, unknown> }
 /** A run in a few words: "Roll out web01", "Roll out web01 (software only)", or the job's id for a job run. */

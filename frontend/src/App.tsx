@@ -85,7 +85,7 @@ export default function App() {
 const SHORTCUTS: [string[], string][] = [
   [[`${MOD} K`, '/'], 'Search and jump to a page, app, machine, host, image or module'],
   [['D'], 'Open the overview'],
-  [['1', '…', '6'], 'Open an area of the side bar, in its order'],
+  [['1', '…', '7'], 'Open an area of the side bar, in its order'],
   [[','], 'Open the settings'],
   [['T'], 'Switch between light and dark'],
   [['?'], 'Show this overview'],

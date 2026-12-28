@@ -11,7 +11,8 @@ export function StatusPill({ status, children }: { status?: string; children?: R
 }
 
 /** The last runs as small coloured bars, newest on the right. */
-export function RunStrip({ runs, max = 10 }: { runs: Job[]; max?: number }) {
+export function RunStrip({ runs }: { runs: Job[] }) {
+  const max = 10
   const list = runs.slice(0, max).reverse()
   return (
     <span className="run-strip" role="group" aria-label="last runs">

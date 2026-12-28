@@ -26,10 +26,10 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 14. [Updating Proxer](#14-updating-proxer)
 15. [Security notes](#15-security-notes)
 16. [Troubleshooting](#16-troubleshooting)
-17. [Integrations: DNS records for your machines](#17-integrations-dns-records-for-your-machines)
-18. [Integrations: Nginx Proxy Manager](#18-integrations-nginx-proxy-manager)
+17. [External services: DNS records for your machines](#17-external-services-dns-records-for-your-machines)
+18. [External services: Nginx Proxy Manager](#18-external-services-nginx-proxy-manager)
 19. [Physical hosts](#19-physical-hosts)
-20. [Integrations: TrueNAS](#20-integrations-truenas)
+20. [External services: TrueNAS](#20-external-services-truenas)
 21. [Backups of the machines](#21-backups-of-the-machines)
 
 ---
@@ -357,14 +357,14 @@ you rely on them. When something you use lacks a part that is set up on another 
 | [Addresses for apps](#apps-finished-applications) | Nothing. Optional: a DNS connection for the name, a proxy connection for an address without a port, both for a certificate | The app is reached at the address and port of its machine. |
 | [Update and vulnerability checks](#updates-packages-and-containers) | Nothing. Optional: a check on a schedule, a notification channel | Works, with less: see the optional parts. |
 | [Newer versions of container images](#take-over-a-newer-image-version) | One connected backup server that Proxmox can use | The update stops before anything changes on the machine, unless you take the tick at the backup away. |
-| [DNS records](#17-integrations-dns-records-for-your-machines) | A connection to your DNS server | Proxer sets no records. |
-| [Proxy hosts](#18-integrations-nginx-proxy-manager) | A connection to Nginx Proxy Manager. Optional: a DNS connection for the names | Proxer sets up no proxy hosts. |
+| [DNS records](#17-external-services-dns-records-for-your-machines) | A connection to your DNS server | Proxer sets no records. |
+| [Proxy hosts](#18-external-services-nginx-proxy-manager) | A connection to Nginx Proxy Manager. Optional: a DNS connection for the names | Proxer sets up no proxy hosts. |
 | [Certificates](#certificates) | A DNS connection that can set TXT records (Cloudflare, Technitium). Optional: the module `ssl`, a notification channel | No certificate can be issued or renewed. |
 | [Free addresses](#subnets-and-addresses) | A subnet with a range for Proxer | You type static addresses yourself, or machines use DHCP. |
 | [Backups of the machines](#21-backups-of-the-machines) | A backup server that Proxmox can use, a job on a schedule. Optional: a notification channel | Your machines have no backup from Proxer, and app updates stop before they begin. |
 | [Restore tests](#restore-test-does-the-backup-really-work) | A storage in Proxmox that holds backups, the isolated test network on Proxmox. Optional: a job on a schedule | No restore test can run. The backups themselves are not affected. |
 | [Backups of Proxer itself](#13-backups-and-restore) | Nothing. Optional: a passphrase, a copy on another machine, a notification channel | Works, with less: see the optional parts. |
-| [Folders and shares on the NAS](#20-integrations-truenas) | A connection to TrueNAS 25.10 or newer. Optional: the module `nfs` to mount shares | Proxer creates no folders or shares. Machines can still mount shares you made yourself. |
+| [Folders and shares on the NAS](#20-external-services-truenas) | A connection to TrueNAS 25.10 or newer. Optional: the module `nfs` to mount shares | Proxer creates no folders or shares. Machines can still mount shares you made yourself. |
 | [Warning before a disk is full](#space-check-warn-before-a-disk-is-full) | A job on a schedule (**Switch on** on the page [Checks](#10-checks-and-schedules)). Optional: a notification channel | Nobody is warned when a disk runs full. |
 | [Notifications](#notifications) | A channel. Optional: the public URL, for links in the messages | Failures are only visible in Proxer. |
 | [Drift checks](#8-drift-adopt-revert-fix) | A check on a schedule (on by default). Optional: a notification channel | Changes made by hand are found only when you start a check yourself. |
@@ -469,7 +469,7 @@ The settings area has these pages:
 
 | Page | What is there |
 |---|---|
-| Settings | The readiness checks, the Proxmox connection, defaults of new machines, the runs, Proxer's own address and log level, the git remote, the Proxmox resources with the static templates. `#/settings/runs` opens a section directly |
+| Settings | The readiness checks, the Proxmox connection, defaults of new machines, the runs, Proxer's own address and log level, the git remote, the hub, the Proxmox resources with the static templates, whose logos are shown. `#/settings/runs` opens a section directly |
 | Proxer service (admins) | How the service in the container runs, the certificate of the web UI, and the button to restart Proxer: [below](#proxer-service) |
 | Notifications | The channels, and the automatic check for updates and vulnerabilities with its alerts |
 | Users (admins) | Accounts, API tokens, the login provider, machine groups |
@@ -888,7 +888,7 @@ machine is saved it is one line, whether something is left to roll out, with the
 | Node | Empty means `default_node`. Changing it on an existing VM replaces the VM in the same way. |
 | VM ID | Empty means the next free ID. Proxer writes the ID into the file after creating the VM. Locked once the VM exists on Proxmox. |
 | Tags | Comma separated. `proxer` is always added. |
-| Further DNS names (step Network & access) | `dns_names`: names this machine gets on your DNS connections next to `<name>.<zone>`, see [section 17](#17-integrations-dns-records-for-your-machines). |
+| Further DNS names (step Network & access) | `dns_names`: names this machine gets on your DNS connections next to `<name>.<zone>`, see [section 17](#17-external-services-dns-records-for-your-machines). |
 | Running | Desired power state |
 | Start when the Proxmox host boots | `onboot` |
 | Check the modules on the guest during drift checks (step Modules) | `guest_drift`, see [section 8](#8-drift-adopt-revert-fix) |
@@ -2126,7 +2126,7 @@ their next configure run.
 The same job is how a renewed certificate reaches **Nginx Proxy Manager**: give it a *Proxy apply*
 step (`proxy-apply`) on the proxy connection whose hosts name the secret as their `certificate`.
 The step uploads the new certificate from the secret store and moves the proxy hosts to it
-([section 18](#18-integrations-nginx-proxy-manager)). One deploy job can do both: a *Configure*
+([section 18](#18-external-services-nginx-proxy-manager)). One deploy job can do both: a *Configure*
 step with `ssl` for the machines, then *Proxy apply*.
 
 **Backups.** The certificate definitions are in git and the certificates in the secret store, so
@@ -2349,8 +2349,8 @@ lists all runs under `/api/jobs` and the definitions under `/api/job-defs`.
   `restore-test` ([tests their backups](#restore-test-does-the-backup-really-work)),
   `dns-check`, `dns-apply`, `dns-record` (one record), `dns-machines` (records for machines), `proxy-check`, `proxy-apply`, `proxy-host` (one proxy host),
   `nas-check`, `nas-apply`, `nas-share` (one folder on a NAS), `pbs-check` or `pbs-apply` (these
-  work on a connection instead of machines, see [section 17](#17-integrations-dns-records-for-your-machines),
-  [section 18](#18-integrations-nginx-proxy-manager), [section 20](#20-integrations-truenas) and
+  work on a connection instead of machines, see [section 17](#17-external-services-dns-records-for-your-machines),
+  [section 18](#18-external-services-nginx-proxy-manager), [section 20](#20-external-services-truenas) and
   [section 21](#21-backups-of-the-machines)), `certificate` (issues or renews certificates,
   see [Certificates](#certificates)), or a step of your own: `command`, `http` and `wait`, see
   [Steps of your own](#steps-of-your-own-commands-a-url-waiting).
@@ -3183,7 +3183,7 @@ The archives are on the disk of the container: when it is lost, so are they. Pro
 as well. **Backups > Proxer itself > Copy to the NAS…** offers two ways (the button is locked, with the reason, while
 the backups are not encrypted):
 
-- **On a connected TrueNAS** ([section 20](#20-integrations-truenas)): name a dataset (`tank/proxer`). Proxer creates it and
+- **On a connected TrueNAS** ([section 20](#20-external-services-truenas)): name a dataset (`tank/proxer`). Proxer creates it and
   a share that only Proxer's own address may mount, and makes the first copy.
 - **A share that is there already**, on any NAS: `nas.lab:/mnt/tank/proxer`. It has to let the address of the Proxer
   container in and give it the rights of root (`no_root_squash`, on TrueNAS "maproot user: root").
@@ -3668,7 +3668,9 @@ written. The log of a single run (what a job did on which machine) is on the run
 
 ---
 
-## 17. Integrations: DNS records for your machines
+<a id="17-integrations-dns-records-for-your-machines"></a>
+
+## 17. External services: DNS records for your machines
 
 Proxer can manage applications outside the guests over their API. The first kind is DNS: Proxer
 creates and updates the DNS records of your machines on the DNS server you already run, so
@@ -3890,7 +3892,9 @@ DNS differences are not part of the drift check or the Rollout page; schedule a 
 
 ---
 
-## 18. Integrations: Nginx Proxy Manager
+<a id="18-integrations-nginx-proxy-manager"></a>
+
+## 18. External services: Nginx Proxy Manager
 
 Proxer can manage the proxy hosts of an **Nginx Proxy Manager** (NPM) you already run: which domain
 goes to which machine, with which certificate. The wanted proxy hosts are steps of your
@@ -4133,7 +4137,9 @@ press the button: adding a host, the bootstrap, connection checks, updates and s
 
 ---
 
-## 20. Integrations: TrueNAS
+<a id="20-integrations-truenas"></a>
+
+## 20. External services: TrueNAS
 
 Proxer can show the state of a **TrueNAS** next to your Proxmox and manage the storage your machines use on it:
 datasets, volumes (zvols), NFS and SMB shares. The connection says where the NAS is. The folders and shares Proxer wants
@@ -4340,7 +4346,7 @@ deduplication of ZFS on the NAS **off**: it finds nothing more in this data and 
 Two things work together. The **NAS** only holds the files. The **backup server** is a new VM on Proxmox that Proxer creates
 and installs. You need a free fixed address for that VM and a place for the data:
 
-- **a new share on TrueNAS** ([section 20](#20-integrations-truenas)). It does not have to exist: Proxer creates the dataset
+- **a new share on TrueNAS** ([section 20](#20-external-services-truenas)). It does not have to exist: Proxer creates the dataset
   and an NFS share that lets only the backup server in. Or
 - **an NFS share that exists**, on any NAS. Proxer changes nothing there. It has to be empty and allow root of the backup server (`no_root_squash`,
   on TrueNAS "maproot user: root"): the server hands the folder to its own account.

@@ -32,8 +32,8 @@ export function Badge({ tone = 'neutral', children, title }: { tone?: Tone; chil
  * The status lamp used everywhere: steady green = running / ok, pulsing blue = busy, amber = needs attention,
  * violet = drift (spec and reality differ), red = failed, hollow = stopped, dashed = does not exist yet.
  */
-export function Led({ tone, label, size }: { tone: Tone | 'none'; label?: string; size?: 'lg' }) {
-  return <span className={`led led-${tone}${size ? ` led-${size}` : ''}`} role={label ? 'img' : undefined} aria-label={label} title={label} />
+export function Led({ tone, label }: { tone: Tone | 'none'; label?: string }) {
+  return <span className={`led led-${tone}`} role={label ? 'img' : undefined} aria-label={label} title={label} />
 }
 
 /** An error message; a "[run <id>]" marker (the API client adds it to "another job is still running") becomes a link to that run. */
