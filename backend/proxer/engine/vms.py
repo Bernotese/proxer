@@ -466,6 +466,13 @@ def image_templates(rows: list[dict], image_id: str) -> list[dict]:
                   reverse=True)
 
 
+def unsure_template(rows: list[dict], image_id: str) -> dict | None:
+    """A template of the image Proxmox says nothing about at the moment: right after a node started, or while it cannot
+    be reached, /cluster/resources has only its ID and its tags. It is there, so nothing is built in its place."""
+    return next((r for r in rows if r.get("status") == "unknown" and not r.get("template")
+                 and {IMAGE_TAG, image_tag(image_id)} <= set(tags_of(r.get("tags")))), None)
+
+
 def image_tag(image_id: str) -> str:
     return f"img-{image_id}"
 
@@ -483,6 +490,9 @@ def resolve_source(vm: VM, s: Settings, rows: list[dict]) -> tuple[int, str] | s
         if not row.get("template"):
             return f"VM {t.vmid} for '{vm.image}' exists but is not a template"
         return t.vmid, t.node or str(row.get("node"))
+    if r := unsure_template(rows, vm.image):
+        return (f"Proxmox does not know the state of template {r['vmid']} on {r.get('node')} right now: the node has "
+                f"just started or cannot be reached. Try again in a minute")
     return (f"no template for image '{vm.image}' yet: build it under Images "
             f"(or add a static template in Settings)")
 
@@ -532,7 +542,7 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
                                         note="the imported VM no longer exists on Proxmox; remove the machine "
                                              "from the spec, or set an image and remove 'imported' to let "
                                              "Proxer build it"))
-            elif isinstance(src, str) and buildable(vm, s, images):
+            elif isinstance(src, str) and buildable(vm, s, images) and not unsure_template(qemu, vm.image):
                 p.build = vm.image
                 p.changes.append(Change(vm.name, "create", vmid=vm.vmid,
                                         note=f"builds the image {vm.image} first, then clones it to {node}"))
