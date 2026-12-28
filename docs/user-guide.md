@@ -2566,17 +2566,22 @@ The message has the job name, status, duration, trigger, the failed steps and ma
 **Public URL** is set in Settings, a link to the run. If it cannot be sent, the channel shows it and the run's
 status does not change.
 
-**Coming from 0.20 or older.** A job could have a Discord webhook of its own (`notify.discord`), and *Checks and
-alerts* on the page Notifications one for new vulnerabilities (`alerts.discord_webhook_secret`). The first start of 0.21 makes channels of
-them, in one commit: with the same webhook, the same mention, and told about the same things as before. Jobs with
-the same secret and mention share a channel, and a channel you already have for that secret is used. Two secrets that
-hold the same URL stay two channels; if both are told about the same thing, untick it on one of them. The old
-fields are deprecated: Proxer still reads them when a file or an API request brings them back, and turns them into
-channels at its next start; a later version will ignore them.
+**Coming from 0.23 or older.** A job could have a Discord webhook of its own (`notify.discord`), and there was one for
+new vulnerabilities (`alerts.discord_webhook_secret`, with `alerts.mention`). Since 0.24 these fields are gone:
 
-There can be 20 channels. If all are taken and none fits, the old field stays, still works, and the system log names
-it at every start. Then remove a channel you do not need, restart Proxer, and look on the Notifications page whether
-the new channel is there, because a later version will not read the old field.
+- Files that still have them load as before, but **nothing is sent to these webhooks any more**. If one holds a value, the
+  system log names the file and the field at every start. Saving the job or the settings drops the field.
+- The API, `proxer set` and the MCP tools refuse a value in them (HTTP 422) and say what to use instead. Empty or `null`
+  is accepted.
+- What to do: add a Discord channel on the Notifications page with the same secret, which is still in the secret store.
+  For new vulnerabilities leave **only** the event *New vulnerabilities* ticked: a new channel comes with others, such as
+  failed runs. For a job untick all events and tick the channel in the job.
+- Do it before the next update check. Vulnerabilities found while no channel has the event are not sent later; they are
+  on the Updates page.
+
+An installation that was started once with 0.21, 0.22 or 0.23 has such channels already: those versions made them,
+except when the list of channels was full (20, in the settings or in the job). The warning in the system log tells:
+without one, nothing is left to do.
 
 ### Space check: warn before a disk is full
 

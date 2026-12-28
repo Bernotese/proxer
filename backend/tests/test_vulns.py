@@ -307,12 +307,13 @@ def test_interval_and_alert_on_new_findings(env):  # noqa: F811
     assert s["updates_interval_hours"] == 0 and s["alerts"]["min_severity"] == "high"
     assert "updates" not in {t.id for t in all_schedules(c.main.store)}
     c.post("/api/secrets", json={"name": "db/pw", "value": "some-password-1"})
-    r = c.put("/api/settings", json={**s, "alerts": {"discord_webhook_secret": "db/pw"}})
-    assert r.status_code == 422 and "not a webhook" in r.text
-    assert c.put("/api/settings", json={**s, "alerts": {"discord_webhook_secret": "nope/x"}}).status_code == 404
+    ops = {"type": "discord", "name": "ops", "events": ["vulns"], "mention": "@here"}
+    r = c.put("/api/settings", json={**s, "notifications": [{**ops, "secret": "db/pw"}]})
+    assert r.status_code == 422, r.text
+    assert c.put("/api/settings", json={**s, "notifications": [{**ops, "secret": "nope/x"}]}).status_code == 404
     c.post("/api/discord/webhooks", json={"name": "discord/ops", "url": "https://discord.com/api/webhooks/1/abc"})
     r = c.put("/api/settings", json={**s, "updates_interval_hours": 6, "public_url": "https://proxer.lab",
-                                     "alerts": {"discord_webhook_secret": "discord/ops", "mention": "@here"}})
+                                     "notifications": [{**ops, "secret": "discord/ops"}]})
     assert r.status_code == 200, r.text
     trig = {t.id: t for t in all_schedules(c.main.store)}["updates"]
     assert trig.cron == "17 */6 * * *" and trig.action == "updates" and trig.builtin
@@ -340,7 +341,7 @@ def test_interval_and_alert_on_new_findings(env):  # noqa: F811
     c.main.DISCORD_TRANSPORT = httpx.MockTransport(lambda req: httpx.Response(500))
     j = run(c, "updates")
     assert j["status"] == "succeeded" and c.main.notifier.flush()
-    assert not c.main.notifier.last["(Discord of alerts)"]["ok"]
+    assert not c.main.notifier.last["ops"]["ok"]
 
 
 def test_update_interval_as_cron():

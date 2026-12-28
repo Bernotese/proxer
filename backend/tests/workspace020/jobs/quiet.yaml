@@ -1,0 +1,23 @@
+# Managed by Proxer. Safe to edit by hand; the UI reads this file.
+id: quiet
+name: ''
+description: ''
+enabled: true
+stages:
+- name: one
+  steps:
+  - name: p
+    action: plan
+    hosts:
+      all: true
+      names: []
+      tags: []
+      exclude: []
+    options: {}
+    continue_on_error: false
+triggers:
+  schedules: []
+  api: false
+notify:
+  channels: []
+params: {}
