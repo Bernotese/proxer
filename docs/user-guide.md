@@ -118,8 +118,8 @@ node works as on a single host. For a machine on another node, set **Node** on i
 - **Containers need the template on that node.** Proxer's own storage exists on its node only. Load the template
   once: `pveam download <storage> <file>`, on a storage Proxer may read. The error message names the file.
 - **Proxer does not move machines.** Move them in Proxmox, by hand or through high availability. Proxer finds the
-  machine on its new node and keeps configuring it. The plan shows the node as different: press **Adopt** on the
-  Drift page. Rolling it out instead would build the machine again, which needs the **Allow replacing** tick.
+  machine on its new node and keeps configuring it. The plan shows the node as different: press **Adopt** under
+  **Rollout > Drift**. Rolling it out instead would build the machine again, which needs the **Allow replacing** tick.
 
 ### Run the installer
 
@@ -945,7 +945,7 @@ The search (`Ctrl+K`) finds an image by its name and by its ID and opens the pag
 **Remove** only deletes the image definition. Templates that were already built stay on
 Proxmox. An image that a machine still uses cannot be removed (the API answers 409 and names the
 machines): move those machines to another image first. The same goes for the **default image**
-(Settings > Defaults): pick another default first.
+(Settings > Defaults for new machines): pick another default first.
 
 ---
 
@@ -1239,7 +1239,7 @@ Proxer only ever **adds** here:
   data disks**. The plan and the confirmation list every disk that goes, and the newest backup of
   the VM ([the last backup before a replace](#the-last-backup-before-a-replace)).
 
-**The default layout** (Settings → Defaults → Default disk layout, `default_layout` in
+**The default layout** (Settings → Defaults for new machines → Default disk layout, `default_layout` in
 `proxer.yaml`) is what a new machine starts with: the editor fills it in, and a `vms/*.yaml` file or
 an API request that names no `disk` or no `disks` gets it. Every machine can deviate from it, and
 once saved its layout is its own: changing the default later changes no machine that exists. (On
@@ -1410,7 +1410,7 @@ as failed and names the machines it left out.
 | Compared | What it does | Where the result is |
 |---|---|---|
 | **Software on the machines** (`check`) | Stage 3 in check mode, on the machine you picked or on all that run: what would the modules change? Proxmox is not compared. | On the page of the run |
-| **Proxmox and software, all machines** (`drift`) | The [drift check](#8-drift-adopt-revert-fix), stage 4: compares Proxmox with the spec, and the software of the machines where that is ticked on their page. Always all machines, so an account limited to some does not have it. | On the page Drift |
+| **Proxmox and software, all machines** (`drift`) | The [drift check](#8-drift-adopt-revert-fix), stage 4: compares Proxmox with the spec, and the software of the machines where that is ticked on their page. Always all machines, so an account limited to some does not have it. | Under **Rollout > Drift** |
 
 The stages that light up are those of the part you used last.
 
@@ -1739,7 +1739,7 @@ After the run the version is gone from the list; the registries are asked again 
 
 Not offered: a new major version of a database (PostgreSQL, MariaDB, MySQL, MongoDB; its data has to
 be moved), images pinned by digest, and tags without a version such as `latest`. A version set in the
-baseline is changed on the Baseline page, because every machine gets it. Proxer asks the registries
+baseline is changed under **Modules > Baseline**, because every machine gets it. Proxer asks the registries
 itself, without a login, over HTTPS, at most every six hours per image. The registry may be in your own network, but it
 cannot send Proxer to another address in there. For an image of a private registry the
 page says that newer versions are not known.
@@ -1815,7 +1815,7 @@ other findings; `summary.kernel` in the API is the number of kernel findings.
 **Automatic checks and alerts.** *Activity › Checks* sets how often Proxer runs the
 update and vulnerability check by itself (`updates_interval_hours`; the installer sets 6 for a new
 installation, an older instance keeps its value, off unless it was changed; it shows up
-under Schedules), *Settings › Notifications › New vulnerabilities* from which severity on new findings are
+under *Checks › Schedules*), *Settings › Notifications › New vulnerabilities* from which severity on new findings are
 told (`alerts.min_severity`). After a check, one
 message to every [channel](#notifications) with the event **New vulnerabilities** lists per machine the findings at the chosen severity or worse that the last scan of that
 machine did not have (`new` in the report); kernel advisories without a fix are left out of the
@@ -2389,7 +2389,7 @@ server), readable only by
 the `proxer` user (folders 0700, keys 0600); nothing of it is in git.
 
 **Renewal.** While at least one certificate has *Renew automatically* on, a built-in schedule
-("Certificate renewal" under Schedules) starts a `certificate` run every night at 03:43. It
+("Certificate renewal" under **Checks > Schedules**) starts a `certificate` run every night at 03:43. It
 renews every certificate that is inside its renewal window, and for the others asks Certbot, which
 renews earlier when the CA asks for it (ACME Renewal Information) or when a third of the lifetime
 is left. One certificate that fails does not stop the others; the run then ends as failed and the

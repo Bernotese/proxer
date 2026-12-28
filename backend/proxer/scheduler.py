@@ -284,7 +284,8 @@ class Scheduler:
             except ValueError as e:
                 state[sid] = {"due": due, "status": "failed", "at": now.timestamp(), "error": str(e)}
                 log.warning("schedule %s could not start: %s", sid, e)
-                self.on_missed(sid, sc.name, sc.action, "failed", "The run was refused; the reason is under Schedules")
+                self.on_missed(sid, sc.name, sc.action, "failed",
+                               "The run was refused; the reason is under Checks > Schedules")
                 self.pending.pop(sid)
                 continue
             state[sid] = {"due": due, "status": "started", "job": job.id, "at": now.timestamp()}

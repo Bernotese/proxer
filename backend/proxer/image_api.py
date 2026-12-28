@@ -74,7 +74,7 @@ def find(store: Store, vm: Machine, project: str | None, wanted: Wanted) -> tupl
         mine = project is not None and (inputs.get("name") == project or key.partition("@")[2] == project)
         if changes and kind == "baseline":
             why = f"The version is in the baseline (module {key}), which every machine gets. " \
-                  "Change it on the Baseline page."
+                  "Change it under Modules > Baseline."
         elif changes:
             spots.append((mine, Place(kind=kind, id=ident, module=key, changes=changes, also=also)))
         for v in inputs.values():

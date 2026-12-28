@@ -1574,6 +1574,21 @@ button.starting .icon { animation: led-pulse 1.4s ease-in-out infinite; }
 /* --- service checks ------------------------------------------------------------------------------ */
 .svc-history { display: inline-flex; gap: 2px; height: 20px; align-items: stretch; }
 .svc-history i { width: 3px; border-radius: 2px; background: var(--rule); }
+.services .mono { overflow-wrap: anywhere; }
+/* Too narrow for four columns (beside another card, on a phone): the bars get a line of their own, all of them in view. */
+.services-wrap { container-type: inline-size; }
+@container (max-width: 759px) {
+  .table.services { display: block; min-width: 0; } .services thead { display: none; } .services tbody { display: block; }
+  .services tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto; gap: 6px 14px; padding: 11px 12px; border-bottom: 1px solid var(--rule); }
+  .services tbody tr:last-child { border-bottom: none; }
+  .services tbody td { display: block; padding: 0; border: 0; }
+  .services .svc-day { grid-column: 1 / -1; }
+  .services .svc-day::before { content: "Last 24 hours"; display: block; margin-bottom: 3px; font-size: var(--fs-sm); color: var(--muted); }
+  .services .svc-history { display: flex; max-width: 380px; } .services .svc-history i { flex: 1 1 0; width: auto; min-width: 1px; }
+}
+@container (max-width: 479px) {
+  .services tr { grid-template-columns: minmax(0, 1fr) auto; } .services td:first-child { grid-column: 1 / -1; }
+}
 .svc-history i.ok { background: var(--led-ok); }
 .svc-history i.bad { background: var(--led-crit); }
 .svc-history i.unknown { background: var(--led-off); }

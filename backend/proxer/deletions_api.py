@@ -1,5 +1,6 @@
 """Deletions of a token that need a person's approval (deletions.py): the question in the login guard, and the routes
-of the page Deletions (/api/deletions). Only somebody who is logged in decides, never a token and never over MCP."""
+of the view Rollout > Deletions (/api/deletions). Only somebody who is logged in decides, never a token and never
+over MCP."""
 from __future__ import annotations
 
 import json

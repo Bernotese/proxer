@@ -3,7 +3,7 @@ import { useStates } from '../states'
 import { machineHref } from '../machines'
 import type { JobEvent, PipelineState } from '../types'
 import { failures, lastWord, type Failure } from '../pages/runFailures'
-import { machineResults, type MachineResult, type RunStep } from '../pages/runSteps'
+import { machineResults, silentSteps, type MachineResult, type RunStep } from '../pages/runSteps'
 import StateLine, { NextStep } from './StateLine'
 import { Card, Led } from './ui'
 
@@ -19,7 +19,8 @@ export default function RunResult({ events, lines, steps, pipeline, machines, st
   const states = useStates()
   const running = status === 'running' || status === 'queued'
   const failed = useMemo(() => failures(events, pipeline), [events, pipeline])
-  const rows = useMemo(() => machineResults(steps, failed, machines, running), [steps, failed, machines, running])
+  const silent = status === 'succeeded' && !pipeline
+  const rows = useMemo(() => machineResults([...steps, ...silentSteps(steps, events, pipeline)], failed, machines, running, silent), [steps, events, pipeline, failed, machines, running, silent])
   const loose = failed.filter((f) => !f.where)
   const last = useMemo(() => (status === 'failed' ? lastWord(lines) : ''), [lines, status])
   if (!rows.length && !loose.length && !last && status !== 'failed') return null

@@ -48,7 +48,7 @@ export default function ServiceChecks({ name, only, title = 'Services' }: { name
       <ErrorBox error={error} />
       {row?.error && <p className="warn-text small" role="status">The machine could not be asked: {row.error}</p>}
       {row && row.checks.length > 0 && (
-        <div className="table-wrap">
+        <div className="table-wrap services-wrap">
           <table className="table services">
             <thead><tr><th>Service</th><th>State</th><th>Answer time</th><th>Last 24 hours</th></tr></thead>
             <tbody>
@@ -59,7 +59,7 @@ export default function ServiceChecks({ name, only, title = 'Services' }: { name
                     {c.status !== 'ok' && c.reason && !row.error && <div className="muted small">{c.reason}</div>}
                     {c.since && <div className="muted small nowrap">since {new Date(c.since * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</div>}</td>
                   <td>{c.status === 'ok' && c.ms != null ? `${c.ms} ms` : '–'}</td>
-                  <td><History rows={c.history ?? []} /></td>
+                  <td className="svc-day"><History rows={c.history ?? []} /></td>
                 </tr>
               ))}
             </tbody>
