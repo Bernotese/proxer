@@ -24,7 +24,7 @@ from ..restoretests import RestoreTests
 from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
 from . import EngineError, Reporter, appupdate, cancelled, imageversions, publish, space
-from .appsets import APP_SECRETS, AppSetError, Derived, with_requires
+from .appsets import APP_SECRETS, AppSetError, Derived, Placed, with_requires
 from .containers import ensure_login
 from .images import ImageBuilder
 from .modules import RunResult, base_id, run_modules, vm_context, with_checks
@@ -478,13 +478,13 @@ class Engine:
                 return RunResult(vm=vm.name, error="no address")
             conn = self.guest(vm, host, r, change=not check_only)
             waiting: set[str] = set()  # modules of apps whose update is for app-install
-            new_apps: list[tuple[App, Derived]] = []
+            ran_apps: list[tuple[App, Derived, bool]] = []
             if modules is None:
                 chosen = self.store.selections(vm, baseline)
                 for problem in self.store.app_problems(vm.name):
                     r.log(f"! {vm.name}: {problem}")
                 if only is None and not check_only:
-                    waiting, new_apps = self._app_updates(r, vm)
+                    waiting, ran_apps = self._app_updates(r, vm)
                 sels = [(i, inp) for i, inp, _ in chosen if (only is None or i in only) and i not in waiting]
                 places = {i: BASELINE_SECRETS if origin == "baseline" else
                           APP_SECRETS + origin[4:] if origin.startswith("app:") else vm.name
@@ -524,8 +524,10 @@ class Engine:
                 self._services_applied(vm, source, res, [i for i in assigned if i not in only] if only
                                        else sorted(waiting))
                 if not res.failed and not cancelled(r):
-                    for app, found in new_apps:
-                        self.store.save_app_running(app.id, appupdate.record(app, found))
+                    for app, found, new in ran_apps:
+                        left = self.store.app_leftovers(app, found)
+                        self.store.save_app_running(app.id, appupdate.record(app, found, left) if new else {
+                            **(self.store.app_running(app.id) or {}), "parts": appupdate.parts_of(app, found, left)})
             if not check_only and res.counts().get("changed"):
                 self._images_now(vm, conn)
             if was:
@@ -620,10 +622,11 @@ class Engine:
             raise EngineError("; ".join(problems))
         return app, found
 
-    def install_app(self, r: Reporter, app_id: str, backup: bool = True) -> bool:
+    def install_app(self, r: Reporter, app_id: str, backup: bool = True, delete: bool = True) -> bool:
         """Set an app up, or bring it to its spec again: run its modules, and before them the modules of the machine
         they need, then its address. The other modules of the machine do not run. A database on another machine comes
-        first. An update (another version of the set or of an image) starts with a backup of its machines."""
+        first. What its answers have switched off is taken off before all of it. An update (another version of the set
+        or of an image) starts with a backup of its machines."""
         app, found = self._app(app_id)
         _within_limit(r, app)
         running = self.store.app_running(app_id)
@@ -642,12 +645,20 @@ class Engine:
                                   "(saving the app again does)")
             runs[name] = with_requires([*(m.key for m in found.on(name)), *(i for i in have if base_id(i) in shared)],
                                        have, mods)
+        left = self.store.app_leftovers(app, found)
+        stay = [i for i, _, _ in self.store.selections(self.store.get_machine(app.machine))] if left else []
+        if delete and (why := appupdate.needed_by(left, stay, mods)):
+            raise EngineError(f"app '{app_id}': {'; '.join(why)}")
         if update and not self._before_update(r, app, update, dict(running or {}), backup):
             return False
-        self._app_starts(app, found)
-        ok = all(self._app_run(r, name, only) for name, only in runs.items())  # stops at the first that fails
+        self._app_starts(app, found, left)
+        off = self._switch_off(r, app, left) if delete else left
+        if left and not delete:
+            r.log(f"! {app.machine}: {', '.join(p.module.key for p in left)} is switched off and stays: this run "
+                  "removes nothing")
+        ok = off is not None and all(self._app_run(r, name, only) for name, only in runs.items())
         if ok:
-            self.store.save_app_running(app_id, appupdate.record(app, found))
+            self.store.save_app_running(app_id, appupdate.record(app, found, off))
         elif update:
             r.log(f"! the update{_moves(app, update)} did not work. To go back: restore {' and '.join(app.machines)} "
                   f"from the backup (page Backups), and save the app "
@@ -664,6 +675,36 @@ class Engine:
             return True
         res = self.configure(r, [name], only=only, remove=remove, stop=True, addresses=False)
         return bool(res) and not any(x.failed for x in res) and not cancelled(r)
+
+    def _switch_off(self, r: Reporter, app: App, left: list[Placed]) -> list[Placed] | None:
+        """Take the parts off the machine that the app's answers have switched off: the last one first, before the app's
+        modules run, so those put back what they share with them. Returns the parts that are still there and
+        known; None when it did not work: then all of them stay recorded, and the next run does it again."""
+        mods, gone, kept = self.store.modules(), [], []
+        for p in left:
+            mod = mods.get(p.module.key)
+            if mod is None or mod.errors:
+                r.log(f"! {app.machine}: '{p.module.key}' is switched off and stays: "
+                      + ("; ".join(mod.errors) if mod else "its module is not in the workspace any more"))
+                kept.append(p)
+            elif mod.remove:
+                gone.append(p)
+            else:
+                r.log(f"! {app.machine}: '{p.module.key}' is switched off, but it does not say how it is removed (no "
+                      "`remove` steps): what it set up stays on the machine")
+        if gone:
+            r.log(f"… {app.machine}: takes off what is switched off: {', '.join(p.module.key for p in gone)}")
+            res = self.configure(r, [app.machine], modules=[p.module for p in gone], place=APP_SECRETS + app.id,
+                                 remove=True, stop=True)
+            if not res or any(x.failed for x in res) or cancelled(r):
+                r.log(f"✘ {app.machine}: not everything that is switched off is gone. The next app-install tries again")
+                return None
+        self._forget_modules(app.machine, {p.module.key for p in left if p not in kept})
+        if left and (running := self.store.app_running(app.id)):  # now, whatever happens to the rest of the run
+            keys = {p.module.key for p in left if p not in kept}
+            self.store.save_app_running(app.id, running | {
+                "parts": {k: v for k, v in (running.get("parts") or {}).items() if k not in keys}})
+        return kept
 
     def _before_update(self, r: Reporter, app: App, update: appupdate.Update, running: dict, backup: bool) -> bool:
         """The backup an update starts with. Repeating an update that failed keeps the one from before it."""
@@ -686,11 +727,11 @@ class Engine:
         self.store.save_app_running(app.id, appupdate.backed_up(running, app, update))
         return True
 
-    def _app_updates(self, r: Reporter, vm: Machine) -> tuple[set[str], list[tuple[App, Derived]]]:
+    def _app_updates(self, r: Reporter, vm: Machine) -> tuple[set[str], list[tuple[App, Derived, bool]]]:
         """For a run of all modules of a machine: the modules of apps whose update waits for app-install, because only
-        that makes a backup first, and the apps on the machine that are not set up yet."""
+        that makes a backup first, and the other apps on the machine (True: not set up yet)."""
         waiting: set[str] = set()
-        new = []
+        others = []
         for app in self.store.list_apps():
             if vm.name not in app.machines:
                 continue
@@ -703,17 +744,22 @@ class Engine:
                 waiting |= {m.key for m in found.on(vm.name)}
                 r.log(f"! {vm.name}: the app '{app.id}' stays as it is. Its update{_moves(app, update)} "
                       "needs a backup first: run app-install")
-            elif app.machine == vm.name and (not running or running.get("set") != app.set
-                                             or not running.get("installed") or running.get("removed")):
-                self._app_starts(app, found)
-                new.append((app, found))
-        return waiting, new
+            elif app.machine == vm.name:
+                left = self.store.app_leftovers(app, found)
+                if left:
+                    r.log(f"! {vm.name}: the app '{app.id}' has {', '.join(p.module.key for p in left)} switched off, "
+                          "and app-install has not taken it off yet")
+                self._app_starts(app, found, left)
+                others.append((app, found, not running or running.get("set") != app.set
+                               or not running.get("installed") or bool(running.get("removed"))))
+        return waiting, others
 
-    def _app_starts(self, app: App, found: Derived) -> None:
-        """Remember what is about to be set up for the first time: a run that fails halfway may leave a database."""
+    def _app_starts(self, app: App, found: Derived, left: list[Placed]) -> None:
+        """Remember what is about to be set up: a run that fails halfway may leave a database, or a part of the app."""
         running = self.store.app_running(app.id)
-        if not running or running.get("set") != app.set:
-            self.store.save_app_running(app.id, appupdate.record(app, found, done=False))
+        self.store.save_app_running(
+            app.id, appupdate.record(app, found, left, done=False) if not running or running.get("set") != app.set
+            else {**running, "parts": appupdate.parts_of(app, found, left)})
 
     def _app_checks(self, vm: Machine, addresses: bool) -> dict[str, list[dict]]:
         """The checks the sets of this machine's apps bring, by the module they are added to."""
@@ -754,7 +800,8 @@ class Engine:
 
     def remove_app(self, r: Reporter, app_id: str, actor: str | None = None) -> bool:
         """Take an app off its machine: the `remove` steps of its own modules, then its file, the secrets that were
-        typed in and what Proxer remembers about it. Shared modules, its data and the generated secrets stay."""
+        typed in and what Proxer remembers about it. What was switched off and is still there goes too. Shared modules,
+        its data and the generated secrets stay."""
         app, found = self._app(app_id)
         _within_limit(r, app)
         mods = self.store.modules()
@@ -766,8 +813,10 @@ class Engine:
                 raise EngineError(f"module '{own.key}' does not say how it is removed (no `remove` steps). Delete the "
                                   f"app from the workspace only; what it set up stays on {name}")
         # the address first: nobody is led to an application that is about to go
-        if not Publisher(self, r, _actor(r)).down(app) or \
-                not all(self._app_run(r, name, {m.key for m in found.on(name)}, remove=True) for name in app.machines):
+        if not Publisher(self, r, _actor(r)).down(app) \
+                or self._switch_off(r, app, self.store.app_leftovers(app, found)) is None \
+                or not all(self._app_run(r, name, {m.key for m in found.on(name)}, remove=True)
+                           for name in app.machines):
             r.log(f"! the app '{app_id}' stays in the workspace, because its removal did not finish")
             return False
         who = actor or "proxer"
@@ -775,7 +824,7 @@ class Engine:
                 self.store.grants.saving(lambda *_: False, who, [APP_SECRETS + app_id]):
             self.store.delete_app(app_id, who)
         if running := self.store.app_running(app_id):
-            self.store.save_app_running(app_id, {**running, "removed": True})
+            self.store.save_app_running(app_id, {**running, "removed": True, "parts": {}})
         for name in app.machines:
             self._forget_modules(name, {m.key for m in found.on(name)})
         shared = sorted({p.module.id for p in found.shared})

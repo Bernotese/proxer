@@ -468,7 +468,7 @@ def module_users(store: Store, module_id: str) -> list[str]:
         found = store.get_set(app.set, app.version)
         try:
             derived = store.app_modules(app)
-            used = {p.module.id for p in [*derived.own, *derived.shared]}
+            used = {p.module.id for p in [*derived.own, *derived.shared, *store.app_leftovers(app, derived)]}
         except AppSetError:
             used = {m.id for m in found.spec.modules} if found and found.spec else set()
         if module_id in used:
@@ -981,13 +981,15 @@ class Hub:
             old = Path(there.path) if there else None
             files = _compare(old, Path(found.path))
             derived = appsets.example(found.spec, Path(found.path))
+            optional = {m.id for m in found.spec.modules if m.when is not True}  # an answer switches them on or off
             return {"id": set_id, "version": found.version, "source": src.name,
                     "set": found.spec.model_dump(mode="json"),
                     "texts": {**appsets.set_files(Path(found.path)),
                               appsets.SET_FILE: (Path(found.path) / appsets.SET_FILE).read_text()},
                     "files": files, "compared_with": there.version if there else None,
                     "services": appsets.compose_services(derived.modules),
-                    "modules": [{"id": m, "installed": m in mods, "in_hub": m in offered} for m in dict.fromkeys(
+                    "modules": [{"id": m, "installed": m in mods, "in_hub": m in offered,
+                                 "optional": m in optional} for m in dict.fromkeys(
                         p.module.id for p in [*derived.shared, *derived.own])],
                     "installed": self.app_set_state(set_id, found.version, lock)}
 

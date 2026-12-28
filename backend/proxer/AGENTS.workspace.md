@@ -485,12 +485,13 @@ Modules the machine has already: `takes_over` in the preview, then `POST /api/ap
 id: notes
 name: Notes
 version: 1.0.0              # with the id the folder name
-ask: {port: {type: int, default: 8000, label: Port}}      # like module inputs
+ask: {port: {type: int, default: 8000, label: Port}, backup: {type: bool, default: true}}   # like module inputs
 secrets: {session_key: {length: 40}}                      # generated once per app
 needs: {database: {engine: postgresql, options: [bundled, existing, new], min_version: "14"}}
 publish: {port: "{{ values.port }}"}                      # what the address leads to; also scheme, websockets, max_upload_mb
 modules:
   - {id: docker, shared: true}
+  - {id: backup, when: values.backup}   # only with this answer; switched off, the next app-install runs its `remove` steps
   - {id: compose-app, inputs: {compose: {template: compose.yaml}, env: "DB_PASSWORD={{ needs.database.password }}"}}
 ```
 

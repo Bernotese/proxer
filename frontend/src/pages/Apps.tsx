@@ -161,6 +161,8 @@ export function AppPage({ id }: { id: string }) {
       <ErrorBox error={error} />
       {a.problem && <p className="bad-text" role="alert">{a.problem}</p>}
       <div className="stack">
+        {a.switched_off?.length ? <div className="row gap wrap center"><span className="warn-text"><Led tone="warn" /> Switched off, but still on {spec.machine}: {a.switched_off.join(', ')}</span>
+          {may && a.running && !waiting && <button disabled={busy} onClick={() => void start('app-install')}>Set up again</button>}</div> : null}
         <Chain nodes={chain(a, { live, nodes, backups, look, hosts })} />
         {a.running && [...new Set(a.checks.map((c) => c.machine))].map((m, _, all) => <ServiceChecks key={m} name={m} only={a.modules} title={all.length > 1 ? `Does it answer? On ${m}` : 'Does it answer?'} />)}
         <div className="over-two">

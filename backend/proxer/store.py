@@ -34,9 +34,8 @@ import yaml
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from . import yamlcache
-from .engine import appsets
+from .engine import appsets, appupdate
 from .engine.appsets import AppSetError, LoadedSet, load_set, secret_name
-from .engine.appupdate import replaced
 from .engine.modules import SECRET_REF, SEMVER_RE, Module, load_modules, version_tuple
 from .engine.space import SpaceState
 from .grants import Grants
@@ -993,7 +992,27 @@ class Store:
     def save_app_running(self, app_id: str, data: dict[str, Any]) -> None:
         with self.lock:
             every: dict = self._json("apps-running.json", {})  # type: ignore[assignment]
-            self._save_json("apps-running.json", every | {app_id: replaced(every.get(app_id) or {}, data)})
+            self._save_json("apps-running.json", every | {app_id: appupdate.replaced(every.get(app_id) or {}, data)})
+
+    def app_leftovers(self, app: App, found: appsets.Derived | None = None) -> list[appsets.Placed]:
+        """Modules of the app that its answers have switched off and that are still on the machine. One that the machine
+        or the baseline has too is theirs now. Raises AppSetError."""
+        found = found or self.app_modules(app)
+        running = self.app_running(app.id)
+        left = appupdate.leftovers(app, found, running)
+        if left and running and "parts" not in running and (was := self.get_set(app.set, running["version"])) \
+                and was.spec:  # the record is from before there were parts: only what that version had can be there
+            left = [p for p in left if p.module.id in {m.id for m in was.spec.modules}]
+        vm = self.try_machine(app.machine) if left else None
+        others = {key for key, _, origin in self.selections(vm) if origin != f"app:{app.id}"} if vm else set()
+        return [p for p in left if p.module.key not in others]
+
+    def switched_off(self, app: App) -> list[appsets.Placed]:
+        """``app_leftovers``, none of an app that does not work out."""
+        try:
+            return self.app_leftovers(app)
+        except AppSetError:
+            return []
 
     def app_problems(self, machine: str) -> list[str]:
         """Why apps of a machine have no modules, or not all of them."""

@@ -3030,7 +3030,7 @@ shows what goes, which disks or data are lost, which token asked and when the re
 
 | Area | Needs approval |
 |---|---|
-| Runs | `destroy`, `vm-restore`, `module-remove`, `app-remove`, `pbs-apply` (retention); `apply` and `deploy` with `allow_destroy` or `allow_replace`; `dns-apply`, `proxy-apply` and `nas-apply`, unless `delete` is `false` |
+| Runs | `destroy`, `vm-restore`, `module-remove`, `app-remove`, `pbs-apply` (retention); `apply` and `deploy` with `allow_destroy` or `allow_replace`; `dns-apply`, `proxy-apply` and `nas-apply`, unless `delete` is `false`; `app-install` when it takes a switched off part of the app off |
 | Workspace | Removing a machine, host, module, image, app, version of an app, job, subnet, certificate or connection, releasing an address, and replacing your own changes with the hub's version |
 | Secret store and keys | Deleting a secret or an environment, withdrawing an approval, revoking a job's trigger token, forgetting a host key |
 | Jobs | Starting (or repeating) a job with such a step. Saving one that starts by itself: with a schedule, a trigger token, or after a certificate renewal. Removing a step that declares a DNS record, proxy host or share, giving it another name or domain, and other retention rules for a backup server |

@@ -159,9 +159,11 @@ class Restore:
         update in going back to the version of the workspace, and make no backup before it."""
         store = self.engine.store
         for app in store.list_apps():
-            if app.machine == self.vm.name and (was := appupdate.at(store.app_running(app.id) or {}, when)):
+            now = store.app_running(app.id) or {}
+            if app.machine == self.vm.name and (was := appupdate.at(now, when)):
                 store.save_app_running(app.id, was)
-                self.apps_back[app.id] = str(was["version"])
+                if not appupdate.same_version(was, now):  # else only parts that were switched on or off
+                    self.apps_back[app.id] = str(was["version"])
 
     # --- interrupted ------------------------------------------------------------------------------------
     @property

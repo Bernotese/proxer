@@ -534,7 +534,8 @@ Deletions may need a person's approval in Proxer (whoami: approve_deletes = true
   part, so look first. Do not send it again, and do not look for another way to delete it.
 - It holds for the delete_*, release_* and forget_* tools, hub_remove, revoke_secret_approval, a replace of your own
   changes from the hub, and these runs: destroy, vm-restore, module-remove, app-remove, pbs-apply, apply and deploy with
-  allow_destroy or allow_replace, and dns-apply, proxy-apply and nas-apply unless options.delete = false.
+  allow_destroy or allow_replace, and dns-apply, proxy-apply and nas-apply unless options.delete = false. Also
+  app-install when it takes a switched off part of the app off.
   Also for a job with such steps: running it, and saving it with a schedule.
 - To create or change only, leave these options out and give delete = false: then nothing waits.
 - status changed: things were different by the time it was approved. Read again, then ask again if it still makes sense.
@@ -601,6 +602,9 @@ Change: save_app with the whole app and new values, then app-install. Newer vers
 the same with that `version`. The preview says what changes. app-install then backs up the app's machines first; without
 a backup storage it stops, and options {backup: false} goes without (ask the user). Another major version of the app's
 database is refused: tell the user, do not work around it.
+An answer can switch a part of the app off: the preview shows its modules with state remove (stays: the module cannot
+be removed, what it set up stays), get_app lists it under `switched_off` until app-install has taken it off. Ask the
+user first.
 save_app replaces the whole app: without `address` the next app-install takes its record and proxy host away.
 Remove: ask the user, then start_job('app-remove', id). Containers, DNS record and
 proxy host go; data, generated secrets and shared modules such as docker stay.
@@ -615,7 +619,8 @@ publish {port, scheme, websockets, max_upload_mb, timeout_seconds} for its addre
 - {id: compose-app, inputs: {compose: {template: compose.yaml}, env: "DB_PASSWORD={{ secrets.db_password }}"}}:
   belongs to the app. Strings and {template: file} may use app.id, app.name, app.machine, values.<question>,
   secrets.<key>, needs.database.{use, engine, host, port, name, user, password}, address.{url, host, name};
-  {file: name} takes a file as it is. `once: true` for a module that has no `instances`.
+  {file: name} takes a file as it is. `once: true` for a module that has no `instances`. `when: values.<question>` for
+  one that is only there with that answer; it needs `remove` steps, they run when it is switched off.
 checks: [{name, http | tcp | service, expect, contains, when}] prove that the application answers (no command, no
 secrets); app-install fails when one does.
 With `bundled` the compose file has to start the database itself, as a service named `database`:

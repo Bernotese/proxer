@@ -259,6 +259,8 @@ class Judge:
             options = check_options(action, options)
         except ValueError:
             return None  # the route says 422
+        if action == "app-install":
+            return self._switch_off(target or "") if options.get("delete", True) else None
         if not run_deletes(action, options):
             return None
         on = target or "every machine" if action in ("apply", "deploy", "destroy") else target or "every connection"
@@ -364,6 +366,21 @@ class Judge:
             + f"; thinned out {cfg.prune_schedule}" for i, cfg in connections(self.store)
             if target is None or i.id == target)]
 
+    def _switch_off(self, target: str) -> Deletion | None:
+        """An app-install removes the parts the app's answers have switched off; without any it only sets up."""
+        app = self.store.try_app(target)
+        try:
+            left = self.store.app_leftovers(app) if app else []
+        except (EngineError, ValueError, OSError, yaml.YAMLError):
+            return None  # the run says what is wrong with the app and does nothing
+        known = self.store.modules()
+        gone = [p.module.key for p in left if _steps(known.get(p.module.key))]
+        if app is None or not gone:
+            return None
+        out = Deletion(f"Take switched off parts of the app {target} off {app.machine}", files=[f"apps/{target}.yaml"])
+        self._add_steps(out, {app.machine: gone})
+        return out
+
     def _take_off(self, action: str, target: str, options: dict) -> Deletion:
         """The `remove` steps of modules on a machine."""
         if action == "module-remove":
@@ -376,12 +393,17 @@ class Judge:
                 raise Refused(f"there is no app '{target}'", 404)
             try:
                 found = self.store.app_modules(app)
+                left = self.store.app_leftovers(app, found)
             except (EngineError, ValueError, OSError, yaml.YAMLError) as e:
                 raise LookFailed(f"the app {target} does not load: {e}") from e
             mods = {}
-            for machine, own in found.own:
+            for machine, own in [*found.own, *left]:
                 mods.setdefault(machine, []).append(own.key)
             out = Deletion(f"Take the app {target} off {', '.join(app.machines)}", files=[f"apps/{target}.yaml"])
+        self._add_steps(out, mods)
+        return out
+
+    def _add_steps(self, out: Deletion, mods: dict[str, list[str]]) -> None:
         known = self.store.modules()
         for machine, keys in mods.items():
             for key in keys:
@@ -390,7 +412,6 @@ class Judge:
                 out.files.append(f"modules/{key.split('@')[0]}")
                 out.lines += [f"  {step}" for step in _steps(mod)]
         out.lines.append("Data usually stays on the machine; the steps say what goes.")
-        return out
 
     # --- jobs -------------------------------------------------------------------------------------
     def job(self, jd: JobDef) -> Deletion | None:

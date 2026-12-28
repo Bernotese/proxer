@@ -255,6 +255,7 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
   const update = !!old?.running && old.running !== spec.version
   const mayInstall = writes && canOn([spec.machine])
   const conflicts = preview?.address.conflicts ?? []
+  const gone = preview?.modules.filter((m) => m.state === 'remove') ?? []
   const undecided = !!takes && !(modules.on && takes.confirm.every((c) => modules.agreed.includes(c)))
   const kept = (name: string) => !!takes?.secrets.some((s) => s.state === 'kept' && s.name === name)
   const good = !!preview?.ok && !checking && (!conflicts.length || takeOver) && !undecided
@@ -360,7 +361,8 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
                 {preview.address.url && <><dt>Address</dt><dd className="break">{preview.address.url}</dd></>}
                 {preview.address.dns && <><dt>DNS</dt><dd>record {STATUS[preview.address.dns.status] ?? preview.address.dns.status}</dd></>}
                 {preview.address.proxy && <><dt>Proxy</dt><dd>host {STATUS[preview.address.proxy.status] ?? preview.address.proxy.status}</dd></>}
-                <dt>Set up</dt><dd><ul className="plain-list">{preview.modules.map((m) => <li key={`${m.machine}-${m.module}`}>{m.name} <span className="muted">on {m.machine}{m.state === 'present' ? ', is there' : m.from_hub ? ', from the hub' : ''}</span></li>)}</ul></dd>
+                <dt>Set up</dt><dd><ul className="plain-list">{preview.modules.filter((m) => m.state !== 'remove' && m.state !== 'stays').map((m) => <li key={`${m.machine}-${m.module}`}>{m.name} <span className="muted">on {m.machine}{m.state === 'present' ? ', is there' : m.from_hub ? ', from the hub' : ''}</span></li>)}</ul></dd>
+                {gone.length > 0 && <><dt>Take off</dt><dd><ul className="plain-list">{gone.map((m) => <li key={m.module}>{m.name} <span className="muted">on {m.machine}</span></li>)}</ul></dd></>}
                 {preview.services.length > 0 && <><dt>Containers</dt><dd><ul className="plain-list">{preview.services.map((s) => <li key={`${s.module}-${s.service}`} title={s.image}>{s.service}{s.ports.length > 0 && <span className="muted"> port {s.ports.join(', ')}</span>}{s.risks.map((r) => <span key={r} className="warn-text"> {r}</span>)}</li>)}</ul></dd></>}
                 {preview.secrets.length > 0 && <><dt>Passwords</dt><dd>{preview.secrets.filter((s) => s.generate && !s.exists && !kept(s.name)).length || 'none'} generated, kept in the secret store</dd></>}
               </dl>

@@ -3,6 +3,10 @@
 ``.proxer/apps-running.json`` remembers per app the set, its version and the images its compose file started, written by
 the run that set them up (``installed`` 0: that run did not finish yet). It stays when the app is
 removed: its data does too.
+
+``parts`` in it: the app's own modules that were set up, or begun, on its machine. One that the answers switch off stays
+there, marked ``off``, until its `remove` steps have run (``leftovers``), whatever happens in between: a run that breaks
+off, another answer, a new version without the module.
 """
 from __future__ import annotations
 
@@ -10,9 +14,10 @@ import re
 import time
 from typing import Any, NamedTuple
 
-from ..models import App
-from .appsets import Derived, compose_services
+from ..models import App, ModuleSelection
+from .appsets import Derived, Placed, compose_services
 from .imageversions import parse_ref
+from .modules import Module, base_id
 
 BACKUP_AGE = 24 * 3600
 EARLIER = 20  # versions that ran before, per app: a restored backup may bring one of them back
@@ -74,11 +79,50 @@ def jump_error(update: Update) -> str:
             "itself, so Proxer does not start it. Stay on the version that runs, or move the data by hand")
 
 
-def record(app: App, found: Derived, done: bool = True) -> dict[str, Any]:
-    return {"set": app.set, "version": app.version, "images": images_of(found), "installed": time.time() if done else 0}
+def record(app: App, found: Derived, left: list[Placed] | None = None, done: bool = True) -> dict[str, Any]:
+    """``left``: the parts that are switched off and still there (Store.app_leftovers)."""
+    return {"set": app.set, "version": app.version, "images": images_of(found), "installed": time.time() if done else 0,
+            "parts": parts_of(app, found, left or [])}
+
+
+def parts_of(app: App, found: Derived, left: list[Placed]) -> dict[str, dict[str, Any]]:
+    """What is on the machine once the app's modules have run. The inputs are kept for the `remove` steps."""
+    return {p.module.key: {"inputs": p.module.inputs, "off": True} for p in left} | {
+        p.module.key: {"inputs": p.module.inputs} for p in found.own if p.machine == app.machine}
+
+
+def leftovers(app: App, found: Derived, running: dict[str, Any] | None) -> list[Placed]:
+    """Modules of the app that were set up on its machine and are switched off now, in the order they were set up."""
+    if not running or running.get("set") != app.set or (running.get("removed") and "parts" not in running):
+        return []
+    now, off = {m.key for m in found.modules}, {p.module.key: p.module for p in found.off}
+    # a record from before there were parts: every module of the set was there then
+    parts = running.get("parts", {key: {"inputs": m.inputs} for key, m in off.items()})
+    return [Placed(app.machine, ModuleSelection(id=base_id(key), instance=key.partition("@")[2] or None,
+                                                inputs=p.get("inputs") or {}))
+            for key, p in parts.items() if key not in now and (key in off or p.get("off"))]
+
+
+def switched_off(running: dict[str, Any], left: list[Placed]) -> dict[str, Any]:
+    """The record once the app is saved without these parts: they are remembered, whatever its set has later."""
+    keys = {p.module.key for p in left}
+    return running | {"parts": {k: p | ({"off": True} if k in keys else {}) for k, p in running["parts"].items()}} \
+        if "parts" in running else running
+
+
+def needed_by(left: list[Placed], stay: list[str], mods: dict[str, Module]) -> list[str]:
+    """Why these parts cannot go: something that stays on the machine (``stay``, keys) needs them."""
+    there = {base_id(k) for k in stay}
+    return [f"'{p.module.key}' cannot be switched off: {', '.join(users)} on {p.machine} needs it" for p in left
+            if p.module.id not in there
+            and (users := [k for k in stay if k in mods and p.module.id in mods[k].requires])]
 
 
 def same(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return same_version(a, b) and ("parts" not in a or "parts" not in b or a["parts"].keys() == b["parts"].keys())
+
+
+def same_version(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return all(a.get(k) == b.get(k) for k in ("set", "version", "images"))
 
 
@@ -86,7 +130,8 @@ def replaced(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     """The new record, with what ran before in ``earlier`` (oldest first, ``until`` when)."""
     earlier = list(new.get("earlier", old.get("earlier")) or [])
     if old.get("installed") and not same(old, new):
-        earlier.append({k: old.get(k) for k in ("set", "version", "images", "installed")} | {"until": time.time()})
+        kept = {k: old[k] for k in ("set", "version", "images", "installed", "parts") if k in old}
+        earlier.append(kept | {"until": time.time()})
     return {**new, "earlier": earlier[-EARLIER:]} if earlier else new
 
 

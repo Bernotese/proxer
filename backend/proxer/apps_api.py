@@ -28,7 +28,6 @@ from .engine.appsets import (
     SET_FILE,
     AppSet,
     AppSetError,
-    Derived,
     LoadedSet,
     Placed,
     address_of,
@@ -151,6 +150,7 @@ class Plan(BaseModel):
     add: list[Placed] = Field(default_factory=list)  # shared modules their machine does not have yet
     shared: list[Placed] = Field(default_factory=list)
     checks: list[dict[str, Any]] = Field(default_factory=list)  # the set's own ones
+    off: list[Placed] = Field(default_factory=list)  # switched off and still on the machine
     install: list[str] = Field(default_factory=list)  # modules that come from the hub first
     certificate: Certificate | None = None  # a definition that is written with the app
     takes: takeover.TakeOver | None = None  # modules that are in a machine's own list now
@@ -240,7 +240,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             return out
         typed = {k for k, v in spec.values.items() if v not in (None, "")}
         try:
-            out.own, out.shared, out.checks = derive(found.spec, Path(found.path), spec, have_secrets | typed, store)
+            derived = derive(found.spec, Path(found.path), spec, have_secrets | typed, store)
+            out.own, out.shared, out.checks, _ = derived
+            out.off = store.app_leftovers(spec, derived)
         except AppSetError as e:
             out.errors.append(str(e))
             return out
@@ -264,6 +266,15 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             if isinstance(vm, VM) and vm.made_unprivileged and any(m.id == "nfs" for m in mine):
                 out.errors.append(f"{name}: {NFS_IN_CONTAINER}")
             every[name] = [*((k, i) for k, i, _ in have), *((m.key, m.inputs) for m in mine)]
+        if out.off:
+            out.errors += appupdate.needed_by(out.off, [k for k, _ in every[spec.machine]], mods)
+            for p in out.off:
+                mod = mods.get(p.module.key)
+                out.warnings.append(
+                    f"app-install takes {p.module.key} off {spec.machine}, because it is switched off now"
+                    if mod and mod.remove and not mod.errors else
+                    f"{p.module.key} is switched off, but what it set up stays on {spec.machine}: the module "
+                    + ("does not say how it is removed" if mod and not mod.errors else "cannot be used"))
         new = [p.module for p in [*out.add, *out.own]]
         lacking = list(dict.fromkeys(m.id for m in new if m.id not in mods))
         offered = {m["id"]: m for m in hub.catalog()["modules"]} if lacking else {}
@@ -294,7 +305,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         if db and db.machine and any(base_id(k) == "firewall" for k, _ in every[db.machine]):
             out.warnings.append(f"{db.machine} has a firewall: it has to let the app in on port {db.port}")
         running = store.app_running(spec.id)
-        if change := appupdate.compare(running, spec, Derived(out.own, out.shared, out.checks)):
+        if change := appupdate.compare(running, spec, derived):
             if change.jumps and (running or {}).get("removed"):
                 out.warnings.append(f"data of an earlier app '{spec.id}' may still be there: "
                                     f"{'; '.join(change.jumps)}. The database does not start "
@@ -311,7 +322,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 out.warnings.append(f"what is on the NAS is not in that backup: {', '.join(nas)}")
         if old and old.version != spec.version:
             try:
-                gone = [m.key for m in store.app_modules(old).modules if m.key not in {p.module.key for p in out.own}]
+                now = {p.module.key for p in [*out.own, *out.off]}
+                gone = [m.key for m in store.app_modules(old).modules if m.key not in now]
             except AppSetError:
                 gone = []
             if gone:
@@ -492,6 +504,12 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 except (ValueError, TypeError) as e:
                     row["steps"] = [f"! {e}"]
             rows.append(row)
+        for name, m in p.off:
+            mod, vm = mods.get(m.key), store.try_machine(name)
+            steps = plan_lines(mod.model_copy(update={"steps": mod.remove}), resolve_inputs(mod, m.inputs, {}),
+                               vm_context(vm, None, {}, [m.key])) if mod and not mod.errors and vm else []
+            rows.append({"module": m.key, "machine": name, "name": mod.name if mod else m.id,
+                         "state": "remove" if steps else "stays", "from_hub": False, "inputs": {}, "steps": steps})
         rows += [{"module": m.id, "machine": name, "name": mods[m.id].name if m.id in mods else m.id,
                   "state": "present", "from_hub": False, "inputs": {}, "steps": []}
                  for name, m in p.shared if (name, m.id) not in {(a.machine, a.module.id) for a in p.add}]
@@ -525,7 +543,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
 
     def describe(spec: App) -> dict[str, Any]:
         found = store.get_set(spec.set, spec.version)
-        problem, own, shared, images = "", [], [], set()
+        problem, own, shared, images, off = "", [], [], set(), []
         running, backed_up = store.app_running(spec.id) or {}, False
         if lost := [name for name in spec.machines if store.try_machine(name) is None]:
             problem = f"the machine '{lost[0]}' is not in the spec"
@@ -533,6 +551,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             found_modules = store.app_modules(spec)
             own = [m.module.key for m in found_modules.own]
             shared = [m.module.id for m in found_modules.shared]
+            off = [m.module.key for m in store.app_leftovers(spec, found_modules)]
             images = {s["image"] for s in compose_services([m.module for m in found_modules.own])}
             change = appupdate.compare(running, spec, found_modules)
             backed_up = change is not None and appupdate.has_backup(running, spec, change)
@@ -554,6 +573,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                                                                          else spec.id),
                 "running": running.get("version") if running.get("installed") else None,
                 "url": address_out(spec)["url"], "problem": problem, "modules": own, "shared": shared, "update": update,
+                "switched_off": off,  # and still on the machine: the next app-install takes them off
                 # an earlier try of the update that waits made its backup: the next one uses it
                 "backed_up": backed_up,
                 "secrets_set": sorted(stored_keys(spec.id)),
@@ -582,7 +602,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
     @app.post("/api/apps/preview")
     def preview_app(spec: App, request: Request) -> dict:
         """What saving and installing this app means, without changing anything: its modules with inputs and steps
-        (``state``: app = its own, add = goes into the machine's module list, present = is there already),
+        (``state``: app = its own, add = goes into the machine's module list, present = is there already, remove = its
+        answers switch it off and app-install runs its `remove` steps, stays = switched off without such steps),
         modules that come from the hub first, the containers its compose file starts with their ``risks``, the secrets,
         and ``errors`` that keep it from being saved. ``takes_over``: modules the machine has in its own list and a
         new app would take over (``take_over_modules``), with the answers and secrets that come from them (``values``,
@@ -683,6 +704,8 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
                 if p.certificate:
                     store.save_certificate(p.certificate)
                 store.save_app(p.app, actor(request))  # first: a module in both lists is the machine's
+                if p.off and (running := store.app_running(p.app.id)):
+                    store.save_app_running(p.app.id, appupdate.switched_off(running, p.off))
                 for name in changed:
                     vm = store.get_machine(name)
                     assert vm is not None  # prepare checked it

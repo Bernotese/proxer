@@ -1030,6 +1030,10 @@ def _usage(sees: Callable[[str | None], bool]) -> tuple[dict[str, list[str]], se
         for mid, _, _ in store.selections(vm, baseline):
             if vm.name not in used.setdefault(base_id(mid), []):
                 used[base_id(mid)].append(vm.name)
+    for app_ in store.list_apps():
+        for p in store.switched_off(app_) if sees(app_.machine) else []:  # its `remove` steps are still to run
+            if p.machine not in used.setdefault(p.module.id, []):
+                used[p.module.id].append(p.machine)
     drift: dict[str, list[str]] = {}
     for it in store.load_drift().get("items", []):
         mid = base_id(it.get("module") or "")
@@ -2340,6 +2344,7 @@ def secret_usage() -> dict[str, list[dict]]:
     for app_ in store.list_apps():
         try:
             scan([m.inputs for m in store.app_modules(app_).modules], "app", app_.id)
+            scan([p.module.inputs for p in store.app_leftovers(app_)], "app", app_.id)
         except AppSetError:
             scan(app_.values, "app", app_.id)
         cert_ = app_.address.certificate
@@ -2702,6 +2707,15 @@ class JobIn(BaseModel):
     queue: bool = False  # wait for the run that is going instead of being refused with 409
 
 
+def _nothing_goes(request: Request, action: str, options: dict) -> dict:
+    """An app-install of a token whose deletions need approval got here because nothing is switched off now. The app may
+    be changed while the run waits, so it says itself that it removes nothing."""
+    token = tokens.get(getattr(request.state, "token", None) or "") or {}
+    if action == "app-install" and token.get("approve_deletes") and approved.get() is None:
+        return {**options, "delete": False}
+    return options
+
+
 @app.post("/api/jobs")
 def start_job(body: JobIn, request: Request) -> dict:
     """Start a run. Actions: plan, apply, deploy (apply + configure), configure, check (modules in
@@ -2729,7 +2743,8 @@ def start_job(body: JobIn, request: Request) -> dict:
     Proxmox; options max_used = percent, storages; the answers are in GET /api/space),
     module-remove (take a module off a machine: run its `remove` steps, then drop it from the spec; target =
     machine, options.module = its id, or <id>@<instance> for one of several copies), app-install and app-remove
-    (set an app up on its machine, or take it off again; target = app id), vm-rename (bring the name of a renamed
+    (set an app up on its machine, or take it off again; target = app id; app-install takes off what the app's answers
+    have switched off, delete = false leaves it), vm-rename (bring the name of a renamed
     machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it).
     configure, check, power and updates take several machines as options.machines = [names] instead of a target.
     apply options: allow_destroy (+ destroy_vmids, destroy_vms: the disks the plan showed), allow_replace
@@ -2745,8 +2760,9 @@ def start_job(body: JobIn, request: Request) -> dict:
     if body.action == "destroy" and not body.target and not body.options.get("all"):
         raise HTTPException(422, "destroy needs a target VM (or options.all = true to destroy every VM in the spec)")
     try:
-        return _run_out(request, runner.submit(body.action, body.target, body.options, source=source,
-                                               actor=_actor(request), queue=body.queue))
+        return _run_out(request, runner.submit(body.action, body.target, _nothing_goes(request, body.action,
+                                                                                             body.options),
+                                               source=source, actor=_actor(request), queue=body.queue))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     except JobBusy:
@@ -2843,6 +2859,7 @@ def rerun_job(job_id: str, request: Request, body: RerunIn | None = None) -> dic
             raise ValueError("a restore overwrites the machine: start it again from the page Backups")
         else:
             target, options = old.again()  # a machine that was renamed since is still meant
+            options = _nothing_goes(request, old.action, options)
             job = runner.submit(old.action, target, options, source="rerun", actor=_actor(request),
                                 rerun_of=old.id, queue=queue)
     except ValueError as e:

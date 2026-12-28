@@ -447,7 +447,7 @@ export type HubAppSetPreview = {
     needs: { database: { engine: string[]; options: string[] } | null } }
   texts: Record<string, string>; files: HubFile[]
   services: { module: string; service: string; image: string; ports: string[]; risks: string[] }[]
-  modules: { id: string; installed: boolean; in_hub: boolean }[]
+  modules: { id: string; installed: boolean; in_hub: boolean; optional?: boolean }[]
 }
 export type HubCatalog = { sources: HubSource[]; modules: HubModule[]; images: HubImage[]; sets: HubSet[]; app_sets?: HubAppSet[]; updates: number }
 export type HubUpdate = { id: string; name: string; installed: string; latest: string; state: HubState }
@@ -1127,10 +1127,11 @@ export type AppSpec = {
   images?: Record<string, string>  // versions of its own, newer than those of the set
 }
 /** GET /api/apps. `running`: the version that is installed, null before the first app-install. `update`: a newer one in the workspace.
+ * `switched_off`: modules its answers switched off that are still on the machine.
  * `backed_up`: an earlier try of the update that waits made its backup, the next one uses it. */
 export type AppOut = {
   app: AppSpec; name: string; running: string | null; url: string; problem: string; modules: string[]; shared: string[]; update: string | null
-  backed_up?: boolean; secrets_set: string[]; own_images?: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
+  switched_off?: string[]; backed_up?: boolean; secrets_set: string[]; own_images?: string[]; status: 'ok' | 'failed' | 'unknown' | 'none'; checks: (ServiceCheck & { machine: string })[]
   last_run: { id: string; action: JobAction; status: JobStatus; created: number; waiting?: boolean } | null
 }
 export type AppsReport = { apps: AppOut[]; broken: Record<string, string> }
@@ -1151,7 +1152,7 @@ export type AddressItem = { status: string; note?: string }
 /** POST /api/apps/preview: what saving and installing means. Nothing is changed. */
 export type AppPreview = {
   app: AppSpec; set: { id: string; version: string; name: string }; ok: boolean; errors: string[]; warnings: string[]
-  modules: { module: string; machine: string; name: string; state: 'app' | 'add' | 'present'; from_hub: boolean; steps: string[] }[]
+  modules: { module: string; machine: string; name: string; state: 'app' | 'add' | 'present' | 'remove' | 'stays'; from_hub: boolean; steps: string[] }[]
   address: { url: string; name: string; dns?: AddressItem | null; proxy?: AddressItem | null; conflicts?: string[] }
   certificate: object | null; install_from_hub: string[]
   services: { module: string; service: string; image: string; ports: string[]; risks: string[] }[]
