@@ -1713,7 +1713,7 @@ listed as skipped with the reason. The result is kept in `.proxer/updates.json` 
 This starts an `upgrade` run, which checks the machine again at the end. To update on a
 schedule, create a job with an `upgrade` step and a cron schedule (see
 [section 9](#9-jobs-pipelines-runs-and-history)); **Checks > Schedules** only lists schedules. An
-automatic update check runs once a day on a new installation (an instance that exists keeps
+automatic update check runs every 6 hours on a new installation (an instance that exists keeps
 what it had, which is off unless it was switched on; the Updates page says so). Change it under **Activity > [Checks](#10-checks-and-schedules)**
 (see [below](#known-vulnerabilities)) or schedule a job with an `updates` step.
 
@@ -1813,7 +1813,7 @@ the kernel in its own collapsed card per machine, so its long advisory list does
 other findings; `summary.kernel` in the API is the number of kernel findings.
 
 **Automatic checks and alerts.** *Activity › Checks* sets how often Proxer runs the
-update and vulnerability check by itself (`updates_interval_hours`; the installer sets 24 for a new
+update and vulnerability check by itself (`updates_interval_hours`; the installer sets 6 for a new
 installation, an older instance keeps its value, off unless it was changed; it shows up
 under Schedules), *Settings › Notifications › New vulnerabilities* from which severity on new findings are
 told (`alerts.min_severity`). After a check, one
@@ -1821,6 +1821,11 @@ message to every [channel](#notifications) with the event **New vulnerabilities*
 machine did not have (`new` in the report); kernel advisories without a fix are left out of the
 message. The first scan of a machine reports everything it
 finds. A message that cannot be sent never fails the check.
+
+While the automatic check is off, an admin finds **Check every 6 hours** on the Updates page: it switches the check on and
+starts one. While it is on, the page says how often it runs and when the next one is due. An open Updates page shows the
+result of a check that ran in the background without a reload, within seconds after the run has ended. A check only looks:
+nothing is installed by it.
 
 On the Updates page, **Known vulnerabilities** shows the totals by severity (click one to
 filter), **Proposed updates** lists, per machine and like a dependency bot, each update that closes
@@ -2865,6 +2870,11 @@ named in the settings of another one's software is not changed while that one is
 *Settings › Runs › Runs at the same time* changes the number (1 to 8); `1` is one run after the other. Nobody jumps
 the queue: a new run does not start before one that waits already and works on the same machines.
 
+The drift check and the update check that Proxer starts by its own [interval](#checks) go in the background: they do not
+count towards that number, and while one waits for a change to end, other runs may start before it. After 15 minutes of
+waiting it has its place in the queue like any other run. A check you start yourself, and one in a job, keep their place
+from the beginning. While a check is running, changes to the machines it looks at still wait for it.
+
 #### Several machines at once
 
 A run that only reads works on up to four machines at the same time: check, drift check, update check (with the
@@ -3054,7 +3064,7 @@ last ran, what it found, and which notification channels are told. A change ther
 | Check | Switched by | At first |
 |---|---|---|
 | Drift | The interval (`drift_interval_min`) | every 15 minutes |
-| Updates and vulnerabilities | The interval (`updates_interval_hours`) | every 24 hours on a new installation; an instance that exists keeps its value (off unless changed) |
+| Updates and vulnerabilities | The interval (`updates_interval_hours`) | every 6 hours on a new installation; an instance that exists keeps its value (off unless changed) |
 | Service checks | The interval (`service_check_interval_min`) | every 5 minutes |
 | Proxer itself | The interval (`release_check_hours`): is there a [new release](#new-releases)? | every day |
 | External services | The interval (`connection_check_interval_min`), see [below](#external-services-do-they-answer) | every 5 minutes |
