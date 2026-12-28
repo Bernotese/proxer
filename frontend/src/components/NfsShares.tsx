@@ -90,7 +90,7 @@ export default function NfsShares({ text, machine, onAdd }: { text: string; mach
         <div className="stack tight">
           <div className="row gap wrap">
             {data.nas.length > 1 && <Field label="NAS"><select value={form.nas} onChange={(e) => setForm({ nas: e.target.value, path: `/mnt/${data.nas.find((n) => n.id === e.target.value)?.pools[0] ?? 'tank'}/` })}>{data.nas.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}</select></Field>}
-            <Field label="Folder on the NAS" hint={`/mnt/pool/name. The dataset is created when there is none. Only ${machine} may mount it, with the rights of root.`}><input className="mono" value={form.path} onChange={(e) => setForm({ ...form, path: e.target.value })} /></Field>
+            <Field label="Folder on the NAS" hint={`/mnt/pool/name, created when missing. Only ${machine} may mount it, as root.`}><input className="mono" value={form.path} onChange={(e) => setForm({ ...form, path: e.target.value })} /></Field>
           </div>
           <div className="row gap center">
             <button type="button" disabled={!!busy || !PATH.test(form.path.trim().replace(/\/+$/, ''))} onClick={create}>{busy ? 'Creating…' : 'Create on the NAS and add'}</button>

@@ -162,14 +162,14 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
         title="Proxy hosts"
         actions={<span className="row gap center wrap">
           {rep && <span className="muted small">last {rep.mode} {when(rep.checked)}</span>}
-          {canWrite && <button className="small" disabled={busy || stale} title="Read the proxy hosts that exist on the proxy and take chosen ones into the wanted hosts. Changes nothing on the proxy." onClick={() => setImporting(true)}>Import from the proxy</button>}
+          {canWrite && <button className="small" disabled={busy || stale} title="Take over hosts that exist. Changes nothing on the proxy." onClick={() => setImporting(true)}>Import from the proxy</button>}
           {canWrite && <button className="small" disabled={busy || stale} onClick={() => setEditing({ row: null, host: hostOptions(blankHost()) })}><Icon name="plus" />New proxy host</button>}
         </span>}
       >
         <div className="stack tight">
           {rep && <ProxySummary counts={rep.counts} />}
           {shown.length === 0 ? (
-            <Empty title="No proxy host yet">Add a proxy host, or import the ones the proxy holds already. Hosts that Proxer does not know are never changed.</Empty>
+            <Empty title="No proxy host yet">Add one, or import those the proxy has. Other hosts are never changed.</Empty>
           ) : (
             <table className="table fold">
               <thead><tr><th>State</th><th>Domains</th><th>Leads to</th><th>Certificate</th><th>From</th><th><span className="sr-only">Actions</span></th></tr></thead>
@@ -233,7 +233,7 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
               })}
             </tbody>
           </table>
-          <p className="muted small">An apply uploads the certificate the secret store holds now, moves the hosts to it and removes the older upload once no host uses it.</p>
+          <p className="muted small">An apply uploads the certificate from the secret store and removes the older upload.</p>
         </Card>
       )}
       {editing && (
@@ -320,7 +320,7 @@ function ImportDialog({ conn, onClose, onDone }: { conn: Integration; onClose: (
         <ErrorBox error={error} />
         {!rows && !error && <p className="muted">Reading the proxy…</p>}
         {rows && !preview && <>
-          <p className="muted small">The import makes a step of the job {JOB} from each chosen host and marks it as Proxer’s. Nothing on the proxy changes. A host that is wanted already is changed where it stands.</p>
+          <p className="muted small">Each chosen host becomes Proxer’s, as a step of the job {JOB}. Nothing on the proxy changes.</p>
           {rows.length === 0 ? <p className="muted">The proxy has no proxy hosts.</p> : (
             <div className="table-wrap">
               <table className="table integ-records">

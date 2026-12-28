@@ -6,6 +6,7 @@ import { go } from '../router'
 import { Badge, Card, ErrorBox, Field, Modal } from '../components/ui'
 import { SecretApprovals } from '../components/SecretApprovals'
 import { CopyCode } from '../components/CopyCode'
+import DocsLink from '../components/DocsLink'
 import { Icon } from '../components/icons'
 import { machineHref } from '../machines'
 import { useMe } from '../me'
@@ -113,7 +114,7 @@ export default function Secrets({ selected }: { selected?: string }) {
       <header className="page-head">
         <div>
           <h1>Secrets</h1>
-          <p className="muted">Passwords, tokens, certificates and keys, stored encrypted. An environment says who may use them.</p>
+          <p className="muted">Stored encrypted. An environment says who may use them. <DocsLink to="secrets" /></p>
         </div>
         <div className="row gap">
           {me?.admin && <button onClick={() => setEnvEditing('new')}><Icon name="plus" />Environment</button>}
@@ -204,19 +205,9 @@ function UsageHelp() {
   return (
     <div className="stack tight usage-help">
       <h2>Using secrets</h2>
-      <p className="small"><strong>The short way:</strong> type the value into the field of a module on a machine. A field that holds a secret keeps it here, encrypted, and never in git.</p>
-      <p className="small"><strong>One value in several places:</strong> create it here with “New secret” and name it in a field with <code>{'${secret:apps/db}'}</code>. Select a secret to see its details and who uses it.</p>
-      <details className="advanced"><summary>Every form of a reference</summary>
-      <p className="muted small">A reference works in module inputs of machines, the baseline and job steps, and in job parameters:</p>
-      <dl className="vault-meta">
-        <dt><code>{'${secret:apps/db}'}</code></dt><dd>the value of <code>apps/db</code>; the job fails if it does not exist</dd>
-        <dt><code>{'${secret:apps/db|generate}'}</code></dt><dd>generated (32 characters) and stored on the first run, the same value after that</dd>
-        <dt><code>{'${secret:apps/db|generate,length=24,charset=symbols,env=apps}'}</code></dt><dd>length, characters (alnum, symbols, hex), kind (password, token, ssh-key) and the environment it is created in</dd>
-        <dt><code>{'${secret:certs/web#private_key}'}</code></dt><dd>a field of the entry (certificate key, chain, public key)</dd>
-        <dt><code>{"{{ secret('apps/db') }}"}</code></dt><dd>in a module's own templates and steps</dd>
-      </dl>
-      </details>
-      <p className="muted small">For example a container's admin password: in the Docker container module set Environment to <code>{'MARIADB_ROOT_PASSWORD=${secret:apps/mariadb-root|generate}'}</code>. Values are masked in every job log.</p>
+      <p className="small"><strong>The short way:</strong> type the value into the field of a module. It is kept here, never in git.</p>
+      <p className="small"><strong>One value in several places:</strong> create it here and name it in a field with <code>{'${secret:apps/db}'}</code>.</p>
+            <p className="small"><strong>A new password:</strong> <code>{'${secret:apps/db|generate}'}</code> makes one on the first run and keeps it. <DocsLink to="secretReferences" /></p>
     </div>
   )
 }
@@ -589,7 +580,7 @@ function AuditLog() {
       </div>
     }>
       <ErrorBox error={error} />
-      <p className="muted small">Who created, changed, generated, read (jobs), revealed, moved or deleted which secret, and changes to environments and users. Values are never logged. Stored in <code>.proxer/vault-audit.jsonl</code>.</p>
+      <p className="muted small">Who did what with which secret. Values are never logged.</p>
       {rows === null ? <p className="muted">Loading…</p> : shown.length === 0 ? <p className="muted">Nothing yet.</p> : (
         <table className="table">
           <thead><tr><th>When</th><th>Action</th><th>Secret</th><th>By</th></tr></thead>
@@ -662,11 +653,10 @@ function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | null; o
           </div>
         </Field>
         <label className="check"><input type="checkbox" checked={jobs} onChange={(e) => setJobs(e.target.checked)} /> Jobs may use these secrets (module inputs, pipelines, <code>|generate</code>)</label>
-        {jobs && <p className="muted small">Everyone who may edit machines, modules or jobs (operators, write tokens) can then use these secrets in a run, and so learn them, even without read access here. Turn this off for secrets only admins should ever use.</p>}
+        {jobs && <p className="muted small">Everyone who may edit machines, modules or jobs can then learn these secrets through a run, even without read access here.</p>}
         <div>
           <span className="field-label">Access</span>
-          <p className="muted small">Admins always have full access. Grant others: <strong>list</strong> sees names and details, <strong>read</strong> also the values, <strong>write</strong> may also create, change and delete.
-            For an AI agent, create a token with scope <em>secrets</em> under <a href="#/users/tokens">Users</a> and grant it here.</p>
+          <p className="muted small">Admins have full access. <strong>list</strong> sees names, <strong>read</strong> also the values, <strong>write</strong> may also change and delete. <DocsLink to="environments" /></p>
           {access.length === 0 && <p className="small"><Icon name="lock" size={12} /> Only admins.</p>}
           <table className="table small">
             <tbody>

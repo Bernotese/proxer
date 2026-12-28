@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { saved } from './Saved'
 import { ask } from './Confirm'
+import DocsLink from './DocsLink'
 import { api } from '../api'
 import { copyText } from '../copy'
 import type { ApiToken, TokenScope } from '../types'
@@ -36,10 +37,8 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
   return (
     <Card id="s-tokens" title="API tokens" actions={<a className="small" href="/api/docs" target="_blank" rel="noreferrer">API docs</a>}>
       <ErrorBox error={error} />
-      <p className="muted small">For scripts, the CLI and AI agents: <code>Authorization: Bearer &lt;token&gt;</code>. Everything the UI does works through the API.
-        Scopes: <strong>read</strong> only looks, <strong>write</strong> can change and roll out but not touch tokens or settings, <strong>admin</strong> can do everything,{' '}
-        <strong>secrets</strong> reaches only the secret store. Which secrets a token that is not admin may list, read or write is set per environment on the <a href="#/secrets">Secrets</a> page.</p>
-      <p className="muted small">AI agents can also use Proxer as an <strong>MCP server</strong> at <code>{window.location.origin}/api/mcp</code> with the same token, e.g. <code>claude mcp add --transport http proxer {window.location.origin}/api/mcp --header &quot;Authorization: Bearer &lt;token&gt;&quot;</code>. The token's scope decides which tools it gets.</p>
+            <p className="muted small"><strong>read</strong> only looks, <strong>write</strong> changes and rolls out, <strong>admin</strong> can do everything, <strong>secrets</strong> reaches only the secret store. <DocsLink to="tokens" /></p>
+      <p className="muted small">MCP server for AI agents: <code>{window.location.origin}/api/mcp</code>. <DocsLink to="agents" /></p>
       {created && (
         <div className="warn small token-secret"><span>Token <strong>{created.name}</strong> is shown only once. Copy it now:</span><code className="break">{created.token}</code>
           <button className="small" style={{ alignSelf: "flex-start" }} onClick={() => { void copyText(created.token).then(() => setCopied(true)) }}>{copied ? 'Copied' : 'Copy'}</button></div>
@@ -68,7 +67,7 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
       {scope !== 'read' && (
         <label className="check small" style={{ marginTop: 8 }}>
           <input type="checkbox" checked={asks} onChange={(e) => setAsks(e.target.checked)} />
-          <span>Deletions need approval <span className="muted">(what the new token deletes waits under <a href="#/deletions">Deletions</a> until a person approves it. Switch it off for scripts that nobody watches.)</span></span>
+          <span>Deletions need approval <span className="muted">(they wait under <a href="#/deletions">Deletions</a> until a person approves them)</span></span>
         </label>
       )}
     </Card>

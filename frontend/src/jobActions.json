@@ -22,12 +22,12 @@
     {"id": "dns-check", "label": "DNS check", "line": "Compare the records on the DNS server (read-only)", "more": "Which records are missing, different or in conflict"},
     {"id": "dns-apply", "label": "DNS apply", "line": "Create and update the records on the DNS server", "more": "Also removes Proxer’s own records that are no longer wanted"},
     {"id": "proxy-host", "label": "Proxy host", "line": "One domain that leads to a machine or an address", "more": "With its certificate"},
-    {"id": "proxy-check", "label": "Proxy check", "line": "Compare the proxy hosts and certificates (read-only)", "more": "Nginx Proxy Manager: which proxy hosts are missing, different or in conflict, which certificates are to renew"},
-    {"id": "proxy-apply", "label": "Proxy apply", "line": "Create and update proxy hosts, upload certificates", "more": "Uploads renewed certificates from the secret store and removes Proxer’s own hosts that are no longer wanted"},
+    {"id": "proxy-check", "label": "Proxy check", "line": "Compare the proxy hosts and certificates (read-only)", "more": "Also which certificates are to renew"},
+    {"id": "proxy-apply", "label": "Proxy apply", "line": "Create and update proxy hosts, upload certificates", "more": "Also removes Proxer’s own hosts that are no longer wanted"},
     {"id": "certificate", "label": "Certificate", "line": "Issue or renew Let’s Encrypt certificates", "more": "The certificates are defined on the Certificates page"}
   ]},
   {"group": "Storage and backups", "actions": [
-    {"id": "space-check", "label": "Space check", "line": "How full are the disks and storages? (read-only)", "more": "The disks of the machines and the storages of Proxmox. Fails when one is over the limit"},
+    {"id": "space-check", "label": "Space check", "line": "How full are the disks and storages? (read-only)", "more": "Fails when one is over the limit"},
     {"id": "vm-backup", "label": "Machine backup", "line": "Back up the machines with Proxmox", "more": "One after the other. The backup server itself is left out"},
     {"id": "restore-test", "label": "Restore test", "line": "Does the newest backup of a machine work?", "more": "Restores it as an isolated copy, checks the copy and deletes it"},
     {"id": "pbs-check", "label": "Backup server check", "line": "Compare retention and verification (read-only)", "more": "Proxmox Backup Server: do they match the connection"},

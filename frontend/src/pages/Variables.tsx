@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Card, ErrorBox } from '../components/ui'
 import { copyText } from '../copy'
 import { machineHref } from '../machines'
@@ -134,7 +135,7 @@ export default function Variables({ view: initial }: { view?: string }) {
       <header className="page-head">
         <div>
           <h1>Variables</h1>
-          <p className="muted">Read-only: every value your modules get and where it is set. “edit” opens the place that sets it.</p>
+          <p className="muted">Every value your modules get, and where it is set. <DocsLink to="variables" /></p>
         </div>
       </header>
       <ErrorBox error={error} />
@@ -383,7 +384,7 @@ function Context({ data }: { data: VarsData }) {
     <div className="split">
       <div className="stack">
         <Card title="What a module can read" actions={<a className="muted small" href="#/modules">Modules</a>}>
-          <p className="muted small">In <code>module.yaml</code> (any value, <code>when:</code>, <code>loop:</code>) and in <code>templates/*.j2</code>.</p>
+          <p className="muted small">In <code>module.yaml</code> and in <code>templates/*.j2</code>.</p>
           <div className="var-scroll"><table className="table var-table">
             <tbody>
               {[...data.context, ...data.facts].map((c) => (
@@ -403,7 +404,7 @@ function Context({ data }: { data: VarsData }) {
           <p className="muted small">Facts are read from the guest at the start of every run.</p>
         </Card>
         <Card title="Settings" actions={<a className="muted small" href="#/settings">Edit settings</a>}>
-          <p className="muted small"><code>proxer.yaml</code>. The defaults for new machines and images; the Proxmox token lives outside the workspace and is not shown.</p>
+          <p className="muted small">From <code>proxer.yaml</code>.</p>
           <div className="var-scroll"><table className="table var-table">
             <tbody>
               {data.settings.map((s) => (

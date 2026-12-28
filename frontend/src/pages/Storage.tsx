@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Meter, fmtBytes } from '../components/LiveStatus'
 import { Card, ErrorBox, Led } from '../components/ui'
 import { IconTile } from '../components/looks'
@@ -17,9 +18,9 @@ export default function Storage({ only }: { only?: string }) {
   const data = useConnections('nas')
   return (
     <ConnectionPage title="Storage" path="storage" only={only} data={data} kind="nas"
-      intro="The storages of Proxmox, the disks of your machines, and the NAS."
-      empty={{ title: 'No NAS connected', text: 'Connect TrueNAS, and Proxer shows its state here and manages the datasets, volumes and shares your machines use.' }}
-      help={{ check: 'Compare the datasets and shares on the NAS with what Proxer wants. Changes nothing.', apply: 'Create and update the datasets, volumes and shares; remove Proxer’s own shares that are no longer wanted (their files stay). Conflicts are left alone, data is never deleted.' }}
+      intro={<>The storages of Proxmox, the disks of your machines, and the NAS. <DocsLink to="nas" /></>}
+      empty={{ title: 'No NAS connected', text: 'With TrueNAS, Proxer shows its state and manages the folders and shares of your machines.' }}
+      help={{ check: 'Compare the datasets and shares on the NAS with what Proxer wants. Changes nothing.', apply: 'Create and update what is wanted; remove Proxer’s own shares that are no longer wanted (their files stay). Data is never deleted.' }}
       before={only ? undefined : <><ProxmoxStorages /><MachineDisks /></>}>
       {(d) => <div className="stack"><NasOverviewPanel id={d.id} said={connectionState(d).why} /><NasSection conn={connOf(d)} said={connectionState(d).why} canWrite={canWrite} onSaved={data.replace} /></div>}
     </ConnectionPage>

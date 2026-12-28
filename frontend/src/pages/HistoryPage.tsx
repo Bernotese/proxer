@@ -2,6 +2,7 @@ import { go } from '../router'
 import { useRole } from '../me'
 import Audit from './Audit'
 import History from './History'
+import DocsLink from '../components/DocsLink'
 
 /**
  * #/history and #/audit: one page with a switch, the commits of the workspace and the audit log. The audit log is for
@@ -17,9 +18,7 @@ export default function HistoryPage({ side, open, file }: { side: 'changes' | 'a
       <header className="page-head">
         <div>
           <h1>History</h1>
-          {!unknown && <p>{audit
-            ? 'Who changed or started what, newest first.'
-            : 'Every change is a git commit in the workspace. Open one to see what changed.'}</p>}
+                    {!unknown && <p>{audit ? 'Who changed or started what, newest first.' : 'Every change is a git commit in the workspace.'} <DocsLink to={audit ? 'audit' : 'history'} /></p>}
         </div>
         {admin && (
           <div className="segmented" role="group" aria-label="What to show">

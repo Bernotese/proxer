@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import GoodToKnow from '../components/GoodToKnow'
 import { NotificationsCard } from '../components/NotificationsCard'
 import { SettingsSave } from '../components/SettingsSave'
@@ -20,7 +21,7 @@ export default function Notifications() {
   return (
     <>
       <header className="page-head">
-        <div><h1>Notifications</h1><p>Where Proxer reports problems and news. What it looks at is under <a href="#/checks">Checks</a>.</p></div>
+        <div><h1>Notifications</h1><p>Where Proxer reports problems and news. <DocsLink to="notifications" /></p></div>
         <SettingsSave draft={draft} />
       </header>
       <ErrorBox error={error} />
