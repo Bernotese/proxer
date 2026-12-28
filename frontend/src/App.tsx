@@ -190,6 +190,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       break
     case 'map': page = <P.LabMap />; break
     case 'what-runs': page = <P.WhatRuns />; break
+    case 'documentation': page = <P.Documentation at={route.slice(1).join('/')} />; break
     case 'requirements': page = <P.Requirements />; break
     case 'code': page = <P.CodeBrowser initial={route.slice(1).join('/')} />; break
     case 'jobs': page = <P.Jobs route={route.slice(1)} />; break

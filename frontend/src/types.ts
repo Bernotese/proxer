@@ -569,6 +569,11 @@ export type WhatRuns = {
   machines: RunsMachine[]; elsewhere: { dns: RunsRecord[]; proxy: RunsProxy[]; nas: RunsFolder[] }
   unread: { id: string; name: string; error: string }[]
 }
+/** One page of the documentation (GET /api/documentation?text=true); `text` is Markdown for Obsidian. */
+export type DocPage = { path: string; kind: 'overview' | 'machine' | 'host' | 'app' | 'service' | 'network' | 'job'; id: string; title: string; text: string }
+/** A page that is not given out. `leak`: a text on it holds a value of the secret store, `secrets`: of these entries, as far as this account may list them. */
+export type DocHeld = { path: string; kind: DocPage['kind']; id: string; leak: boolean; secrets: string[] }
+export type Documentation = { folder: string; own_folder: string; pages: DocPage[]; held: DocHeld[]; unread: string[] }
 /** GET /api/map: what is deployed, what depends on what, and how each part is. */
 export type MapPart = {
   id: string; kind: 'node' | 'machine' | 'app' | 'database' | 'service'; name: string

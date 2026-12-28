@@ -1,4 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
+import type { Documentation } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
@@ -410,6 +411,8 @@ export const api = {
   forgetGitRemoteHostKeys: () => req<GitRemoteStatus>('DELETE', '/api/git-remote/host-keys'),
   revokeToken: (name: string) => req<{ ok: boolean }>('DELETE', `/api/tokens/${encodeURIComponent(name)}`),
   space: () => req<SpaceReport>('GET', '/api/space'),
+  documentation: () => req<Documentation>('GET', '/api/documentation?text=true'),
+  documentationZip: () => req<Blob>('GET', '/api/documentation/zip', undefined, true),
   map: () => req<MapReport>('GET', '/api/map'),
   whatRuns: () => req<WhatRuns>('GET', '/api/what-runs'),
   needs: (fresh = false) => req<NeedsReport>('GET', `/api/needs${fresh ? '?fresh=true' : ''}`),

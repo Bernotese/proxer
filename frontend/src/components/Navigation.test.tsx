@@ -20,7 +20,7 @@ describe('navigation', () => {
   it('has one place for every page', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
-    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'deletions', 'dns', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines', 'map',
+    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'deletions', 'dns', 'documentation', 'drift', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines', 'map',
       'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'schedules', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables', 'what-runs'])
   })
 
@@ -99,6 +99,8 @@ describe('navigation', () => {
     expect(found('log level')).toEqual(['/settings', '/settings/proxer'])
     expect(found('baseline')).toEqual(['/modules', '/modules/~baseline'])
     expect(found('vault')).toEqual(['/secrets'])
+    expect(found('obsidian')).toEqual(['/documentation'])
+    expect(found('obsidian', { admin: false, limited: true })).toEqual([])  // about every machine at once
     expect(found('connections')).toEqual(['/integrations', '/integrations/new'])
     // what an account has no page for is not offered inside one either
     expect(found('log level', { admin: false, limited: true })).toEqual([])

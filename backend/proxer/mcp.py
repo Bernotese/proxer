@@ -574,6 +574,12 @@ TOOLS: list[Tool] = [
                     "what was found last; no check is started. Use it to say what a failure affects, or what to look "
                     "at first when an app does not answer: follow its connections to the part with a problem.",
          "GET", lambda a: "/api/map", sample="/api/map"),
+    Tool("get_documentation", "The homelab as notes for Obsidian (Markdown), made from the workspace: the list of the "
+                              "pages (machines, apps, external services, networks, jobs, an overview), and with page "
+                              "(a path of the list) the text of one. It is what is wanted, not whether it runs. "
+                              "held = pages that are not given out, leak: because a text on them holds a value of the "
+                              "secret store. Tell the user which one, so that they take it out there.",
+         "GET", lambda a: "/api/documentation", {"page": S}, query=_pick("page"), sample="/api/documentation"),
     Tool("get_needs", "What each function of Proxer needs before it works (app updates, backups, DNS, certificates, "
                       "NAS, notifications ...) and what is missing: per function state (ready; partly = something "
                       "optional is missing; missing = in use and cannot work; unused = not set up; unknown), needs "
@@ -1249,6 +1255,7 @@ NOT_TOOLS: dict[str, str] = {
     "GET /api/jobs/{job_id}/stream": "A live stream; get_job with wait follows a run",
     "POST /api/hooks/jobs/{job_id}": "Called by other systems with a job's trigger token; run_job_def starts a job",
     "POST /api/hub/upload": "Takes an archive file; save_module and save_app_set write from text",
+    "GET /api/documentation/zip": "An archive file for a person; get_documentation has the same pages as text",
     "GET /api/app-sets/{set_id}/archive": "An archive file for a person; share_app_set has the same files as text",
     "POST /api/secrets": "put_secret creates entries too",
     "POST /api/discord/webhooks": "put_secret with kind url stores a webhook",
