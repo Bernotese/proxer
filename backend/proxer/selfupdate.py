@@ -159,7 +159,8 @@ class SelfUpdate:
             newest = f" (Proxer {points[0]['version']}, saved {points[0]['created'][:16].replace('T', ' ')})"
         return (f"The update was cut off, {why}. It is not known whether it had changed anything already. Repeat it "
                 "with proxer-update in the container, as root. proxer-rollback goes back to the newest rollback "
-                f"point{newest}, which can be from an earlier update, and replaces everything saved in Proxer since then.")
+                f"point{newest}. That one can be from an earlier update, and everything saved in Proxer since then is "
+                "replaced.")
 
     def log_text(self) -> str:
         """The end of the installer's output."""
