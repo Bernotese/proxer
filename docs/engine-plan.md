@@ -337,6 +337,9 @@ capacity warnings, a queue and runs at the same time, deletions of API tokens th
 machines, the page Checks, modules explained in words. Done in 0.24: the configuration of the service and the update of
 Proxer in the web UI, external services watched in the background with a page of their own, one question dialog for what
 deletes, machines removed from the list, and the round of small things from the workflow review.
+Done in 0.25: the page Map and the homelab as notes for Obsidian, only modules and apps in the web UI (an app takes over
+what a machine has already, a part of an app can depend on an answer), an older version of a file back from the History,
+a backup rule per machine, shorter texts with links to the documentation.
 
 Open:
 

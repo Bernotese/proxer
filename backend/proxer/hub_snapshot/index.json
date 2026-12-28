@@ -850,10 +850,10 @@
       ]
     },
     "hermes-agent": {
-      "latest": "1.0.0",
+      "latest": "1.0.1",
       "versions": [
         {
-          "archive": "modules/hermes-agent/hermes-agent-1.0.0.tar.gz",
+          "archive": "modules/hermes-agent/hermes-agent-1.0.1.tar.gz",
           "category": "AI",
           "conflicts": [],
           "description": "Nous Research's self-hosted AI agent with memory, projects and a web app, for models of many providers and local ones.",
@@ -866,9 +866,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "494b7f87587bd9875d94fa9ad1c0aa462425db964ae92e69a0ae85f34a74a90f",
-          "size": 4643,
-          "version": "1.0.0"
+          "sha256": "09d4049281a80510b3443fb454aa1b784f990d8060abe6c91ffb1776b6beac59",
+          "size": 5031,
+          "version": "1.0.1"
         }
       ]
     },
