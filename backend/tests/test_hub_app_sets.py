@@ -75,7 +75,7 @@ def test_a_set_written_here_has_no_update(shop):
 def test_preview_shows_questions_modules_and_risks(shop):
     look = shop.app_set_preview("notes")
     assert look["set"]["ask"]["title"]["required"] and "README.md" in look["texts"] and look["installed"] is None
-    assert look["modules"] == [{"id": "hello", "installed": False, "in_hub": True}]
+    assert look["modules"] == [{"id": "hello", "installed": False, "in_hub": True, "optional": False}]
     (service,) = look["services"]
     assert service["image"] == "example/notes:1.0" and service["ports"] == ["8000:80"]
     assert "docker.sock" in service["risks"][0]

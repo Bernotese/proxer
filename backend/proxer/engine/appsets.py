@@ -186,6 +186,9 @@ class SetModule(BaseModel):
     id: str
     shared: bool = False  # belongs to the machine: added to it when it is missing, never changed or removed
     once: bool = False  # a module without `instances` (router): the app is the only one that can have it there
+    # Whether the app has it: an expression over the answers, like `when` of a check. Off: the next app-install runs its
+    # `remove` steps (see Derived.off).
+    when: bool | str = True
     # Strings are templates with `app`, `values` and `secrets`. {template: <file>} is a file of the set rendered the
     # same way, {file: <file>} one as it is.
     inputs: dict[str, Any] = Field(default_factory=dict)
@@ -390,13 +393,19 @@ def lint_set(aset: AppSet, folder: Path) -> list[str]:
     errors += [f"module '{i}' is in the app more than once" for i in dict.fromkeys(ids) if ids.count(i) > 1]
     if all(m.shared for m in aset.modules):
         errors.append("modules: at least one has to belong to the app (not `shared`)")
+    if all(m.shared or m.when is not True for m in aset.modules):
+        errors.append("modules: at least one that belongs to the app has to be there always (without `when`)")
     texts, bad = _texts(aset, folder)
     errors += bad
+    for m in aset.modules:
+        if isinstance(m.when, str):
+            texts.append((f"module '{m.id}', when", f"{{{{ {m.when} }}}}"))
+            if _names_secret(aset, m.when):
+                errors.append(f"module '{m.id}', when: what an app has cannot depend on a secret")
     if any("loop" in c or "command" in c for c in aset.checks):
         errors.append("checks: `loop` and `command` are for modules, an app asks with http, tcp or service")
     errors += lint_checks(aset.checks, set())
-    if re.search(r"\bsecrets\b|needs\.database\.password", said := str(aset.checks)) or any(
-            q.type == "secret" and re.search(rf"\bvalues\.{k}\b", said) for k, q in aset.ask.items()):
+    if _names_secret(aset, str(aset.checks)):
         errors.append("checks: a check is stored and shown, so it works without secrets")
     for c in aset.checks:
         texts += [(f"check '{check_label(c)}'", f"{{{{ {v} }}}}" if k == "when" else v)
@@ -425,6 +434,11 @@ def lint_set(aset: AppSet, folder: Path) -> list[str]:
             if key is not None and key not in known[n.node.name]:
                 errors.append(f"{where}: there is no {n.node.name}.{key}")
     return errors
+
+
+def _names_secret(aset: AppSet, text: str) -> bool:
+    return bool(re.search(r"\bsecrets\b|needs\.database\.password", text)) or any(
+        q.type == "secret" and re.search(rf"\bvalues\.{k}\b", text) for k, q in aset.ask.items())
 
 
 # --- from an app to its modules ---------------------------------------------------------------------------
@@ -478,6 +492,7 @@ class Derived(NamedTuple):
     own: list[Placed]
     shared: list[Placed]
     checks: list[dict[str, Any]] = []  # the set's own ones; they belong to its last module (see ``last``)
+    off: list[Placed] = []  # own modules the answers switch off (``when``)
 
     def on(self, machine: str) -> list[ModuleSelection]:
         return [p.module for p in self.own if p.machine == machine]
@@ -488,7 +503,7 @@ class Derived(NamedTuple):
 
     @property
     def last(self) -> str:
-        """The module that has the application running when it is done: the set's own last one."""
+        """The module that has the application running when it is done: the set's own last one that is on."""
         return self.own[-1].module.key
 
 
@@ -581,9 +596,23 @@ def _address(aset: AppSet, app: App, values: dict[str, Any], site: Site | None) 
     return {"name": a.name, "host": host, "url": f"{publish.scheme}://{shown}" + ("" if port == usual else f":{port}")}
 
 
-def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None, site: Site | None = None) -> Derived:
+def _holds(env: Any, when: bool | str, ctx: dict[str, Any]) -> bool:
+    return when if isinstance(when, bool) else bool(env.compile_expression(when)(**ctx))
+
+
+def is_on(aset: AppSet, app: App, m: SetModule) -> bool:
+    """Whether the answers have this module, before all of them are known: in doubt they do, ``derive`` settles it."""
+    try:
+        return _holds(make_env(None), m.when, {"values": answers(aset, app), "app": {"id": app.id}})
+    except (TemplateError, TypeError, ValueError, KeyError, ArithmeticError):
+        return True
+
+
+def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None, site: Site | None = None,
+           every: bool = False) -> Derived:
     """The modules of an app with their inputs filled in. Secrets stay references. ``stored``: secret answers
-    that have a value; an optional one without is empty. ``site``: for addresses (without it, names stand there)."""
+    that have a value; an optional one without is empty. ``site``: for addresses (without it, names stand there).
+    ``every``: with the modules the answers switch off."""
     values = answers(aset, app)
     if stored is not None:
         for k, s in aset.ask.items():
@@ -602,8 +631,14 @@ def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None,
         own, shared = own + db_own, shared + db_shared
     elif app.needs.database:
         raise AppSetError("needs.database: this app does not ask for a database")
-    env = make_env(None)
+    env, off = make_env(None), []
     for m in aset.modules:
+        try:
+            on = every or _holds(env, m.when, ctx)
+        except (TemplateError, TypeError, ValueError, KeyError, ArithmeticError) as e:
+            raise AppSetError(f"module '{m.id}', when: {e}") from None
+        if m.shared and not on:
+            continue  # it belongs to the machine: when it is there, it stays
         inputs = {}
         for key, value in m.inputs.items():
             try:
@@ -622,17 +657,16 @@ def derive(aset: AppSet, folder: Path, app: App, stored: set[str] | None = None,
         if m.shared:
             shared.append(Placed(app.machine, ModuleSelection(id=m.id, inputs=inputs)))
         else:
-            own.append(Placed(app.machine, ModuleSelection(id=m.id, instance=None if m.once else app.id,
-                                                           inputs=inputs)))
-    return Derived(own, shared, _checks(aset, env, ctx))
+            (own if on else off).append(Placed(app.machine, ModuleSelection(
+                id=m.id, instance=None if m.once else app.id, inputs=inputs)))
+    return Derived(own, shared, _checks(aset, env, ctx), off)
 
 
 def _checks(aset: AppSet, env: Any, ctx: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for raw in aset.checks:
         try:
-            cond = raw.get("when", True)
-            if not (cond if isinstance(cond, bool) else env.compile_expression(str(cond))(**ctx)):
+            if not _holds(env, raw.get("when", True), ctx):
                 continue
             check = render_value(env, {k: v for k, v in raw.items() if k != "when"}, ctx)
             normalize(check)
@@ -654,7 +688,7 @@ class _Nowhere:
 
 def example(aset: AppSet, folder: Path, use: str | None = None) -> Derived:
     """What an app of the set comes down to with the default answers, to show or check a set that has no app
-    yet. ``use``: another place for the database than the default one."""
+    yet, with every module it can have. ``use``: another place for the database than the default one."""
     values: dict[str, Any] = {}
     for key, q in aset.ask.items():
         if q.required and q.type != "secret" and q.default in (None, "", []):
@@ -666,7 +700,7 @@ def example(aset: AppSet, folder: Path, use: str | None = None) -> Derived:
         needs.database = DatabaseChoice(use="existing", machine="database", engine=need.engine[0],
                                         port=DB_PORTS[need.engine[0]]) if use == "existing" else DatabaseChoice(use=use)
     return derive(aset, folder, App(id=aset.id, set=aset.id, version=aset.version, machine="machine", values=values,
-                                    needs=needs), set(), _Nowhere())
+                                    needs=needs), set(), _Nowhere(), every=True)
 
 
 # --- what a compose file starts --------------------------------------------------------------------------

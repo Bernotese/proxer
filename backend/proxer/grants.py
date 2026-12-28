@@ -190,7 +190,9 @@ class Grants:
         elif place.startswith(APP_SECRETS):
             app = self.store.try_app(place[len(APP_SECRETS):])
             try:
-                sels = self.store.app_modules(app).modules if app else []
+                # what is switched off keeps its approvals until its `remove` steps have run
+                sels = [*self.store.app_modules(app).modules,
+                        *(p.module for p in self.store.app_leftovers(app))] if app else []
             except AppSetError:
                 return []
         else:

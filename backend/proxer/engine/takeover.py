@@ -16,8 +16,8 @@ from pydantic import BaseModel, Field
 
 from ..models import App, ModuleSelection
 from ..vault import MIN_PASSWORD, Vault
-from .appsets import DB_MODULES, DB_PASSWORD, AppSet, Placed, secret_name
-from .modules import SECRET_REF_RE, VAULT_REF, Module, check_inputs, resolve_inputs
+from .appsets import DB_MODULES, DB_PASSWORD, AppSet, Placed, is_on, secret_name
+from .modules import SECRET_REF_RE, VAULT_REF, Module, base_id, check_inputs, resolve_inputs
 
 HANDED_ON = re.compile(r"\{\{\s*(values|secrets)\.([a-z_][a-z0-9_]*)\s*\}\}")
 
@@ -73,7 +73,7 @@ class Answers:
         self.entries, self.aset, self.app, self.mods, self.vault = entries, aset, app, mods, vault
         self.input_name = input_name  # store.input_secret_name
         self.refused = refused  # why whoever saves the app may not read this secret; "" = they may
-        self.values: dict[str, Any] = {}
+        self.values: dict[str, Any] = _switches(entries, aset, app)
         self.moves: dict[str, Move] = {}  # key of the app's secret -> its value
         self.secrets: list[Kept] = []
         self.errors: list[str] = []
@@ -180,8 +180,24 @@ class Answers:
         return out
 
 
+def _switches(found: list[Entry], aset: AppSet, app: App) -> dict[str, Any]:
+    """A yes for each question that is just whether the app has a module: the machine has it."""
+    have = {base_id(e.old.key) for e in found}
+    return {k: True for m in aset.modules if m.id in have and isinstance(m.when, str)
+            and (k := m.when.strip().removeprefix("values.")) in aset.ask and m.when.strip() != k
+            and aset.ask[k].type == "bool" and k not in app.values}
+
+
 def entries(aset: AppSet, app: App, lists: dict[str, list[ModuleSelection]]) -> list[Entry]:
-    """Which modules of these machines' own lists the app would bring. ``lists``: {machine: its modules}."""
+    """Which modules of these machines' own lists the app would bring. ``lists``: {machine: its modules}. One the
+    answers switch off stays the machine's; one nobody has answered about is brought (``_switches``)."""
+    found = _entries(aset, app, lists)
+    app = app.model_copy(update={"values": _switches(found, aset, app) | app.values})
+    off = {m.id for m in aset.modules if not m.shared and not is_on(aset, app, m)}
+    return [e for e in found if base_id(e.old.key) not in off]
+
+
+def _entries(aset: AppSet, app: App, lists: dict[str, list[ModuleSelection]]) -> list[Entry]:
     wanted: list[tuple[str, str, dict[str, Any]]] = [
         (app.machine, m.id if m.once else f"{m.id}@{app.id}", m.inputs) for m in aset.modules if not m.shared]
     wanted.append((app.machine, f"nfs@{app.id}", {}))

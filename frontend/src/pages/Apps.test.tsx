@@ -142,6 +142,14 @@ describe('the pages', () => {
     expect(button('Add app')).toBeUndefined()
   })
 
+  it('says what is switched off and still there, and takes it off', async () => {
+    calls.app = async () => app({ switched_off: ['dhcp'] })
+    await show(<AppPage id="docs" />)
+    expect(text()).toContain('Switched off, but still on docker01: dhcp')
+    await click('Set up again')
+    expect(said).toEqual([['run', 'app-install', 'docs', {}]])
+  })
+
   it('offers only what fits the state, and nothing to a viewer', async () => {
     calls.app = async () => app({ running: null, status: 'none', checks: [] })
     await show(<AppPage id="docs" />)
@@ -214,6 +222,15 @@ describe('the form', () => {
       id: 'my-papers', machine: 'docker01', needs: { database: { use: 'bundled' } }, address: expect.objectContaining({ name: 'docs.example.com', dns: 'pi', proxy: 'npm' }),
     }), true, false])
     expect(said[1]).toEqual(['run', 'app-install', 'my-papers', {}])
+  })
+
+  it('keeps what is taken off apart from what is set up', async () => {
+    const row = (name: string, state: 'app' | 'remove') => ({ module: name, machine: 'docker01', name, state, from_hub: false, steps: [] })
+    calls.previewApp = async () => preview({ modules: [row('Core', 'app'), row('DHCP', 'remove')] })
+    await show(<AppForm set="paperless" />)
+    await wait(1500)
+    const facts = Object.fromEntries([...document.querySelectorAll('.app-plan dt')].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
+    expect(facts).toMatchObject({ 'Set up': 'Core on docker01', 'Take off': 'DHCP on docker01' })
   })
 
   it('does not save with an error, nor over something else without a yes', async () => {

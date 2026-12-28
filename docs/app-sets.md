@@ -68,10 +68,30 @@ it, can hand it to a new app. Nothing is installed again. Only a new app can do 
   each needs a yes, or nothing is saved. A default nobody chose is shown and needs none.
 - **Saving is one commit**: the modules leave the machine's list, the app has them, the secrets move along. When a step
   fails, everything is as before. On the machine nothing changes until the next `app-install`.
+- **A part that can be switched off** is on when the machine has its module. Answer no, and it stays in the machine's list.
 - A module of the baseline and one another app has cannot be taken over. Shared modules such as `docker` stay with the
   machine.
 
 `POST /api/apps` with `take_over_modules: true` and `drop_values: [<names from confirm>]`; without it the answer is 409.
+
+### Parts that can be switched off
+
+A template can make a module depend on an answer (`when`, see [The template](#the-template)): a router with or without its
+DHCP server. Change the answer and run `app-install`:
+
+- **Switched on**, the module is set up like the others.
+- **Switched off**, its `remove` steps run first, with the inputs it was set up with. Then the modules of the app run and put
+  back what they shared with it. What the steps leave, usually the data, stays.
+- **The preview says so before** (`state: remove`, and a warning). A module without `remove` steps is only no longer looked
+  after: what it set up stays on the machine, and the preview says that too.
+- **It is refused** while another module on the machine needs the one that would go (`requires`).
+- **Nothing is forgotten.** `switched_off` in `GET /api/apps` names what is off and still on the machine. It stays in that
+  list when a removal fails, and until an `app-install` has taken it off; a rollout or `configure` leaves it and says so in the log.
+  `app-remove` takes it along.
+- A module the machine or the baseline has in its own list as well stays there: it is theirs. Shared modules are never taken off.
+
+For a token whose [deletions need approval](user-guide.md#deletions-that-need-your-approval), such an `app-install` waits for it.
+The option `delete: false` leaves on the machine what is switched off, and then nothing waits.
 
 ### Updates
 
@@ -253,7 +273,7 @@ modules:
 | `secrets` | Generated once per app on the first run, never asked: `length` (32), `charset` (`alnum`) |
 | `machine` | A suggestion: `cores`, `memory_mb`, `root_gb` |
 | `checks` | What proves that the application answers, see [Does it answer?](#does-it-answer) |
-| `modules` | `id`, `inputs`, `shared: true` for a module of the machine, `once: true` for an own module that cannot be there several times (it has no `instances`) |
+| `modules` | `id`, `inputs`, `shared: true` for a module of the machine, `once: true` for an own module that cannot be there several times (it has no `instances`), `when: <expression>` for one that is only there with a certain answer, like `values.dhcp` ([Parts that can be switched off](#parts-that-can-be-switched-off)). It cannot depend on a secret, and one own module has to be there always |
 
 **Values.** A string in `inputs` is a template with `app.id`, `app.name`, `app.machine`, `values.<question>` and
 `secrets.<key>`, and the filters of modules. `{template: <file>}` is a file of the template filled in the same way,

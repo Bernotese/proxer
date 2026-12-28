@@ -187,7 +187,8 @@ ACTIONS: dict[str, tuple[str, str]] = {  # action -> (what target names, what it
     "app-install": ("an app id (required)", "Set the app up on its machine, or bring it to its spec again. Runs the "
                     "app's modules and those they need, not the machine's others. A new version of the app or of an "
                     "image is an update: it backs up the app's machines first and stops when that fails. backup=false "
-                    "goes without; ask the user before. Result: get_app."),
+                    "goes without; ask the user before. Takes off what the app's answers switched off "
+                    "(`switched_off` in get_app). Result: get_app."),
     "app-remove": ("an app id (required)", "Take the app off its machine and out of the workspace. Its data, generated "
                    "secrets and shared modules (docker) stay."),
     "certificate": ("a certificate id, or none for every enabled one that is due", "Issue or renew a "
