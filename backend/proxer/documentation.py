@@ -174,9 +174,9 @@ class Documentation:
             self.found[None] = hits
         good = {part: page for part, page in made.items() if part not in self.found}
         pages = [{"path": OVERVIEW, "kind": "overview", "id": "", "title": "Overview"}] if None in good else []
-        pages += [{"path": self.path(p), "kind": p[0], "id": p[1], "title": md.tidy(self._title(p)) or p[1]}
+        pages += [{"path": self.path(p), "kind": self._kind(p), "id": p[1], "title": md.tidy(self._title(p)) or p[1]}
                   for p in parts if p in good]
-        held = [Held(self._hidden(self.path(p) if p else OVERVIEW), p[0] if p else "overview",
+        held = [Held(self._hidden(self.path(p) if p else OVERVIEW), self._kind(p) if p else "overview",
                      p[1] if p and self._hidden(p[1]) == p[1] else "", p in self.found,
                      sorted(s for s in self.found.get(p, ()) if shows(s)))
                 for p in [None, *parts] if p in self.found or p in self.failed]
@@ -208,6 +208,10 @@ class Documentation:
         """A path for the answer and the log: a file whose name holds a value is not named."""
         ident = path.rsplit("/", 1)[-1].removesuffix(".md")
         return path.replace(ident, "••••") if self.check.name(ident) else path
+
+    def _kind(self, part: Part) -> str:
+        """For the answer: a physical host has a page of its own kind in the web UI."""
+        return "host" if isinstance(self.things[part[0]][part[1]], Host) else part[0]
 
     def path(self, part: Part) -> str:
         return f"{TOP}/{KINDS[part[0]].folder}/{self.names[part[0]][part[1]]}.md"

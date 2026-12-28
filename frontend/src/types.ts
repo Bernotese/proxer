@@ -565,6 +565,11 @@ export type WhatRuns = {
   machines: RunsMachine[]; elsewhere: { dns: RunsRecord[]; proxy: RunsProxy[]; nas: RunsFolder[] }
   unread: { id: string; name: string; error: string }[]
 }
+/** One page of the documentation (GET /api/documentation?text=true); `text` is Markdown for Obsidian. */
+export type DocPage = { path: string; kind: 'overview' | 'machine' | 'host' | 'app' | 'service' | 'network' | 'job'; id: string; title: string; text: string }
+/** A page that is not given out. `leak`: a text on it holds a value of the secret store, `secrets`: of these entries, as far as this account may list them. */
+export type DocHeld = { path: string; kind: DocPage['kind']; id: string; leak: boolean; secrets: string[] }
+export type Documentation = { folder: string; own_folder: string; pages: DocPage[]; held: DocHeld[]; unread: string[] }
 /** What a function of Proxer needs (GET /api/needs). `missing`: in use and cannot work; `unused`: not set up, nothing waits for it. */
 export type Need = { text: string; state: 'ok' | 'missing' | 'unknown'; required: boolean; detail: string; href: string; action: string }
 export type Feature = {

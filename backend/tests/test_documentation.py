@@ -333,7 +333,7 @@ def test_every_free_text_is_looked_at(team):  # noqa: F811
     r = whole(c)
     assert key.lower() not in json.dumps(r).lower()
     assert {f"{h['kind']}/{h['id']}" for h in r["held"]} == {
-        "machine/test02", "machine/pi", "network/lan", "service/dns", "job/a", "job/b", "job/c", "job/d"}
+        "machine/test02", "host/pi", "network/lan", "service/dns", "job/a", "job/b", "job/c", "job/d"}
     links({p["path"]: p["text"] for p in r["pages"]})
 
 
