@@ -34,6 +34,7 @@ NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
 ID_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$")
 # names the UI uses as routes (#/vms/new, #/modules/new/...): a machine or module with one is unreachable
 RESERVED_NAMES = frozenset({"new", "edit"})
+MODULE_KEY_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?(@[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?)?$")
 INSTANCE_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
 TAG_RE = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*$")
 # Proxmox identifiers that end up in API paths and in comma-separated config strings (net0, scsi0):
@@ -1110,7 +1111,17 @@ class DestroyConfirm(_Opts):
     loses: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=64)
 
 
-class ApplyOpts(_Opts):
+class _Several(_Opts):
+    machines: list[StrictStr] | None = Field(None, min_length=1, max_length=500, description=(
+        "Several machines, instead of a target. Not in the steps of a job: there the host scope picks them."))
+
+    @field_validator("machines")
+    @classmethod
+    def _machines(cls, v: list[str] | None) -> list[str] | None:
+        return list(dict.fromkeys(_match(NAME_RE, "machine name", n) or "" for n in v)) if v is not None else None
+
+
+class ApplyOpts(_Several):
     allow_destroy: StrictBool = False
     allow_replace: StrictBool = False
     destroy_vmids: list[StrictInt] | None = None  # the VM IDs from the reviewed plan
@@ -1123,6 +1134,38 @@ class ApplyOpts(_Opts):
     replace_vms: list[ReplaceConfirm] | None = Field(None, max_length=500)
 
 
+PARTS = ("part", "only", "app")
+
+
+class PartOpts(_Several):
+    """Which of each machine's modules a run is about; without any of these all of them. At most one is given."""
+    part: Literal["baseline", "own"] | None = Field(None, description=(
+        "baseline: only what the baseline puts on the machine. own: everything else, with its apps."))
+    only: list[StrictStr] | None = Field(None, min_length=1, max_length=100, description=(
+        "Only these modules (ids), where a machine has them, with the values it has, and what they need."))
+    app: StrictStr | None = Field(None, description="Only the modules of this app, by its id.")
+
+    @field_validator("only")
+    @classmethod
+    def _only(cls, v: list[str] | None) -> list[str] | None:
+        return list(dict.fromkeys(_match(MODULE_KEY_RE, "module", m) or "" for m in v)) if v is not None else None
+
+    @field_validator("app")
+    @classmethod
+    def _app(cls, v: str | None) -> str | None:
+        return _match(ID_RE, "app", v)
+
+    @model_validator(mode="after")
+    def _one(self) -> PartOpts:
+        if sum(x is not None for x in (self.part, self.only, self.app)) > 1:
+            raise ValueError("part, only and app: give one of them")
+        return self
+
+
+class DeployOpts(ApplyOpts, PartOpts):
+    pass
+
+
 class DestroyOpts(_Opts):
     all: StrictBool = False
 
@@ -1131,17 +1174,7 @@ class DriftOpts(_Opts):
     guests: StrictBool = True
 
 
-class _Several(_Opts):
-    machines: list[StrictStr] | None = Field(None, min_length=1, max_length=500, description=(
-        "Several machines, instead of a target. Not in the steps of a job: there the host scope picks them."))
-
-    @field_validator("machines")
-    @classmethod
-    def _machines(cls, v: list[str] | None) -> list[str] | None:
-        return list(dict.fromkeys(_match(NAME_RE, "machine name", n) or "" for n in v)) if v is not None else None
-
-
-class ConfigureOpts(_Several):
+class ConfigureOpts(PartOpts):
     pass
 
 
@@ -1454,7 +1487,7 @@ OPTION_MODELS: dict[str, type[_Opts]] = {"restore-test": RestoreTestOpts,
                                          "vm-backup": VmBackupOpts, "space-check": SpaceCheckOpts,
                                          "command": CommandOpts, "http": HttpOpts, "wait": WaitOpts,
                                          "certificate": CertificateOpts,
-                                         "apply": ApplyOpts, "deploy": ApplyOpts, "destroy": DestroyOpts,
+                                         "apply": ApplyOpts, "deploy": DeployOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
                                          "updates": UpdatesOpts, "configure": ConfigureOpts, "check": ConfigureOpts,
                                          "vm-rename": RenameOpts,
@@ -1578,7 +1611,9 @@ class PipelineStep(BaseModel):
                              "disk; remove the option and confirm the replacement on the Rollout page")
         if self.action == "restore-test" and {"hold_min", "backup"} & set(self.options):
             raise ValueError("options: hold_min and backup are for a restore test started by hand")
-        if self.action in ("power", "updates", "configure", "check") and "machines" in self.options:
+        if self.modules is not None and {"part", "only", "app"} & set(self.options):
+            raise ValueError("options: part, only and app pick from each machine's own modules; this step has a list")
+        if self.action in ("power", "updates", "configure", "check", "deploy", "apply") and "machines" in self.options:
             raise ValueError("options.machines: the host scope picks the machines of a step")
         if self.action == "upgrade" and "all" in self.options:
             raise ValueError("options.all: the host scope picks the machines of a step")

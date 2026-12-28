@@ -27,7 +27,7 @@ from .claims import ALONE, Claim
 from .engine import EngineError
 from .engine.service import Engine
 from .engine.vms import ApplyOptions, confirmed_values
-from .models import JobDef, check_options
+from .models import PARTS, JobDef, check_options
 from .proxmox import ProxmoxError
 
 log = logging.getLogger(__name__)
@@ -684,6 +684,7 @@ class JobRunner:
             log.debug("job %s: the workspace commit is unknown: %s", job.id, type(err).__name__)
         o = job.options
         names = [job.target] if job.target else o.get("machines")  # several machines named: only those
+        part = {k: o[k] for k in PARTS if o.get(k)}
         physical = bool(job.target) and job.action != "pipeline" and e.store.try_host(job.target) is not None
         try:
             ok = True
@@ -692,7 +693,7 @@ class JobRunner:
             if physical and job.action in ("apply", "destroy"):
                 raise JobFailed(f"{job.target} is a physical host: there is nothing to {job.action} on Proxmox")
             if physical and job.action == "deploy":  # no Proxmox part: only the modules
-                ok = not any(r.failed for r in e.configure(job, names))
+                ok = not any(r.failed for r in e.configure(job, names, part=part))
             elif job.action == "pipeline":
                 from .pipelines import run_pipeline
 
@@ -722,9 +723,9 @@ class JobRunner:
                 if job.action == "deploy":
                     skip = set() if ok else left_out(job, failed, not_replaced)
                     if skip is not None and not (names and skip.issuperset(names)):
-                        ok = not any(r.failed for r in e.configure(job, names, skip=skip)) and ok
+                        ok = not any(r.failed for r in e.configure(job, names, skip=skip, part=part)) and ok
             elif job.action in ("configure", "check"):
-                ok = not any(r.failed for r in e.configure(job, names, check_only=job.action == "check"))
+                ok = not any(r.failed for r in e.configure(job, names, check_only=job.action == "check", part=part))
             elif job.action == "destroy":
                 if not names and not o.get("all"):
                     raise JobFailed("destroy needs a target VM (or options.all = true for every VM in the spec)")

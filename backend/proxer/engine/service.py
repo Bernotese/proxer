@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from .. import claims
 from ..grants import freeze
-from ..models import SPACE_LIMIT, VM, App, Certificate, Host, Machine, ModuleSelection, PipelineStep
+from ..models import SPACE_LIMIT, VM, App, Baseline, Certificate, Host, Machine, ModuleSelection, PipelineStep
 from ..openchanges import OpenChanges
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..restoretests import RestoreTests
@@ -489,7 +489,8 @@ class Engine:
     def configure(self, r: Reporter, names: list[str] | None = None, check_only: bool = False,
                   modules: list[ModuleSelection] | None = None, secrets: dict | None = None,
                   place: str | None = None, remove: bool = False, only: set[str] | None = None,
-                  stop: bool = False, addresses: bool = True, skip: set[str] | None = None) -> list[RunResult]:
+                  stop: bool = False, addresses: bool = True, skip: set[str] | None = None,
+                  part: dict[str, Any] | None = None) -> list[RunResult]:
         """Run modules on guests. ``modules=None``: each VM's own modules (baseline first). A list: exactly
         these modules with these inputs on every VM in ``names`` (a job's own module list); ``secrets``
         then holds the stored secret inputs of that list and wins over the VM's own;
@@ -498,12 +499,17 @@ class Engine:
         (keys); ``remove``: run their `remove` steps instead (see remove_module);
         ``stop``: after a module that failed, the others of that machine do not run; ``addresses``: ask the addresses
         of the machine's apps too (app-install does it itself, after it has set them up); ``skip``: machines that are
-        left out whatever ``names`` says (a deploy whose Proxmox part failed for them)."""
+        left out whatever ``names`` says (a deploy whose Proxmox part failed for them); ``part``: which of each
+        machine's modules, as models.PartOpts says it (``part``, ``only`` or ``app``)."""
         baseline = self.store.load_baseline()
         vms = [v for v in self.store.list_machines() if (names is None or v.name in names)
                and v.name not in (skip or ()) and (modules is not None or self.store.selections(v, baseline))]
         if names is None:
             vms = [v for v in vms if v.started]
+        if part and modules is None:
+            if missing := self._no_such_part(part):
+                raise EngineError(missing)
+            vms = [v for v in vms if self.part_of(v, part, baseline)]
         if not vms or modules == []:
             r.log(f"{', '.join(names)}: no modules to configure" if names else "No machine with modules to configure")
             return []
@@ -513,6 +519,7 @@ class Engine:
         copies = tempfile.TemporaryDirectory(prefix="proxer-run-")
         mods = freeze(self.store.modules(), ids, Path(copies.name))
         c = self._client_or_none()
+        picked = only
         claim = None if check_only else getattr(getattr(r, "job", r), "claim", None)
 
         def one(r: Reporter, vm: Machine) -> RunResult | None:
@@ -526,15 +533,19 @@ class Engine:
                 self.open.access(vm.name, False, "no address yet")
                 return RunResult(vm=vm.name, error="no address")
             conn = self.guest(vm, host, r, change=not check_only)
+            only = picked if picked is not None else self.part_of(vm, part, baseline) if part else None
             waiting: set[str] = set()  # modules of apps whose update is for app-install
             ran_apps: list[tuple[App, Derived, bool]] = []
             if modules is None:
                 chosen = self.store.selections(vm, baseline)
                 for problem in self.store.app_problems(vm.name):
                     r.log(f"! {vm.name}: {problem}")
-                if only is None and not check_only:
-                    waiting, ran_apps = self._app_updates(r, vm)
+                if picked is None and not check_only:
+                    waiting, ran_apps = self._app_updates(r, vm, only)
                 sels = [(i, inp) for i, inp, _ in chosen if (only is None or i in only) and i not in waiting]
+                if not sels:
+                    r.log(f"– {vm.name}: nothing to do in this part")
+                    return None
                 places = {i: BASELINE_SECRETS if origin == "baseline" else
                           APP_SECRETS + origin[4:] if origin.startswith("app:") else vm.name
                           for i, _, origin in chosen}
@@ -787,7 +798,33 @@ class Engine:
         self.store.save_app_running(app.id, appupdate.backed_up(running, app, update))
         return True
 
-    def _app_updates(self, r: Reporter, vm: Machine) -> tuple[set[str], list[tuple[App, Derived, bool]]]:
+    def part_of(self, vm: Machine, part: dict[str, Any], baseline: Baseline | None = None) -> set[str]:
+        """The modules of a machine a run with this ``part`` is about (keys). What the picked ones need goes with
+        them, except for the baseline: that never reaches into the machine's own list."""
+        rows = [(i, origin) for i, _, origin in self.store.selections(vm, baseline)]
+        if which := part.get("part"):
+            return {i for i, origin in rows if (origin == "baseline") == (which == "baseline")}
+        if app := part.get("app"):
+            out = {i for i, origin in rows if origin == f"app:{app}"}
+        else:
+            wanted = set(part.get("only") or ())  # an id means every copy of the module, a key that copy
+            out = {i for i, _ in rows if i in wanted or base_id(i) in wanted}
+        mods, size = self.store.modules(), -1
+        while size != len(out):
+            size = len(out)
+            needs = {n for i in out if i in mods for n in mods[i].requires}
+            out |= {i for i, _ in rows if base_id(i) in needs}
+        return out
+
+    def _no_such_part(self, part: dict[str, Any]) -> str | None:
+        if (app := part.get("app")) and not any(a.id == app for a in self.store.list_apps()):
+            return f"no app '{app}'"
+        mods = self.store.modules()
+        gone = [m for m in part.get("only") or () if m not in mods]
+        return f"no module {', '.join(gone)} in the workspace" if gone else None
+
+    def _app_updates(self, r: Reporter, vm: Machine, only: set[str] | None = None) \
+            -> tuple[set[str], list[tuple[App, Derived, bool]]]:
         """For a run of all modules of a machine: the modules of apps whose update waits for app-install, because only
         that makes a backup first, and the other apps on the machine (True: not set up yet)."""
         waiting: set[str] = set()
@@ -799,12 +836,15 @@ class Engine:
                 found = self.store.app_modules(app)
             except AppSetError:
                 continue  # it has no modules either
+            mine = {m.key for m in found.on(vm.name)}
+            if only is not None and not mine & only:
+                continue  # this run is not about the app
             running = self.store.app_running(app.id)
             if update := appupdate.compare(running, app, found):
-                waiting |= {m.key for m in found.on(vm.name)}
+                waiting |= mine
                 r.log(f"! {vm.name}: the app '{app.id}' stays as it is. Its update{_moves(app, update)} "
                       "needs a backup first: run app-install")
-            elif app.machine == vm.name:
+            elif app.machine == vm.name and (only is None or mine <= only):
                 left = self.store.app_leftovers(app, found)
                 if left:
                     r.log(f"! {vm.name}: the app '{app.id}' has {', '.join(p.module.key for p in left)} switched off, "

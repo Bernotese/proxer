@@ -48,6 +48,7 @@ class Usage:
         self._kind.update({PurePath(f).stem: "host" for f in store.broken_hosts()})
         modules, images, jobs = store.modules(), store.list_images(), store.list_jobdefs()
         settings, baseline = store.load_settings(), store.load_baseline()
+        self._apps = {a.id for a in store.list_apps()}
         self._known = {
             "module": set(modules), "job": {j.id for j in jobs} | _stems(store.broken_jobdefs()),
             "image": {i.id for i in images} | set(settings.templates) | _stems(store.broken_images()),
@@ -116,6 +117,10 @@ class Usage:
         for step in (s for stage in jd.stages for s in stage.steps):
             for sel in step.modules or []:
                 self._add(me, ("module", sel.id))
+            for key in step.options.get("only") or []:
+                self._add(me, ("module", base_id(key)), "only it")
+            if app := step.options.get("app"):
+                self._add(me, ("app", app), "only its modules", missing=app not in self._apps)
             if step.action in SCOPED:
                 self._scope(me, step.hosts, self._machines)
             pilot = step.options.get("pilot")

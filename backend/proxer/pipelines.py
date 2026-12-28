@@ -32,6 +32,7 @@ from .models import (
     DECLARING,
     FREE,
     INTEGRATION_ACTIONS,
+    PARTS,
     Host,
     HostScope,
     JobDef,
@@ -425,7 +426,8 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
             if a in ("configure", "check", "deploy"):
                 res = engine.configure(rep, [h], check_only=a == "check", modules=modules,
                                        secrets=job_secrets if modules is not None else None,
-                                       place=JOB_SECRETS + str(rep.job.job_def) if modules is not None else None)
+                                       place=JOB_SECRETS + str(rep.job.job_def) if modules is not None else None,
+                                       part={k: opts[k] for k in PARTS if opts.get(k)})
                 if not res:
                     status = "skipped"
                 elif any(r.failed for r in res):

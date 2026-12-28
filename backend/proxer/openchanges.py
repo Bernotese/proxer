@@ -348,16 +348,19 @@ class OpenChanges:
 
     # --- read by the API --------------------------------------------------------------------------
     def report(self, only: Collection[str] | None = None) -> dict[str, Any]:
-        """{count, machines: [{name, kind: new|changed|removed, type, changes: [...]}]}. A change is
-        ``{area: "proxmox", field}`` (with ``from`` and ``to`` for short values) or ``{area: "guest", module, what}``,
-        what = added | inputs | module | secret. A new or removed machine counts as one change. ``only``: the machines
-        the caller may see."""
+        """{count, machines: [{name, kind: new|changed|removed, type, changes: [...]}], baseline}. A change is
+        ``{area: "proxmox", field}`` (with ``from`` and ``to`` for short values) or ``{area: "guest", module, what,
+        part}``, what = added | inputs | module | secret and part = baseline | own | app:<id>, whose module it is. A new
+        or removed machine counts as one change. ``only``: the machines the caller may see. ``baseline``: {machines:
+        those a run of the baseline reaches, outdated: those of them where something of it is not rolled out}."""
         with self._lock:
             known = self._load()
         s, key = self.store.load_settings(), self.proxer_key()
         baseline = self.store.load_baseline()
         machines = self.store.list_machines()
         out: list[dict[str, Any]] = []
+        reached: list[str] = []
+        outdated: list[str] = []
         for m in machines:
             if only is not None and m.name not in only:
                 continue
@@ -375,7 +378,16 @@ class OpenChanges:
             elif "infra" in e:
                 changes = _infra_changes(e["infra"], infra_of(m, s, key))
             if m.started:  # a run configures no machine that the spec wants stopped
-                changes += _guest_changes(e.get("guest") or {}, self.guest_of(m, baseline=baseline))
+                origins = {key: origin for key, _, origin in self.store.selections(m, baseline)}
+                guest = _guest_changes(e.get("guest") or {}, self.guest_of(m, baseline=baseline))
+                for c in guest:
+                    origin = origins.get(c["module"], "vm")
+                    c["part"] = "own" if origin == "vm" else origin
+                changes += guest
+                if "baseline" in origins.values():
+                    reached.append(m.name)
+                    if any(c["part"] == "baseline" for c in guest):
+                        outdated.append(m.name)
             if changes:
                 out.append({"name": m.name, "kind": "changed",
                             "type": "host" if isinstance(m, Host) else m.type, "changes": changes})
@@ -386,7 +398,8 @@ class OpenChanges:
             if e.get("vmid") and e.get("exists") is not False and name not in names | broken and \
                     e["vmid"] not in vmids and not e.get("unmanaged") and (only is None or name in only):
                 out.append({"name": name, "kind": "removed", "type": "vm", "changes": []})
-        return {"count": sum(len(m["changes"]) or 1 for m in out), "machines": out}
+        return {"count": sum(len(m["changes"]) or 1 for m in out), "machines": out,
+                "baseline": {"machines": reached, "outdated": outdated}}
 
 
 def _infra_changes(old: dict[str, Any], new: dict[str, Any]) -> list[dict]:
