@@ -121,6 +121,8 @@ class SelfUpdate:
         if got["state"] == "running":
             got.update(state="interrupted", step="", error=self._cut_off(st, got))
         point, undone = self._point(st)
+        if got["state"] == "interrupted" and self._went_through():
+            point = ""
         return {**got, "point": "" if undone else point or ""}
 
     def _point(self, st: dict[str, Any]) -> tuple[str | None, bool]:
@@ -135,14 +137,28 @@ class SelfUpdate:
             return "", False
         except (OSError, ValueError):
             return None, False
+        if len(note) >= 2 and note[0] != run and note[2:] == ["undone"]:
+            return None, True  # another one since, which was undone
         if len(note) < 2 or note[0] != run or not POINT.fullmatch(note[1]):
             return None, False  # there was another update since, in a terminal
         return note[1], note[2:] == ["undone"]
+
+    def _went_through(self) -> bool:
+        """Whether the last update there was got to its end, whoever started it: then the cut off one is history."""
+        try:
+            return (self.spots.state / "point").read_text().split()[2:] == ["done"]
+        except (OSError, ValueError):
+            return False
 
     def _cut_off(self, st: dict[str, Any], got: dict[str, Any]) -> str:
         """What to do after an update that was cut off. A rollback is only advised to its own rollback point."""
         why, before = "for example because the container stopped", got["from"]
         point, undone = self._point(st)
+        if self._went_through():
+            return (f"The update was cut off, {why}. Since then Proxer {self.check.installed} was installed "
+                    "completely: there is nothing left to do.")
+        if undone and point is None:
+            return f"The update was cut off, {why}. Since then proxer-rollback put back Proxer {self.check.installed}."
         if undone:
             return (f"The update was cut off, {why}. Since then Proxer {before} was put back as it was before the "
                     "update.")

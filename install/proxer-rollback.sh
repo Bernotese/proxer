@@ -74,13 +74,25 @@ installed_version() {
   "$VENV/bin/python" -c 'import proxer; print(proxer.__version__)' 2>/dev/null || echo unknown
 }
 
+# The newest point that is worth going back to: not one of a half installed Proxer, unless there is no other.
+default_point() {
+  local p newest="" good=""
+  while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    newest="$p"
+    [[ -n "$(meta "$p" half_of)" ]] || good="$p"
+  done < <(points)
+  echo "${good:-$newest}"
+}
+
 list_points() {
   local p found=no
   while IFS= read -r p; do
     [[ -n "$p" ]] || continue
     found=yes
-    printf '%-28s Proxer %-10s saved %s, %s\n' "$p" "$(meta "$p" version)" "$(meta "$p" created)" \
-      "$(du -sh --apparent-size "$ROLLBACK_DIR/$p" | cut -f1)"
+    printf '%-28s Proxer %-10s saved %s, %s%s\n' "$p" "$(meta "$p" version)" "$(meta "$p" created)" \
+      "$(du -sh --apparent-size "$ROLLBACK_DIR/$p" | cut -f1)" \
+      "$([[ -z "$(meta "$p" half_of)" ]] || echo " (half installed: an update was cut off)")"
   done < <(points)
   [[ "$found" == yes ]] || echo "No rollback points in $ROLLBACK_DIR (an update saves one)."
 }
@@ -122,9 +134,11 @@ restore() {
         git -C "$SRC_DIR" update-ref -d refs/proxer/before-update 2>/dev/null || true
     fi
   fi
-  # that update is undone; the second note is for the web UI (UPDATE_POINT in proxer-install.sh)
+  # that update is undone, and with it every one after it; the second note is for the web UI (UPDATE_POINT in proxer-install.sh)
   local note=/var/lib/proxer-update/point
-  if [[ "$(cat "$note" 2>/dev/null)" =~ ^([0-9]+|-)\ "$name"$ ]]; then echo "${BASH_REMATCH[0]} undone" >"$note" || true; fi
+  if [[ "$(cat "$note" 2>/dev/null)" =~ ^(([0-9]+|-)\ ([^ ]+))(\ done)?$ && ( -n "${BASH_REMATCH[4]}" || "${BASH_REMATCH[3]}" == "$name" ) ]]; then
+    echo "${BASH_REMATCH[1]} undone" >"$note" || true
+  fi
   if [[ "$(cat "$ROLLBACK_DIR/.unfinished" 2>/dev/null)" == "$name" ]]; then rm -f "$ROLLBACK_DIR/.unfinished"; fi
 
   systemctl daemon-reload
@@ -169,7 +183,7 @@ main() {
   fi
   one_at_a_time
   if [[ -z "$name" ]]; then
-    name="$(points | tail -n 1)"
+    name="$(default_point)"
     [[ -n "$name" ]] || die "No rollback point in $ROLLBACK_DIR (an update saves one)."
   fi
   [[ "$name" =~ ^[A-Za-z0-9._+-]+$ && -s "$ROLLBACK_DIR/$name/files.tar.gz" && -f "$ROLLBACK_DIR/$name/meta" ]] ||

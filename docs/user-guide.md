@@ -3456,8 +3456,12 @@ After an update from the web UI, the page *Proxer update* says which case it is:
 | The update was cut off | What to do |
 |---|---|
 | before its rollback point | Nothing was changed. Start the update again. **Do not run `proxer-rollback`:** the newest rollback point is then from an earlier update, and everything saved since would be replaced. |
-| after its rollback point | Repeat the update with `proxer-update`, or go back with `proxer-rollback <name>`. The page names the rollback point of this update. |
+| after its rollback point | Repeat the update with `proxer-update`, or go back with `proxer-rollback <name>`. The page names the rollback point of this update. If Proxer does not start any more, there is no page: `proxer-rollback` without a name takes that point too. |
 | not known (for example, another update ran in a terminal since) | Repeat the update with `proxer-update`. Before you go back, look at the version and the date of the rollback point. |
+
+When you repeat an update that was cut off after its rollback point, the new rollback point holds the half installed
+Proxer. It is kept because of its data, `--list` marks it as "half installed", and `proxer-rollback` without a
+name takes the one before it.
 
 To go back by hand after an update that went through:
 

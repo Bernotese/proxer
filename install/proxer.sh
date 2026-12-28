@@ -1251,6 +1251,11 @@ detect_existing() {
   if [[ "$choice" != new ]]; then UPDATE_CTID="$choice"; fi
 }
 
+# After an update that was cut off the program can be missing. proxer-update is there then, and an update repairs it.
+holds_proxer() {
+  pct exec "$CTID" -- sh -c 'test -x /opt/proxer/venv/bin/proxer || test -x /usr/local/bin/proxer-update'
+}
+
 ct_proxer_version() {
   local v
   v="$(pct exec "$CTID" -- /usr/local/bin/proxer version 2>/dev/null | tr -d '\r' | tail -n 1 || true)"
@@ -1336,8 +1341,7 @@ update_existing() {
     pct start "$CTID"
     sleep 5
   fi
-  pct exec "$CTID" -- test -x /opt/proxer/venv/bin/proxer ||
-    die "Container $CTID is tagged 'proxer' but holds no Proxer install. Use --new, or PROXER_CTID for another container."
+  holds_proxer || die "Container $CTID is tagged 'proxer' but holds no Proxer install. Use --new, or PROXER_CTID for another container."
   before="$(ct_proxer_version)"
   if [[ -z "$PROXER_SOURCE" ]] && ! pct exec "$CTID" -- test -d /opt/proxer/src/.git; then
     die "Container $CTID was installed from a local checkout (--source), so it cannot fetch a release itself. Update it the same way: bash proxer.sh --source <checkout of the new version>"
