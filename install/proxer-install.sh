@@ -90,7 +90,8 @@ STATIC_DIR="$SRC_DIR/backend/proxer/static"  # the web UI that is served
 UI_BUILD="$APP_DIR/ui-build"                 # the new one, until the rollback point exists
 BUILD_TMP=""        # Node.js, while the web UI is built
 SOURCE_MOVED=no     # yes once the source is the new one: for the fetched installer from its start
-[[ -z "${PROXER_INSTALLER_REEXEC:-}" ]] || SOURCE_MOVED=yes
+# The installed source, while an update that replaces the whole folder is under way (replace_source).
+SRC_OLD="$SRC_DIR.old"
 # The installed commit while an update is under way. After a power loss HEAD is the new one already, this is not.
 BEFORE_REF=refs/proxer/before-update
 # Shared with proxer-rollback: only one of the two runs at a time.
@@ -110,7 +111,14 @@ msg_warn() { printf ' %s!%s %s\n' "$YW" "$CL" "$1"; }
 msg_error() { printf ' %s✘%s %s\n' "$RD" "$CL" "$1" >&2; }
 trap 'msg_error "line $LINENO: \"$BASH_COMMAND\" failed (exit $?)"' ERR
 
-forget_before() { git -C "$SRC_DIR" update-ref -d "$BEFORE_REF" 2>/dev/null || true; }
+# The update is through: the notes about the source before it go.
+forget_before() {
+  git -C "$SRC_DIR" update-ref -d "$BEFORE_REF" 2>/dev/null || true
+  [[ ! -d "$SRC_OLD" ]] || { rm -rf "$SRC_DIR.drop" && mv "$SRC_OLD" "$SRC_DIR.drop" && rm -rf "$SRC_DIR.drop"; } || true
+}
+
+# Put the installed source back, from the folder replace_source kept.
+restore_source() { [[ ! -d "$SRC_OLD" ]] || { rm -rf "$SRC_DIR" && mv "$SRC_OLD" "$SRC_DIR"; }; }
 
 # A failed update does not leave a half-installed Proxer behind: once the rollback point exists,
 # any failure puts it back. Before that point only the source has moved, which the running Proxer does not
@@ -118,8 +126,10 @@ forget_before() { git -C "$SRC_DIR" update-ref -d "$BEFORE_REF" 2>/dev/null || t
 on_exit() {
   local code=$?
   trap - EXIT ERR
-  # Going back is not interrupted halfway: a signal is ignored from here on, by proxer-rollback as well.
-  trap '' HUP INT TERM
+  # Going back is not interrupted halfway: a signal is ignored from here on, by proxer-rollback as well, and
+  # neither does it end when there is no terminal any more to write to.
+  trap '' HUP INT TERM PIPE
+  set +e
   [[ $code -ne 0 ]] || return 0
   [[ -z "$BUILD_TMP" ]] || rm -rf "$BUILD_TMP" "$UI_BUILD" "$SRC_DIR/frontend/node_modules"
   if [[ -n "$ROLLBACK_POINT" ]]; then
@@ -130,7 +140,9 @@ on_exit() {
       msg_error "The rollback failed too. Try again with: proxer-rollback $ROLLBACK_POINT"
     fi
   else
-    if [[ "$SOURCE_MOVED" == yes && -n "$PREV_COMMIT" ]]; then
+    if [[ "$SOURCE_MOVED" == yes && -d "$SRC_OLD" ]]; then
+      restore_source || msg_warn "Could not put back $SRC_DIR (it is in $SRC_OLD)"
+    elif [[ "$SOURCE_MOVED" == yes && -n "$PREV_COMMIT" ]]; then
       if git -C "$SRC_DIR" reset -q --hard "$PREV_COMMIT" 2>/dev/null; then
         forget_before
       else
@@ -154,6 +166,11 @@ trap 'exit 143' TERM
 one_at_a_time() {
   [[ "/proc/$$/fd/9" -ef "$LOCK" ]] || exec 9>"$LOCK"
   flock -n 9 || { msg_error "An installation, update or rollback of Proxer is running already"; exit 1; }
+  if [[ -n "${PROXER_INSTALLER_REEXEC:-}" ]]; then
+    SOURCE_MOVED=yes
+  else
+    restore_source # an update was cut off
+  fi
 }
 
 # Run a command quietly; show its output only when it fails.
@@ -394,26 +411,35 @@ verify_release() { # verify_release TAG COMMIT: the commit as it was fetched int
   msg_ok "$tag is the source its release manifest names ($count files; the manifest is $signed)"
 }
 
+# $SRC_DIR.new takes the place of the source, with the web UI that is served: that one stays until the new one is
+# built and the rollback point exists. The installed source is kept until the update is through.
+replace_source() {
+  local static="$SRC_DIR.new${STATIC_DIR#"$SRC_DIR"}"
+  if [[ -d "$STATIC_DIR" ]]; then
+    rm -rf "$static"
+    mkdir -p "${static%/*}"
+    cp -a "$STATIC_DIR" "$static"
+  fi
+  SOURCE_MOVED=yes
+  [[ ! -d "$SRC_DIR" ]] || mv "$SRC_DIR" "$SRC_OLD"
+  mv "$SRC_DIR.new" "$SRC_DIR"
+}
+
 fetch_source() {
   if [[ -n "$PROXER_SOURCE_TARBALL" ]]; then
     msg_info "Unpacking Proxer source from $PROXER_SOURCE_TARBALL"
-    rm -rf "$SRC_DIR.new" "$SRC_DIR.old"
+    rm -rf "$SRC_DIR.new"
     mkdir -p "$SRC_DIR.new"
     tar -xzf "$PROXER_SOURCE_TARBALL" -C "$SRC_DIR.new"
-    # the web UI that is served stays until the new one is built and the rollback point exists
-    if [[ -d "$STATIC_DIR" ]]; then
-      rm -rf "$SRC_DIR.new${STATIC_DIR#"$SRC_DIR"}"
-      cp -a "$STATIC_DIR" "$SRC_DIR.new${STATIC_DIR#"$SRC_DIR"}"
-    fi
-    [[ ! -d "$SRC_DIR" ]] || mv "$SRC_DIR" "$SRC_DIR.old"
-    mv "$SRC_DIR.new" "$SRC_DIR"
-    rm -rf "$SRC_DIR.old"
+    replace_source
     msg_ok "Unpacked Proxer source"
     return
   fi
   msg_info "Fetching Proxer (${SRC_REF#refs/tags/}) from $(repo_label)"
   if [[ ! -d "$SRC_DIR/.git" ]]; then
-    rm -rf "$SRC_DIR"
+    rm -rf "$SRC_DIR.new"
+    mkdir -p "$SRC_DIR.new"
+    replace_source
     quiet git init -q "$SRC_DIR"
     git -C "$SRC_DIR" remote add origin "$PROXER_REPO"
   fi
@@ -445,7 +471,7 @@ use_release_installer() {
   local own="${BASH_SOURCE[0]:-}" theirs="$SRC_DIR/install/proxer-install.sh"
   [[ -f "$own" && -f "$theirs" ]] || return 0
   ! cmp -s "$own" "$theirs" || return 0
-  # an older one would leave the note about the installed commit behind
+  # an older one would leave these notes behind
   grep -qF "$BEFORE_REF" "$theirs" || forget_before
   msg_ok "Continuing with the installer of ${SRC_REF#refs/tags/}"
   export PROXER_INSTALLER_REEXEC=1 PROXER_REPO PROXER_VERSION PROXER_TRACK PROXER_PORT PROXER_HTTPS_PORT \

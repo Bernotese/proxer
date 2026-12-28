@@ -7,8 +7,10 @@ import fcntl
 import hashlib
 import os
 import re
+import signal
 import subprocess
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -92,6 +94,11 @@ echo new >"$out/index.html"
         (self.root / name).chmod(0o755)
 
     def update(self, last: str = ":", **env: str) -> subprocess.CompletedProcess[str]:
+        run = self.start(last, subprocess.PIPE, **env)
+        out, err = run.communicate(timeout=60)
+        return subprocess.CompletedProcess(run.args, run.returncode, out, err)
+
+    def start(self, last: str, out: int, **env: str) -> subprocess.Popen[str]:
         """The installer from the start to its rollback point and the step after it, then ``last``."""
         lib = self.root / "i.sh"
         lib.write_text(moved("proxer-install.sh", self.root))
@@ -102,8 +109,8 @@ echo new >"$out/index.html"
             f"PROXER_INSTALL_LIB=1 source '{lib}'", "export INSTALLER=$$",
             *(f"{s}() {{ :; }}" for s in steps.split()),
             f"install_app() {{ {last}; }}", "main"])
-        return subprocess.run(
-            ["bash", "-c", script], capture_output=True, text=True, timeout=60,
+        return subprocess.Popen(
+            ["bash", "-c", script], stdout=out, stderr=out, text=True,
             env=ENV | env | {"PATH": f"{self.root}/bin:{ENV['PATH']}", "TMPDIR": str(self.root / "tmp"),
                              "PROXER_REPO": f"file://{self.root}/origin", "PROXER_REF": "main"})
 
@@ -177,6 +184,58 @@ def test_the_rollback_of_a_failed_update_puts_the_ui_back(box: Installed):
     assert done.returncode != 0 and "Proxer runs as before the update" in done.stdout, done
     assert box.ui == {"index.html": "old"} and box.note == ""
     assert git(box.root / "opt/proxer/src", "rev-parse", "HEAD") == box.old
+
+
+def test_a_terminal_that_is_gone_does_not_keep_an_update_from_going_back(box: Installed):
+    """The connection breaks after the rollback point: every line the installer writes from then on is an error."""
+    box.script("bin/sleep", "/usr/bin/sleep 0.05")
+    master, slave = os.openpty()
+    run = box.start(f"touch '{box.root}/ready'; while :; do sleep 1; done", slave)
+    os.close(slave)
+    for _ in range(600):
+        if (box.root / "ready").exists():
+            break
+        time.sleep(0.05)
+    os.close(master)
+    run.send_signal(signal.SIGHUP)
+    assert run.wait(timeout=60) == 129
+    assert box.ui == {"index.html": "old"}
+    assert (box.root / "calls").read_text().splitlines()[-1].startswith("is-active")
+
+
+@pytest.mark.parametrize("way", ["tarball", "to git"])
+def test_an_update_that_replaces_the_whole_source_folder(box: Installed, way: str):
+    src = box.root / "opt/proxer/src"
+    env = {}
+    if way == "tarball":
+        tarball = box.root / "s.tgz"
+        subprocess.run(["tar", "-czf", tarball, "-C", box.root / "origin", "--exclude=.git", "."], check=True)
+        env["PROXER_SOURCE_TARBALL"] = str(tarball)
+    else:  # installed from a checkout, now from the repository
+        subprocess.run(["rm", "-rf", src / ".git"], check=True)
+    (src / "installed").write_text("")
+    for cut, last in (({"CUT": "build"}, ":"), ({"CUT_SIGNAL": "KILL"}, ":"), ({}, "false")):
+        box.script("bin/sleep", ":")
+        assert box.update(last=last, **env, **cut).returncode != 0
+        assert box.ui == {"index.html": "old"}
+        if cut != {"CUT_SIGNAL": "KILL"}:  # after a power loss the next run puts it back
+            assert (src / "installed").exists() and (src / ".git").exists() == (way == "tarball")
+    done = box.update(**env)
+    assert done.returncode == 0, done
+    assert box.ui["index.html"] == "new" and box.saved_ui() == "old"
+    assert not (src / "installed").exists() and (src / ".git").exists() == (way == "to git")
+    assert sorted(p.name for p in src.parent.iterdir()) == ["rollback-points", "src", "venv"]
+
+
+def test_a_second_installer_that_took_over_leaves_the_source_of_the_first(box: Installed):
+    """An installer from before the lock hands over while another update builds."""
+    src = box.root / "opt/proxer/src"
+    git(src, "fetch", "-q")
+    git(src, "reset", "-q", "--hard", box.new)
+    with open(box.root / "run/proxer-install.lock", "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert box.update(PROXER_INSTALLER_REEXEC="1", PROXER_PREV_COMMIT=box.old).returncode != 0
+    assert git(src, "rev-parse", "HEAD") == box.new
 
 
 def rollback(box: Installed) -> subprocess.CompletedProcess[str]:

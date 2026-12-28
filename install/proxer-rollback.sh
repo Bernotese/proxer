@@ -31,10 +31,11 @@ if [[ -t 1 ]]; then
 else
   GN="" RD="" YW="" CL=""
 fi
-msg_info() { printf ' %s…%s %s\n' "$YW" "$CL" "$1"; }
-msg_ok() { printf ' %s✔%s %s\n' "$GN" "$CL" "$1"; }
-msg_warn() { printf ' %s!%s %s\n' "$YW" "$CL" "$1"; }
-msg_error() { printf ' %s✘%s %s\n' "$RD" "$CL" "$1" >&2; }
+# A terminal that is gone does not end a rollback.
+msg_info() { printf ' %s…%s %s\n' "$YW" "$CL" "$1" || true; }
+msg_ok() { printf ' %s✔%s %s\n' "$GN" "$CL" "$1" || true; }
+msg_warn() { printf ' %s!%s %s\n' "$YW" "$CL" "$1" || true; }
+msg_error() { printf ' %s✘%s %s\n' "$RD" "$CL" "$1" >&2 || true; }
 die() {
   msg_error "$1"
   exit 1
@@ -84,11 +85,14 @@ restore() {
   msg_info "Checking the rollback point $name"
   tar -tzf "$dir/files.tar.gz" >/dev/null || die "The archive of $name is damaged: nothing was changed."
 
+  trap '' HUP INT TERM PIPE # not interrupted halfway
   msg_info "Stopping Proxer"
   systemctl stop proxer.service proxer-backup.timer 2>/dev/null || true
 
   msg_info "Putting back Proxer $(meta "$name" version)"
   rm -rf "$VENV"
+  # an update that replaced the whole source folder keeps the installed one until it is through
+  if [[ -d "$SRC_DIR.old" ]]; then rm -rf "$SRC_DIR" && mv "$SRC_DIR.old" "$SRC_DIR"; fi
   # The web UI is served from the source directory; the rollback point holds the build that was installed.
   if tar -tzf "$dir/files.tar.gz" "${STATIC_DIR#/}/index.html" >/dev/null 2>&1; then rm -rf "$STATIC_DIR"; fi
   local d
