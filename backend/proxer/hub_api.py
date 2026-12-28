@@ -119,7 +119,7 @@ def register(app: FastAPI, *, hub: Hub, author: Callable[[Request], str | None],
     def hub_remove(module_id: str, request: Request) -> dict:
         """Remove a module that came from a hub (state hub or modified). Refused (409 with ``used_by``) while
         a machine, a physical host, the baseline, a job definition or an image's vm_defaults names it. A module
-        written here is deleted with DELETE /api/modules/{id}."""
+        written here is deleted with DELETE /api/modules/{id}. ``warnings``: the modules that need it."""
         return hub.remove(module_id, author=author(request))
 
     @app.post("/api/hub/sets/{set_id}/install")

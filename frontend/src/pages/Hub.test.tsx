@@ -305,6 +305,13 @@ describe('remove', () => {
     expect(button(/Remove & commit/)).toBeTruthy()
   })
 
+  it('warns about a module that needs it, and leaves the choice', async () => {
+    calls.usage.mockResolvedValue({ uses: [], used_by: [{ kind: 'module', id: 'compose-app', how: ['requires it'] }] })
+    await show(<RemoveModuleDialog m={workspaceModule('docker', 'Docker', hubState)} onClose={() => {}} onRemoved={() => {}} />)
+    expect(document.querySelector('.modal .warn')?.textContent).toBe('A module needs Docker: a machine with compose-app lacks what it builds on until Docker is back.')
+    expect(button(/Remove & commit/)).toBeTruthy()
+  })
+
   it('offers no hub to an account that is limited to some machines', async () => {
     calls.modules.mockResolvedValue([])
     await show(<NeedsModule id="ssl">It needs ssl.</NeedsModule>, { ...operator, machines: { 'web-01': ['read'] } })

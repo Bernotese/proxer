@@ -392,7 +392,8 @@ services:
 4. Say with `checks` what must answer afterwards (a page, a port), so a run that ends green means it works.
 5. Check it: the editor shows problems live; `POST /api/modules/validate` does the same for a
    draft, `GET /api/modules/<id>` lists errors of a saved module (unknown step type or parameter,
-   missing parameter, missing template, unknown handler, bad pattern). `GET /api/schema/module`
+   missing parameter, missing template, unknown handler, bad pattern). A key nothing reads, like `require` for `requires`, is a
+   warning: the module works, without what the key was meant to do. `GET /api/schema/module`
    is the JSON Schema, `GET /api/step-types` lists every step type with its parameters.
 6. Add it to a VM and run **Check software** (job `check`, nothing is changed) to see what it would do,
    then **Roll out software** (job `configure`).

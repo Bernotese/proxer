@@ -40,6 +40,8 @@ export type Module = {
   remove?: string[]
   /** always 'workspace' since the hub: no module ships inside Proxer; where it came from is `hub` */
   source: 'workspace'; errors: string[]
+  /** keys of module.yaml that nothing reads */
+  warnings?: string[]
   used_by: string[]; in_baseline: boolean; drift_on: string[]; overrides: boolean
   /** Where the module comes from and whether the hub has a newer version (docs/hub.md). */
   hub?: ModuleHub
@@ -1107,7 +1109,7 @@ export type AppOut = {
 export type AppsReport = { apps: AppOut[]; broken: Record<string, string> }
 /** GET /api/app-sets: one version of a set in the workspace. */
 export type AppSetOut = {
-  id: string; version: string; errors: string[]; used_by: string[]; state: HubState | 'own'
+  id: string; version: string; errors: string[]; warnings?: string[]; used_by: string[]; state: HubState | 'own'
   name: string; description: string; category: string; icon: string; homepage: string; min_proxer: string
 }
 export type AppSetSpec = {

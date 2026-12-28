@@ -271,6 +271,18 @@ def test_what_is_refused(c):
     assert not r["ok"] and "values.titel" in r["errors"][0]
 
 
+def test_a_key_of_a_question_that_nothing_reads_is_a_warning(c):
+    text = yaml.safe_load(SET)
+    text["ask"]["title"]["requird"] = text["ask"]["title"].pop("required")
+    said = ["question 'title': unknown key 'requird' is ignored: is 'required' meant?"]
+    r = c.post("/api/app-sets/check", json={"spec": text}).json()
+    assert r["ok"] and r["warnings"] == said
+    assert c.post("/api/app-sets/check", json={"yaml": SET}).json()["warnings"] == []
+    r = c.put("/api/app-sets/notes", json={"spec": text})  # it can still be saved, and used
+    assert r.status_code == 200 and r.json()["warnings"] == said and r.json()["errors"] == []
+    assert c.post("/api/apps", json={"app": APP}).status_code == 201
+
+
 def test_broken_files_do_not_stop_the_machine(c):
     assert c.post("/api/apps", json={"app": APP}).status_code == 201
     (c.ws / "apps/bad.yaml").write_text("set: [")

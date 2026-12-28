@@ -500,6 +500,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
       {updating && <HubModuleDialog id={m.id} version={hub.update ?? undefined} sources={sources} onClose={() => setUpdating(false)}
         onDone={(msg) => { setUpdating(false); setNote(msg); load() }} />}
       {m.errors.length > 0 && <div className="error">{m.errors.map((e) => <div key={e}>{e}</div>)}</div>}
+      {m.warnings?.map((w) => <div key={w} className="warn small">{w}</div>)}
       <nav className="section-nav">
         {sections.map(([a, label]) => <a key={a} href={`#/modules/${encodeURIComponent(m.id)}`} onClick={(e) => { e.preventDefault(); document.getElementById(`mod-${a}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{label}</a>)}
       </nav>

@@ -476,6 +476,12 @@ def module_users(store: Store, module_id: str) -> list[str]:
     return users
 
 
+def needed_by(store: Store, module_id: str) -> list[str]:
+    """A warning per module of the workspace that has ``module_id`` in its `requires`."""
+    return [f"the module '{m.id}' needs '{module_id}': a machine with '{m.id}' lacks what it builds on until "
+            f"'{module_id}' is back" for m in store.modules().values() if module_id in m.requires and m.id != module_id]
+
+
 # --- the client --------------------------------------------------------------------------------------
 @dataclass
 class Source:
@@ -1132,10 +1138,11 @@ class Hub:
             if users:
                 raise HubError(f"module {module_id} is still used by {', '.join(users)}; remove it there first",
                                used_by=users)
+            warnings = needed_by(self.store, module_id)
             shutil.rmtree(self._module_folder(module_id))
             self._save_lock(read_lock(self.store.root))
             log.info("hub: removed module %s", module_id)
-        return {"removed": module_id, "commit": ch.commit or ""}
+        return {"removed": module_id, "commit": ch.commit or "", "warnings": warnings}
 
     def upload(self, data: bytes, replace: bool = False, author: str | None = None) -> dict:
         """Install a module or an app set from an uploaded archive (the same rules as for one from a hub)."""

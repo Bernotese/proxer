@@ -99,7 +99,7 @@ from .gitsync import GitSync
 from .gitsync_api import register as register_gitsync
 from .grants import ANY, names_in_inputs, secret_calls
 from .hosts_api import register as register_hosts
-from .hub import Hub
+from .hub import Hub, needed_by
 from .hub_api import register as register_hub
 from .image_api import register as register_images
 from .import_api import register as register_import
@@ -1144,7 +1144,7 @@ def _check_module(body: ModuleIn, module_id: str | None = None) -> tuple[Module,
         mod = load_module(folder, "workspace")
         public = mod.public(explain=True)
     mods = store.modules()
-    warnings = [f"requires unknown module '{r}'" for r in mod.requires if r not in mods and r != mid]
+    warnings = [f"requires unknown module '{r}'" for r in mod.requires if r not in mods and r != mid] + mod.warnings
     return mod, text, warnings, public
 
 
@@ -1192,16 +1192,17 @@ def put_module(module_id: str, body: ModuleIn, request: Request, create: bool = 
 
 @app.delete("/api/modules/{module_id}")
 def delete_module(module_id: str, request: Request) -> dict:
-    """Remove a module from the workspace. Refused while a machine uses it."""
+    """Remove a module from the workspace. Refused while a machine uses it. ``warnings``: the modules that need it."""
     if not (store.modules_dir / module_id / "module.yaml").exists():
         raise HTTPException(404, "no module with this id in the workspace")
     used, _, _ = _usage(lambda _: True)
     if used.get(module_id):
         raise HTTPException(409, f"still used by {', '.join(used[module_id])}; remove it there first")
+    warnings = needed_by(store, module_id)
     with _commit(request, f"proxer: remove module {module_id}"), _approvals(request):
         store.delete_module(module_id)
         hub.drop_lock_entries()  # hub.lock.yaml no longer names it
-    return {"ok": True, "note": ""}
+    return {"ok": True, "note": "", "warnings": warnings}
 
 
 # --- baseline ------------------------------------------------------------------
