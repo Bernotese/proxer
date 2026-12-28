@@ -821,8 +821,8 @@ class JobRunner:
                 except Exception as err:  # a notification never fails a run
                     job.log(f"! notification failed: {type(err).__name__}")
                     log.exception("job %s: notification failed", job.id)
-            self.on_ended(job, final)
             job.outcome = job.ends_as(final)
+            self.on_ended(job, final)
             job.status = final  # type: ignore[assignment]
             self._save(job)
             last = job.lines[-1] if job.lines and final == "failed" else ""

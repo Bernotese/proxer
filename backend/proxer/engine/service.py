@@ -523,6 +523,7 @@ class Engine:
             host = self.address(vm, c)
             if not host:
                 r.log(f"✘ {vm.name}: no address yet (static IP, or a running guest agent, is needed)")
+                self.open.access(vm.name, False, "no address yet")
                 return RunResult(vm=vm.name, error="no address")
             conn = self.guest(vm, host, r, change=not check_only)
             waiting: set[str] = set()  # modules of apps whose update is for app-install
@@ -530,7 +531,6 @@ class Engine:
             if modules is None:
                 chosen = self.store.selections(vm, baseline)
                 for problem in self.store.app_problems(vm.name):
-                self.open.access(vm.name, False, "no address yet")
                     r.log(f"! {vm.name}: {problem}")
                 if only is None and not check_only:
                     waiting, ran_apps = self._app_updates(r, vm)
@@ -548,6 +548,11 @@ class Engine:
                 r.log(f"✘ {vm.name}: {why}")
                 r.event("host", vm=vm.name, status="failed", error=why)
                 return RunResult(vm=vm.name, error=why)
+            keys = [i for i, _ in sels if i in mods]
+            note = modules is None and not check_only and not remove
+            run_id = getattr(r, "id", None)
+            if note:
+                self.open.begins(vm.name, run_id, keys)
             stored = {i: [input_secret_name(places[i], i, k) for k in keys
                           if i in mods and k in mods[i].inputs] for i, keys in run_secrets.items()}
             try:
@@ -559,11 +564,6 @@ class Engine:
                 res = run_modules(conn, ctx, sels, asked,
                                   run_secrets, r, check_only=check_only, vault=self.store.vault,
                                   actor=_actor(r), check=self.store.grants.checker(places, mods),
-            keys = [i for i, _ in sels if i in mods]
-            note = modules is None and not check_only and not remove
-            run_id = getattr(r, "id", None)
-            if note:
-                self.open.begins(vm.name, run_id, keys)
                                   stored=stored, sleep=self.health_sleep, remove=remove,
                                   stop=stop, owed=self.open.owed(vm.name) if modules is None else None)
             except Exception as e:  # noqa: BLE001 - one machine must not end the run for the others
@@ -988,6 +988,7 @@ class Engine:
             lost = all(x["status"] == "unknown" for x in found)
             if lost:
                 down = found[0]["reason"]
+            self.open.access(name, not lost, str(down or ""))
         if not keep():
             return None
         for key, module, ch in checks:
@@ -1028,7 +1029,6 @@ class Engine:
             raise EngineError(f"no machine named {', '.join(unknown)} in the spec")
         c = self._client_or_none()
 
-            self.open.access(name, not lost, str(down or ""))
         def one(r: Reporter, name: str) -> bool:
             vm = machines[name]
             left_alone, down = self._not_now(vm, c)
@@ -1042,6 +1042,7 @@ class Engine:
                 down = down or "no address yet (static IP, or a running guest agent, is needed)"
             else:
                 disks, down = space.ask(self.connect(vm, str(host)))
+                self.open.access(name, bool(disks) or "not reachable" not in str(down), str(down or ""))
             return self._space_found(r, name, disks, down, opts)
 
         try:
@@ -1082,7 +1083,6 @@ class Engine:
             r.log(f"✘ {what}: {error}")
             r.event("space", vm=name, disk=None, status="error", new=found["new_error"], error=error[:300])
             return False
-                self.open.access(name, bool(disks) or "not reachable" not in str(down), str(down or ""))
         for d in found["disks"]:
             r.log(f"{'✘' if d['full'] else '✔'} {what} · {d['name']}: {d['percent']}% used, "
                   f"{d['free'] / 2**30:.1f} of {d['size'] / 2**30:.1f} GiB free"
