@@ -36,7 +36,7 @@ from .vault import VaultError
 log = logging.getLogger(__name__)
 FILE = "documentation.json"
 REMOTE = Path(__file__).with_name("notesfolder_remote.py")
-TRIED = 10  # hashes of a page that may have been written although no answer came back
+OLDER = 10  # hashes of a page kept besides the last one, see `_known`
 
 MESSAGES = {
     "machine": "The machine is not in Proxer any more. Choose another one.",
@@ -204,7 +204,7 @@ class NotesFolderWriter:
         def change(data: dict[str, Any]) -> None:
             t = self._target(data, self.conf())
             for f in t["files"].values():
-                f["tried"], f["sha"] = [*f.get("tried", []), *([f["sha"]] if f.get("sha") else [])][-TRIED:], None
+                f["older"], f["sha"] = self._older(f), None
             t["waiting"] = {}
 
         self._edit(change)
@@ -295,9 +295,9 @@ class NotesFolderWriter:
         def trying(data: dict[str, Any]) -> None:  # an answer can get lost, a page that was written must not
             files = self._target(data, conf)["files"]
             for path, new in hashes.items():
-                f = files.setdefault(path, {"sha": None, "tried": []})
+                f = files.setdefault(path, {"sha": None, "older": []})
                 if new != f["sha"]:
-                    f["tried"] = [*(x for x in f.get("tried", []) if x != new), new][-TRIED:]
+                    f["older"] = [*(x for x in f.get("older", []) if x != new), new][-OLDER:]
 
         self._hold(conf, built)
         conn = self._reach(conf)
@@ -339,8 +339,15 @@ class NotesFolderWriter:
                 "others": [p for p, f in t["files"].items() if f.get("sha") and p not in named]}
 
     @staticmethod
+    def _older(f: dict[str, Any], without: str | None = None) -> list[str]:
+        every = [*f.get("older", []), *([f["sha"]] if f.get("sha") else [])]
+        return [x for x in every if x != without][-OLDER:]
+
+    @staticmethod
     def _known(f: dict[str, Any]) -> list[str]:
-        return [*([f["sha"]] if f.get("sha") else []), *f.get("tried", [])]
+        """Every version that is Proxer's own. An older one can be back: after a power cut, with a backup of the
+        machine. And one can be there although no answer came."""
+        return [*([f["sha"]] if f.get("sha") else []), *f.get("older", [])]
 
     def _hold(self, conf: NotesFolder, built: Built) -> None:
         """Pages that are held back now but lie there from before (``left``), and choices about pages that are not
@@ -362,7 +369,8 @@ class NotesFolderWriter:
             t = self._target(data, conf)
             for path, how in results.items():
                 if path in hashes and how in ("written", "same"):
-                    t["files"][path] = {"sha": hashes[path], "tried": []}
+                    f = t["files"].get(path) or {}
+                    t["files"][path] = {"sha": hashes[path], "older": self._older(f, without=hashes[path])}
                     out["written"] += how == "written"
                 elif path not in hashes and how in ("archived", "missing"):
                     t["files"].pop(path, None)
@@ -371,8 +379,8 @@ class NotesFolderWriter:
                 elif how in ("changed", "there", "deleted"):
                     f = t["files"].get(path)
                     if f and not f.get("sha") and path in hashes:  # never written: what is there is somebody else's
-                        f["tried"] = [x for x in f["tried"] if x != hashes[path]]
-                        if not f["tried"]:
+                        f["older"] = [x for x in f["older"] if x != hashes[path]]
+                        if not f["older"]:
                             t["files"].pop(path)
                     if path not in t["mine"]:
                         t["waiting"][path] = {"why": "gone" if path in gone else how, "wanted": hashes.get(path),

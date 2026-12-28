@@ -646,8 +646,8 @@ DNS record or proxy host set to such an address leads to its machine, so a new n
 
 **The folder on a machine** (`notesfolder.py`, setting `documentation`). `NotesFolderWriter` is a thread like the one of the git remote: woken by a commit, a changed
 secret and the end of a run, 5 seconds of quiet, then one SSH call with what differs, or none. It waits for a run that changes the machine
-(`ServiceMonitor.worked_on`). `.proxer/documentation.json` has per machine and path the hash of each page as written, the hashes that may have
-been written without an answer (`tried`), what waits for a person, and what a person keeps. The file is in Proxer's backup; an older one leads to conflicts, never to an overwritten page.
+(`ServiceMonitor.worked_on`). `.proxer/documentation.json` has per machine and path the hash of each page as written, up to ten earlier ones (`older`: such
+a version is Proxer's own as well, and can be back after a power cut or with a backup of the machine), what waits for a person, and what a person keeps. The file is in Proxer's backup; an older one leads to conflicts, never to an overwritten page.
 
 On the machine `notesfolder_remote.py` runs under `python3 -I`; program and data travel in base64, so no name or text is shell. The rules
 it holds:

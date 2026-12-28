@@ -483,6 +483,17 @@ def test_the_machine_is_deleted(place):
     assert set(place.waiting().values()) <= {"there"}
 
 
+def test_an_older_version_of_proxers_own_is_no_change_by_hand(place):
+    """After a power cut, or when the machine came back from a backup."""
+    first = place.read(ONE)
+    for text in ("two", "three"):
+        place.describe("test01", text)
+        place.write()
+    (place.vault / ONE).write_text(first)
+    place.write(background=False)
+    assert not place.waiting() and "three" in place.read(ONE)
+
+
 def test_a_restored_older_state_overwrites_nothing(place):
     state = place.c.main.store.state_dir / "documentation.json"
     before = state.read_text()

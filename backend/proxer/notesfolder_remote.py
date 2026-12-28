@@ -139,6 +139,17 @@ class Folder:
         self.dirs[parts] = fd
         return fd
 
+    def sync(self):
+        """The new names have to survive a power cut, not only the content."""
+        for fd in self.dirs.values():
+            real = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd)
+            try:
+                os.fsync(real)
+            except OSError:  # not every file system can
+                pass
+            finally:
+                os.close(real)
+
     def tidy(self, parts):
         """Temporary files of an earlier attempt that was cut off."""
         fd = self.dir(parts)
@@ -315,6 +326,7 @@ def write(folder, job, results):
             if e.errno in FULL:
                 raise Stop(FULL[e.errno]) from None
             results[item["path"]] = "error: " + os.strerror(e.errno or 0)
+    folder.sync()
     for path in job["held"]:
         results[path] = "present" if there(folder, path) else "missing"
 
