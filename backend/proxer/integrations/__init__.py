@@ -13,6 +13,7 @@ A *provider* is a class in this package that speaks one product's API. What a pr
             (class NasProvider, nas.py; provider truenas)
     backup  a datastore of a backup server: its state, retention, garbage collection and verification
             (provider pbs = Proxmox Backup Server, pbs.py)
+    watch   nothing but answer: a web address or a TCP port (provider web, web.py)
 
 The contract other parts of Proxer code against is in this file: ``Provider``, ``provider_types()``,
 ``open_provider()``, ``txt_provider()``, ``capabilities_of()`` and ``IntegrationError``. The HTTP rules
@@ -61,6 +62,8 @@ class Provider:
     needs_username: ClassVar[bool] = False
     default_endpoint: ClassVar[str] = ""  # an example or the fixed address of a cloud service
     https_only: ClassVar[bool] = False  # a plain http endpoint is refused before anything is sent
+    schemes: ClassVar[tuple[str, ...]] = ("http", "https")  # "tcp": tcp://host:port
+    takes_credentials: ClassVar[bool] = True
     # What installs this product from the hub: the UI offers "Already running? Connect it" beside it.
     hub_modules: ClassVar[tuple[str, ...]] = ()
     hub_app_sets: ClassVar[tuple[str, ...]] = ()
@@ -121,6 +124,8 @@ def provider_class(integration: Integration) -> type[Provider]:
 
 
 def _check_endpoint(cls: type[Provider], integration: Integration) -> None:
+    if integration.endpoint.split(":")[0].lower() not in cls.schemes:
+        raise IntegrationError(f"endpoint: {cls.label} needs an http:// or https:// address", kind="config")
     if cls.https_only and not integration.endpoint.lower().startswith("https://"):
         raise IntegrationError(f"endpoint: {cls.label} needs an https:// address: over plain http the credentials "
                                "would cross the network unencrypted", kind="config")
@@ -132,6 +137,8 @@ def check_integration(integration: Integration) -> Integration:
     cls = provider_class(integration)
     _check_endpoint(cls, integration)
     cfg = parse_config(cls, integration.config)
+    if not cls.takes_credentials and (integration.credentials.secret or integration.credentials.username):
+        raise IntegrationError(f"credentials: {cls.label} takes none, it is only watched", kind="config")
     if cls.needs_username and integration.credentials.secret and not integration.credentials.username:
         raise IntegrationError(f"credentials.username: {cls.label} logs in with a user name and a password",
                                kind="config")
@@ -173,10 +180,10 @@ def open_provider(store: Any, vault: Any, integration_id: str, actor: str | None
     integration = _get(store, integration_id)
     if not integration.enabled:
         raise IntegrationError(f"connection '{integration_id}' is disabled", kind="config")
-    provider_class(integration)
+    cls = provider_class(integration)
     secret = None
     name = integration.credentials.secret
-    if name:
+    if name and cls.takes_credentials:
         meta = vault.meta(name)
         if meta is None:
             raise IntegrationError(f"connection '{integration_id}': no secret named '{name}' in the secret store",
@@ -204,12 +211,13 @@ def describe_types() -> list[dict[str, Any]]:
     return [{"type": c.type, "label": c.label, "capabilities": sorted(c.capabilities), "products": c.products,
              "credentials_help": c.credentials_help, "permissions": c.permissions,
              "needs_username": c.needs_username, "default_endpoint": c.default_endpoint, "https_only": c.https_only,
+             "schemes": list(c.schemes), "takes_credentials": c.takes_credentials,
              "hub_modules": list(c.hub_modules), "hub_app_sets": list(c.hub_app_sets),
              "config_schema": c.Config.model_json_schema()}
             for c in sorted(_REGISTRY.values(), key=lambda c: c.label.lower())]
 
 
-from . import adguard, cloudflare, npm, pbs, pihole, technitium, truenas, unifi  # noqa: E402, F401
+from . import adguard, cloudflare, npm, pbs, pihole, technitium, truenas, unifi, web  # noqa: E402, F401
 from .dns import MARKER, DnsConfig, DnsProvider, Record, TxtProvider  # noqa: E402
 
 __all__ = ["MARKER", "DnsConfig", "DnsProvider", "IntegrationError", "Provider", "Record", "TxtProvider",

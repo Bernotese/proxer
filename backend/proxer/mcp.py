@@ -680,7 +680,8 @@ TOOLS: list[Tool] = [
          sample="/api/job-defs/x/run", read_only=False),
     # --- integrations ------------------------------------------------------------------------
     Tool("list_integrations", "Connections to external applications (DNS servers: Pi-hole, AdGuard Home, Technitium, "
-                              "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS; Proxmox Backup Server) with "
+                              "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS; Proxmox Backup Server; web = any URL "
+                              "or port, only watched) with "
                               "capabilities, health (does it answer, asked every few minutes: state ok, failing = "
                               "one failure, down; message, checked, stale), the alerts of a NAS and the counts of the "
                               "last comparison (every hour, or by a check). uses: what depends on each (DNS records, "

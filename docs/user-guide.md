@@ -3696,6 +3696,21 @@ apps, certificates, jobs, and Proxer's own backups on a NAS.
 hub (AdGuard Home, Nginx Proxy Manager, Proxmox Backup Server). Beside the install button, and on the page of the module,
 **Already running? Connect it** leads to the form for your existing one.
 
+### Watch anything else: a web address or a port
+
+**Connect a service > Web address or port** is for what Proxer has no connection for: an app on the NAS, an NFS server
+that is no TrueNAS, a printer, a page on the internet. Proxer only asks whether it answers. It does not log in, needs no
+credentials and changes nothing there. An outage is on the overview and is told like that of every other service.
+
+- **Web address:** `http://` or `https://`, with a path if you like (`https://photos.lab.example/health`). Proxer asks for the
+  page and looks at the status only. Any status from 200 to 399 counts as an answer, or exactly the one you enter
+  (for example 401 for a page behind a login). A redirect is an answer too, and is not followed. The TLS certificate is checked
+  as for the other connections: paste the CA of a private one, or switch the verification off.
+- **Port:** a host and a TCP port. It is enough that the port takes a connection. Usual ones: 2049 NFS, 445 SMB, 22 SSH,
+  53 DNS (over TCP), 5432 PostgreSQL, 3306 MySQL and MariaDB. UDP cannot be watched.
+
+In the file it is `type: web`, with the endpoint as a URL or as `tcp://nas.lab.example:2049` and the status in `config.status`.
+
 ### Add a connection
 
 1. Store the credentials under **Secrets** first (kind token or password; what exactly, see the

@@ -757,7 +757,7 @@ export type Variables = {
 }
 
 // --- integrations (connections to external applications) ---
-export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | 'backup' | string
+export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | 'backup' | 'watch' | string
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME'
 export type DnsRecordSpec = { name: string; type: DnsRecordType; value: string; ttl?: number | null }
 /** the options of the free job steps `command`, `http` and `wait` */
@@ -831,6 +831,8 @@ export type IntegrationDetail = IntegrationOut & {
 export type IntegrationType = {
   type: string; label: string; capabilities: IntegrationCapability[]; products: string
   credentials_help: string; permissions: string; needs_username: boolean; default_endpoint: string; https_only: boolean
+  /** 'tcp': also tcp://host:port */
+  schemes: string[]; takes_credentials: boolean
   /** what installs this product from the hub */
   hub_modules: string[]; hub_app_sets: string[]
   config_schema: { properties?: Record<string, { type?: string; description?: string; default?: unknown; enum?: string[]; title?: string }> }

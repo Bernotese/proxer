@@ -80,7 +80,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
                          (__init__.py, dns.py), ProxyProvider (proxy.py), NasProvider (nas.py), the shared HTTP client
                          (http.py), the backup server (pbs.py), one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm,
-                         truenas); certificates set their TXT records through txt_provider()
+                         truenas, web = any address or port, only watched); certificates set their TXT records through txt_provider()
   proxer/hub.py          Hub client (docs/hub.md): indexes and their cache, archive rules, hub.lock.yaml, states,
                          install / update / remove, images, sets, upload; hub_api.py: the /api/hub routes
   proxer/hub_snapshot/   Copy of the official hub inside the package (index.json + archives); `make hub-snapshot`

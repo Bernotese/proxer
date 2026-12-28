@@ -219,11 +219,11 @@ A secret in a step needs an approval for `step:<step name>` in the place `_job.<
 
 ## Connection file (`integrations/<id>.yaml`)
 
-A connection is one external application Proxer manages over its API. Types (`GET /api/integrations/types`
-lists them with their `config` schema, supported versions and the rights the credentials need):
+One external application each. Types (`GET /api/integrations/types`: `config` schema, versions, rights):
 `pihole`, `adguard`, `technitium`, `unifi`, `cloudflare`: all DNS; `technitium` and `cloudflare` can
 also set TXT records (capability `txt`). `npm` = Nginx Proxy Manager (capability `proxy`) and
-`truenas` = TrueNAS (capability `nas`), `pbs` = Proxmox Backup Server (capability `backup`), see below.
+`truenas` = TrueNAS (capability `nas`), `pbs` = Proxmox Backup Server (capability `backup`), see below. `web`: only watched, no credentials;
+endpoint a URL or `tcp://host:port`, config `status` = expected HTTP status.
 
 ```yaml
 id: lab-dns                 # = file name

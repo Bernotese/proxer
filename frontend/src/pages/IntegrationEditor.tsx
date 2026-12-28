@@ -77,6 +77,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
   const isProxy = !!type?.capabilities.includes('proxy')
   const isNas = !!type?.capabilities.includes('nas')
   const isBackup = !!type?.capabilities.includes('backup')
+  const isWatched = !!type?.capabilities.includes('watch')
   // the job whose step says how many backups stay; it wins over the numbers here
   const rulesJob = jobs.find((o) => o.job.stages.some((s) => s.steps.some((x) => x.action === 'pbs-apply' && x.target === id && !!x.options.keep)))?.job.id
   if (!draft) return <><header className="page-head"><div><p className="muted small"><a href="#/integrations">External services</a> /</p><h1>{id ?? 'New service'}</h1></div></header><ErrorBox error={error} /></>
@@ -87,7 +88,8 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
   const machinesHere = !!(detail?.config as DnsConfig | undefined)?.machines?.enabled
   const setCfg = (patch: Record<string, unknown>) => set({ config: { ...draft.config, ...patch } })
   const idOk = ID_RE.test(draft.id) && !['new', 'edit', 'types', 'test'].includes(draft.id)
-  const ready = idOk && !!draft.type && !!draft.endpoint && (!isDns || !!cfg.zone)
+  const address = draft.endpoint.toLowerCase().startsWith('tcp://') ? /^tcp:\/\/[^:]+.*:\d+$/i.test(draft.endpoint) : !!draft.endpoint
+  const ready = idOk && !!draft.type && address && (!isDns || !!cfg.zone)
 
   const save = async () => {
     setSaving(true); setError(null)
@@ -98,11 +100,11 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
         try { await api.addDnsMachines(saved.id, { hosts: ALL }) } catch (e) { setFlash(`The connection is saved, but the records for the machines were not added: ${(e as Error).message}`) }
       }
       take(saved)
-      if (!id) { leave(); go(`/${isDns ? 'dns' : isProxy ? 'proxy' : isNas ? 'storage' : 'integrations'}/${saved.id}`) }
+      if (!id) { leave(); go(isWatched ? '/integrations' : `/${isDns ? 'dns' : isProxy ? 'proxy' : isNas ? 'storage' : 'integrations'}/${saved.id}`) }
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
-    if (!id || !window.confirm(`Remove ${id} from Proxer? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : isBackup ? 'The backups and the settings of the backup server' : 'Records Proxer created on the server'} stay there.`)) return
+    if (!id || !window.confirm(isWatched ? `Stop watching ${id}? Nothing changes on it.` : `Remove ${id} from Proxer? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : isBackup ? 'The backups and the settings of the backup server' : 'Records Proxer created on the server'} stay there.`)) return
     try { const r = await api.deleteIntegration(id); leave(); setFlash(r.note ?? null); go('/integrations') } catch (e) { setError((e as Error).message) }
   }
   const runTest = async () => {
@@ -116,7 +118,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
       <header className="page-head">
         <div>
           <p className="muted small"><a href="#/integrations">External services</a> /{!id && <> <a href="#/integrations/new">Connect a service</a> /</>}</p>
-          <h1>{id ? (draft.name || id) : `Connect ${type?.label ?? ''}`}</h1>
+          <h1>{id ? (draft.name || id) : isWatched ? 'Watch a web address or port' : `Connect ${type?.label ?? ''}`}</h1>
           {state && detail && (
             <p className="muted row gap center wrap">
               <Led tone={state.tone} label={state.text} /> {detail.label} · <span className="mono small">{detail.endpoint}</span>
@@ -141,16 +143,17 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
                   <Field label="ID" hint={id ? 'Fixed: the file is integrations/<id>.yaml.' : draft.id && !idOk ? 'Lowercase letters, digits, dots and dashes.' : 'A short name for files and jobs. It stays as it is.'}>
                     <input className="mono" value={draft.id} disabled={!!id} placeholder={draft.type} onChange={(e) => set({ id: e.target.value.toLowerCase() })} />
                   </Field>
-                  <Field label="Name"><input value={draft.name} placeholder={type?.label} onChange={(e) => set({ name: e.target.value })} /></Field>
+                  <Field label="Name"><input value={draft.name} placeholder={isWatched ? 'Photos on the NAS' : type?.label} onChange={(e) => set({ name: e.target.value })} /></Field>
                 </div>
-                <Field label="Endpoint" hint="The address of the application’s API or web interface, http or https. Proxer never follows a redirect to somewhere else.">
+                {isWatched ? <WatchedAddress draft={draft} set={set} /> : <Field label="Endpoint" hint="The address of the application’s API or web interface, http or https. Proxer never follows a redirect to somewhere else.">
                   <input className="mono" value={draft.endpoint} placeholder={type?.default_endpoint || 'https://dns.lab.example'} onChange={(e) => set({ endpoint: e.target.value.trim() })} />
-                </Field>
-                <label className="check"><input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled (runs use this connection)</label>
+                </Field>}
+                <label className="check"><input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled ({isWatched ? 'Proxer asks it every few minutes' : 'runs use this connection'})</label>
               </div>
             </Card>
-            <Card title="Credentials">
+            <Card title={isWatched ? 'Does it answer?' : 'Credentials'}>
               <div className="form">
+                {!isWatched && <>
                 {type?.needs_username && (
                   <Field label={isProxy ? 'User name (e-mail address)' : 'User name'}><input value={draft.credentials.username ?? ''} autoComplete="off" onChange={(e) => set({ credentials: { ...draft.credentials, username: e.target.value || null } })} /></Field>
                 )}
@@ -160,26 +163,27 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
                     <SecretRefButton plain onInsert={(name) => set({ credentials: { ...draft.credentials, secret: name } })} />
                   </span>
                 </Field>
+                </>}
                 {type?.permissions && <p className="muted small">Rights it needs: {type.permissions}</p>}
                 {draft.endpoint.toLowerCase().startsWith('https://') && <>
                   <label className="check"><input type="checkbox" checked={draft.tls.verify} onChange={(e) => set({ tls: { ...draft.tls, verify: e.target.checked } })} /> Verify the TLS certificate</label>
-                  {!draft.tls.verify && <p className="warn-text small">Without verification anyone on the network path can pose as this application and read the credentials. Better: paste the CA below.</p>}
+                  {!draft.tls.verify && <p className="warn-text small">Without verification anyone on the network path can pose as this application{isWatched ? '' : ' and read the credentials'}. Better: paste the CA below.</p>}
                   <Field label="CA certificate (PEM, optional)" hint="For a self-signed or private certificate: the certificate of the CA that signed it (or the certificate itself).">
                     <textarea className="mono" rows={3} spellCheck={false} value={draft.tls.ca ?? ''} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => set({ tls: { ...draft.tls, ca: e.target.value || null } })} />
                   </Field>
                 </>}
-                {draft.endpoint.toLowerCase().startsWith('http://') && (type?.https_only
+                {!isWatched && draft.endpoint.toLowerCase().startsWith('http://') && (type?.https_only
                   ? <p className="bad-text small">{type.label} needs an https:// address.</p>
                   : <p className="warn-text small">Plain http: the credentials cross the network unencrypted.</p>)}
                 <div className="row gap center wrap">
-                  <button type="button" disabled={!draft.type || !draft.endpoint || (isDns && !cfg.zone) || test === 'running'} onClick={runTest}>{test === 'running' ? 'Testing…' : 'Test connection'}</button>
+                  <button type="button" disabled={!draft.type || !address || (isDns && !cfg.zone) || test === 'running'} onClick={runTest}>{test === 'running' ? 'Testing…' : 'Test connection'}</button>
                   {test && test !== 'running' && (
                     <span className="row gap center integ-test" role="status"><Led tone={test.ok ? 'ok' : 'bad'} /><span className={test.ok ? 'ok-text' : 'bad-text'}>{test.message}</span></span>
                   )}
                 </div>
               </div>
             </Card>
-            {type && !isDns && !isProxy && Object.keys(type.config_schema.properties ?? {}).length > 0 && (
+            {type && !isDns && !isProxy && !isWatched && Object.keys(type.config_schema.properties ?? {}).length > 0 && (
               <Card title="Settings"><div className="form"><Extras type={type} config={draft.config} onChange={setCfg} skip={isBackup ? BACKUP_KEYS : NAS_KEYS} />
                 {isBackup && (rulesJob ? <p className="muted small">How many backups stay is set in the job <a href={`#/jobs/def/${encodeURIComponent(rulesJob)}`}>{rulesJob}</a>.</p> : <KeepFields value={{ last: 0, daily: 7, weekly: 4, monthly: 3, yearly: 0, ...(draft.config.keep as object) }} onChange={(keep) => setCfg({ keep })} />)}
               </div></Card>
@@ -232,6 +236,47 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
           </> : <ReadOnlyNote role={role} />}
         </div>
       </FormArea>
+    </>
+  )
+}
+
+const PORT_RE = /^tcp:\/\/(\[[^\]]*\]|[^:/]*):?(\d*)$/i
+/** What is watched: a web address with the status it answers with, or a port. A port is stored as tcp://host:port. */
+function WatchedAddress({ draft, set }: { draft: Integration; set: (patch: Partial<Integration>) => void }) {
+  const [[host, port], setAt] = useState(() => { const m = PORT_RE.exec(draft.endpoint); return [m?.[1].replace(/^\[|\]$/g, '') ?? '', m?.[2] ?? ''] })
+  const isPort = draft.endpoint.toLowerCase().startsWith('tcp://')
+  const tcp = (h: string, p: string, more: Partial<Integration> = {}) => {
+    const name = h.trim(), number = p.replace(/\D/g, '')
+    setAt([name, number])
+    set({ endpoint: `tcp://${name.includes(':') ? `[${name}]` : name}:${number}`, ...more })
+  }
+  // a port written as an address belongs into the two fields
+  const web = (v: string) => {
+    if (!v.toLowerCase().startsWith('tcp://')) return set({ endpoint: v })
+    const m = PORT_RE.exec(v)
+    tcp(m?.[1].replace(/^\[|\]$/g, '') ?? '', m?.[2] ?? '', { config: {} })
+  }
+  const status = draft.config.status as number | undefined
+  return (
+    <>
+      <fieldset className="choices">
+        <legend>What is it?</legend>
+        <label className="check"><input type="radio" name="watched" checked={!isPort} onChange={() => set({ endpoint: '', config: {} })} /> <span>A web address</span></label>
+        <label className="check"><input type="radio" name="watched" checked={isPort} onChange={() => tcp(host, port, { config: {} })} /> <span>A port, for example of an NFS server</span></label>
+      </fieldset>
+      {isPort ? (
+        <div className="row gap">
+          <Field label="Host" hint="A name or an IP address."><input className="mono" value={host} placeholder="nas.lab.example" onChange={(e) => tcp(e.target.value, port)} /></Field>
+          <Field label="Port" hint="2049 NFS, 445 SMB, 22 SSH"><input className="mono" inputMode="numeric" value={port} placeholder="2049" onChange={(e) => tcp(host, e.target.value)} /></Field>
+        </div>
+      ) : <>
+        <Field label="Web address" hint="With a path, if you like. Proxer never follows a redirect; it counts as an answer.">
+          <input className="mono" value={draft.endpoint} placeholder="https://photos.lab.example" onChange={(e) => web(e.target.value.trim())} />
+        </Field>
+        <Field label="Expected HTTP status" hint="Empty = any from 200 to 399. For a page behind a login often 401.">
+          <input className="num" type="number" min={100} max={599} value={status ?? ''} onChange={(e) => set({ config: e.target.value ? { status: Number(e.target.value) } : {} })} />
+        </Field>
+      </>}
     </>
   )
 }
