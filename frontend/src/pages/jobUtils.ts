@@ -17,6 +17,12 @@ export const ago = (t?: number | null) => {
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`
   return `${Math.floor(s / 86400)} d ago`
 }
+/** The next time, from now: "in 5 h". */
+export const until = (t?: number | null) => {
+  if (!t) return ''
+  const s = Math.max(0, t - Date.now() / 1000)
+  return s < 3600 ? `in ${Math.max(1, Math.round(s / 60))} min` : s < 129600 ? `in ${Math.round(s / 3600)} h` : `in ${Math.round(s / 86400)} days`
+}
 export const duration = (a?: number | null, b?: number | null) => {
   if (!a) return '—'
   const s = Math.max(0, Math.round((b ?? Date.now() / 1000) - a))

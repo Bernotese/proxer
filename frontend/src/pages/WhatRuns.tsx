@@ -1,68 +1,19 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
 import { Icon } from '../components/icons'
-import { IconTile, KIND_LOOK, type Look } from '../components/looks'
+import { IconTile, KIND_LOOK } from '../components/looks'
+import { By, Cell, Entries, Folder, Jobs, RecordName } from '../components/RunsParts'
 import { ErrorBox, PageSkeleton } from '../components/ui'
 import { machineHref } from '../machines'
 import { useRole } from '../me'
 import { moduleLabel } from '../modules'
-import type { BackupOverview, RunsBy, RunsFolder, RunsJob, RunsMachine, WhatRuns as Report } from '../types'
-import { describeCron } from './jobUtils'
+import { byOrigin, RUNS_LOOK as LOOK, whenRuns } from '../whatRuns'
+import type { BackupOverview, RunsMachine, WhatRuns as Report } from '../types'
 import { backupText } from './machineItems'
 
-const LOOK: Record<'apps' | 'modules' | 'dns' | 'proxy' | 'nas' | 'backup' | 'jobs', Look> = {
-  apps: ['grid', 'pink'], modules: ['modules', 'blue'], dns: ['globe', 'purple'], proxy: ['router', 'purple'], nas: ['database', 'coral'], backup: ['disc', 'coral'], jobs: ['jobs', 'pink'],
-}
 const KIND = { vm: 'Virtual machine', container: 'Container', host: 'Physical host' }
 const SOFTWARE = ['configure', 'deploy']
-
-/** Where an entry is written down, and so where to change it. */
-function By({ by, machine }: { by: RunsBy; machine?: string }) {
-  switch (by.kind) {
-    case 'job': return by.id ? <>job <a href={`#/jobs/def/${by.id}`}>{by.name}</a></> : <>a job for more machines</>
-    case 'app': return by.id ? <>app <a href={`#/apps/${by.id}`}>{by.name}</a></> : <>an app on another machine</>
-    case 'connection': return by.id ? <>connection <a href={`#/integrations/${by.id}`}>{by.name}</a></> : <>a connection</>
-    case 'baseline': return <><a href="#/modules">baseline</a> of every machine</>
-    default: return <>set on {machine ?? 'the machine'}</>
-  }
-}
-
-/** Entries with the same origin together, so that it is said once. */
-function byOrigin<T extends { by: RunsBy }>(entries: T[]): { by: RunsBy; list: T[] }[] {
-  const groups = new Map<string, { by: RunsBy; list: T[] }>()
-  for (const e of entries) {
-    const key = `${e.by.kind} ${e.by.id}`
-    const g = groups.get(key)
-    if (g) g.list.push(e); else groups.set(key, { by: e.by, list: [e] })
-  }
-  return [...groups.values()]
-}
-
-function Cell({ look, title, children }: { look: Look; title: string; children: ReactNode }) {
-  return <div className="wr-cell"><h3><IconTile look={look} size={12} />{title}</h3>{children}</div>
-}
-
-function Entries<T extends { by: RunsBy }>({ look, title, entries, machine, render }: { look: Look; title: string; entries: T[]; machine?: string; render: (e: T) => ReactNode }) {
-  if (!entries.length) return null
-  return (
-    <Cell look={look} title={title}>
-      {byOrigin(entries).map(({ by, list }) => (
-        <div key={`${by.kind} ${by.id}`} className="wr-group">
-          <ul>{list.map((e, i) => <li key={i}>{render(e)}</li>)}</ul>
-          <p className="sub-line wrap"><By by={by} machine={machine} /></p>
-        </div>
-      ))}
-    </Cell>
-  )
-}
-
-const whenRuns = (j: RunsJob) => (!j.enabled ? 'switched off' : j.schedules.length ? j.schedules.map(describeCron).join(', ') : 'without a schedule')
-const Jobs = ({ jobs }: { jobs: RunsJob[] }) => <>{jobs.map((j, i) => <span key={j.id}>{i > 0 && ', '}<a href={`#/jobs/def/${j.id}`}>{j.name}</a> ({whenRuns(j)})</span>)}</>
-const folder = (f: RunsFolder) => <>
-  <span className="mono">{f.path}</span>
-  <span className="muted small"> {[{ nfs: 'NFS', smb: `SMB as ${f.share}`, folder: 'no share', volume: 'volume' }[f.kind], f.readonly && 'read-only', f.open_to.length > 0 && `for ${f.open_to.join(', ')}`].filter(Boolean).join(', ')}</span>
-</>
 
 function Machine({ m, backups, limited }: { m: RunsMachine; backups: BackupOverview | null; limited: boolean }) {
   const applied = m.jobs.filter((j) => j.actions.some((a) => SOFTWARE.includes(a)))
@@ -99,9 +50,9 @@ function Machine({ m, backups, limited }: { m: RunsMachine; backups: BackupOverv
           {base.length > 0 && <details className="wr-group"><summary>{base.length} from the baseline</summary><p>{names(base)}</p><p className="sub-line wrap"><By by={base[0].by} /></p></details>}
           {m.modules.length > 0 && <p className="sub-line wrap">{applied.length > 0 ? <>applied by <Jobs jobs={applied} /></> : limited ? 'by no job you can see' : 'applied by hand, by no job'}</p>}
         </Cell>
-        <Entries look={LOOK.dns} title="DNS records" entries={m.dns} render={(d) => <><span className="mono">{d.name}</span>{d.type === 'CNAME' && <span className="muted small"> alias{d.value && ` of ${d.value}`}</span>}</>} />
+        <Entries look={LOOK.dns} title="DNS records" entries={m.dns} render={(d) => <RecordName d={d} />} />
         <Entries look={LOOK.proxy} title="Proxy hosts" entries={m.proxy} render={(p) => <><span className="mono">{p.domains.join(', ')}</span><span className="muted small"> to port {p.target.split(':').pop()}</span></>} />
-        <Entries look={LOOK.nas} title="NAS folders" entries={m.nas} render={folder} />
+        <Entries look={LOOK.nas} title="NAS folders" entries={m.nas} render={(f) => <Folder f={f} />} />
         {m.kind !== 'host' && (
           <Cell look={LOOK.backup} title="Backup">
             {last.text && <p className={last.tone ? `${last.tone}-text` : undefined}>{last.text}</p>}
@@ -163,7 +114,7 @@ export default function WhatRuns() {
           <div className="wr-cells wide">
             <Entries look={LOOK.dns} title="DNS records" entries={rest.dns} render={(d) => <><span className="mono">{d.name}</span><span className="muted small"> {d.type === 'CNAME' ? 'alias of ' : ''}{d.value}</span></>} />
             <Entries look={LOOK.proxy} title="Proxy hosts" entries={rest.proxy} render={(p) => <><span className="mono">{p.domains.join(', ')}</span><span className="muted small"> to {p.target}</span></>} />
-            <Entries look={LOOK.nas} title="NAS folders" entries={rest.nas} render={folder} />
+            <Entries look={LOOK.nas} title="NAS folders" entries={rest.nas} render={(f) => <Folder f={f} />} />
           </div>
         </section>
       )}

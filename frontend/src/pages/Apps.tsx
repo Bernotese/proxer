@@ -7,7 +7,7 @@ import { appBackup, appLook, appState, chain, waitingVersion } from '../apps'
 import { AppIcon, AppNow, AppTable, Chain } from '../components/AppParts'
 import { Icon } from '../components/icons'
 import { useLiveStatus } from '../components/LiveStatus'
-import { IconTile, runLook } from '../components/looks'
+import { LastRuns, useRuns, WhatHappens } from '../components/MachineOverview'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import ServiceChecks from '../components/ServiceChecks'
 import { Badge, Card, Empty, ErrorBox, ErrorText, Led, Modal } from '../components/ui'
@@ -15,12 +15,10 @@ import { useRole } from '../me'
 import { blocker, useNeeds } from '../needs'
 import { appStateOf, useStates } from '../states'
 import { go, setFlash, takeFlash } from '../router'
-import type { AppOut, AppPreview, AppSetOut, AppsReport, BackupOverview, Job, RestoreTestList, ServiceReport } from '../types'
-import { ago, runTitle, tone as runTone } from './jobUtils'
+import type { AppOut, AppPreview, AppSetOut, AppsReport, BackupOverview, RestoreTestList, ServiceReport } from '../types'
 import { LastTest } from './RestoreTests'
 
 const POLL_MS = 10000
-const RUNS = 6
 const DATABASE = { bundled: 'in a container of the app', existing: 'on a server that was there', new: 'on a server Proxer set up' }
 /** Something the page can do without: what is refused or fails is left out, the page itself stays. */
 const quiet = <T,>(p: Promise<T>, set: (v: T) => void) => {
@@ -96,12 +94,10 @@ export function AppPage({ id }: { id: string }) {
   const [hosts, setHosts] = useState<string[]>([])
   const [backups, setBackups] = useState(() => seen<BackupOverview>('/api/backups'))
   const [tests, setTests] = useState(() => seen<RestoreTestList>('/api/restore-tests')?.tests ?? [])
-  const [jobs, setJobs] = useState(() => seen<Job[]>('/api/jobs') ?? [])
   const [look, setLook] = useState<AppPreview['address'] | null>(null)
   const [dialog, setDialog] = useState<'update' | 'remove' | 'forget' | null>(null)
   const [flash] = useState(takeFlash)
   const load = useCallback(() => {
-    quiet(api.jobs(), setJobs)
     return api.app(id).then((r) => { setA(r); setError(null) }).catch((e) => setError((e as Error).message))
   }, [id])
   useEffect(() => {
@@ -111,6 +107,7 @@ export function AppPage({ id }: { id: string }) {
     const t = window.setInterval(() => { if (!document.hidden) void load() }, POLL_MS)
     return () => window.clearInterval(t)
   }, [load])
+  const runsThere = useRuns(a?.app.machine ?? '')
   const spec = a?.app, setId = spec?.set, version = spec?.version
   useEffect(() => { if (setId) return quiet(api.appSet(setId, version), setSet) }, [setId, version])
   useEffect(() => { if (setId && !limited) return quiet(api.hub(), (h) => setOffered(h.app_sets?.find((s) => s.id === setId)?.update ?? null)) }, [setId, limited])
@@ -132,7 +129,6 @@ export function AppPage({ id }: { id: string }) {
   const state = appState(a), waiting = waitingVersion(a), busy = state.tone === 'busy', db = spec.needs.database
   const machines = [...new Set([spec.machine, ...(db?.machine ? [db.machine] : [])])]
   const may = canOn(machines)
-  const runs = jobs.filter((j) => (j.action.startsWith('app-') && j.target === id) || j.target === spec.machine || j.machines?.includes(spec.machine)).slice(0, RUNS)
   const backup = appBackup(backups?.machines.find((m) => m.name === spec.machine), backups)
   const menu: MenuEntry[] = [
     ...(a.running ? [{ label: 'Set up again', icon: 'play', note: 'Checks every part and repairs what differs', disabled: busy, onPick: () => void start('app-install') }] : []),
@@ -171,12 +167,7 @@ export function AppPage({ id }: { id: string }) {
         <Chain nodes={chain(a, { live, nodes, backups, look, hosts })} />
         {a.running && [...new Set(a.checks.map((c) => c.machine))].map((m, _, all) => <ServiceChecks key={m} name={m} only={a.modules} title={all.length > 1 ? `Does it answer? On ${m}` : 'Does it answer?'} />)}
         <div className="over-two">
-          <Card title="Lately on this app and its machine" actions={<a className="dash-more" href="#/runs">All runs<Icon name="right" size={14} /></a>}>
-            {runs.length === 0 ? <p className="muted small">Nothing ran yet.</p> : <ul className="dash-list">{runs.map((j) => (
-              <li key={j.id}><a className="dash-row over-line" href={`#/jobs/${j.id}`}><Led tone={runTone(j.status)} label={j.status} /><IconTile look={runLook(j.action)} size={12} />
-                <span className="dash-row-main">{runTitle(j)}</span><span className="over-when">{ago(j.finished ?? j.created)}</span></a></li>
-            ))}</ul>}
-          </Card>
+          <div className="stack">
           <Card title="What it is made of">
             <dl className="app-facts">
               <dt>App</dt><dd>{set?.name ?? spec.set} {a.running ?? spec.version}{set?.homepage && <> · <a href={set.homepage} target="_blank" rel="noreferrer">website</a></>}</dd>
@@ -190,6 +181,9 @@ export function AppPage({ id }: { id: string }) {
               {!hosts.includes(spec.machine) && <><dt>Restore test</dt><dd><LastTest test={tests.find((t) => t.machine === spec.machine)} /></dd></>}
             </dl>
           </Card>
+          <LastRuns name={spec.machine} title="Last runs on this app and its machine" also={(j) => j.action.startsWith('app-') && j.target === id} />
+          </div>
+          <WhatHappens name={spec.machine} kind={hosts.includes(spec.machine) ? 'host' : 'vm'} row={runsThere.row} failed={runsThere.failed} />
         </div>
       </div>
       {dialog === 'update' && <UpdateDialog a={a} version={waiting!} machines={machines} host={machines.find((m) => hosts.includes(m))} onClose={() => setDialog(null)} onStart={(backupFirst) => start('app-install', backupFirst ? {} : { backup: false })} />}

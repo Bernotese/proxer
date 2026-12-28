@@ -1022,7 +1022,22 @@ blueprint together with the plan: what a rollout would do on Proxmox. For a new 
 the preview and on top of the page; nothing is saved until it is fixed. A size card never shrinks the
 disk of a machine that exists: it says "keeps its N GB disk" and changes cores and memory only.
 
-An existing machine shows the same four areas as tabs, in any order. There **Preview** shows the plan only while you have
+### The page of a machine
+
+A machine that exists opens on **Overview**. On top are its state, what to do next, its address and the links into Proxmox.
+Below:
+
+- **What runs here:** its apps, then its modules in the order a rollout does them, each with where it comes from (the baseline, an
+  app, the machine itself), whether it is not rolled out yet, and **Change**. A module has no job of its own: change it, then roll
+  out.
+- **What happens when:** the jobs that work on it, its backup and the checks, with the next time. It also says when nothing but
+  you rolls it out.
+- **Last runs**, **Users** ([more](#users-and-proxers-own-login)), its services, and the DNS records, proxy hosts and NAS folders that belong
+  to it.
+
+A physical host has the same page, and the page of an app has **What happens when** and the last runs too.
+
+The other tabs are the settings, the same four areas as for a new machine, in any order. There **Preview** shows the plan only while you have
 edits that are not saved: what they would do on Proxmox, together with what is saved and not rolled out yet. Once the
 machine is saved it is one line, whether something is left to roll out, with the way to the
 [Rollout page](#rollout-plan-apply-configure-deploy), which has the plan. When only this machine has open changes, the
@@ -2412,7 +2427,7 @@ value the app has no question for is listed, and each needs your yes ([details](
 
 **The page of an app** starts with a chain: address, proxy, app, database server, machine, node, backup. Each part says
 how it is, and the line is cut before a part that is broken. So a proxy that does not get through looks different from
-an app that is down. Below it are the service checks, the last runs and what the app is made of.
+an app that is down. Below it are the service checks, what the app is made of, what happens when, and the last runs.
 
 - **Change** opens the form again. What you save is on the machine only after the next install.
 - **Update to ...** appears when the hub or the workspace has a newer version. Saving it changes nothing on the machine

@@ -477,3 +477,28 @@ def test_database_version_of_an_image(image, kind, major):
     from proxer.engine.appupdate import _database
 
     assert _database(image) == (kind, major)
+
+
+def test_an_update_never_names_an_option_it_does_not_have(c):
+    from proxer.engine import EngineError
+    from proxer.engine.backups import VmBackup
+
+    b = VmBackup(c.main.engine)
+    with pytest.raises(EngineError, match="option storage"):
+        b.storage({})
+    with pytest.raises(EngineError) as e:
+        b.storage({"for_app": True})
+    assert "page Backups" in str(e.value) and "option" not in str(e.value)
+
+
+def test_an_older_version_says_which_module_an_app_has_now(c):
+    web = c.get("/api/vms/web").json()["vm"]
+    assert c.post("/api/apps", json={"app": APP}).status_code == 201
+    mod = c.get("/api/apps/one").json()["modules"][0]
+    path = "vms/web.yaml"
+    own = {"id": mod.split("@")[0], "instance": mod.partition("@")[2] or None, "inputs": {"text": "mine"}}
+    assert c.put("/api/vms/web", json=web | {"modules": [own]}).status_code == 200
+    then = c.get("/api/history", params={"path": path}).json()[0]["hash"]
+    assert c.put("/api/vms/web", json=web).status_code == 200
+    p = c.get(f"/api/history/{then}/restore", params={"path": path}).json()
+    assert any(f"{mod} belongs to the app" in w for w in p["warnings"]), p

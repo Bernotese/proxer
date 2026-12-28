@@ -26,6 +26,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from . import auditlog
+from .engine.appsets import AppSetError
 from .models import GONE_JOB_FIELDS, VM, Baseline, Host, JobDef, gone_fields
 from .store import BASELINE_SECRETS, DIFF_MAX_LINES, JOB_SECRETS, VAULT_REF, Store, input_secret_name
 
@@ -151,6 +152,17 @@ def register(app: FastAPI, *, store: Store, vault: Any, commit_as: ContextVar[st
                        "or its data: the next rollout builds a new one. For the data, restore a backup.")
         if kind in ("machine", "host") and not exists:
             out.append("Secret inputs it had were deleted with it and are not part of the history.")
+        if kind in ("machine", "host"):
+            today = store.get_machine(spec.name) if exists else None  # type: ignore[attr-defined]
+            here = {m.key for m in today.modules} if today else set()
+            for app in store.list_apps(spec.name):  # type: ignore[attr-defined]
+                try:
+                    of_app = {m.key for m in store.app_modules(app).on(spec.name)}  # type: ignore[attr-defined]
+                except AppSetError:
+                    continue
+                if back := sorted(of_app & {m.key for m in spec.modules} - here):  # type: ignore[attr-defined]
+                    out.append(f"{', '.join(back)} belongs to the app {app.name or app.id} today. This version lists "
+                               f"it on the machine itself, and the values there win over those of the app.")
         if principal(request).admin:  # never tells anybody else whether a hidden entry exists
             gone = sorted(n for n, ref in secret_names(spec.model_dump(mode="json")).items()
                           if not ref.get("generate") and not vault.exists(n))

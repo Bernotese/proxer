@@ -319,9 +319,12 @@ class VmBackup:
         names = sorted({c.storage for _, c in conns})
         if len(names) == 1:
             return names[0], conns[0][1].machine
-        raise EngineError("no backup storage: set up backups first (page Backups), or name one with the option storage"
-                          if not names else f"several backup storages ({', '.join(names)}): name one with the option "
-                                            "storage")
+        # for_app: an update of an app picks no storage, so there is no such option to name
+        hint = "" if opts.get("for_app") else ", or name one with the option storage"
+        way = "back up its machines yourself (page Backups), then update without a backup" if opts.get("for_app") \
+            else "name one with the option storage"
+        raise EngineError(f"no backup storage: set up backups first (page Backups){hint}" if not names else
+                          f"several backup storages ({', '.join(names)}): {way}")
 
     def run(self, r: Reporter, names: list[str] | None, opts: dict[str, Any], picked: bool = True) -> bool:
         """``picked``: the names were given one by one; one that is not on Proxmox yet is then an error."""
