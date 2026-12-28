@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, ListInput } from '../components/ui'
 import { DataDisksEditor } from '../components/DiskLayout'
+import DocsLink from '../components/DocsLink'
 import { LOGOS } from '../components/looks'
 import { GitRemoteCard } from '../components/GitRemoteCard'
 import { SettingsBar, SettingsSave } from '../components/SettingsSave'
@@ -54,7 +55,7 @@ export default function SettingsPage({ section }: { section?: string }) {
   return (
     <>
       <header className="page-head">
-        <div><h1>Settings</h1><p>Stored in <code>proxer.yaml</code> in the workspace. Saving makes a commit.</p></div>
+        <div><h1>Settings</h1><p>Stored in <code>proxer.yaml</code> in the workspace. <DocsLink to="settings" /></p></div>
         <SettingsSave draft={draft} />
       </header>
       <ErrorBox error={error} />
@@ -75,14 +76,14 @@ export default function SettingsPage({ section }: { section?: string }) {
               ? <p className="ok-text small">The certificate is verified against <code>{conn.ca_file}</code>.</p>
               : <>
                 <label className="check"><input type="checkbox" checked={s.proxmox_insecure} onChange={(e) => set({ proxmox_insecure: e.target.checked })} /> Skip certificate verification</label>
-                {s.proxmox_insecure && <p className="bad-text small">TLS verification is off: anyone on the network path can read the API token. Run <code>proxer trust</code> in the container to pin the Proxmox certificate.</p>}
+                {s.proxmox_insecure && <p className="bad-text small">TLS verification is off: anyone on the network path can read the API token. Better: run <code>proxer trust</code> in the container.</p>}
               </>}
             <p className="muted small">
-              The API token is never stored in the repo. Put <code>PROXMOX_VE_API_TOKEN=proxer@pve!proxer=…</code> in{' '}
+              The API token: <code>PROXMOX_VE_API_TOKEN=proxer@pve!proxer=…</code> in{' '}
               <code>{info?.secrets_file ?? '/etc/proxer/secrets.env'}</code>{' '}
               {info && (info.secrets_present ? <span className="ok-text">(found)</span> : <span className="bad-text">(missing)</span>)}
             </p>
-            {unsavedConn && <p className="muted small">Save the settings to test this address: the test uses what is saved.</p>}
+            {unsavedConn && <p className="muted small">Save the settings to test this address.</p>}
             {check && !unsavedConn && <p className={check.startsWith('Connected') ? 'ok-text small' : check.startsWith('Failed') ? 'bad-text small' : 'muted small'}>{check}</p>}
           </div></FormArea>
         </Card>
@@ -93,9 +94,9 @@ export default function SettingsPage({ section }: { section?: string }) {
               <Field label="Storage"><Known value={s.default_storage} known={otherNode ? null : diskStorages(pve)} onChange={(default_storage) => set({ default_storage })} /></Field>
               <Field label="Bridge"><Known value={s.default_bridge} known={otherNode ? null : pve?.bridges ?? null} onChange={(default_bridge) => set({ default_bridge })} /></Field>
             </div>
-            {otherNode && <p className="muted small">Storage and bridge are typed by hand for now: the lists are those of {pve?.of}. After the save they are those of {s.default_node}.</p>}
-            {!pve && <p className="muted small">Proxmox did not answer, so these are typed by hand; with a connection they are lists of what Proxmox has.</p>}
-            <Field label="Default image" hint="A new machine starts with this image; a spec file or API request without an image uses it. Existing machines keep theirs.">
+            {otherNode && <p className="muted small">Type storage and bridge by hand, or save first to get the lists of {s.default_node}.</p>}
+            {!pve && <p className="muted small">Proxmox did not answer, so type these by hand.</p>}
+            <Field label="Default image" hint="Existing machines keep theirs.">
               <select value={s.default_image} onChange={(e) => set({ default_image: e.target.value })}>
                 <option value="">none (each machine picks its own)</option>
                 {(images ?? []).filter((i) => !i.appliance || i.id === s.default_image).map((i) => <option key={i.id} value={i.id}>{i.name}{i.appliance ? ' (appliance)' : i.versions.length ? '' : ' (not built yet)'}</option>)}
@@ -106,11 +107,10 @@ export default function SettingsPage({ section }: { section?: string }) {
             <div className="field">
               <span className="field-label">Default disk layout</span>
               <span className="field-hint">
-                What a new machine starts with: the size of its boot disk and its data disks with partitions, file systems and mount points.
-                Each machine can change it for itself (Basics → Data disks). Machines that exist keep the layout they have.
+                What a new machine starts with. Existing machines keep theirs. <DocsLink to="dataDisks" />
               </span>
               <div className="row gap">
-                <Field label="Boot disk (GB)" hint="The root file system; it keeps the partitions of the image and grows with this size.">
+                <Field label="Boot disk (GB)">
                   <input type="number" min={1} max={65536} value={s.default_layout.root_gb || ''} onChange={(e) => set({ default_layout: { ...s.default_layout, root_gb: Number(e.target.value) } })} />
                 </Field>
               </div>
@@ -119,7 +119,7 @@ export default function SettingsPage({ section }: { section?: string }) {
             <Field label="SSH user" hint="Default login user created on new machines.">
               <input value={s.ssh_user} onChange={(e) => set({ ssh_user: e.target.value })} />
             </Field>
-            <Field label="Default SSH public keys" hint="One per line. Used when a machine has no keys of its own. Proxer's own key (below) is always added so it can configure the guest.">
+            <Field label="Default SSH public keys" hint="One per line, for machines without keys of their own. Proxer's own key is always added.">
               <ListInput rows={3} value={s.default_ssh_keys} onChange={(default_ssh_keys) => set({ default_ssh_keys })} />
             </Field>
             {info?.ssh_public_key && (
@@ -130,12 +130,12 @@ export default function SettingsPage({ section }: { section?: string }) {
         <Card id="s-runs" title="Runs">
           <FormArea readOnly={!admin}><div className="form">
             <div className="row gap">
-              <Field label="Machines checked at once" hint="For runs that only read: checks, drift, updates, space. 1 = one after the other"><input type="number" min={1} max={16} value={s.parallel_machines} onChange={(e) => set({ parallel_machines: Number(e.target.value) })} /></Field>
-              <Field label="Runs at the same time" hint="Only runs that cannot get in each other's way. 1 = one at a time"><input type="number" min={1} max={8} value={s.parallel_runs} onChange={(e) => set({ parallel_runs: Number(e.target.value) })} /></Field>
+              <Field label="Machines checked at once" hint="For runs that only read. 1 = one after the other"><input type="number" min={1} max={16} value={s.parallel_machines} onChange={(e) => set({ parallel_machines: Number(e.target.value) })} /></Field>
+              <Field label="Runs at the same time" hint="Only runs that do not collide. 1 = one at a time"><input type="number" min={1} max={8} value={s.parallel_runs} onChange={(e) => set({ parallel_runs: Number(e.target.value) })} /></Field>
             </div>
-            <p className="muted small">How often Proxer checks for drift and asks the services is set under <a href="#/checks">Checks</a>.</p>
+            <p className="muted small">How often Proxer checks things is set under <a href="#/checks">Checks</a>.</p>
             <div className="row gap">
-              <Field label="Backup before a VM is replaced" hint="A replace deletes the VM with its disks. Proxer looks for its newest backup on Proxmox's backup storages; if they cannot be read, the answer is “unknown”.">
+              <Field label="Backup before a VM is replaced" hint="A replace deletes the VM with its disks.">
                 <select value={s.replace_backup} onChange={(e) => set({ replace_backup: e.target.value as Settings['replace_backup'] })}>
                   <option value="warn">Show the last backup and warn</option>
                   <option value="block">Do not replace without a current backup</option>
@@ -148,11 +148,11 @@ export default function SettingsPage({ section }: { section?: string }) {
         </Card>
         <Card id="s-proxer" title="This Proxer" actions={<a className="muted small" href="#/service">Port, certificate and restart: Proxer service</a>}>
           <FormArea readOnly={!admin}><div className="form">
-            <Field label="Public URL" hint="How people reach Proxer, e.g. https://proxer.lab:8443. Used for links in notifications."><input value={s.public_url ?? ''} placeholder="https://proxer.lab:8443" onChange={(e) => set({ public_url: e.target.value || null })} /></Field>
-            <Field label="ACME account e-mail (optional)" hint="Contact for Let's Encrypt accounts of certificates that name none. Let's Encrypt no longer sends expiry mails.">
+            <Field label="Public URL" hint="For links in notifications."><input value={s.public_url ?? ''} placeholder="https://proxer.lab:8443" onChange={(e) => set({ public_url: e.target.value || null })} /></Field>
+            <Field label="ACME account e-mail (optional)" hint="For certificates that name none. No expiry mails are sent.">
               <input type="email" value={s.acme_email ?? ''} placeholder="none" onChange={(e) => set({ acme_email: e.target.value.trim() || null })} />
             </Field>
-            <Field label="Log level" hint="How much Proxer writes to its log (System log page, journalctl -u proxer). Debug adds every request, Proxmox call and SSH run; applies when you save.">
+            <Field label="Log level" hint="Debug adds every request, Proxmox call and SSH run.">
               <select value={s.log_level ?? ''} onChange={(e) => set({ log_level: (e.target.value || null) as Settings['log_level'] })}>
                 <option value="">default (info, or PROXER_LOG_LEVEL)</option>
                 <option value="debug">debug</option>
@@ -165,8 +165,9 @@ export default function SettingsPage({ section }: { section?: string }) {
         </Card>
         <GitRemoteCard remote={s.git_remote} admin={admin} savedEpoch={epoch} onChange={(git_remote) => set({ git_remote })} />
         <Card id="s-hub" title="Hub" actions={<a className="muted small" href="#/modules/~hub">Open the hub</a>}>
+          <p className="muted small">Modules of a hub run as root on your machines: add only an index you trust. <DocsLink to="hub" /></p>
           <FormArea readOnly={!admin}><div className="form">
-            <Field label="Indexes" hint="Where modules, images and sets are installed from: one address of an index.json per line, searched in this order. Empty = no hub.">
+            <Field label="Indexes" hint="One address of an index.json per line, searched in this order. Empty = no hub.">
               <ListInput rows={2} className="mono" value={s.hub?.sources ?? []} placeholder="https://…/index.json"
                 onChange={(sources) => set({ hub: { refresh_hours: s.hub?.refresh_hours ?? 24, sources } })} />
             </Field>
@@ -181,7 +182,7 @@ export default function SettingsPage({ section }: { section?: string }) {
             <div className="row gap">
               <Field label="Proxer storage" hint="Directory storage on the host with content snippets + import"><input value={s.proxer_storage} onChange={(e) => set({ proxer_storage: e.target.value })} /></Field>
               <Field label="Mounted in the container at" hint="Set by the installer"><input value={s.storage_mount} readOnly /></Field>
-              <Field label="Proxmox pool" hint="New VMs and templates go here; Proxer's role is granted on it"><input value={s.proxmox_pool ?? ''} placeholder="none" onChange={(e) => set({ proxmox_pool: e.target.value || null })} /></Field>
+              <Field label="Proxmox pool" hint="New VMs and templates go here"><input value={s.proxmox_pool ?? ''} placeholder="none" onChange={(e) => set({ proxmox_pool: e.target.value || null })} /></Field>
             </div>
             <div className="row gap">
               <Field label="Template VM IDs from"><input type="number" value={s.template_vmid_min} onChange={(e) => set({ template_vmid_min: Number(e.target.value) })} /></Field>
@@ -189,7 +190,7 @@ export default function SettingsPage({ section }: { section?: string }) {
             </div>
             <div className="field" id="s-templates">
               <span className="field-label">Static templates</span>
-              <span className="field-hint">Existing cloud-init templates on Proxmox that machines can be cloned from. Usually you build images instead.</span>
+              <span className="field-hint">Existing cloud-init templates on Proxmox. Usually you build images instead.</span>
           <div className="table-wrap"><table className="table">
             <thead><tr><th>Key</th><th>Label</th><th>VM ID</th><th>Node</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>

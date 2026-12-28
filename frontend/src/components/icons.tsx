@@ -41,6 +41,7 @@ const UI_PATHS: Record<string, string[]> = {
   down: ['m6 9 6 6 6-6'],
   right: ['m9 6 6 6-6 6'],
   arrow: ['M5 12h14', 'm13 6 6 6-6 6'],
+  external: ['M8 16 17 7', 'M9 7h8v8'],
   check: ['m5 12 5 5 9-10'],
   x: ['M6 6l12 12', 'M18 6 6 18'],
   alert: ['M12 3 2 20h20z', 'M12 10v4', 'M12 17h.01'],

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { machineHref } from '../machines'
 import type { SecretApproval } from '../types'
+import DocsLink from './DocsLink'
 import { Badge, Card, ErrorBox } from './ui'
 
 const STATE: Record<SecretApproval['state'], { text: string; tone: 'ok' | 'bad' | 'busy'; why: string }> = {
@@ -51,7 +52,7 @@ export function SecretApprovals({ onOpen }: { onOpen: (count: number) => void })
       </div>
     }>
       <ErrorBox error={error} />
-      <p className="muted small">A run gives a module a secret only while that use is approved, for one place and one version of the module. The steps “Own commands” and “Call a URL” of a job are treated like a module. Saving a machine, the baseline or a job approves what you add, as far as you may read the secret yourself. Runs with an open row fail at that module.</p>
+      <p className="muted small">A module gets a secret only while that use is approved. Runs with an open row fail at that module. <DocsLink to="approvals" /></p>
       {rows === null ? !error && <p className="muted">Loading…</p> : shown.length === 0 ? <p className="muted">{all ? 'No module uses a secret yet.' : 'Every use of a secret is approved.'}</p> : (
         <div className="table-wrap">
           <table className="table">

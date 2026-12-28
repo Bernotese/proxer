@@ -9,9 +9,9 @@ export default function Account({ authEnabled, minPassword }: { authEnabled: boo
   const { limited } = useRole()
   return (
     <>
-      <header className="page-head"><div><h1>Your account</h1><p>{limited ? 'Your login. The settings of Proxer are kept by somebody with access to every machine.' : 'Your own login. Other accounts are managed by an admin under Users.'}</p></div></header>
+      <header className="page-head"><div><h1>Your account</h1><p>{limited ? 'Your own login.' : 'Your own login. Other accounts are under Users.'}</p></div></header>
       {authEnabled ? <PasswordCard minPassword={minPassword} />
-        : <Card title="No login"><p className="muted small">The login is switched off here, so there is no account and no password. Everybody who reaches this address can change everything.</p></Card>}
+        : <Card title="No login"><p className="muted small">The login is switched off: everybody who reaches this address can change everything.</p></Card>}
     </>
   )
 }
@@ -38,7 +38,7 @@ function PasswordCard({ minPassword }: { minPassword: number }) {
     } catch (err) { setError((err as Error).message) }
   }
 
-  if (me?.sso) return <Card id="s-password" title={`Your login (${me.name})`}><p className="muted small">You log in through the login provider: your password and your groups are kept there. Logging out here ends the session in Proxer, not the one at the provider.</p></Card>
+  if (me?.sso) return <Card id="s-password" title={`Your login (${me.name})`}><p className="muted small">Your password and groups are kept at the login provider. Logging out here does not log you out there.</p></Card>
   return (
     <Card id="s-password" title={`Your password${me ? ` (${me.name})` : ''}`}>
       <form className="form" onSubmit={save}>

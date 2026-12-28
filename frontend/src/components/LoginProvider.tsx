@@ -3,6 +3,7 @@ import { ask } from './Confirm'
 import { api } from '../api'
 import type { OidcConfig, OidcStatus, UserRole } from '../types'
 import { CopyCode } from './CopyCode'
+import DocsLink from './DocsLink'
 import { Badge, Card, ErrorBox, Field, ListInput, Modal } from './ui'
 
 const ROLES: UserRole[] = ['admin', 'operator', 'viewer']
@@ -27,7 +28,7 @@ export function LoginProvider({ onChanged }: { onChanged: () => void }) {
       ? <div className="row gap"><button onClick={() => setEditing(true)}>Edit</button><button className="danger" onClick={remove}>Remove</button></div>
       : <button onClick={() => setEditing(true)}>Set up</button>)}>
       <ErrorBox error={error} />
-      {status && !config && <p className="muted small">Optional: let people sign in through an OpenID Connect provider such as Authelia, Authentik or Keycloak. Its groups decide the role. The accounts above keep their passwords.</p>}
+      {status && !config && <p className="muted small">Optional: sign in through an OpenID Connect provider, such as Authelia or Keycloak. <DocsLink to="loginProvider" /></p>}
       {config && (
         <dl className="machine-summary">
           <dt>Provider</dt><dd>{config.name} <Badge tone={config.enabled ? 'ok' : 'neutral'}>{config.enabled ? 'on' : 'off'}</Badge></dd>
@@ -70,7 +71,7 @@ function Editor({ status, onClose, onSaved }: { status: OidcStatus; onClose: () 
         </div>
         <Field label="Name" hint={`The button on the login page: "Sign in with ${config.name}".`}><input value={config.name} maxLength={40} onChange={(e) => set({ name: e.target.value })} /></Field>
         {ROLES.map((r) => (
-          <Field key={r} label={`Groups with the role ${r}`} hint={r === 'viewer' ? 'Comma separated, spelled as at the provider. The highest role counts. Without one of these groups nobody gets in.' : undefined}>
+          <Field key={r} label={`Groups with the role ${r}`} hint={r === 'viewer' ? 'Comma separated. The highest role counts. Without one of these groups nobody gets in.' : undefined}>
             <ListInput value={config.roles[r] ?? []} onChange={(groups) => set({ roles: { ...config.roles, [r]: groups } })} />
           </Field>
         ))}
@@ -79,7 +80,7 @@ function Editor({ status, onClose, onSaved }: { status: OidcStatus; onClose: () 
           <div className="form">
             <Field label="Claim with the groups" hint="A dot reaches into objects, e.g. realm_access.roles."><input className="mono" value={config.groups_claim} onChange={(e) => set({ groups_claim: e.target.value })} /></Field>
             <Field label="Scopes"><ListInput className="mono" value={config.scopes} onChange={(scopes) => set({ scopes })} /></Field>
-            <Field label="Session length in hours" hint="1 to 12. A group taken away at the provider counts at the next login, at the latest after this time."><input type="number" min={1} max={12} value={config.session_hours} onChange={(e) => set({ session_hours: Number(e.target.value) })} /></Field>
+            <Field label="Session length in hours" hint="1 to 12. A group taken away at the provider counts after this time at the latest."><input type="number" min={1} max={12} value={config.session_hours} onChange={(e) => set({ session_hours: Number(e.target.value) })} /></Field>
             <Field label="CA certificate (PEM)" hint="Only when the provider's certificate comes from a private CA."><textarea className="mono" rows={4} value={config.ca ?? ''} onChange={(e) => set({ ca: e.target.value || null })} /></Field>
           </div>
         </details>

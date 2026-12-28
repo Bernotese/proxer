@@ -78,7 +78,7 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
               {keys.map((key) => <a key={key} className="chip" href={`#/modules/${baseId(key)}`}>{moduleLabel(key, catalog.find((x) => x.id === baseId(key))?.name)}</a>)}
             </div>
           ))}
-          <div className="muted small">These run on this machine because an app brings them. Their values are set on the app, not here; the same module ticked below as well runs with the values below (a copy only when it has the same name).</div>
+          <div className="muted small">Set on the app, not here. A module you also tick below runs with the values below.</div>
         </div>
       )}
       {Object.entries(byCategory).map(([cat, mods]) => (
@@ -126,7 +126,7 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
                       {removable && (
                         <div className="row gap center">
                           <button className="danger small" disabled={dirty} title={dirty ? 'Save or discard your changes first' : undefined} onClick={() => takeOff(mod, s)}>Remove from the machine…</button>
-                          <span className="muted small">Only unticking it leaves what it set up in place.</span>
+                          <span className="muted small">Unticking alone leaves what it set up in place.</span>
                         </div>
                       )}
                     </div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
 import { copyText } from '../copy'
+import DocsLink from '../components/DocsLink'
 import { Badge, Card, CodeBlock, ErrorBox, Field, Led, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
 import { machineHref } from '../machines'
@@ -46,7 +47,7 @@ function Network({ problem, command }: { problem: string; command: string | null
     <div className="stack tight host-command">
       <p className="status-line warn-text"><Led tone="warn" />No test can run yet: {problem}</p>
       {command && <>
-        <p className="muted small">The copy of a machine needs a network that leads nowhere. Run this once as root in the shell of the Proxmox host. It adds the bridge <code>vmbrtest</code> without a port and without an address, and gives Proxer’s container a card on it.</p>
+        <p className="muted small">Run this once as root on the Proxmox host. It adds the isolated bridge <code>vmbrtest</code> and gives Proxer’s container a card on it.</p>
         <div className="row gap center wrap"><button type="button" className="small" onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={13} />{copied ? 'Copied' : 'Copy the command'}</button></div>
         <details><summary className="small">Show the command</summary><CodeBlock code={command} /></details>
       </>}
@@ -74,7 +75,7 @@ export function RestoreTestsCard({ data, limited, onTest }: { data: RestoreTestL
   const rows = all ? data.tests : data.tests.slice(0, 6)
   return (
     <Card title="Restore tests" actions={onTest && !data.network && <button type="button" onClick={onTest}>Test a backup…</button>}>
-      <p className="muted small">A test restores the newest backup as a copy without a network, starts it, checks it, writes a report and deletes the copy. The machine itself keeps running.</p>
+      <p className="muted small">Restores a backup as an isolated copy, checks it and deletes it. The machine keeps running. <DocsLink to="restoreTests" /></p>
       {data.network && <Network problem={data.network} command={data.command} />}
       {!limited && <Schedule />}
       {rows.length > 0 && (

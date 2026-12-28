@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Badge, Card, ErrorBox, Field, ListInput, ReadOnlyNote, textToList } from '../components/ui'
 import { ICON_NAMES, Icon, categoryLook, stepLook } from '../components/icons'
 import { go, useDirtyGuard } from '../router'
@@ -157,7 +158,8 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
         <div>
           <a className="muted small" href={id ? `#/modules/${encodeURIComponent(id)}` : '#/modules'}>← {id ? draft.name : 'Modules'}</a>
           <h1>{isNew ? (from ? 'Duplicate module' : 'New module') : `Edit ${draft.name}`}</h1>
-          {!isNew && fromHub && <p className="muted small">This module is from the hub. Saving a change marks it as modified: an update from the hub then asks whether to take the new version or keep yours.</p>}
+          {!isNew && fromHub ? <p className="muted small">From the hub. Once you change it, an update asks which version to keep. <DocsLink to="writeModule" /></p>
+            : <p className="muted small">Steps that set up software on a machine. <DocsLink to="writeModule" /></p>}
         </div>
         <div className="row gap center">
           {validating ? <Badge>checking…</Badge> : check && (errors.length === 0 ? <Badge tone="ok">✓ valid</Badge> : <Badge tone="bad">{errors.length} problem{errors.length === 1 ? '' : 's'}</Badge>)}
@@ -189,7 +191,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
               <Field label="Description" hint="One line about what it does">
                 <input value={draft.description} onChange={(e) => set({ description: e.target.value })} />
               </Field>
-              <Field label="Notes" hint="Longer explanation for the module page. Blank lines start a new paragraph.">
+              <Field label="Notes" hint="For the module page. Blank lines start a new paragraph.">
                 <textarea rows={4} className="prose" value={draft.notes} onChange={(e) => set({ notes: e.target.value })} />
               </Field>
               <div className="row gap">
@@ -216,7 +218,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
                   {OSES.map((o) => <label key={o} className="check"><input type="checkbox" checked={draft.os.includes(o)} onChange={(e) => set({ os: e.target.checked ? [...draft.os, o] : draft.os.filter((x) => x !== o) })} /> {o}</label>)}
                 </div>
               </Field>
-              <Field label="Several copies on one machine" hint="The text input that tells the copies apart, for example the name of a stack. Every file and service of the module must carry it.">
+              <Field label="Several copies on one machine" hint="The input that tells the copies apart. Every file and service must carry it.">
                 <select value={draft.instances} onChange={(e) => set({ instances: e.target.value })}>
                   <option value="">No, one per machine</option>
                   {draft.inputs.filter(([k, i]) => i.type === 'string' || k === draft.instances).map(([k, i]) => <option key={k} value={k}>Told apart by {i.label || k}</option>)}
@@ -225,7 +227,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
               <Field label="Needs" hint="Modules that must be on the same machine; they run first">
                 <ModulePicker mods={others} value={draft.requires} onChange={(requires) => set({ requires, conflicts: draft.conflicts.filter((c) => !requires.includes(c)) })} />
               </Field>
-              <Field label="Conflicts with" hint="Modules that must not be on the same machine (e.g. two web servers on port 80)">
+              <Field label="Conflicts with" hint="Modules that must not be on the same machine">
                 <ModulePicker mods={others} value={draft.conflicts} onChange={(conflicts) => set({ conflicts, requires: draft.requires.filter((c) => !conflicts.includes(c)) })} tone="conflict" />
               </Field>
               <Field label="Ports" hint="Informational: what the module opens on the machine">
@@ -249,7 +251,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
 
           {tab === 'steps' && (
             <div className="stack tight">
-              <p className="muted small">Steps run top to bottom. Every value can use Jinja: <code>{'{{ inputs.port }}'}</code>, <code>{'{{ facts.codename }}'}</code>, <code>{'{{ vm.name }}'}</code>. Quote shell values with <code>{'| quote'}</code>.</p>
+              <p className="muted small">Values can use <code>{'{{ inputs.port }}'}</code>. Quote shell values with <code>{'| quote'}</code>. <DocsLink to="moduleYaml" /></p>
               <StepList steps={draft.steps} types={types} handlers={handlerNames} open={openStep} onOpen={setOpenStep} onChange={(steps) => set({ steps })} />
               {!draft.steps.length && <p className="muted">No steps yet. Pick a step type below.</p>}
               <StepPalette types={types} onAdd={(kind) => { set({ steps: [...draft.steps, { [kind]: {} }] }); setOpenStep(draft.steps.length) }} />
@@ -258,7 +260,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
 
           {tab === 'handlers' && (
             <div className="stack tight">
-              <p className="muted small">A handler is one step that runs once at the end of the module, only when a step that notifies it changed something. Typical: reload a service after its config file changed.</p>
+              <p className="muted small">Runs once at the end, only when a step that notifies it changed something. <DocsLink to="moduleHandlers" /></p>
               {draft.handlers.map(([name, raw], i) => (
                 <div key={i} className="handler-box">
                   <div className="row gap center">
@@ -285,7 +287,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
 
           {tab === 'checks' && (
             <div className="stack tight">
-              <p className="muted small">A service check asks whether the service really answers. It runs on the machine at the end of a run (a check that fails fails the run) and then every few minutes. It changes nothing and cannot use secrets.</p>
+              <p className="muted small">Asked after a run and then every few minutes. A check that fails fails the run. It cannot use secrets. <DocsLink to="moduleChecks" /></p>
               {draft.checks.map((raw, i) => (
                 <CheckRow key={i} raw={raw} onChange={(c) => set({ checks: draft.checks.map((x, j) => (j === i ? c : x)) })}
                   onRemove={() => set({ checks: draft.checks.filter((_, j) => j !== i) })} />
@@ -296,7 +298,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
 
           {tab === 'remove' && (
             <div className="stack tight">
-              <p className="muted small">The steps that take the module off a machine again; afterwards it also leaves the machine's spec. Undo what the steps set up, in reverse. Keep the user's data and say in the notes where it stays. Without steps here Proxer cannot remove the module from a machine.</p>
+              <p className="muted small">Undo what the steps set up, in reverse, and keep the user's data. Without steps here Proxer cannot take the module off a machine. <DocsLink to="moduleRemoval" /></p>
               <StepList steps={draft.remove} types={types} handlers={handlerNames} open={openStep} onOpen={setOpenStep} onChange={(remove) => set({ remove })} />
               <StepPalette types={types} onAdd={(kind) => { set({ remove: [...draft.remove, { [kind]: {} }] }); setOpenStep(draft.remove.length) }} />
             </div>
@@ -308,7 +310,7 @@ function ModuleEditorForm({ id, from }: { id?: string; from?: string }) {
                 <button className="link small" onClick={() => setTemplates({ ...templates, ...Object.fromEntries(missingTemplates.map((t) => [t, '# Managed by Proxer\n'])) })}> Create them</button></div>}
               <FileSet title="templates/" hint="Jinja2 templates for template steps, rendered with inputs, vm and facts." files={templates} onChange={setTemplates} placeholder="site.conf.j2" />
               <FileSet title="files/" hint="Static files for file steps with src (text files only here)." files={files} onChange={setFiles} placeholder="logo.txt" />
-              {kept.length > 0 && <p className="muted small">Kept as they are (binary, larger than 256 KiB or in a subfolder; change them in the workspace with git): {kept.map((f) => <code key={f}>{f}</code>).reduce<ReactNode[]>((a, x, i) => (i ? [...a, ' ', x] : [x]), [])}{from ? '. A duplicate does not copy them.' : ''}</p>}
+              {kept.length > 0 && <p className="muted small">Kept as they are, change them with git: {kept.map((f) => <code key={f}>{f}</code>).reduce<ReactNode[]>((a, x, i) => (i ? [...a, ' ', x] : [x]), [])}{from ? '. A duplicate does not copy them.' : ''}</p>}
             </div>
           )}
 
@@ -395,7 +397,7 @@ function InputsEditor({ inputs, onChange }: { inputs: [string, ModuleInput][]; o
   const upd = (i: number, k: string, spec: ModuleInput) => onChange(inputs.map((x, j) => (j === i ? [k, spec] : x)))
   return (
     <div className="stack tight">
-      <p className="muted small">Inputs are the settings a machine fills in for this module. Use them in steps as <code>{'{{ inputs.<key> }}'}</code>. Secrets are stored outside git.</p>
+      <p className="muted small">What a machine fills in, used in steps as <code>{'{{ inputs.<key> }}'}</code>. <DocsLink to="moduleInputs" /></p>
       {inputs.map(([key, spec], i) => (
         <div key={i} className={open === i ? 'step-card open' : 'step-card'}>
           <div className="step-head" onClick={() => setOpen(open === i ? null : i)}>

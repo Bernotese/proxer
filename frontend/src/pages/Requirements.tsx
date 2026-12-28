@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { FeatureFacts } from '../components/GoodToKnow'
 import { Card, ErrorBox, Led, PageSkeleton, type Tone } from '../components/ui'
 import { missing, useNeeds } from '../needs'
@@ -32,7 +33,7 @@ export default function Requirements() {
       <header className="page-head">
         <div>
           <h1>Requirements</h1>
-          <p>What each function needs and what is still missing.{!limited && <> Proxer itself: <a href="#/settings/ready">Ready to roll out?</a></>}</p>
+          <p>What each function needs and what is still missing.{!limited && <> Proxer itself: <a href="#/settings/ready">Ready to roll out?</a></>} <DocsLink to="requirements" /></p>
         </div>
         <button disabled={busy} onClick={again}>{busy ? 'Checking…' : 'Check again'}</button>
       </header>

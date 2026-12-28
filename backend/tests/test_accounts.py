@@ -197,3 +197,36 @@ def test_cli_user(env, monkeypatch):  # noqa: F811
     assert cli.main(["passwd", "--user", "dana", "--stdin"]) == 0
     assert env.main.auth.check_password("dana other pw", "dana")
     assert cli.main(["user", "remove", "dana"]) == 0 and env.main.auth.role("dana") is None
+
+
+def test_what_still_names_an_environment(env):  # noqa: F811
+    """Before an empty environment is removed: the machines, jobs and modules that would generate a secret there."""
+    c = env
+    c.post("/api/secret-envs", json={"id": "apps", "name": "Apps"})
+    c.post("/api/secret-envs", json={"id": "spare", "name": "Spare"})
+    assert c.get("/api/secret-envs/apps/uses").json() == {"uses": []}
+    assert c.get("/api/secret-envs/nope/uses").status_code == 404
+    body = ("id: ctr\nname: Container\ninputs:\n  env: {type: text, label: Environment}\n"
+            "steps:\n  - file: {dest: /etc/ctr.env, mode: '0600', content: '{{ inputs.env }}'}\n")
+    assert c.put("/api/modules/ctr", json={"yaml": body}).status_code == 200
+    made = ("id: maker\nname: Maker\nsteps:\n  - file: {dest: /etc/maker, mode: '0600', "
+            "content: \"{{ secret('apps/maker', generate=true, env='apps') }}\"}\n")
+    assert c.put("/api/modules/maker", json={"yaml": made}).status_code == 200
+    vm = {"name": "app01", "network": {"mode": "static", "address": "10.0.0.5/24", "gateway": "10.0.0.1"},
+          "modules": [{"id": "ctr", "inputs": {"env": "PW=${secret:apps/root|generate,length=28,env=apps}\n"}}]}
+    assert c.put("/api/vms/app01", json=vm).status_code == 200
+    other = {**vm, "name": "app02", "network": {**vm["network"], "address": "10.0.0.6/24"},
+             "modules": [{"id": "ctr", "inputs": {"env": "PW=${secret:apps/x|generate}\n"}}]}
+    assert c.put("/api/vms/app02", json=other).status_code == 200  # no environment named: the default one
+    job = {"id": "seed", "name": "Seed", "stages": [{"name": "s", "steps": [
+        {"name": "seed", "action": "configure", "hosts": {"names": ["app02"]}, "modules": [
+            {"id": "ctr", "inputs": {"env": "T=${secret:apps/t|generate,kind=token,env=apps}"}}]}]}]}
+    assert c.put("/api/job-defs/seed", json=job).status_code == 200
+    uses = c.get("/api/secret-envs/apps/uses").json()["uses"]
+    assert uses == [{"kind": "vm", "id": "app01"}, {"kind": "job", "id": "seed"}, {"kind": "module", "id": "maker"}]
+    assert c.get("/api/secret-envs/spare/uses").json() == {"uses": []}
+    # it says nothing a non-admin may not see, and it stops nothing
+    c.post("/api/users", json={"name": "alice", "password": "alice-password", "role": "operator"})
+    with _login(c, "alice", "alice-password") as alice:
+        assert alice.get("/api/secret-envs/apps/uses").status_code == 403
+    assert c.delete("/api/secret-envs/apps").status_code == 200

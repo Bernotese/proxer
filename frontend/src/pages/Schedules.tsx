@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import DocsLink from '../components/DocsLink'
 import { Badge, Card, ErrorBox } from '../components/ui'
 import { Icon } from '../components/icons'
 import { go } from '../router'
@@ -30,7 +31,7 @@ export default function Schedules() {
       <header className="page-head">
         <div>
           <h1>Schedules</h1>
-          <p className="muted">When runs start by themselves, next one first. Set in the <a href="#/jobs">job</a>, the <a href="#/images">image</a> or under <a href="#/checks">Checks</a>.</p>
+          <p className="muted">When runs start by themselves, next one first. <DocsLink to="schedules" /></p>
         </div>
         {canWrite && <button className="primary" onClick={() => go('/jobs/new')}><Icon name="plus" />New job</button>}
       </header>

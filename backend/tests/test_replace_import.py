@@ -643,6 +643,29 @@ def test_block_rule_keeps_the_vm_before_it_is_stopped(pve, client, case):
     assert "scsi10" in pve.vms[100]["config"]
 
 
+def test_a_machine_has_a_rule_of_its_own(pve, client):
+    """VM.replace_backup holds instead of the setting, in the plan and right before the VM is stopped."""
+    new = replace_plan(client, pve, Settings()).model_copy(update={"replace_backup": "block"})
+    pve.storage_content["pbs"] = []
+    assert backup_of_plan(client, Settings(), new)["rule"] == "block"
+    ok, r, _ = apply(client, [new], Settings(), allow_replace=True)  # the setting only warns
+    assert not ok and any("not replacing: no current backup of VM 100" in line and "the rule of this machine" in line
+                          for line in r.lines), r.lines
+    assert not any(pve.paths(m) for m in WRITES) and pve.vms[100]["status"] == "running"
+    # the other way round: the setting blocks, this machine is let through, and one is not asked at all
+    strict = Settings(replace_backup="block")
+    assert backup_of_plan(client, strict, new.model_copy(update={"replace_backup": None}))["rule"] == "block"
+    pve.calls.clear()
+    assert backup_of_plan(client, strict, new.model_copy(update={"replace_backup": "off"})) is None
+    assert not [p for p in pve.paths("GET") if "/storage" in p]
+    ok, r, _ = apply(client, [new.model_copy(update={"replace_backup": "warn"})], strict, allow_replace=True)
+    assert ok and pve.data_for("DELETE", r"/qemu/100$"), r.lines
+    assert any(line.startswith("! web01: last backup of VM 100") for line in r.lines)
+    with pytest.raises(ValueError):
+        VM(name="x", image=IMG, replace_backup="sometimes")
+    assert "replace_backup" not in VM(name="x", image=IMG).model_dump(exclude_none=True)
+
+
 def test_block_rule_lets_a_current_backup_through_and_warn_only_says_it(pve, client):
     s = Settings(replace_backup="block")
     new = replace_plan(client, pve, s)

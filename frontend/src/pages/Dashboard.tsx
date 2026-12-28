@@ -147,7 +147,7 @@ export default function Dashboard() {
         <section className="card stack-gap" aria-label="Getting started">
           <div className="empty">
             <h2>Create the first machine</h2>
-            <p className="muted">Build an OS image, then create the first machine. A server that already runs is added as hardware. <a href="#/requirements">Requirements</a> shows what each function needs and what is not set up yet.</p>
+            <p className="muted">A server that already runs is added as hardware. <a href="#/requirements">Requirements</a> shows what is not set up yet.</p>
             <FirstSteps hardware steps />
           </div>
         </section>

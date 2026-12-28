@@ -558,11 +558,11 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
                                     note=f"it runs on {p.node}, the spec says {node}. If Proxmox moved it, "
                                          f"adopt the node (Drift page). Rolling this out builds the machine "
                                          f"again on {node}; data on its disk is lost",
-                                    loses=lost_disks(p.config), backup=backup_of(client, s, p.node, vmid)))
+                                    loses=lost_disks(p.config), backup=backup_of(client, s, p.node, vmid, vm)))
             continue
         p.actual = actual_state(p.config, p.status, vm.is_container)
         replace = replace_changes(vm, vmid, p.config)
-        proof = backup_of(client, s, p.node, vmid) if replace else None
+        proof = backup_of(client, s, p.node, vmid, vm) if replace else None
         for ch in replace:
             ch.loses = lost_disks(p.config)
             ch.backup = proof
@@ -621,11 +621,18 @@ def needed_tags(vm: VM) -> str:
     return f"{MANAGED_TAG}' and '{ct.CONTAINER_TAG}" if vm.is_container else MANAGED_TAG
 
 
-def backup_of(client: ProxmoxClient, s: Settings, node: str, vmid: int) -> dict | None:
-    """last_backup() for a VM that would be replaced; None when the check is switched off."""
-    if s.replace_backup == "off":
+def backup_rule(s: Settings, vm: VM | None = None) -> str:
+    """off | warn | block: the machine's own rule (VM.replace_backup), else the setting."""
+    return (vm.replace_backup if vm else None) or s.replace_backup
+
+
+def backup_of(client: ProxmoxClient, s: Settings, node: str, vmid: int, vm: VM | None = None) -> dict | None:
+    """last_backup() for a VM that would be replaced, with the ``rule`` that holds for it (backup_rule()); None when
+    the check is switched off. ``vm``: the machine in the spec, None for one that is no longer in it."""
+    rule = backup_rule(s, vm)
+    if rule == "off":
         return None
-    return last_backup(client, node, vmid, s.replace_backup_max_age_hours)
+    return {**last_backup(client, node, vmid, s.replace_backup_max_age_hours), "rule": rule}
 
 
 def replace_changes(vm: VM, vmid: int, config: dict) -> list[Change]:
@@ -999,10 +1006,11 @@ class VMApplier:
             if nodes and target not in nodes:
                 raise EngineError(f"not replacing: node {target} does not exist; the old VM is kept")
             # Asked again here, not taken from the plan: the last thing before the VM is stopped.
-            proof = backup_of(self.c, self.s, vp.node, vp.vmid or 0)
-            if proof and proof["state"] != "current" and self.s.replace_backup == "block":
+            proof = backup_of(self.c, self.s, vp.node, vp.vmid or 0, vm)
+            if proof and proof["state"] != "current" and proof["rule"] == "block":
+                where = "of this machine" if vm.replace_backup else "in Settings"
                 raise EngineError(f"not replacing: no current backup of VM {vp.vmid} (last backup: {proof['text']}); "
-                                  f"the old VM is kept. Back it up first, or change the rule in Settings "
+                                  f"the old VM is kept. Back it up first, or change the rule {where} "
                                   f"(replace_backup)")
             if proof:
                 self.r.log(f"{'…' if proof['state'] == 'current' else '!'} {vm.name}: last backup of VM "

@@ -145,7 +145,7 @@ export default function WhatRuns() {
       <header className="page-head">
         <div>
           <h1>What runs where</h1>
-          <p>What is set for each machine, and where it is written down. Whether it is so already is on the page of each part.</p>
+          <p>What is set for each machine, whether rolled out or not.</p>
         </div>
       </header>
       <ErrorBox error={error} />

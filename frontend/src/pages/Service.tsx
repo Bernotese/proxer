@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ask } from '../components/Confirm'
+import DocsLink from '../components/DocsLink'
 import { api } from '../api'
 import { Icon } from '../components/icons'
 import { Badge, Card, ErrorBox, Field, FormArea, Led, Modal, PageSkeleton } from '../components/ui'
@@ -57,7 +58,7 @@ export default function Service() {
     <>
       <header className="page-head">
         <div><h1>Proxer service</h1>
-          <p>How the service in this container runs: <code>{c.file}</code>. It is not in git and only counts here. What Proxer does with your machines is under <a href="#/settings">Settings</a>.</p></div>
+          <p>How the service in this container runs. Stored in <code>{c.file}</code>, not in git. <DocsLink to="service" /></p></div>
         <button className="primary" disabled={busy || !dirty || !c.writable} onClick={save}>{busy ? 'Saving…' : saved && !dirty ? <><Icon name="check" />Saved</> : 'Save'}</button>
       </header>
       <ErrorBox error={error} />
@@ -66,7 +67,7 @@ export default function Service() {
         <RestartCard c={c} dirty={dirty} onBack={load} />
         <Card id="s-config" title="Configuration">
           <FormArea readOnly={!c.writable}><div className="form">
-            <Field label={LABEL[PROXIES]} hint="Addresses or networks, separated by commas. Only they may tell Proxer who is really calling. Name your proxy here when Proxer is behind one.">
+            <Field label={LABEL[PROXIES]} hint="Your reverse proxy: addresses or networks, separated by commas. Only they may say who is really calling.">
               <input value={proxies.value} spellCheck={false} placeholder={entry(PROXIES)?.default} onChange={(e) => proxies.set(e.target.value)} />
             </Field>
             <EntryNote e={entry(PROXIES)} />
@@ -81,7 +82,7 @@ export default function Service() {
             <p className="muted small own-note">How much is logged is a setting of the workspace: <a href="#/settings/proxer">Log level</a>.</p>
             <div className="field">
               <span className="field-label">Author of Proxer's own commits</span>
-              <span className="field-hint">For commits in the workspace that nobody in particular made. A change by an account carries the name of that account. Counts at once.</span>
+              <span className="field-hint">For commits nobody in particular made. Counts at once.</span>
               <div className="row gap own-pair">
                 <Field label={LABEL[NAME]}><input value={name.value} maxLength={60} onChange={(e) => name.set(e.target.value)} /></Field>
                 <Field label={LABEL[EMAIL]}><input value={email.value} spellCheck={false} onChange={(e) => email.set(e.target.value)} /></Field>
@@ -218,7 +219,7 @@ function ReplaceCertificate({ onClose, onSaved }: { onClose: () => void; onSaved
   return (
     <Modal title="Replace the certificate" onClose={onClose}>
       <div className="form">
-        <p className="muted small">Proxer checks that both belong together before anything is saved, and keeps the present certificate. If it cannot start with the new one, it takes the present one again.</p>
+        <p className="muted small">If Proxer cannot start with the new one, it takes the present one again.</p>
         <Field label="Certificate (PEM), with its intermediate certificates">
           <textarea rows={3} className="mono" spellCheck={false} value={cert} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => edit(setCert)(e.target.value)} />
         </Field>

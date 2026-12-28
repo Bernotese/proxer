@@ -75,7 +75,7 @@ export function NfsFields({ s, isNew = true, vms, paths, set }: { s: NasNfsSpec;
         <Field label="Other clients" hint="Addresses or host names, one per line."><ListInput className="mono" value={s.clients} placeholder="192.168.1.50" onChange={(clients) => set({ clients })} /></Field>
       </div>
     </>}
-    <Field label="Rights of the clients" hint={{ squash: 'Users keep their numeric ids; root of a client becomes nobody.', root: 'Root of a client is root on the share. Containers and backups often need it; only for clients you trust.', all: 'Whoever writes, the files belong to this user of the NAS.' }[s.access]}>
+    <Field label="Rights of the clients" hint={{ squash: 'Users keep their numeric ids; root of a client becomes nobody.', root: 'Root of a client is root on the share: only for clients you trust.', all: 'Whoever writes, the files belong to this user of the NAS.' }[s.access]}>
       <select value={s.access} onChange={(e) => set({ access: e.target.value as NasNfsSpec['access'], ...(e.target.value !== 'all' && { map_user: null, map_group: null }) })}>
         <option value="squash">Normal (root has no special rights)</option><option value="root">Root stays root</option><option value="all">Everyone acts as one user</option>
       </select>
@@ -108,6 +108,6 @@ export function SmbFields({ s, fixed = false, paths, set }: { s: NasSmbSpec; fix
       <label className="check"><input type="checkbox" checked={s.browsable} onChange={(e) => set({ browsable: e.target.checked })} /> Listed when people browse the NAS</label>
       <label className="check"><input type="checkbox" checked={s.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled</label>
     </div>
-    <p className="muted small">Who may open it: the users and permissions on the NAS. Set them in the TrueNAS web interface.</p>
+    <p className="muted small">Who may open it is set in the TrueNAS web interface.</p>
   </>
 }

@@ -181,18 +181,21 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/answers.ts         The last answers of the lists: `seen(url)` is what a page starts with, forgotten with every write
   src/motion.ts          The sliding marker of tabs and side bar, the fade of a new page
   src/router.ts          Tiny hash router (no react-router), useDirtyGuard for unsaved changes
+  src/docTargets.json    Every page of the documentation the UI links to; docs.ts reads it, components/DocsLink.tsx is the link.
+                         A text that explains belongs there, not on the page (docs/ui-design.md, "Texts and the documentation")
   src/hub.ts             Hub helpers (state of a module, version compare, useHub); the hub UI is pages/Hub.tsx
                          (catalog view, preview/update/remove/upload dialogs) and components/Setup.tsx (first login)
   src/jobActions.json    The actions of a job step in groups, one line each; src/jobTemplates.json: the templates of "New job"
                          (backend/tests/test_job_templates.py saves each through the API). A new action = a line in the first
   src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
   src/runs.ts            useActiveRuns(): the runs in the side bar, from every answer of the list of runs whoever asked
+  src/labmap.ts          The page Map without its looks: what stands where, needs and needed by, what to look at first, the lines
   src/proxerUpdate.ts    The newer release of Proxer for the line in the side bar (admins)
   src/reconnect.ts       For what restarts Proxer while its page is open: keep asking, notice the new process
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
-  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, VmList (`#/machines`: VMs, containers and hosts), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, VmList (`#/machines`: VMs, containers and hosts), LabMap (`#/map`), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Deletions, Drift, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= External services) + PickService + IntegrationEditor, Variables, CodeBrowser,
                          HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login
@@ -239,6 +242,7 @@ npm run lint                           # oxlint
 npx tsc -b                             # type check
 npm test                               # Vitest (src/**/*.test.ts(x), happy-dom); npx vitest = watch mode
 npm run build                          # tsc + vite build into backend/proxer/static
+npm run docs:check                     # do the linked pages of the documentation exist (network, or a path to its dist)
 
 # dev servers (repo root)
 make passwd                            # admin password for the dev backend (./dev-config)

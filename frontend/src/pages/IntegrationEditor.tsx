@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ask } from '../components/Confirm'
+import DocsLink from '../components/DocsLink'
 import { api } from '../api'
 import { Card, ErrorBox, Field, FormArea, Led, ReadOnlyNote } from '../components/ui'
 import { HostPicker } from '../components/HostPicker'
@@ -150,7 +151,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
                   </Field>
                   <Field label="Name"><input value={draft.name} placeholder={isWatched ? 'Photos on the NAS' : type?.label} onChange={(e) => set({ name: e.target.value })} /></Field>
                 </div>
-                {isWatched ? <WatchedAddress draft={draft} set={set} /> : <Field label="Endpoint" hint="The address of the application’s API or web interface, http or https. Proxer never follows a redirect to somewhere else.">
+                {isWatched ? <WatchedAddress draft={draft} set={set} /> : <Field label="Endpoint" hint="Its API or web interface, http or https. Redirects are not followed.">
                   <input className="mono" value={draft.endpoint} placeholder={type?.default_endpoint || 'https://dns.lab.example'} onChange={(e) => set({ endpoint: e.target.value.trim() })} />
                 </Field>}
                 <label className="check"><input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled ({isWatched ? 'Proxer asks it every few minutes' : 'runs use this connection'})</label>
@@ -162,7 +163,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
                 {type?.needs_username && (
                   <Field label={isProxy ? 'User name (e-mail address)' : 'User name'}><input value={draft.credentials.username ?? ''} autoComplete="off" onChange={(e) => set({ credentials: { ...draft.credentials, username: e.target.value || null } })} /></Field>
                 )}
-                <Field label="Secret" hint={type?.credentials_help || 'The name of the secret-store entry that holds the token, key or password. The value never leaves the secret store.'}>
+                <Field label="Secret" hint={type?.credentials_help || 'The entry in the secret store with the token, key or password.'}>
                   <span className="row gap center">
                     <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder={isProxy ? 'npm/password' : isNas ? 'truenas/api-key' : isBackup ? 'pbs/proxer' : 'dns/token'} onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
                     <SecretRefButton plain onInsert={(name) => set({ credentials: { ...draft.credentials, secret: name } })} />
@@ -173,7 +174,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
                 {draft.endpoint.toLowerCase().startsWith('https://') && <>
                   <label className="check"><input type="checkbox" checked={draft.tls.verify} onChange={(e) => set({ tls: { ...draft.tls, verify: e.target.checked } })} /> Verify the TLS certificate</label>
                   {!draft.tls.verify && <p className="warn-text small">Without verification anyone on the network path can pose as this application{isWatched ? '' : ' and read the credentials'}. Better: paste the CA below.</p>}
-                  <Field label="CA certificate (PEM, optional)" hint="For a self-signed or private certificate: the certificate of the CA that signed it (or the certificate itself).">
+                  <Field label="CA certificate (PEM, optional)" hint="For a private CA or a self-signed certificate: paste it here.">
                     <textarea className="mono" rows={3} spellCheck={false} value={draft.tls.ca ?? ''} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => set({ tls: { ...draft.tls, ca: e.target.value || null } })} />
                   </Field>
                 </>}
@@ -199,7 +200,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
             <div className="stack">
               <Card title="Zone">
                 <div className="form">
-                  <Field label="Zone" hint="The domain Proxer manages records in. Records outside it are never read or touched.">
+                  <Field label="Zone" hint="The domain Proxer manages records in, and no other.">
                     <input className="mono" value={cfg.zone ?? ''} placeholder="lab.example" onChange={(e) => setCfg({ zone: e.target.value.trim().toLowerCase() })} />
                   </Field>
                   <Extras type={type} config={draft.config} onChange={setCfg} skip={DNS_KEYS} />
@@ -219,14 +220,14 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
                   {cfg.machines?.enabled && <>
                     <HostPicker scope={cfg.machines.hosts ?? ALL} vms={vms} onChange={(hosts) => setCfg({ machines: { ...cfg.machines, hosts } })} />
                     <div className="row gap">
-                      <Field label="Name pattern" hint={`{name} is the machine’s name, {zone} the zone: web01 becomes ${(cfg.machines.pattern || '{name}.{zone}').replace('{name}', 'web01').replace('{zone}', cfg.zone || 'zone')}. Further names per machine: its “Further DNS names”.`}>
+                      <Field label="Name pattern" hint={`web01 becomes ${(cfg.machines.pattern || '{name}.{zone}').replace('{name}', 'web01').replace('{zone}', cfg.zone || 'zone')}.`}>
                         <input className="mono" value={cfg.machines.pattern ?? ''} onChange={(e) => setCfg({ machines: { ...cfg.machines, pattern: e.target.value.trim() } })} />
                       </Field>
                       <Field label="TTL (s)" hint="Empty = the server’s default">
                         <input className="num" type="number" min={1} value={cfg.machines.ttl ?? ''} onChange={(e) => setCfg({ machines: { ...cfg.machines, ttl: e.target.value ? Number(e.target.value) : null } })} />
                       </Field>
                     </div>
-                    <p className="muted small">The address is the first network card’s static address, else the address Proxer last saw; for a physical host it is the host’s own address when that is an IP. A machine without a known address gets no record; the check says so.</p>
+                    <p className="muted small">A machine without a known address gets no record; the check says so. <DocsLink to="dnsMachines" /></p>
                   </>}
                 </div>
               </Card>
@@ -275,10 +276,10 @@ function WatchedAddress({ draft, set }: { draft: Integration; set: (patch: Parti
           <Field label="Port" hint="2049 NFS, 445 SMB, 22 SSH"><input className="mono" inputMode="numeric" value={port} placeholder="2049" onChange={(e) => tcp(host, e.target.value)} /></Field>
         </div>
       ) : <>
-        <Field label="Web address" hint="With a path, if you like. Proxer never follows a redirect; it counts as an answer.">
+        <Field label="Web address" hint="With a path, if you like. A redirect counts as an answer.">
           <input className="mono" value={draft.endpoint} placeholder="https://photos.lab.example" onChange={(e) => web(e.target.value.trim())} />
         </Field>
-        <Field label="Expected HTTP status" hint="Empty = any from 200 to 399. For a page behind a login often 401.">
+        <Field label="Expected HTTP status" hint="Empty = any from 200 to 399. Behind a login often 401.">
           <input className="num" type="number" min={100} max={599} value={status ?? ''} onChange={(e) => set({ config: e.target.value ? { status: Number(e.target.value) } : {} })} />
         </Field>
       </>}

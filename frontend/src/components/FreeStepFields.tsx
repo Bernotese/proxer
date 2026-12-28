@@ -64,7 +64,7 @@ export function CommandFields({ o, params, onChange }: { o: CommandOpts; params:
   const set = (patch: Partial<CommandOpts>) => onChange(clean({ ...o, ...patch }))
   return (
     <div className="stack tight">
-      <Field label="Commands" hint="bash, as root, on every machine of this step. The first command that fails ends them and fails the step. The output is in the log of the run">
+      <Field label="Commands" hint="bash, as root, on every machine of this step. The first command that fails fails the step">
         <textarea className="mono" rows={6} spellCheck={false} value={o.run ?? ''} placeholder={'systemctl stop myapp\nrsync -a /srv/data/ /mnt/nas/data/\nsystemctl start myapp'} onChange={(e) => set({ run: e.target.value })} />
       </Field>
       {params.length > 0 && <p className="muted small">The parameters of this job are variables in it: {params.map((p, i) => <span key={p}>{i > 0 && ', '}<code>"${p}"</code></span>)}. Keep the quotes.</p>}
@@ -83,12 +83,12 @@ export function HttpFields({ o, onChange }: { o: HttpOpts; onChange: (o: HttpOpt
   return (
     <div className="stack tight">
       <Field label="Method"><select value={method} onChange={(e) => set({ method: e.target.value === 'GET' ? undefined : e.target.value as HttpOpts['method'] })}>{METHODS.map((m) => <option key={m}>{m}</option>)}</select></Field>
-      <Field label="URL" hint={'Called by Proxer. A parameter works behind the host: /items/${name}. A URL that is a secret: ${secret:name}'}>
+      <Field label="URL" hint={'Works with ${name} behind the host, or as a whole with ${secret:name}'}>
         <input className="mono" value={o.url ?? ''} placeholder="https://example.com/hooks/done" onChange={(e) => set({ url: e.target.value.trim() })} />
       </Field>
       <Pairs label="Headers" sep=":" hint={'One per line, also with ${secret:name}'} value={o.headers} placeholder={'Authorization: Bearer ${secret:app/token}'} onChange={(headers) => set({ headers })} />
       {!['GET', 'HEAD'].includes(method) && (
-        <Field label="Body" hint={'Text or JSON, with ${name} and ${secret:name}. JSON needs the header Content-Type: application/json'}>
+        <Field label="Body" hint={'With ${name} and ${secret:name}. JSON needs the header Content-Type: application/json'}>
           <textarea className="mono" rows={4} spellCheck={false} value={o.body ?? ''} onChange={(e) => set({ body: e.target.value })} />
         </Field>
       )}

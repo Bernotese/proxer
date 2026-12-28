@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ask } from '../components/Confirm'
+import DocsLink from '../components/DocsLink'
 import NeedsModule from '../components/NeedsModule'
 import { seen } from '../answers'
 import { api } from '../api'
@@ -64,7 +65,7 @@ function List() {
       <header className="page-head">
         <div>
           <h1>Certificates</h1>
-          <p>Certificates from Let's Encrypt, proven through a <a href="#/integrations">DNS connection</a>, kept in the <a href="#/secrets">secret store</a> and renewed every night when due.</p>
+          <p>From Let's Encrypt, renewed every night when due. <DocsLink to="certificates" /></p>
         </div>
         {canWrite ? (
           <div className="row gap">
@@ -79,7 +80,7 @@ function List() {
       {rows && rows.length === 0 && (
         <Card>
           <Empty title="No certificates yet" action={canWrite ? <button className="primary" onClick={() => go('/certificates/new')}><Icon name="plus" />New certificate</button> : undefined}>
-            A certificate names its domains (wildcards work), the DNS connection that can set the challenge record, and the secret that receives the result. Start with the staging switch on: it issues untrusted test certificates without touching the real rate limits.
+            Start with the staging switch on: its test certificates do not count toward the limits of Let's Encrypt.
           </Empty>
         </Card>
       )}
@@ -204,12 +205,12 @@ function Editor({ id }: { id?: string }) {
                   <input className="mono" value={cert.id} placeholder="web" autoFocus onChange={(e) => set({ id: e.target.value.trim() })} />
                 </Field>
               )}
-              <Field label="Domains" hint={badDomains.length ? `Not a DNS name: ${badDomains.join(', ')}` : 'One per line. The first is the common name; *.example.org is a wildcard (it does not cover example.org itself, list both).'}>
+              <Field label="Domains" hint={badDomains.length ? `Not a DNS name: ${badDomains.join(', ')}` : 'One per line. *.example.org does not cover example.org itself: list both.'}>
                 <ListInput rows={3} className="mono" value={cert.domains} placeholder={'example.org\n*.example.org'} onChange={(domains) => set({ domains })} />
               </Field>
               <Field label="DNS connection" hint={conns && !txt.length
                 ? 'No connection that can set TXT records yet. Add one (e.g. Cloudflare or Technitium) under External services.'
-                : 'Sets the _acme-challenge TXT record for every name. The names must be in a zone this connection manages.'}>
+                : 'It has to manage the zone of these names.'}>
                 <select value={cert.dns} onChange={(e) => set({ dns: e.target.value })}>
                   <option value="">choose…</option>
                   {txt.map((c) => <option key={c.id} value={c.id}>{c.name || c.id}{c.label ? ` (${c.label})` : ''}</option>)}
@@ -224,12 +225,12 @@ function Editor({ id }: { id?: string }) {
             <div className="form">
               <label className="check"><input type="checkbox" checked={cert.staging && !cert.server} disabled={!!cert.server} onChange={(e) => set({ staging: e.target.checked })} /> Use Let's Encrypt staging</label>
               <p className="muted small">{cert.server
-                ? 'The certificates come from the ACME server named under Advanced; its limits and trust apply.'
+                ? 'Not used: an ACME server is named under Advanced.'
                 : cert.staging
-                ? 'Test certificates that no browser trusts, with generous limits. Switch it off once a run succeeded: the next run then issues the real certificate.'
-                : 'Real certificates. Limits: 5 per week for the same set of names, 50 per week per registered domain, 5 failed validations per name and hour.'}</p>
+                ? 'Test certificates that no browser trusts. Switch it off once a run succeeded.'
+                : 'Real certificates: at most 5 per week for the same names, 5 failed tries per hour.'}</p>
               <div className="row gap">
-                <Field label="Key type" hint="ECDSA P-256 suits everything current; RSA 2048 for old clients.">
+                <Field label="Key type" hint="RSA only for old clients.">
                   <div className="segmented">
                     {(['ecdsa', 'rsa'] as const).map((k) => <button key={k} type="button" className={cert.key_type === k ? 'active' : ''} aria-pressed={cert.key_type === k} onClick={() => set({ key_type: k })}>{k === 'ecdsa' ? 'ECDSA' : 'RSA'}</button>)}
                   </div>
@@ -245,31 +246,31 @@ function Editor({ id }: { id?: string }) {
                 </Field>
               </div>
               <div className="row gap">
-                <Field label="Renew days before expiry" hint="At most half the lifetime is used. Certbot renews earlier when the CA asks for it.">
+                <Field label="Renew days before expiry" hint="At most half the lifetime.">
                   <input type="number" min={1} max={365} value={cert.renew_days_before} onChange={(e) => set({ renew_days_before: Number(e.target.value) })} />
                 </Field>
-                <Field label="DNS wait (seconds)" hint="Minimum wait after the record is set; Proxer then checks the zone's name servers.">
+                <Field label="DNS wait (seconds)" hint="The least time after the record is set.">
                   <input type="number" min={0} max={3600} value={cert.propagation_seconds} onChange={(e) => set({ propagation_seconds: Number(e.target.value) })} />
                 </Field>
               </div>
-              <Field label="Account e-mail (optional)" hint="Sent to the CA with the account. Let's Encrypt no longer sends expiry mails.">
+              <Field label="Account e-mail (optional)" hint="For the account at the CA. It sends no expiry mails.">
                 <input type="email" value={cert.email ?? ''} placeholder={acmeEmail || 'none'} onChange={(e) => set({ email: e.target.value.trim() || null })} />
               </Field>
               <label className="check"><input type="checkbox" checked={cert.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Renew automatically (checked every night)</label>
               <details className="advanced" open={!!cert.server || !!cert.server_ca || !cert.propagation_check}>
                 <summary>Advanced</summary>
                 <div className="form">
-                  <Field label="ACME server (optional)" hint={serverError || 'Directory URL of another ACME CA (step-ca, ZeroSSL, Buypass, a test server). Empty = Let’s Encrypt.'}>
+                  <Field label="ACME server (optional)" hint={serverError || 'Directory URL of another CA, such as step-ca. Empty = Let’s Encrypt.'}>
                     <input className="mono" value={cert.server ?? ''} placeholder="https://ca.lab.example/acme/acme/directory"
                       onChange={(e) => { const server = e.target.value.trim() || null; set(server ? { server, staging: false } : { server, server_ca: null }) }} />
                   </Field>
                   {cert.server && (
-                    <Field label="CA of the ACME server (optional)" hint="PEM certificate of the CA that signed the server’s own TLS certificate. Only for a private CA; a certificate, never a key.">
+                    <Field label="CA of the ACME server (optional)" hint="PEM, only for a private CA. A certificate, never a key.">
                       <textarea className="mono" rows={4} value={cert.server_ca ?? ''} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => set({ server_ca: e.target.value || null })} />
                     </Field>
                   )}
                   <label className="check"><input type="checkbox" checked={cert.propagation_check} onChange={(e) => set({ propagation_check: e.target.checked })} /> After the DNS wait, ask the zone’s name servers until all have the record</label>
-                  <p className="muted small">Proxer only waits when the name servers cannot be found from here (an internal zone). Switch it off when they answer differently here than for the CA (split-horizon DNS).</p>
+                  <p className="muted small">Switch it off when the name servers answer differently here than for the CA (split-horizon DNS). <DocsLink to="certificateSettings" /></p>
                 </div>
               </details>
             </div>
@@ -277,7 +278,7 @@ function Editor({ id }: { id?: string }) {
           <Card title="Where it goes">
             <div className="form">
               <div className="row gap">
-                <Field label="Target secret" hint="Kind certificate: the value is the certificate, the fields private_key and chain hold the rest. Every renewal updates this entry.">
+                <Field label="Target secret" hint="Every renewal updates this entry.">
                   <input className="mono" value={cert.secret} placeholder={`certs/${cert.id || '<id>'}`} onChange={(e) => set({ secret: e.target.value.trim() })} />
                 </Field>
                 <Field label="Environment for a new entry" hint="Jobs must be allowed to use it.">
@@ -287,7 +288,7 @@ function Editor({ id }: { id?: string }) {
                   </select>
                 </Field>
               </div>
-              <Field label="After a renewal, run the job" hint="Starts only when the certificate changed, after the run that renewed it. Its run shows success or failure per machine.">
+              <Field label="After a renewal, run the job" hint="Starts only when the certificate changed.">
                 <select value={cert.deploy ?? ''} onChange={(e) => set({ deploy: e.target.value || null })}>
                   <option value="">none</option>
                   {jobs.map((j) => <option key={j.job.id} value={j.job.id}>{j.job.name || j.job.id}</option>)}
@@ -298,12 +299,11 @@ function Editor({ id }: { id?: string }) {
           </Card>
           <Card title="Use it on machines">
             <NeedsModule id="ssl">A certificate gets onto a machine through the module ssl.</NeedsModule>
-            <p className="muted small">Add the module <a href="#/modules/ssl"><code>ssl</code></a> to a machine, the baseline or a step of the job above, with these inputs:</p>
+            <p className="muted small">Add the module <a href="#/modules/ssl"><code>ssl</code></a> to a machine or a step of the job above, with these inputs: <DocsLink to="certificateOnMachine" /></p>
             <pre className="code">{`certificate: \${secret:${target}}
 private_key: \${secret:${target}#private_key}
 chain: \${secret:${target}#chain}
 reload: [nginx]`}</pre>
-            <p className="muted small">It writes the full chain and the key (0600 by default) and reloads the listed services only when a file changed.</p>
           </Card>
         </div>
       </FormArea>

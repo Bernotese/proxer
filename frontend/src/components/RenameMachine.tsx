@@ -4,6 +4,7 @@ import { machineHref } from '../machines'
 import { NAME_OK } from '../pages/machineSteps'
 import { go } from '../router'
 import type { RenameResult } from '../types'
+import DocsLink from './DocsLink'
 import { ErrorBox, Field, Modal } from './ui'
 
 /**
@@ -47,9 +48,9 @@ export default function RenameMachine({ name, kind, onClose, onRenamed }: { name
           <Field label="New name" hint={bad ? 'Lowercase letters, digits and hyphens; starts with a letter, ends with a letter or digit.' : undefined}>
             <input value={to} autoFocus disabled={busy} aria-invalid={bad} onChange={(e) => setTo(e.target.value.trim().toLowerCase())} />
           </Field>
-          <p>Its file, the jobs, apps and connections that name it, its secrets with their approvals and its machine groups change in one commit.
+          <p>Everything in Proxer that names it changes with it, in one commit.
             {kind === 'host' ? ' Then a run moves its DNS records.' : ` Then a run gives the ${kind === 'container' ? 'container' : 'VM'} the new name on Proxmox and moves its DNS records.`}</p>
-          <p className="muted small">{kind === 'host' ? 'The host name in the system itself stays as it is.' : 'The host name inside changes with the next restart.'} A program that goes by the host name, such as a backup, may start anew. If something interrupts the rename, start it again: it goes on where it stopped.</p>
+          <p className="muted small">{kind === 'host' ? 'The host name in the system itself stays as it is.' : 'The host name inside changes with the next restart.'} A program that goes by the host name, such as a backup, may start anew. If the rename is interrupted, start it again. <DocsLink to="rename" /></p>
         </div>
         <div className="row gap modal-foot" style={{ justifyContent: 'flex-end' }}>
           <button type="button" disabled={busy} onClick={close}>Cancel</button>
