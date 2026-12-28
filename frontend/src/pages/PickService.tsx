@@ -12,6 +12,7 @@ const GROUPS: [capability: string, title: string, what: string][] = [
   ['proxy', 'Reverse proxy', 'Proxer publishes your apps on it, with their certificates. Existing proxy hosts can be taken over.'],
   ['nas', 'NAS', 'See pools, disks and alerts, and share folders with your machines.'],
   ['backup', 'Backup server', 'The backups of your machines, their retention and their checks.'],
+  ['watch', 'Anything else', 'An app on the NAS, an NFS server, a printer: Proxer asks whether it answers and says when it stops. No credentials.'],
 ]
 
 /** The first step of connecting something that runs already: what is it? */

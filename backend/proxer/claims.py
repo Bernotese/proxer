@@ -160,9 +160,11 @@ def _addresses(store: Store, m: Machine) -> set[str]:
 
 
 def _relied_on(store: Store, machines: list[Machine]) -> set[str]:
-    """The machines behind the connections: name servers, the proxy, the NAS, the backup server."""
+    """The machines behind the connections: name servers, the proxy, the NAS, the backup server. What is only
+    watched (type ``web``) carries nothing."""
     addresses = {m.name: _addresses(store, m) for m in machines}
-    return {n for i in store.list_integrations() for n in _behind(i, addresses)}
+    return {n for i in store.list_integrations() if i.type != "web"
+            for n in _behind(i, addresses)}
 
 
 def _behind(i: Integration, addresses: dict[str, set[str]]) -> set[str]:

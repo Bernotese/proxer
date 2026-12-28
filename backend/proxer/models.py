@@ -1864,6 +1864,11 @@ class Integration(BaseModel):
             _ = u.port
         except ValueError as e:
             raise ValueError("not a valid URL") from e
+        if u.scheme.lower() == "tcp":  # only the provider "web" takes one (integrations/web.py)
+            if not u.hostname or not u.port or u.path or u.query or u.fragment or u.username is not None or \
+                    any(c.isspace() for c in v):
+                raise ValueError("a TCP port is written tcp://nas.lab.example:2049")
+            return v
         if u.scheme.lower() not in ("http", "https") or not u.hostname or any(c.isspace() for c in v):
             raise ValueError("must be an http:// or https:// URL like https://dns.lab.example:8443")
         if u.username or u.password:

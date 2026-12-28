@@ -374,6 +374,9 @@ connection's CA or `verify: false`, never a redirect (so credentials never reach
 connection does not name), and TLS failures, 401, 403, 404, timeouts and refused connections as
 readable messages with the credentials cut out of anything the product sent back.
 
+`web.py` (type `web`, capability `watch`) manages nothing: one GET whose status counts, or a TCP connect (`tcp://host:port`), without
+credentials. It is never compared.
+
 Providers: `pihole.py` (Pi-hole v6 session API, `dns.hosts` and `dns.cnameRecords`), `adguard.py`
 (DNS rewrites, Basic auth), `technitium.py` (zone records, token in the form body; TXT),
 `unifi.py` (official DNS policy API from Network 10.1, `static-dns` before; API key) and

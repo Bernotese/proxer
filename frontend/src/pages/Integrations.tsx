@@ -140,9 +140,9 @@ export default function Integrations() {
                       {i.enabled && i.alerts.map((a) => <div key={a.id ?? a.text} className="small integ-sub warn-text">Alert: {a.text}</div>)}
                       {i.enabled && i.alerts_error && <div className="small integ-sub warn-text">Its alerts could not be read: {i.alerts_error}</div>}
                     </td>
-                    <td>{i.label}<div className="mono small muted token">{i.endpoint.replace(/^https?:\/\//, '')}</div></td>
+                    <td>{i.label}<div className="mono small muted token">{i.endpoint.replace(/^(https?|tcp):\/\//, '')}</div></td>
                     <td><Depends i={i} /></td>
-                    <td title={compared(i) ? `compared ${when(compared(i))}` : undefined}>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : i.capabilities.includes('nas') ? <NasSummary counts={i.nas_counts} /> : i.capabilities.includes('backup') ? <BackupSummary counts={i.pbs_counts} /> : '—'}</td>
+                    <td title={compared(i) ? `compared ${when(compared(i))}` : undefined}>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : i.capabilities.includes('nas') ? <NasSummary counts={i.nas_counts} /> : i.capabilities.includes('backup') ? <BackupSummary counts={i.pbs_counts} /> : <span className="muted small">only watched</span>}</td>
                     <td className="small nowrap">{i.health && <span title={when(i.health.checked)}><span className="fold-word muted">asked </span>{ago(i.health.checked)}</span>}</td>
                   </tr>
                 )

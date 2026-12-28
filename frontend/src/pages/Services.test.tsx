@@ -14,7 +14,7 @@ vi.mock('../api', () => ({
 
 const type = (t: string, label: string, capability: string, over: Partial<IntegrationType> = {}) => ({
   type: t, label, capabilities: [capability], products: `${label} 1 or newer.`, credentials_help: '', permissions: '', needs_username: true, default_endpoint: `http://${t}.lab.example`,
-  https_only: false, hub_modules: [], hub_app_sets: [], config_schema: { properties: {} }, ...over,
+  https_only: false, schemes: ['http', 'https'], takes_credentials: true, hub_modules: [], hub_app_sets: [], config_schema: { properties: {} }, ...over,
 }) as IntegrationType
 const TYPES = [type('adguard', 'AdGuard Home', 'dns', { hub_modules: ['adguard-home'] }), type('npm', 'Nginx Proxy Manager', 'proxy', { hub_app_sets: ['nginx-proxy-manager'] }), type('truenas', 'TrueNAS', 'nas')]
 const service = (id: string, capability: string, over: Record<string, unknown> = {}) => ({
@@ -62,6 +62,27 @@ describe('external services', () => {
     expect(host.querySelector<HTMLInputElement>('input.mono')?.value).toBe('npm-3')  // free, and not the one of a file that does not load
     await show(<IntegrationEditor key="x" type="nothing" />)
     expect(host.textContent).toContain('cannot connect "nothing"')
+  })
+
+  it('can be a port that is only watched, without credentials', async () => {
+    const saved: unknown[] = []
+    calls.integrationTypes = async () => [type('web', 'Web address or port', 'watch', { takes_credentials: false })]
+    calls.integrations = async () => ({ integrations: [], broken: {} })
+    calls.saveIntegration = async (c: unknown) => { saved.push(c); return { ...service('web', 'watch'), type: 'web' } }
+    await show(<IntegrationEditor type="web" />)
+    expect(host.textContent).not.toContain('Secret')
+    const button = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Connect')!
+    await act(async () => host.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click())
+    const type_ = (label: string, value: string) => act(async () => {
+      const input = [...host.querySelectorAll('label')].find((l) => l.textContent?.startsWith(label))!.querySelector('input')!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await type_('Host', 'fd00::5')
+    expect(button().disabled).toBe(true)
+    await type_('Port', '2049')
+    await act(async () => button().click())
+    expect(saved).toEqual([expect.objectContaining({ id: 'web', type: 'web', endpoint: 'tcp://[fd00::5]:2049', credentials: { secret: null, username: null } })])
   })
 
   it('are offered beside software of the hub that runs somewhere already', async () => {
