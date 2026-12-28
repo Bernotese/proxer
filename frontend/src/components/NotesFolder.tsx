@@ -120,8 +120,8 @@ export default function NotesFolder() {
       <div className="notes-folder-head">
         <div>
           <div className="notes-folder-place"><strong>{s.machine}</strong> <span className="mono">{s.path}/Homelab</span></div>
-          <div className="small notes-folder-state" role="status"><Led tone={tone} /><span className={tone === 'bad' ? 'bad-text' : undefined}>{text}</span>
-            {s.enabled && s.last && !s.writing && <span className="muted">{time(s.last.at)}{!s.last.ok && s.next ? `, next attempt ${time(s.next)}` : ''}</span>}</div>
+          <div className="small notes-folder-state" role="status"><Led tone={tone} /><div><span className={tone === 'bad' ? 'bad-text' : undefined}>{text}</span>{' '}
+            {s.enabled && s.last && !s.writing && <span className="muted">{time(s.last.at)}{!s.last.ok && s.next ? `, next attempt ${time(s.next)}` : ''}</span>}</div></div>
         </div>
         {admin && (
           <div className="row gap wrap">

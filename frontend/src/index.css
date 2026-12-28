@@ -1626,7 +1626,7 @@ a.tree-file { text-decoration: none; }
 .notes-folder { margin-bottom: 16px; }
 .notes-folder-head { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; } .notes-folder-head > div { min-width: 0; }
 .notes-folder-place { overflow-wrap: anywhere; }
-.notes-folder-state { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin-top: 4px; }
+.notes-folder-state { display: flex; gap: 8px; align-items: baseline; margin-top: 4px; }
 .notes-folder .error { margin: 14px 0 0; }
 .notes-folder-list { margin-top: 14px; border-top: 1px solid var(--rule); padding-top: 12px; }
 .notes-folder-list h4 { margin: 0; } .notes-folder-list ul { list-style: none; margin: 0; padding: 0; }
