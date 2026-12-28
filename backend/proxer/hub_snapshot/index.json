@@ -1,10 +1,10 @@
 {
   "app_sets": {
     "ai-host": {
-      "latest": "1.0.0",
+      "latest": "1.0.1",
       "versions": [
         {
-          "archive": "app-sets/ai-host/ai-host-1.0.0.tar.gz",
+          "archive": "app-sets/ai-host/ai-host-1.0.1.tar.gz",
           "category": "AI",
           "database": null,
           "description": "One machine for AI coding projects - each with its own sandbox (Claude Code and Codex in it) and its own Hermes agent, all in one web app.",
@@ -23,17 +23,17 @@
             "ai-projects"
           ],
           "name": "AI host",
-          "sha256": "0b161aec1a15c3390bc4158e7091d220c862790225f03bd337c6efb37a24e4e8",
-          "size": 3147,
-          "version": "1.0.0"
+          "sha256": "014a620e1f7d78595d567d0a2b81ed7015e03a81d51db7cb685b4881f147a768",
+          "size": 3181,
+          "version": "1.0.1"
         }
       ]
     },
     "gitlab": {
-      "latest": "1.0.0",
+      "latest": "1.0.1",
       "versions": [
         {
-          "archive": "app-sets/gitlab/gitlab-1.0.0.tar.gz",
+          "archive": "app-sets/gitlab/gitlab-1.0.1.tar.gz",
           "category": "Development",
           "database": null,
           "description": "Git, issues, merge requests and CI/CD on a machine of its own, with a runner that registers itself.",
@@ -52,9 +52,9 @@
             "gitlab-runner"
           ],
           "name": "GitLab",
-          "sha256": "cdc3160ab8e9b33df03c90fea75e18452feaee9cc19fee90251590362e38b56c",
-          "size": 2344,
-          "version": "1.0.0"
+          "sha256": "5064983808082204c56df0ef8da1debe2dc6b4db04cd184c55e13140dc7b4c75",
+          "size": 2385,
+          "version": "1.0.1"
         }
       ]
     },
@@ -99,10 +99,10 @@
       ]
     },
     "monitoring": {
-      "latest": "1.0.0",
+      "latest": "1.0.1",
       "versions": [
         {
-          "archive": "app-sets/monitoring/monitoring-1.0.0.tar.gz",
+          "archive": "app-sets/monitoring/monitoring-1.0.1.tar.gz",
           "category": "Monitoring",
           "database": null,
           "description": "One machine that collects the metrics and logs of all others and shows them, with Grafana, Prometheus and Loki.",
@@ -122,9 +122,9 @@
             "alloy"
           ],
           "name": "Monitoring",
-          "sha256": "f445ace59d4f28b0671527475bee46e0822bf9f0942098650c8a452b75cbb2c0",
-          "size": 1722,
-          "version": "1.0.0"
+          "sha256": "fb5b378ab0d511f1b1d3ec8fc9c0c12c24bdc5a209dfbfe49de303475f9d5863",
+          "size": 1766,
+          "version": "1.0.1"
         }
       ]
     },
@@ -199,6 +199,37 @@
           "name": "Paperless-ngx",
           "sha256": "657dd0851618988509134170ed1e8305808ccca793c8398243752b3916316297",
           "size": 2430,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "router": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "app-sets/router/router-1.0.0.tar.gz",
+          "category": "Network",
+          "database": null,
+          "description": "A small router between your home network and a network of your own, with NAT, a firewall, port forwarding, DHCP and DNS.",
+          "homepage": "",
+          "icon": "network",
+          "images": [],
+          "machine": {
+            "cores": 1,
+            "memory_mb": 1024,
+            "root_gb": 10
+          },
+          "min_proxer": "0.25.0",
+          "modules": [
+            "router",
+            "router-firewall",
+            "port-forward",
+            "dns-forwarder",
+            "dhcp-server"
+          ],
+          "name": "Router",
+          "sha256": "9b3c6aa15545a083f7383573a6d6f232fb24273eab7adcd325d3aea3afe602e0",
+          "size": 2674,
           "version": "1.0.0"
         }
       ]
@@ -1615,18 +1646,6 @@
         "journald"
       ],
       "name": "Base setup"
-    },
-    "router": {
-      "description": "Turns a machine with two network cards into a router - NAT, a firewall, port forwarding, DHCP and DNS for the network behind it.",
-      "images": [],
-      "modules": [
-        "router",
-        "router-firewall",
-        "port-forward",
-        "dhcp-server",
-        "dns-forwarder"
-      ],
-      "name": "Router"
     }
   }
 }
