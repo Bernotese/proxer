@@ -40,9 +40,12 @@ def test_foreign_machines_are_listed_and_the_missing_right_is_named(c, pve):
     assert got["sees_all"] is False
     # a role of its own that can only read, for the user and for the token, and no secret in it
     assert got["command"].splitlines() == [
-        "pveum role add ProxerRead --privs VM.Audit 2>/dev/null || pveum role modify ProxerRead --privs VM.Audit",
+        "pveum role add ProxerRead --privs VM.Audit,Pool.Audit 2>/dev/null || "
+        "pveum role modify ProxerRead --privs VM.Audit,Pool.Audit",
         "pveum acl modify /vms --users proxer@pve --roles ProxerRead",
-        "pveum acl modify /vms --tokens 'proxer@pve!proxer' --roles ProxerRead"]
+        "pveum acl modify /vms --tokens 'proxer@pve!proxer' --roles ProxerRead",
+        "pveum acl modify /pool --users proxer@pve --roles ProxerRead",
+        "pveum acl modify /pool --tokens 'proxer@pve!proxer' --roles ProxerRead"]
     assert changed(pve) == []
 
 
@@ -167,3 +170,14 @@ def test_the_installer_and_the_page_grant_the_same():
     assert f'READ_ROLE="{READ_ROLE}"' in text
     assert re.search(r'role (add|modify) "\$READ_ROLE" --privs VM\.Audit', text)
     assert "--tokens" not in read_command("root@pam=x")
+
+
+def test_the_machine_of_another_proxer_is_not_taken_in(c, pve):
+    """Its tag would make it managed at once: linking and importing it are both refused."""
+    c.main.store.save_settings(c.main.store.load_settings().model_copy(update={"proxmox_pool": "proxer"}))
+    pve.add_vm(110, "theirs", tags="proxer")["pool"] = "other"
+    row = next(g for g in c.get("/api/guests").json()["guests"] if g["vmid"] == 110)
+    assert row["linkable"] is False and "another Proxer" in row["reason"]
+    assert c.post("/api/guests/110/appliance", json={"name": "theirs"}).status_code == 409
+    assert c.post("/api/import/vms", json={"vmids": [110], "confirm": True}).status_code == 409
+    assert c.main.store.try_vm("theirs") is None

@@ -10,8 +10,8 @@
 # Least privilege: the token (privilege separated) gets the role "Proxer" only on the pool
 # "proxer" (every VM and template Proxer creates goes there), the VM storages, the Proxer storage,
 # the node (Sys.Audit) and the local SDN zone (bridges). Not on /, so it cannot touch other VMs, and
-# it has no Sys.Modify and no guest-agent exec. A second role, "ProxerRead" on /vms, can only read what
-# other VMs are (VM.Audit), so that Proxer lists them; PROXER_READ_ALL=no leaves it out.
+# it has no Sys.Modify and no guest-agent exec. A second role, "ProxerRead" on /vms and /pool, can only read
+# what other VMs are and whose pool they are in (VM.Audit, Pool.Audit), so that Proxer lists them; PROXER_READ_ALL=no leaves it out.
 #
 # Options:
 #   -y, --yes                use the defaults (or PROXER_* variables) without asking (unattended)
@@ -769,7 +769,7 @@ VM defaults:    node $NODE, storage ${VM_STORAGE:-?}, bridge $BRIDGE
 Source:         ${PROXER_SOURCE:-$REPO_URL ($(source_label)$([[ -z "$REPO_CRED" ]] || echo ", with access token"))}
 Backups:        $(if [[ "$PROXER_BACKUP_ENCRYPT" == yes ]]; then echo encrypted; else echo "not encrypted"; fi)
 Restore tests:  $(if [[ "$PROXER_RESTORE_NET" == yes ]]; then echo "bridge vmbrtest, which leads nowhere"; else echo "no network for them"; fi)
-Other machines: $(if [[ "$PROXER_READ_ALL" == yes ]]; then echo "listed, read only (role $READ_ROLE on /vms)"; else echo "not visible to Proxer"; fi)
+Other machines: $(if [[ "$PROXER_READ_ALL" == yes ]]; then echo "listed, read only (role $READ_ROLE)"; else echo "not visible to Proxer"; fi)
 EOF
 }
 
@@ -1106,17 +1106,21 @@ setup_access() {
 # What it may change stays with the pool.
 setup_read_all() {
   [[ "$PROXER_READ_ALL" == yes ]] || return 0
+  local path
   if pveum role list --output-format json | jq -e --arg r "$READ_ROLE" '.[] | select(.roleid==$r)' >/dev/null; then
-    pveum role modify "$READ_ROLE" --privs VM.Audit
+    pveum role modify "$READ_ROLE" --privs VM.Audit,Pool.Audit
   else
-    pveum role add "$READ_ROLE" --privs VM.Audit
+    pveum role add "$READ_ROLE" --privs VM.Audit,Pool.Audit
   fi
-  if ! { pveum acl modify /vms --users "$TOKEN_USER" --roles "$READ_ROLE" &&
-    pveum acl modify /vms --tokens "$TOKEN_USER!$TOKEN_NAME" --roles "$READ_ROLE"; }; then
-    msg_warn "Could not grant $READ_ROLE on /vms: Proxer does not list machines that are not its own"
-    return 0
-  fi
-  msg_ok "Proxer can read every VM and container (role $READ_ROLE on /vms), and change only those in pool $POOL"
+  # /pool: without it Proxmox hides whose pool a machine is in. The role on Proxer's own pool stays as it is.
+  for path in /vms /pool; do
+    if ! { pveum acl modify "$path" --users "$TOKEN_USER" --roles "$READ_ROLE" &&
+      pveum acl modify "$path" --tokens "$TOKEN_USER!$TOKEN_NAME" --roles "$READ_ROLE"; }; then
+      msg_warn "Could not grant $READ_ROLE on $path: Proxer may not list machines that are not its own"
+      return 0
+    fi
+  done
+  msg_ok "Proxer can read every VM and container (role $READ_ROLE on /vms and /pool), and change only those in pool $POOL"
 }
 
 # A privilege-separated token only has what is granted to the token itself (and the user).

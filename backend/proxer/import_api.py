@@ -99,7 +99,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
         try:
             c = engine.client()
             try:
-                return {"vms": importer.candidates(c, store.list_vms(), engine.known_vmids())}
+                return {"vms": importer.candidates(c, store.load_settings(), store.list_vms(), engine.known_vmids())}
             finally:
                 c.close()
         except ProxmoxError as e:
@@ -115,7 +115,7 @@ def register(app: FastAPI, *, store: Store, engine: Engine, proxer_key: Callable
         try:
             c = engine.client()
             try:
-                found = importer.candidates(c, store.list_vms(), engine.known_vmids())
+                found = importer.candidates(c, store.load_settings(), store.list_vms(), engine.known_vmids())
                 all_of_them = _sees_all(c)
             finally:
                 c.close()

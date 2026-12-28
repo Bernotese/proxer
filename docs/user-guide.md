@@ -213,7 +213,7 @@ On the **host**:
   `Sys.Audit` and `Pool.Audit`. There is no `Sys.Modify`, no console and no guest-agent exec:
   Proxer cannot change VMs outside its pool. A VM disk on a storage added later needs the
   role on `/storage/<id>` as well (re-run `proxer.sh --fix-permissions <CTID>`).
-- A second role `ProxerRead` with `VM.Audit` alone, granted on `/vms`, so that the page Machines can show
+- A second role `ProxerRead` that only reads (`VM.Audit`, `Pool.Audit`), granted on `/vms` and `/pool`, so that the page Machines can show
   [what else is on Proxmox](#machines-that-are-not-in-proxer). Say no in the form (`PROXER_READ_ALL=no`) and Proxer
   sees its own pool only.
 - The cluster CA, copied to `/etc/proxer/pve-ca.pem`, so the container verifies the Proxmox
@@ -992,15 +992,15 @@ An older installation sees its own pool only. The list then says so, and shows a
 it as root on the Proxmox host:
 
 ```bash
-pveum role add ProxerRead --privs VM.Audit 2>/dev/null || pveum role modify ProxerRead --privs VM.Audit
+pveum role add ProxerRead --privs VM.Audit,Pool.Audit 2>/dev/null || pveum role modify ProxerRead --privs VM.Audit,Pool.Audit
 pveum acl modify /vms --users proxer@pve --roles ProxerRead
 pveum acl modify /vms --tokens 'proxer@pve!proxer' --roles ProxerRead
+pveum acl modify /pool --users proxer@pve --roles ProxerRead
+pveum acl modify /pool --tokens 'proxer@pve!proxer' --roles ProxerRead
 ```
 
-`PROXER_READ_ALL=yes bash proxer.sh --fix-permissions <CTID>` does the same. `VM.Audit` lets Proxer read the
-configuration and the state of a VM and nothing else. To take it back:
-`pveum acl delete /vms --users proxer@pve --roles ProxerRead` and
-`pveum acl delete /vms --tokens 'proxer@pve!proxer' --roles ProxerRead`.
+`PROXER_READ_ALL=yes bash proxer.sh --fix-permissions <CTID>` does the same. The role lets Proxer read the
+configuration and the state of a VM and which pool it is in, nothing else. To take it back: `pveum role delete ProxerRead`.
 
 #### Link one as an appliance
 
