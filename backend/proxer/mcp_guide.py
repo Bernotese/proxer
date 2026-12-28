@@ -104,6 +104,11 @@ plan returned them. Ask the user first, every time.
 Drift: start_job('drift') compares spec and reality; get_drift shows the result. Either run apply/deploy to put
 the spec back, or adopt_drift(vm, field, expected) to take the value Proxmox has into the spec.
 
+An older version back: history(path='vms/web01.yaml') lists the commits of the file, preview_restore(commit, path)
+says what would change and what stops it, restore_file(commit, path) saves the older content as one new commit. Also
+for hosts/, jobs/ and baseline.yaml. It removes nothing and rolls nothing out; secrets and the data of a machine are
+not in the history.
+
 Physical hosts: guide('import').
 """
 

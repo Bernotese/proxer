@@ -102,10 +102,10 @@ imported: false             # true: taken over from Proxmox (POST /api/import/vm
                             #   left alone until it carries the `proxer` tag (POST /api/vms/<name>/manage)
 appliance: null             # true: a finished system Proxer runs but does not configure (no modules, no login, no
                             #   updates, DHCP, no `disks`). Follows the image; set it by hand only with `imported`
-replace_backup: null        # block | warn | off for this machine alone instead of the setting of the same name
+replace_backup: null        # block | warn | off for this machine alone, instead of the setting
 dns_names: []               # further DNS names next to the one a DNS connection builds ({name}.{zone}):
                             #   "git" = git.<zone> on every DNS connection that covers this VM,
-                            #   "git.lab.example" = only on the connection whose zone it lies in
+                            #   "git.lab.example" = only where the zone fits
 modules:                    # the baseline's modules run first; list one here only to give it other values
   - id: nginx
     inputs: {server_name: web01.lab, proxy_pass: "http://127.0.0.1:3000"}
@@ -692,12 +692,12 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/restore-tests`, `GET /api/restore-tests/{id}`, `POST .../look`, `.../notes`, `.../finish` | restore tests with their reports; a kept copy: look (read-only), note, delete |
 | `POST /api/jobs {action, target, options}` | `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `space-check` (how full are disks and storages; options `max_used` percent, `storages`), `service-check` (ask the service checks of a machine, empty = all), `module-remove` (target machine, `options.module` = id or `<id>@<instance>`: runs the module's `remove` steps, then takes it out of the spec), `app-install` (option `backup`: an update of the app backs up its machines first, false = without), `app-remove` (target = app id), `image-build`, `power` (`options.action`: start, stop, shutdown, reboot, reset), `updates` (option `vulns`), `upgrade` (target VM or `options.all`; options `apt`, `packages`, `docker`, `stacks`, `prune`, `reboot`, and `pilot` + `health_timeout` for a staged update), `dns-check`, `dns-apply` (target connection id or empty; option `delete`), `proxy-check`, `proxy-apply` (the same for proxy connections), `nas-check`, `nas-apply` (the same for NAS connections), `pbs-check`, `pbs-apply` (the same for backup connections, no option), `vm-backup` (target machine or empty = every one; options `storage`, `mode`), `restore-test` (target machine; options see Backup connection), `certificate` (target certificate id, empty = every due one; option `force`); `apply`/`deploy` options: `allow_destroy` + `destroy_vmids`, `allow_replace`; `configure`, `check`, `power` and `updates` take `options.machines` (a list) instead of a target |
 | `GET /api/jobs`, `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream`, `POST /api/jobs/{id}/cancel\|rerun` | runs (SSE stream; `pipeline` = stage/step/host status) |
-| `GET /api/files`, `GET /api/history` | workspace files, git log |
-| `GET /api/history/{hash}` | one commit: its files with a bounded diff (credentials masked) and the runs that started from it |
+| `GET /api/files`, `GET /api/history`, `GET /api/history/{hash}` | workspace files, git log, one commit (files, a bounded diff each, the runs started from it) |
+| `GET`, `POST /api/history/{hash}/restore` | `?path=`: preview; POST `{path}`: a machine, host, job or baseline file as it was then, as a new commit |
 | `GET /api/audit` | who changed or started what, newest first (admin token; filters `actor`, `area`, `via`, `q`) |
-| `GET /api/history/pending` | changes that are saved but not committed yet (git failed); a save answers with the header `X-Proxer-Commit`: the commit's short hash, `unchanged` or `pending` |
+| `GET /api/history/pending` | saved but not committed yet (git failed); a save answers with the header `X-Proxer-Commit`: short hash, `unchanged` or `pending` |
 
 Runs that only read, and changes to different machines, go at the same time (up to `parallel_runs`). When another run is
 in the way, `POST /api/jobs` (or a job run, or a rerun) answers 409 until that has ended. With `"queue": true` in the body
 it waits for its turn instead (status `queued`, `waiting: true`, `position`, `waits_for`, `waits_why`); `POST /api/jobs/{id}/cancel` takes it out of the queue. A full queue (20 runs)
-still answers 409: try again later. The 409 body names the run in the way: `{"detail": "another job is still running", "job": {"id", "action", "target"}}`.
+still answers 409: try again later. The 409 body names the run in the way (`job`: `{id, action, target}`).

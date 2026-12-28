@@ -43,6 +43,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
   proxer/image_api.py    Routes for newer image versions (/api/image-updates): where the workspace has the image, save it
+  proxer/history_api.py  An older version of a file back as a save of today, one new commit (/api/history/{commit}/restore): only
+                         machines, hosts, jobs and the baseline, nothing is removed, the history is never rewritten
   proxer/machines_api.py  Routes for machines as a whole: rename, the draft for a copy, tags of several (/api/machines/...)
   proxer/rename.py       Another name for a machine, everywhere Proxer knows it by the old one; journal .proxer/rename.json, only ever
                          rolled forward. A new state file or field that holds a machine's name = a line there

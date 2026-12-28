@@ -2651,14 +2651,40 @@ remembers the commit it started from, its page links to that commit ("from commi
 commit names the runs that started from it. Each file of a commit has links: to the page that edits it (the
 machine, the job, the module…), to **the file as it is now** on the page Code, and to the **history of this file**
 (`#/history/file/<path>`: only the commits that changed it; `GET /api/history?path=…`). The commit named after a
-save links to that commit. The view is read-only; to put an old value back, save
-it again or use git in the workspace. What it shows is bounded and cleaned:
+save links to that commit. What it shows is bounded and cleaned:
 
 - values that look like credentials (passwords, tokens, private keys) and every value that is in
   the secret store are masked as `***`;
 - files under `.proxer/` and a `secrets.yml` of an old workspace are only counted, never shown;
 - a binary file is listed without content, and a large change is cut (400 lines per file, 50 files
   with a diff per commit); `git show <hash>` in the workspace has all of it.
+
+#### Bring an older version back
+
+The file of a machine, a physical host, a job or the baseline can go back to the version a commit left
+(`GET /api/history/<hash>/restore?path=…` shows what that would do, `POST /api/history/<hash>/restore` with
+`{"path": "vms/web01.yaml"}` does it; the MCP tools are `preview_restore` and `restore_file`). It is a save of today
+with the older content:
+
+- **The history only grows.** The result is one new commit, "proxer: restore vms/web01.yaml as of 1a2b3c4", under your
+  name. No commit is changed or removed, so you can go back to the version from before in the same way.
+- **Every check of a save holds.** A name or an address that is taken by now, a module that is no longer in the
+  workspace: the preview names it under `problems` for a machine, a job and the baseline. The save checks everything
+  again and refuses as it would on the page, also what only it can know (a host, a secret you may not refer to). A version that no longer loads with today's format is refused too.
+- **Nothing is rolled out.** Saving is not rolling out: the bar with the open changes leads to the rollout, where you
+  see what Proxmox and the machines would get.
+- **Nothing is removed.** A file the commit did not have stays; remove the machine or the job on its page.
+- **The VM ID of today stays.** It is what Proxmox gave the machine, not a setting: an older version never points
+  the spec at another VM. A machine that is not in the spec today comes back without an ID.
+- **No stored secret is deleted.** If a secret input has a value of its own today and the older version names another
+  secret for it, saving would delete that value. The restore stops and says so; change the input on the page.
+- **Secrets and data are not in the history.** Secret inputs live in the secret store and were deleted with a
+  machine that was removed; a secret the older version refers to may be gone (the preview lists the missing ones for
+  an admin). The file of a machine that was destroyed brings back its definition, not its disks: the next rollout
+  builds a new machine. For the data, [restore a backup](#restore-a-machine).
+
+Other files (settings, modules, app sets, connections) are not offered yet: the page Code shows any file as it is
+now and the commit shows what changed, so a value can be copied back by hand.
 
 After a save the editor shows the commit next to the button; it links to this page. If git cannot
 commit (a lock file left behind, a full disk), the save still counts: the files are written and in
@@ -3028,7 +3054,7 @@ route of the API that is not on the short list below.
 | Restore tests | `list_restore_tests`, `get_restore_test`, `look_at_restore_copy`, `add_restore_note`, `finish_restore_test` |
 | Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
 | Secret store | `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`, `generate_secret`, `list_secret_envs`, `secrets_usage`, `secrets_audit`, `list_secret_approvals`, `approve_secret_use`, `revoke_secret_approval`, `list_discord_webhooks`, `test_discord_webhook` |
-| Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `pending_commits`, `get_git_remote`, `get_settings` |
+| Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `preview_restore`, `restore_file`, `pending_commits`, `get_git_remote`, `get_settings` |
 | Admin token only | `save_settings`, `list_notification_events`, `get_logs`, `get_audit_log`, `test_git_remote`, `sync_git_remote`, `new_git_remote_key`, `forget_git_remote_host_keys` |
 
 **How an agent learns to use it.** It needs no knowledge of Proxer in advance:
@@ -3105,6 +3131,7 @@ The tools of the last row need an `admin` token, and so do `manage_imported_vm`,
 | `GET /api/doctor`, `GET /api/proxmox/check` | Readiness checks, connection test |
 | `GET /api/history`, `GET /api/files`, `GET /api/files/content?path=…` | Git history and workspace files |
 | `GET /api/history/<hash>` | One commit: files, diff, runs that started from it |
+| `GET /api/history/<hash>/restore?path=…`, `POST /api/history/<hash>/restore` | What bringing a file back to its version of that commit would do; do it (a machine, a host, a job, the baseline; one new commit) |
 | `GET /api/history/pending` | Changes that are saved but not committed yet |
 
 Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `image-build` (target:
