@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { onAnswer, onWrite } from './answers'
+import { useEffect, useRef, useState } from 'react'
+import { onAnswer, onWrite, seen } from './answers'
 import { api } from './api'
 import { isGoing } from './pages/runList'
 import type { Job } from './types'
@@ -24,4 +24,22 @@ export function useActiveRuns(): Job[] {
     return () => { offAnswer(); offWrite(); window.clearTimeout(timer) }
   }, [])
   return runs
+}
+
+/** Calls `f` when a run of one of these actions has ended, whoever started it: a page that shows what such a run finds loads it again.
+ *  It asks for nothing itself, the side bar does (above), and not while the tab is hidden. */
+export function useRunEnded(actions: readonly string[], f: () => void) {
+  const latest = useRef(f)
+  useEffect(() => { latest.current = f })
+  const which = actions.join()
+  useEffect(() => {
+    const ended = (all: Job[]) => new Set(all.filter((j) => !isGoing(j) && which.split(',').includes(j.action)).map((j) => j.id))
+    const start = seen<Job[]>('/api/jobs')
+    let known = start && ended(start)
+    return onAnswer<Job[]>('/api/jobs', (all) => {
+      const now = ended(all), before = known
+      known = now
+      if (before && [...now].some((id) => !before.has(id))) latest.current()
+    })
+  }, [which])
 }

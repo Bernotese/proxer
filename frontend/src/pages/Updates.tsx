@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
 import DocsLink from '../components/DocsLink'
@@ -8,6 +8,7 @@ import { followJob } from '../followJob'
 import { useRole } from '../me'
 import { machineHref } from '../machines'
 import { go } from '../router'
+import { useRunEnded } from '../runs'
 import { Icon } from '../components/icons'
 import { ImageVersionDialog } from '../components/ImageVersions'
 import { HubStateBadge } from '../components/HubBits'
@@ -22,6 +23,10 @@ const STATUS_LABEL: Record<ContainerStatus, string> = {
   current: 'up to date', outdated: 'update available', recreate: 'newer image pulled', pinned: 'pinned',
   local: 'local build', unknown: 'unknown',
 }
+/** What finds or installs updates; a job may do either. */
+const UPDATE_RUNS = ['updates', 'upgrade', 'pipeline'] as const
+const EVERY_HOURS = 6  // what "Switch it on" sets, the same as on a new installation
+const readRow = (checks?: CheckRow[]) => checks?.find((c) => c.id === 'updates') ?? null
 const pending = (r?: UpdateReport) => (r?.summary ? r.summary.packages + r.summary.images_outdated + (r.summary.images_newer ?? 0) : 0)
 
 /** Small badges for a machine card: "12 updates", "3 security", "reboot". Empty when nothing is pending. */
@@ -55,14 +60,26 @@ export default function Updates() {
   const [lost, setLost] = useState(false)
   const [dialog, setDialog] = useState<string | null>(null)
   const [staged, setStaged] = useState(false)
-  const { canWrite, can, limited } = useRole()
+  const [turning, setTurning] = useState(false)
+  const { admin, canWrite, can, limited } = useRole()
   // whether anything looks for updates by itself: the page Checks knows (closed to an account with machine groups)
-  const [auto, setAuto] = useState<boolean | null>(() => seen<{ checks: CheckRow[] }>('/api/checks')?.checks.find((c) => c.id === 'updates')?.on ?? null)
-  useEffect(() => { if (!limited) api.checks().then((r) => setAuto(r.checks.find((c) => c.id === 'updates')?.on ?? null)).catch(() => {}) }, [limited])
+  const [auto, setAuto] = useState(() => readRow(seen<{ checks: CheckRow[] }>('/api/checks')?.checks))
+  const loadAuto = useCallback(() => (limited ? Promise.resolve() : api.checks().then((r) => setAuto(readRow(r.checks))).catch(() => {})), [limited])
+  useEffect(() => { void loadAuto() }, [loadAuto])
 
-  const load = () => Promise.all([api.machines(), api.updates(), api.vulns()])
-    .then(([v, u, x]) => { setVms(v); setReports(u.vms); setVulns(x.vms) }).catch((e) => setError(e.message))
-  useEffect(() => { load() }, [])
+  const read = useCallback(() => Promise.all([api.machines(), api.updates(), api.vulns()])
+    .then(([v, u, x]) => { setVms(v); setReports(u.vms); setVulns(x.vms) }), [])
+  const load = () => read().catch((e) => setError(e.message))
+  useEffect(() => { read().catch((e) => setError(e.message)) }, [read])
+  // A check in the background has ended: only the numbers change. When this fails, the next one brings them.
+  const refresh = useCallback(() => { read().catch(() => {}); void loadAuto() }, [read, loadAuto])
+  useRunEnded(UPDATE_RUNS, refresh)
+  // An account with machine groups does not see the runs over all machines
+  useEffect(() => {
+    if (!limited) return
+    const t = window.setInterval(() => { if (!document.hidden) refresh() }, 60000)
+    return () => window.clearInterval(t)
+  }, [limited, refresh])
 
   // Follows the update check until it ends. A failed question keeps the run and its link (see followJob).
   useEffect(() => {
@@ -81,6 +98,16 @@ export default function Updates() {
   const check = async (target: string | null) => {
     setError(null)
     try { const j = await api.startJob('updates', target); setChecking({ job: j.id, target }) } catch (e) { setError((e as Error).message) }
+  }
+
+  const switchOn = async () => {
+    setError(null); setTurning(true)
+    try {
+      const now = await api.settings()  // on top of what is stored: another page may have saved meanwhile
+      if (!now.updates_interval_hours) await api.saveSettings({ ...now, updates_interval_hours: EVERY_HOURS })
+      await loadAuto()
+      await check(null)
+    } catch (e) { setError((e as Error).message) } finally { setTurning(false) }
   }
 
   const all = Object.values(reports).filter((r) => r.summary && !r.error)
@@ -112,7 +139,10 @@ export default function Updates() {
             </span>}
           </div>
           <p className="muted">Nothing is installed until you update. <DocsLink to="updates" /></p>
-          {auto === false && <p className="muted small">Nothing looks for updates by itself. Switch it on under <a href="#/checks">Checks</a>.</p>}
+          {auto?.on === false && <p className="muted small">Nothing looks for updates by itself. {admin
+            ? <button className="small" disabled={turning || !!checking} title="Looks for updates now and then every 6 hours. It installs nothing." onClick={switchOn}>Check every {EVERY_HOURS} hours</button>
+            : <>Switch it on under <a href="#/checks">Checks</a>.</>}</p>}
+          {auto?.on && <p className="muted small">{auto.setting?.value ? `Checked every ${auto.setting.value === 1 ? 'hour' : plural(auto.setting.value, 'hour')}` : 'Checked by a job'}{auto.next && `, next ${when(auto.next)}`}. <a href="#/checks">Change</a></p>}
         </div>
         <div className="row gap center">
           {checking && <span className="muted small">Checking{checking.target ? ` ${checking.target}` : ''}… <a href={`#/jobs/${checking.job}`}>log</a>
