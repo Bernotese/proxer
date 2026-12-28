@@ -4,6 +4,7 @@ import { useRole } from '../me'
 import { go } from '../router'
 import type { HubCatalog, HubImage } from '../types'
 import { plural } from '../hub'
+import DocsLink from './DocsLink'
 import { Icon } from './icons'
 import { ErrorBox, Led, Modal } from './ui'
 
@@ -69,11 +70,11 @@ export default function Setup() {
     <Modal title="The workspace is set up" onClose={close} className="narrow">
       <p className="status-line ok-text setup-done"><Led tone="ok" />
         <span>{base && <>Installed {plural(done.modules, 'module')} from the hub{done.baseline > 0 ? <> and put {done.baseline === done.modules ? 'them' : `${done.baseline} modules`} into the baseline</> : <>; the baseline had them already</>}. </>}
-        {done.image && <>Added the image {hub.images.find((i) => i.id === done.image)?.name ?? done.image}{done.isDefault ? ': it is the default image, so new machines start from it.' : '. The default image stays as it was.'}</>}</span></p>
+        {done.image && <>Added the image {hub.images.find((i) => i.id === done.image)?.name ?? done.image}{done.isDefault ? ', now the default for new machines.' : '. The default image stays as it was.'}</>}</span></p>
       <ol className="setup-next">
-        {done.image && <li><strong>Build the image</strong> once on the Images page: Proxer downloads it and turns it into a Proxmox template.</li>}
-        {base && <li><strong>Look at the baseline</strong> under Modules: the base setup is in it, so every machine gets them. Change it as you like.</li>}
-        <li><strong>Create a machine</strong> under Machines.</li>
+        {done.image && <li><strong>Build the image</strong> once: that makes a template on Proxmox.</li>}
+        {base && <li><strong>Look at the baseline</strong>: every machine gets its modules.</li>}
+        <li><strong>Create a machine</strong>.</li>
       </ol>
       <div className="row gap modal-foot">
         <span className="grow" />
@@ -87,7 +88,7 @@ export default function Setup() {
   return (
     <Modal title="Set up this workspace" onClose={close} className="setup">
       <ErrorBox error={error} />
-      <p>This workspace has no modules and no images yet. Both come from the <strong>hub</strong>, the public catalog Proxer installs from. Start with what every machine should have: its modules go into the baseline and the image becomes the default for new machines. Everything can be changed or removed later.</p>
+      <p>Start with modules for every machine and an image for new ones, from the public <strong>hub</strong>. You can change both later. <DocsLink to="setup" /></p>
       {base && (
         <section className="setup-part">
           <h3><Icon name="layers" size={15} /> {base.name} <span className="muted small">{plural(base.modules.length, 'module')}</span></h3>
@@ -112,7 +113,6 @@ export default function Setup() {
           </div>
         </section>
       )}
-      <p className="muted small">More is under Modules → Hub, Images → From the hub and Apps.</p>
       <div className="row gap modal-foot">
         <span className="grow" />
         <button onClick={close} title="The hub stays available under Modules and Images">Not now</button>

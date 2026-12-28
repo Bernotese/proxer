@@ -3,6 +3,7 @@ import { api } from '../api'
 import { appHref, freeId, mountPath, suggestAddress } from '../apps'
 import { AppIcon } from '../components/AppParts'
 import { ConnectInstead, useConnectable } from '../components/ConnectInstead'
+import DocsLink from '../components/DocsLink'
 import { AppLook } from '../components/HubApps'
 import { HubUpdateBadge } from '../components/HubBits'
 import { Icon } from '../components/icons'
@@ -48,7 +49,7 @@ export function PickSet() {
   )
   return (
     <>
-      <header className="page-head"><div><a className="muted small" href="#/apps">← Apps</a><h1>Add an app</h1><p>What should it be? Next you say where it runs and answer its questions.</p></div></header>
+      <header className="page-head"><div><a className="muted small" href="#/apps">← Apps</a><h1>Add an app</h1><p>What should it be? <DocsLink to="apps" /></p></div></header>
       <ErrorBox error={error} />
       {hub && !limited && <div className="row gap center wrap hub-bar">
         <div className="grow"><HubSources hub={hub} /></div>
@@ -76,9 +77,9 @@ export function PickSet() {
 /** A value of a module, short enough for one line. */
 const shortly = (v: unknown) => (v === '' || v == null || (Array.isArray(v) && !v.length) ? 'empty' : v === true ? 'on' : v === false ? 'off' : Array.isArray(v) ? v.join(', ') : String(v))
 const PASSWORD = {
-  kept: 'The app keeps using the password that is stored now.',
-  new: 'No password is stored for it. Proxer generates one, but software that is set up already may keep the one it has. Then enter that one in the secret store.',
-  earlier: 'The secret store has the password of an earlier app with this ID, and the app uses that one.',
+  kept: 'The app keeps using the stored password.',
+  new: 'No password is stored, so Proxer generates one. If the software keeps its old one, enter that in the secret store.',
+  earlier: 'The app uses the stored password of an earlier app with this ID.',
 }
 
 /** The machine has the software already, from its own module list: what the app takes over, and what it does not keep. */
@@ -90,7 +91,7 @@ export function TakeOver({ from, names, on, agreed, onChange }: { from: AppTakeO
   )
   return (
     <Card title="Already on this machine">
-      <p>{what} {from.modules.length === 1 ? 'is' : 'are'} in the module list of {where}. The app can take {from.modules.length === 1 ? 'it' : 'them'} over: nothing is installed again, and its values are filled in below.</p>
+      <p>{what} {from.modules.length === 1 ? 'is' : 'are'} in the module list of {where}. The app can take {from.modules.length === 1 ? 'it' : 'them'} over, without installing anything again.</p>
       <label className="check"><input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked, agreed)} /> Make {from.modules.length === 1 ? 'it' : 'them'} part of this app</label>
       {[...new Set(from.secrets.map((s) => s.state))].map((s) => <p key={s} className={s === 'kept' ? 'muted small' : 'warn-text small'}>{PASSWORD[s]}</p>)}
       {from.confirm.length > 0 && <fieldset className="choices"><legend>The app does not keep these values. Agree to each:</legend>
@@ -278,9 +279,9 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
                 const text = e.target.value, slug = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
                 change({ name: text, ...(isNew && !touched.current.id ? { id: freeId(slug || spec.set, taken) } : {}) })
               }} /></Field>
-              {isNew && <Field label="ID" hint={taken.includes(spec.id) ? 'An app has this ID already.' : 'Names its folder and its passwords. Stays as it is after saving.'}>
+              {isNew && <Field label="ID" hint={taken.includes(spec.id) ? 'An app has this ID already.' : 'Names its folder and passwords. Fixed after saving.'}>
                 <input className="mono" value={spec.id} maxLength={32} aria-invalid={taken.includes(spec.id)} onChange={(e) => { touched.current.id = true; change({ id: e.target.value.toLowerCase() }) }} /></Field>}
-              {!isNew ? <p className="muted small">Runs on <strong>{spec.machine}</strong>. The machine cannot be changed afterwards.</p> : <>
+              {!isNew ? <p className="muted small">Runs on <strong>{spec.machine}</strong>. This cannot be changed.</p> : <>
                 {offers && offers.machines.length > 0 && <Choices legend="Machine" picked={(m: string) => m === spec.machine}
                   onPick={(m) => { touched.current.machine = true; if (!touched.current.database) change({ machine: m }); else { touched.current.database = false; change({ machine: m, needs: {} }) } }}
                   options={offers.machines.map((m) => ({ key: m.machine, value: m.machine, ok: true,
@@ -291,8 +292,8 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
                   {unseen && writes && <button type="button" disabled={looking} onClick={() => void survey()}><Icon name="search" />{looking ? 'Looking…' : 'Look at the machines'}</button>}
                   {canWrite && <a className="dash-more" href="#/vms/new">Create a new machine<Icon name="right" size={14} /></a>}
                 </div>
-                {unseen && <p className="field-hint">Reads over SSH what is there: room, Docker, databases and mounted disks. Nothing is changed.</p>}
-                {size && <p className="field-hint">A new machine for it should have {size.cores} cores, {size.memory_mb / 1024} GB of memory and a disk of {size.root_gb} GB.</p>}
+                {unseen && <p className="field-hint">Reads over SSH what is there. Nothing is changed.</p>}
+                {size && <p className="field-hint">A new machine should have {size.cores} cores, {size.memory_mb / 1024} GB of memory and {size.root_gb} GB of disk.</p>}
               </>}
             </div>
           </Card>
@@ -309,16 +310,16 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
             })}</div>
           </Card>}
 
-          {set.set?.needs.database && <Card title="Database">
-            {!isNew ? <p className="muted small">{dbNow?.use === 'bundled' || !dbNow ? 'In a container of the app.' : `On ${dbNow.machine}.`} This cannot be changed afterwards.</p>
+          {set.set?.needs.database && <Card title="Database" actions={<DocsLink to="databaseModule" />}>
+            {!isNew ? <p className="muted small">{dbNow?.use === 'bundled' || !dbNow ? 'In a container of the app.' : `On ${dbNow.machine}.`} This cannot be changed.</p>
               : db?.length ? <Choices legend="Where its data is kept" picked={sameDb} onPick={(c) => { touched.current.database = true; change({ needs: { database: c } }) }}
                 options={db.map((d) => ({ key: JSON.stringify(d.choice), value: d.choice, label: d.label, notes: d.notes, ok: d.ok }))} />
                 : <p className="muted small" role="status">Choose a machine first.</p>}
           </Card>}
 
-          {net && <Card title="Address">
+          {net && <Card title="Address" actions={<DocsLink to="appAddress" />}>
             <div className="form">
-              <Field label="DNS name" hint={a.name ? undefined : 'Without one the app is reached at the address and port of its machine.'}>
+              <Field label="DNS name" hint={a.name ? undefined : 'Without one: the address and port of the machine.'}>
                 <input className="mono" value={a.name} placeholder={net.dns[0] ? `${spec.id}.${net.dns[0].zone}` : 'docs.example.com'} onChange={(e) => {
                   const n = e.target.value.trim().toLowerCase()
                   change({ address: n ? { ...a, name: n } : emptyAddress() }); if (!n) touched.current.address = false
@@ -330,24 +331,24 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
                   <Field label="Reverse proxy"><select value={a.proxy} onChange={(e) => address({ proxy: e.target.value, ...(e.target.value ? {} : { certificate: '', access_list: null }) })}>
                     <option value="">None</option>{keep(net.proxy.map((p) => p.connection), a.proxy).map((c) => <option key={c} value={c}>through {c}</option>)}</select></Field>
                 </div>
-                {a.proxy && <Field label="Certificate" hint={a.certificate ? undefined : 'Without a certificate the address is http.'}><select value={a.certificate} onChange={(e) => address({ certificate: e.target.value })}>
+                {a.proxy && <Field label="Certificate" hint={a.certificate ? undefined : 'Without one the connection is not encrypted (http).'}><select value={a.certificate} onChange={(e) => address({ certificate: e.target.value })}>
                   <option value="">None</option>
                   {net.certificates.filter((c) => !c.proxy || c.proxy === a.proxy).map((c) => <option key={c.certificate} value={c.certificate}>{c.name} ({c.domains.join(', ')})</option>)}
                   {a.certificate && a.certificate !== 'new' && !net.certificates.some((c) => c.certificate === a.certificate) && <option value={a.certificate}>{a.certificate}</option>}
                   {(net.new_certificate.length > 0 || a.certificate === 'new') && <option value="new">Have a new one issued (Let's Encrypt)</option>}
                 </select></Field>}
-                {!net.dns.length && <p className="muted small">No DNS connection covers this name, so you set the record yourself. <a href="#/integrations/new">Add a connection</a></p>}
-                {!net.proxy.length && <p className="muted small">No proxy is connected: the port of the app stays in the address, and there is no certificate. <a href="#/integrations/new">Add a connection</a></p>}
+                {!net.dns.length && <p className="muted small">No DNS connection covers this name: set the record yourself. <a href="#/integrations/new">Add a connection</a></p>}
+                {!net.proxy.length && <p className="muted small">No proxy is connected: the port stays in the address, without a certificate. <a href="#/integrations/new">Add a connection</a></p>}
                 {a.proxy && !net.certificates.some((c) => !c.proxy || c.proxy === a.proxy) && !net.new_certificate.length && <p className="muted small">No certificate covers this name. A new one needs a DNS connection that can set TXT records, such as Cloudflare or Technitium.</p>}
                 {[...net.dns, ...net.proxy].filter((x) => x.error).map((x) => <p key={x.connection} className="warn-text small">{x.connection} cannot be read: {x.error}</p>)}
                 <details className="more-fields"><summary>More</summary><div className="form">
-                  <Field label="Record points to" hint="Empty: to the proxy, or to the machine without one."><input className="mono" value={a.target} onChange={(e) => address({ target: e.target.value.trim() })} /></Field>
-                  {a.proxy && <Field label="Access list" hint="The name of an access list on the proxy. Empty: open to everyone who reaches it."><input value={a.access_list ?? ''} onChange={(e) => address({ access_list: e.target.value || null })} /></Field>}
+                  <Field label="Record points to" hint="Empty: the proxy, or without one the machine."><input className="mono" value={a.target} onChange={(e) => address({ target: e.target.value.trim() })} /></Field>
+                  {a.proxy && <Field label="Access list" hint="Its name on the proxy. Empty: open to everyone who reaches it."><input value={a.access_list ?? ''} onChange={(e) => address({ access_list: e.target.value || null })} /></Field>}
                 </div></details>
               </>}
             </div>
           </Card>}
-          {!net && limited && set.set?.publish && <p className="muted small">{a.name ? `Its address is ${a.name}. ` : ''}An address with a DNS name is given by an administrator.</p>}
+          {!net && limited && set.set?.publish && <p className="muted small">{a.name ? `Its address is ${a.name}. ` : ''}Only an administrator can give it a DNS name.</p>}
         </div>
 
         <aside className="wizard-side" aria-label="What will happen">
@@ -371,7 +372,7 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
               <button className={update || !mayInstall ? 'primary' : undefined} disabled={!good || saving || !mayInstall || (!isNew && !dirty)} onClick={() => void save(false)}>{update ? `Save version ${spec.version}` : 'Save only'}</button>
             </div>
             {preview?.ok && undecided && <p className="warn-text small">Agree under <em>Already on this machine</em> first, or choose another machine.</p>}
-            <p className="field-hint">{update ? 'Nothing changes on the machine yet. The page of the app then installs the version, after a backup.' : 'Saving changes the workspace. The installation is a run you can watch.'}</p>
+            <p className="field-hint">{update ? 'Nothing changes on the machine yet. You install the version on the next page, after a backup.' : '“Save only” changes no machine.'}</p>
           </Card>
           {set.set?.notes && <Card title="Good to know"><p className="small set-notes">{set.set.notes.replace(/`/g, '').replace(/(\S)\n(?=[^\s*-])/g, '$1 ')}</p></Card>}
         </aside>

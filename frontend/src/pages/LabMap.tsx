@@ -255,7 +255,7 @@ export default function LabMap() {
               </div>
             )}
           </div>
-          <p>What is deployed, and what depends on what. Select a part to see its connections.</p>
+          <p>Select a part to see what it needs and what needs it.</p>
         </div>
       </header>
       <ErrorBox error={error && `The map could not be refreshed, it shows how it was at ${new Date(data.checked * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${error}`} />

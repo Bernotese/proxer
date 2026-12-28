@@ -10,6 +10,7 @@ import { ConnectInstead, useConnectable } from '../components/ConnectInstead'
 import type { IntegrationType, HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, MachineRef, Module, StepInfo, UsageRef } from '../types'
 import { usageHref, usageLabel } from '../usage'
 import { CatalogFilter } from '../components/CatalogFilter'
+import DocsLink from '../components/DocsLink'
 import { ModIcon } from '../components/looks'
 import { EffectList, StepTimeline } from '../components/ModuleWork'
 
@@ -275,38 +276,38 @@ export function HubModuleDialog({ id, version, versions = [], sources: given, on
         </div>
         <div className="hub-preview-body">
           {shownTab === 'does' && <>
-            <p className="muted small">What the module changes on a machine that uses it, read from its steps. Installing it here changes no machine yet.</p>
+            <p className="muted small">Installing it here changes no machine yet.</p>
             {p.module.effects ? <EffectList effects={p.module.effects} ports={p.module.ports} /> : <p className="muted small">There is no summary of this version. See its steps and commands.</p>}
           </>}
           {shownTab === 'steps' && <>
-            <p className="muted small">In this order. Each step checks first and changes only what differs; click one for its check, its parameters and its code.</p>
+            <p className="muted small">In this order; click a step for its code.</p>
             <StepTimeline steps={steps} inputs={p.module.inputs} />
             {handlers.length > 0 && <>
-              <h3 className="muted">At the end <span className="small">(once, and only if a step that names it changed something)</span></h3>
+              <h3 className="muted">At the end <span className="small">(only after a change)</span></h3>
               <StepTimeline steps={handlers.map(([k, s]) => ({ ...s, label: k }))} inputs={p.module.inputs} handler />
             </>}
           </>}
           {shownTab === 'commands' && (p.commands.length === 0
-            ? <p className="muted">This module runs no shell commands of its own. It works with packages, files and services only.</p>
+            ? <p className="muted">This module runs no shell commands of its own.</p>
             : <>
-              <p className="muted small">Every shell line of the module's command steps, as written. They run as root on the machines that use the module; <code>{'{{ … }}'}</code> is filled in per machine.</p>
+              <p className="muted small">Run as root on every machine that uses the module. <code>{'{{ … }}'}</code> is filled in per machine.</p>
               <CodeBlock code={p.commands.join('\n')} />
             </>)}
           {shownTab === 'files' && <FileList files={p.files} installed={!!inst} />}
         </div>
 
         {p.requires_missing.length > 0 && kind === 'install' && (
-          <p className="status-line"><Led tone="busy" />Needs {p.requires_missing.join(', ')}, not in the workspace yet: installed along with it, in its newest version.</p>
+          <p className="status-line"><Led tone="busy" />Needs {p.requires_missing.join(', ')}: installed along with it.</p>
         )}
-        {kind === 'own' && <p className="status-line warn-text"><Led tone="warn" />A module of your own with the id <code>{id}</code> is in the workspace. The hub's module cannot be installed beside it; remove or rename yours first.</p>}
+        {kind === 'own' && <p className="status-line warn-text"><Led tone="warn" />You have a module of your own with the ID <code>{id}</code>. Remove or rename it first.</p>}
         {kind === 'same' && <p className="status-line"><Led tone="ok" />This version is in the workspace{inst?.state === 'modified' ? ', with your changes (see Changes)' : ''}.</p>}
         {needsMode && (
           <fieldset className="hub-choice">
             <legend>You changed this module. What should happen to your version?</legend>
             <label className="check"><input type="radio" name="hub-mode" checked={mode === 'replace'} onChange={() => setMode('replace')} />
-              <span><strong>Take the new version</strong> <span className="muted small">The files become the hub's {p.version}. Your changes are dropped (they stay in the git history).</span></span></label>
+              <span><strong>Take the new version</strong> <span className="muted small">Your changes are dropped. They stay in the git history.</span></span></label>
             <label className="check"><input type="radio" name="hub-mode" checked={mode === 'keep'} onChange={() => setMode('keep')} />
-              <span><strong>Keep mine</strong> <span className="muted small">No file changes. The module only counts as {p.version} from now on, so this hint goes away; it stays "modified".</span></span></label>
+              <span><strong>Keep mine</strong> <span className="muted small">No file changes. It only counts as {p.version} from now on.</span></span></label>
           </fieldset>
         )}
         <div className="row gap modal-foot center">
@@ -332,8 +333,7 @@ function FileList({ files, installed }: { files: HubFile[]; installed: boolean }
   return (
     <div className="stack tight">
       <p className="muted small">{installed
-        ? 'From the module in the workspace to this version. Green lines are added, red lines go away.'
-        : 'The files this version writes to modules/ in the workspace.'}</p>
+        ? 'From your version to this one: green lines are added, red lines go away.' : 'What this version writes to modules/ in the workspace.'}</p>
       {installed && rest.length === 0 && <p className="muted">No file differs from the module in the workspace.</p>}
       {rest.map((f, i) => (
         <details key={f.path} className="hub-file" open={installed || i === 0}>
@@ -373,7 +373,7 @@ export function SetDialog({ set, hub, inBaseline, onClose, onDone }: { set: HubS
     <Modal title={set.name} onClose={onClose}>
       <ErrorBox error={error} />
       <p>{set.description}</p>
-      <p className="muted small">{inBaseline ? 'Every machine that takes the baseline gets these modules with the next rollout. ' : ''}What is missing comes from the hub in its newest version. What is there stays as it is.</p>
+      <p className="muted small">{inBaseline ? 'Every machine with the baseline gets these modules with the next rollout. ' : ''}What is there already stays as it is.</p>
       <ul className="hub-set-list">
         {set.modules.map((id) => {
           const m = mods.get(id)
@@ -403,7 +403,7 @@ export function SetDialog({ set, hub, inBaseline, onClose, onDone }: { set: HubS
       )}
       {canWrite && !inBaseline && (
         <label className="check"><input type="checkbox" checked={baseline} onChange={(e) => setBaseline(e.target.checked)} />
-          <span>Put these modules into the baseline <span className="muted small">Every machine that takes the baseline then gets them with the next rollout.</span></span></label>
+          <span>Put these modules into the baseline <span className="muted small">Every machine with the baseline gets them with the next rollout.</span></span></label>
       )}
       <div className="row gap modal-foot center">
         {!canWrite && <ReadOnlyNote role={role} />}
@@ -452,7 +452,7 @@ export function UploadDialog({ onClose, onDone }: { onClose: () => void; onDone:
   return (
     <Modal title="Upload an archive" onClose={onClose} className="narrow">
       <ErrorBox error={error} />
-      <p className="muted small">A <code>.tar.gz</code> with a module (<code>module.yaml</code>) or an app (<code>set.yaml</code>) in one folder named like it: the form the hub publishes. Proxer checks everything before it writes anything.</p>
+      <p className="muted small">A <code>.tar.gz</code> with a module or an app, in the form the hub publishes. <DocsLink to="hubUpload" /></p>
       <label className="field">
         <span className="field-label">Archive</span>
         <input type="file" accept=".tar.gz,.tgz,application/gzip" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setError(null); setExists(false); setReplace(false) }} />
@@ -510,14 +510,14 @@ export function RemoveModuleDialog({ m, onClose, onRemoved }: { m: Module; onClo
               {u.href ? <a className="accent" href={u.href}>{u.name}</a> : <span>{u.name}</span>}</li>
           ))}
         </ul>
-        <p className="muted small">Take the module off these first: a machine under Machines → Modules, the baseline under Modules, a job in its steps, an image under New machines.</p>
+        <p className="muted small">Take the module off these first.</p>
       </> : <>
         <p>Remove <strong>{m.name}</strong> (<code>{m.id}</code>) from the workspace? {refs.length ? 'No machine uses it, but it is still named here:' : 'Nothing uses it.'}</p>
         {refs.length > 0 && <ul className="hub-used">{refs.map((r) => <li key={`${r.kind}:${r.id}`}><a className="accent" href={usageHref(r)}>{usageLabel(r)}</a>{r.how.length > 0 && <span className="muted">{r.how.join(', ')}</span>}</li>)}</ul>}
         {needing.length > 0 && <div className="warn small">{needing.length === 1 ? 'A module needs' : `${needing.length} modules need`} {m.name}: a machine with {needing.map((r) => r.id).join(' or ')} lacks what it builds on until {m.name} is back.</div>}
-        <p className="muted small">{state === 'hub' ? 'It stays in the hub and can be installed again.'
-          : state === 'modified' ? 'Your changes to it go away with it (they stay in the git history). The hub\'s version can be installed again.'
-            : 'It is a module of your own: it exists only in this workspace and its git history.'} Machines are not touched: what the module set up on them stays.</p>
+        <p className="muted small">{state === 'hub' ? 'You can install it from the hub again.'
+          : state === 'modified' ? 'Your changes go with it. They stay in the git history.'
+            : 'It is your own module: afterwards only the git history has it.'} What it set up on machines stays there.</p>
       </>}
       <div className="row gap modal-foot">
         <span className="grow" />

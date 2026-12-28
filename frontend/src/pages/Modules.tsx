@@ -102,7 +102,7 @@ function Overview({ mods, error, reload, editBaseline, hub }: { mods: Module[] |
       {mods && !list.length && (
         <Card>
           <Empty title="No modules yet" action={!limited && <button onClick={() => go('/modules/~hub')}><Icon name="cloud" /> Browse the hub</button>}>
-            A new workspace starts without modules. Install them from the hub or write your own. The base setup below is what every machine should have.
+            Install them from the hub or write your own. Every machine should have the base setup below.
           </Empty>
         </Card>
       )}
@@ -348,7 +348,7 @@ function BaselineCard({ mods, ready, onSaved, startEditing }: { mods: Module[]; 
           })}
           <span className="muted small">{!b.enabled ? 'Machines get only their own modules.'
             : ordered.length ? 'on every machine, in this order, before its own'
-              : 'No modules yet: those every machine should have, such as Timezone or Unattended upgrades.'}
+              : 'No modules yet. Add those every machine should have.'}
             {b.exclude.length > 0 && <> Not on: {b.exclude.join(', ')}.</>}</span>
         </div>
         {canWrite && !limited && <BaseSetup inBaseline={b.modules.map((m) => m.id)} onDone={(m) => { setNote(m); load(); onSaved() }} />}
@@ -382,7 +382,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
   }
   return (
     <Modal title="Edit baseline" onClose={onClose}>
-        <p className="muted small">Saved to <code>baseline.yaml</code>. When a machine lists one of these modules itself, its own values win. A machine opts out under Machines → Modules.</p>
+        <p className="muted small">Every machine gets these modules. One that a machine lists itself is replaced there, with the machine's values. <DocsLink to="baseline" /></p>
         <ErrorBox error={error} />
         <label className="check"><input type="checkbox" checked={b.enabled} onChange={(e) => setB({ ...b, enabled: e.target.checked })} /> Baseline on</label>
         <h3 className="muted">Modules</h3>
