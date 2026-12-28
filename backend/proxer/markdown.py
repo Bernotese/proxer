@@ -51,15 +51,15 @@ def code(value: object) -> str:
     v = tidy(value)
     if not v or "`" in v or v.startswith(("=", "$=")):
         return name(v)
-    return f"`{NAME}{v.replace('|', chr(92) + '|')}{END}`"
+    return f"`{NAME}{v}{END}`"
 
 
 def link(path: str, shown: str, free: bool = False) -> str:
-    """A wikilink with the full path. The pipe is escaped, so it holds in a table as well. ``free``: ``shown`` is
-    somebody's own words. Inside a wikilink there is no escaping, so what would end it is replaced."""
+    """A wikilink with the full path; ``table`` escapes its pipe. ``free``: ``shown`` is somebody's own words.
+    Inside a wikilink there is no escaping, so what would end it is replaced."""
     v = tidy(shown).translate(str.maketrans("[]|<>`\\", "()/‹›'/"))
     v = re.sub(r"([%=$])(?=\1)", r"\1 ", v)  # two of them would start a comment, a mark or a formula
-    return f"[[{path}\\|{TEXT if free else NAME}{v or path.rsplit('/', 1)[-1]}{END}]]"
+    return f"[[{path}|{TEXT if free else NAME}{v or path.rsplit('/', 1)[-1]}{END}]]"
 
 
 def url(address: str, shown: str) -> str:
@@ -69,8 +69,9 @@ def url(address: str, shown: str) -> str:
 
 
 def table(head: Sequence[str], rows: Iterable[Sequence[str]]) -> list[str]:
-    """No line at all without rows. A column that is empty in every row is left out."""
-    rows = [list(r) for r in rows]
+    """No line at all without rows. A column that is empty in every row is left out. A pipe in a cell (of a wikilink, in
+    code) is escaped here, and only here: outside of a table the backslash would be part of the link."""
+    rows = [[re.sub(r"(?<!\\)\|", r"\|", c) for c in r] for r in rows]
     if not rows:
         return []
     keep = [i for i in range(len(head)) if any(r[i] for r in rows)]
