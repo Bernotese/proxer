@@ -24,7 +24,7 @@ SETTINGS_HELP: dict[str, str] = {
     "default_storage": "Disk storage for machines without their own",
     "default_bridge": "Network bridge for NICs without their own",
     "ssh_user": "Default login user on new machines",
-    "default_ssh_keys": "SSH keys every machine gets next to Proxer's key",
+    "default_ssh_keys": "SSH keys of a machine that has none of its own, next to Proxer's key",
     "proxer_storage": "Directory storage for snippets and imported images",
     "storage_mount": "Where proxer_storage is mounted in the container (set by the installer)",
     "template_vmid_min": "Lowest VM ID for built templates",

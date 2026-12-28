@@ -23,7 +23,7 @@ describe('skipHints', () => {
     const hints = skipHints('deploy', [], ['web01', 'db01'], none)
     expect(hints).toHaveLength(1)
     expect(hints[0]).toContain('web01, db01 are not replaced and the run fails')
-    expect(hints[0]).toContain('no software is installed or configured on any machine')
+    expect(hints[0]).toContain('the other machines get their software, but none is installed or configured on them')
   })
 
   it('describes destroy and replace on their own in a mixed plan', () => {

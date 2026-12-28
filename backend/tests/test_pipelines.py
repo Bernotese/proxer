@@ -330,6 +330,12 @@ def test_hook_auth_and_rate_limit(env):  # noqa: F811
         assert job.source == "hook" and job.status == "succeeded", job.lines
         r = c.post(f"/api/hooks/jobs/nightly?token={tok}", json={"params": {"x": 1}})
         assert r.status_code == 422  # params limited to declared ones
+        # a git server that sends its event as a form starts the run too; a body that claims to be JSON must be
+        r = c.post(f"/api/hooks/jobs/nightly?token={tok}", data={"payload": "{}"})
+        assert r.status_code == 200 and c.main.runner.jobs[r.json()["id"]].source == "hook", r.text
+        r = c.post(f"/api/hooks/jobs/nightly?token={tok}", content="payload",
+                   headers={"Content-Type": "application/json"})
+        assert r.status_code == 422
     finally:
         c.cookies.set("proxer_session", c.session)
 
