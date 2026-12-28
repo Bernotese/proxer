@@ -40,6 +40,10 @@ steps:
         n={{ item.name | quote }}; s=/var/lib/proxer/users
         h="$(getent passwd "$n" | cut -d: -f6)"; f="$h/.ssh/authorized_keys"
         [ -d "$h" ] || { echo "$n has no home directory" >&2; exit 1; }
+        # this runs as root in a directory the user can write to: a link could lead anywhere
+        for p in "$h/.ssh" "$f"; do
+          if [ -L "$p" ]; then echo "$p is a link: replace it with a real one" >&2; exit 1; fi
+        done
         if [ -L "$h/.ssh" ] || [ -L "$f" ]; then echo "$h/.ssh is a link: the keys are left alone" >&2; exit 1; fi
         install -d -m 0755 "$s"
         install -d -m 0700 -o "$n" -g "$(id -gn "$n")" "$h/.ssh"
@@ -89,7 +93,7 @@ steps:
           n="$(basename "$p" .scope)"
           case {{ (' ' ~ (inputs.users | map(attribute='name') | list + inputs.keep) | join(' ') ~ ' ') | quote }} in *" $n "*) continue ;; esac
           f="$(getent passwd "$n" | cut -d: -f6)/.ssh/authorized_keys"
-          if [ -f "$f" ] && [ ! -L "$f" ]; then
+          if [ -f "$f" ] && [ ! -L "$f" ] && [ ! -L "${f%/*}" ]; then
             new="$(mktemp "$f.XXXXXX")"
             awk -v had="$s/$n" '
               BEGIN { while ((getline l < had) > 0) { split(l, a, " "); if (a[2] != "") gone[a[1] " " a[2]] = 1 } }
