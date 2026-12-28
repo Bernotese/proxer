@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import auditlog
 from .documentation import OWN, TOP, Built, Documentation
-from .models import NotesFolder
+from .models import SERVICE_USER, NotesFolder
 from .notesfolder import Busy, FolderError, NotesFolderWriter
 from .openchanges import OpenChanges
 from .pagesecrets import SecretCheck
@@ -50,8 +50,7 @@ class Pages:
         entries = store.vault.entries()
         if proxmox := self.token():
             entries.append({"name": "Proxmox token", "kind": "token", "value": proxmox.rpartition("=")[2]})
-        settings = store.load_settings()
-        accounts = {settings.ssh_user, *(m.user for m in store.list_machines()),
+        accounts = {SERVICE_USER, *(m.user for m in store.list_machines()),
                     *(i.credentials.username or "" for i in store.list_integrations())}
         try:
             waiting: dict[str, Any] | None = self.changes.report()

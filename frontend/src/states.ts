@@ -18,7 +18,7 @@ export const STATE: Record<StateId, { word: string; tone: Tone | 'none'; count: 
 /** What a run is doing on it right now. */
 const DOING: Record<string, string> = {
   apply: 'being rolled out', deploy: 'being rolled out', configure: 'being rolled out', pipeline: 'a job works on it', upgrade: 'being updated', power: 'being switched',
-  'app-install': 'being installed', 'app-remove': 'being removed', 'vm-restore': 'being restored', destroy: 'being removed',
+  'app-install': 'being installed', 'app-remove': 'being removed', 'vm-restore': 'being restored', destroy: 'being removed', 'service-user': 'the login is being moved',
 }
 export const doing = (action: string) => DOING[action] ?? 'a run works on it'
 

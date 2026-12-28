@@ -606,6 +606,17 @@ steps have succeeded on the machine, then one commit takes it out, with its secr
 entries. It refuses modules of the baseline, those without `remove`, and those another module on the machine requires.
 A job definition cannot run it.
 
+### Users and Proxer's own login (`builtin/proxer-users`, `Engine.service_user`)
+
+`users` of the baseline, a machine or a host is worked off by a module that is part of the package, `proxer-users`. `ModuleMap` finds
+it by its id but lists it nowhere, and `Store.selections` adds it: once for the baseline, once as `proxer-users@own` for the machine.
+So runs, plans, drift and open changes need no special case. What it was given stands on the machine, in `/var/lib/proxer/users`: only keys
+and accounts noted there are ever taken away.
+
+The login is `SERVICE_USER` (`proxer`). It is written to cloud-init when a VM is made and is no part of the comparison afterwards.
+The action `service-user` moves a machine from before 0.26: log in with a name that works, run the bootstrap script, test the
+new login and `sudo`, then save the spec.
+
 ### Apps (`engine/appsets.py`, `apps_api.py`)
 
 `Store.selections` adds the modules of a machine's apps to its own (origin `app:<id>`), worked out by `appsets.derive`
@@ -788,6 +799,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/import/vms` | VMs on Proxmox (no templates): `managed_by` (in the spec, matched by VM ID) or `importable`. Write scope |
 | POST | `/api/import/vms/preview` | For `vmids` (optional `names` per VM ID): the spec that would be written, `unmapped` (what a spec cannot hold or what is missing) and `conflicts` (name or VM ID taken, invalid name, MAC or address clash). Read-only towards the workspace and Proxmox |
 | POST | `/api/import/vms` | With `confirm: true`: write `vms/<name>.yaml` (`imported: true`, the VM ID) in one commit; 409 and nothing written when any VM has a conflict. Changes nothing on Proxmox |
+| GET | `/api/vms/{name}/login-script` | The script that sets up Proxer's login `proxer` on a VM it cannot get into; holds the public key only |
 | GET | `/api/vms/{name}/copy` | A draft for a copy (`machines_api.py`): `vm` without VM ID, MAC, fixed addresses and DNS names, a card in a known subnet with `subnet`; `notes` on secrets, jobs and apps. Saves nothing. Not for limited accounts |
 | POST | `/api/machines/{name}/rename` `{name, run}` | Another name for a VM, container or host (see [Rename](#rename)). `files`, `mentions` (free text with the old name) and the `run`. 409 while a run is going. Not for limited accounts |
 | POST | `/api/machines/tags` `{machines, add, remove}` | Tags of several machines in one commit, all or none. Not for limited accounts |

@@ -123,7 +123,7 @@ def test_machines_others_rely_on_go_alone(c, monkeypatch):
     assert claim(c, "power", "db01").alone
     monkeypatch.setattr(store, "broken_integrations", lambda: {"integrations/x.yaml": "?"})
     assert claim(c, "configure", "web01").alone
-    assert c.put("/api/hosts/pi", json={"name": "pi", "address": "192.168.1.99", "user": "pi"}).status_code == 200
+    assert c.put("/api/hosts/pi", json={"name": "pi", "address": "192.168.1.99"}).status_code == 200
     monkeypatch.undo()
     assert claim(c, "configure", "pi").alone
 

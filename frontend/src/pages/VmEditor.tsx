@@ -27,7 +27,8 @@ import { machineState, useStates } from '../states'
 import GlideTabs from '../components/GlideTabs'
 import { DataDisksEditor } from '../components/DiskLayout'
 import DocsLink from '../components/DocsLink'
-import LoginFixedHint from '../components/LoginFixedHint'
+import SshKeysInput from '../components/SshKeysInput'
+import { ServiceLogin, UsersEditor } from '../components/UsersEditor'
 import SubnetPick from '../components/SubnetPick'
 import { VolumesEditor } from '../components/VolumesEditor'
 import { describeDisk, describeVolume } from '../diskLayout'
@@ -65,7 +66,6 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
   const [address, setAddress] = useState<string | null>(null)
   const [secretsSet, setSecretsSet] = useState<string[]>([])
   const [effective, setEffective] = useState<VMOut['modules_effective']>([])
-  const [loginFixed, setLoginFixed] = useState(false)  // the machine is set up: Proxer's login stays as it is
   const [warnings, setWarnings] = useState<string[]>([])  // about its modules, as it was saved
   const [settings, setSettings] = useState<Settings | null>(null)
   const [catalog, setCatalog] = useState<Module[]>([])
@@ -115,7 +115,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
       setSettings(st)
       // a new machine starts with the SSH user, the default image and the default disk layout from Settings
       if (!name && !from) setVm((v) => (v ? {
-        ...v, user: v.user === 'proxer' ? st.ssh_user || v.user : v.user, image: v.image || st.default_image,
+        ...v, image: v.image || st.default_image,
         disk: { ...v.disk, size_gb: st.default_layout?.root_gb ?? v.disk.size_gb }, disks: structuredClone(st.default_layout?.disks ?? []),
       } : v))
       return st
@@ -145,7 +145,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
     }).catch(fail)
     api.nodes().then(setNodes).catch(() => {})
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
-    if (name) api.vm(name).then((r) => { setVm(r.vm); setAddress(r.address); keepSizes(r.vm); setSecretsSet(r.secrets_set); setEffective(r.modules_effective ?? []); setWarnings(r.module_warnings ?? []); setLoginFixed(!!r.login_fixed) }).catch(fail)
+    if (name) api.vm(name).then((r) => { setVm(r.vm); setAddress(r.address); keepSizes(r.vm); setSecretsSet(r.secrets_set); setEffective(r.modules_effective ?? []); setWarnings(r.module_warnings ?? []) }).catch(fail)
   }, [name, from])
 
   // the images may arrive after the step was opened, and an appliance has no modules
@@ -273,7 +273,6 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
       // Edited while the request was on its way: the draft is newer than what was saved. It stays as typed and
       // stays unsaved, so the button and the question before leaving the page still stand for it.
       setWarnings(r.module_warnings ?? [])
-      setLoginFixed(!!r.login_fixed)
       if (edits.current === sent) { setVm(r.vm); setSaved(true); setDirty(false) }
       setTickedNote((n) => (n?.module ? null : n))
       if (isNew) { leave(); go(then === 'rollout' ? `/rollout/${encodeURIComponent(r.vm.name)}` : `/vms/${r.vm.name}`) }
@@ -587,16 +586,14 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
               <Field label="Further DNS names" hint="Comma separated. “git” becomes git.<zone>; a full name works too. Needs a DNS connection.">
                 <ListInput className="mono" value={vm.dns_names ?? []} placeholder="git, shop.lab.example" onChange={(dns_names) => set({ dns_names })} />
               </Field>
-              {!appliance && <><h2 className="form-section">Access</h2>
-              <div className="row gap">
-                <Field label="User" hint={loginFixed ? <LoginFixedHint /> : 'Proxer connects as this user.'}>
-                  <input value={vm.user} disabled={loginFixed} onChange={(e) => set({ user: e.target.value })} />
-                </Field>
-                <Field label="SSH port" hint="Change it only after the ssh module made sshd listen there.">
-                  <input type="number" min={1} max={65535} value={vm.ssh_port ?? 22} onChange={(e) => set({ ssh_port: Number(e.target.value) || 22 })} />
-                </Field>
-              </div>
-              <Field label="SSH public keys" hint={`${settings.default_ssh_keys.length ? 'Empty = keys from Settings.' : 'One per line. Proxer’s own key is always added.'}${ct ? ' Not changed on an existing container.' : ''}`}>
+              {!appliance && <><h2 className="form-section">Users</h2>
+              <UsersEditor value={vm.users} onChange={(users) => set({ users })} baseline={vm.baseline !== false ? baseline : null} name={vm.name} />
+              <h2 className="form-section">Proxer’s login</h2>
+              <ServiceLogin name={name ? vm.name : null} user={vm.user} script={!!vm.imported} />
+              <Field label="SSH port" hint="Change it only after the ssh module made sshd listen there.">
+                <input type="number" className="narrow" min={1} max={65535} value={vm.ssh_port ?? 22} onChange={(e) => set({ ssh_port: Number(e.target.value) || 22 })} />
+              </Field>
+              <Field label="Further SSH keys for this login" hint={`${settings.default_ssh_keys.length ? 'Empty = keys from Settings.' : 'Usually none: list people under Users.'}${ct ? ' Not changed on an existing container.' : ''}`}>
                 <SshKeysInput value={vm.ssh_keys} onChange={(ssh_keys) => set({ ssh_keys })} />
               </Field></>}
             </div>
@@ -786,16 +783,6 @@ function Slider({ label, value, min, max, step = 1, unit, onChange }: { label: s
   )
 }
 
-/** SSH keys contain spaces and may contain commas in the comment: one per line, kept as typed while editing. */
-function SshKeysInput({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
-  const [text, setText] = useState(() => value.join('\n'))
-  const [focused, setFocused] = useState(false)
-  const parse = (t: string) => t.split('\n').map((x) => x.trim()).filter(Boolean)
-  const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i])
-  const shown = focused || same(parse(text), value) ? text : value.join('\n')
-  return <textarea rows={4} className="mono" value={shown} onFocus={() => { setText(shown); setFocused(true) }} onBlur={() => setFocused(false)}
-    onChange={(e) => { setText(e.target.value); onChange(parse(e.target.value)) }} />
-}
 
 const NIC_ROLE = (i: number) => (i === 0 ? 'primary: default route, Proxer connects here' : 'extra card')
 

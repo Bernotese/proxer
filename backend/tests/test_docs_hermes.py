@@ -30,7 +30,7 @@ FREE = set("""
 """.split())
 FREE_ACTIONS = {"plan", "apply", "configure", "check", "deploy", "drift", "image-build", "power", "updates", "upgrade",
                 "dns-check", "proxy-check", "nas-check", "pbs-check", "service-check", "space-check", "vm-backup",
-                "restore-test", "app-install", "certificate", "vm-rename"}
+                "restore-test", "app-install", "certificate", "vm-rename", "service-user"}
 # Names in code style that look like a tool and are something else.
 OTHER = {"allow_destroy", "allow_replace", "mcp_servers", "ssl_verify", "disabled_toolsets", "continue_on_error"}
 

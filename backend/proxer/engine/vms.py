@@ -251,9 +251,10 @@ def desired_state(vm: VM, s: Settings, proxer_key: str | None) -> dict[str, Any]
         **{f"disk{i + 1}_gb": d.size_gb for i, d in enumerate(vm.disks or [])},
         **nics,
         # A container has no cloud-init: its login is set up over SSH (containers.ensure_login). An appliance has
-        # neither: nothing of Proxer's gets into it.
+        # neither: nothing of Proxer's gets into it. The user of cloud-init is written once, when a VM is made: later
+        # it would make cloud-init treat the next boot as the first one, and the login is moved over SSH (service_user).
         **(ct.desired(vm) if vm.is_container else {} if vm.appliance else
-           {"ciuser": vm.user, "sshkeys": ssh_keys_for(vm, s, proxer_key)}),
+           {"sshkeys": ssh_keys_for(vm, s, proxer_key)}),
         "tags": sorted({*own_tags(vm), *vm.tags}),
         "description": vm.description.strip(),
         "onboot": vm.on_boot,
@@ -1195,7 +1196,7 @@ class VMApplier:
             "tags": ";".join(want["tags"]), "onboot": want["onboot"], "agent": "enabled=1",
         }
         if not vm.appliance:
-            data |= {"ciuser": want["ciuser"], "sshkeys": encode_keys(want["sshkeys"])}
+            data |= {"ciuser": vm.user, "sshkeys": encode_keys(want["sshkeys"])}
         for i in range(len(vm.networks)):
             data[f"net{i}"] = net_value(config.get(f"net{i}", ""), want[f"net{i}"])
             if not vm.appliance:
@@ -1321,7 +1322,7 @@ def adopt(vm: VM, change: dict) -> VM:
     elif key == "started":
         data["started"] = bool(cur)
     elif key == "ciuser":
-        data["user"] = cur
+        raise EngineError("the user Proxer logs in with is not taken over from Proxmox")
     elif nic_index(key) is not None:
         _adopt_nic(data["networks"], str(key), cur)
     else:

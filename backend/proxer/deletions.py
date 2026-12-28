@@ -135,7 +135,7 @@ RUN_MAY_DELETE = {"apply", "deploy", "dns-apply", "proxy-apply", "nas-apply"}
 RUN_KEEPS = {"plan", "configure", "check", "drift", "image-build", "power", "updates", "upgrade", "backup",
              "dns-check", "dns-record", "dns-machines", "proxy-check", "proxy-host", "nas-check", "nas-share",
              "pbs-check", "vm-backup", "restore-test", "certificate", "service-check", "space-check", "app-install",
-             "vm-rename", "command", "http", "wait"}
+             "vm-rename", "service-user", "command", "http", "wait"}
 _REMOVES = {"dns-apply": "DNS records", "proxy-apply": "proxy hosts", "nas-apply": "shares"}
 
 

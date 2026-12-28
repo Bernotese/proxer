@@ -17,7 +17,18 @@ from pydantic import ValidationError
 
 from .. import claims
 from ..grants import freeze
-from ..models import SPACE_LIMIT, VM, App, Baseline, Certificate, Host, Machine, ModuleSelection, PipelineStep
+from ..models import (
+    SERVICE_USER,
+    SPACE_LIMIT,
+    VM,
+    App,
+    Baseline,
+    Certificate,
+    Host,
+    Machine,
+    ModuleSelection,
+    PipelineStep,
+)
 from ..openchanges import OpenChanges
 from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..restoretests import RestoreTests
@@ -26,6 +37,7 @@ from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
 from . import EngineError, Reporter, appupdate, cancelled, cut_short, imageversions, publish, space
 from .appsets import APP_SECRETS, AppSetError, Derived, Placed, with_requires
 from .containers import CONTAINER_TAG, ensure_login
+from .hosts import bootstrap_script
 from .images import ImageBuilder
 from .modules import RunResult, base_id, run_modules, vm_context, with_checks
 from .parallel import each
@@ -114,7 +126,7 @@ class Engine:
 
     def _ssh(self, vm: Machine, host: str) -> Connection:
         st = self.store.state_dir / "ssh"
-        return SSHConnection(host, vm.user or self.store.load_settings().ssh_user, self.ssh_key,
+        return SSHConnection(host, vm.user, self.ssh_key,
                              known_hosts=st / "known_hosts" / f"{vm.name}-{vm.vmid or 0}",
                              control_dir=Path("/tmp") / f"proxer-ssh-{self.store.root.stat().st_ino}",
                              port=vm.ssh_port, alias=f"{vm.name}-{vm.vmid or 0}",
@@ -435,6 +447,85 @@ class Engine:
                 report = dns.one(r, integ, apply=True, only=names, whole=True)
                 ok = ok and not report["error"] and not report["failed"]
         return ok
+
+    def service_user(self, r: Reporter, names: list[str]) -> bool:
+        """Moves Proxer's login on machines that were set up with another user name to SERVICE_USER: in with the old
+        one, make the account, test login and sudo, and only then switch. The old account stays as it is."""
+        if not names:
+            raise EngineError("service-user needs a target machine, or options.machines")
+        key = self.proxer_key()
+        if not key:
+            raise EngineError("Proxer has no SSH key")
+        ok, c = True, self._client_or_none()
+        for name in names:
+            if cancelled(r):
+                r.log("! cancelled: the remaining machines are left as they are")
+                break
+            vm = self.store.get_machine(name)
+            if vm is None:
+                raise EngineError(f"unknown machine '{name}'")
+            if vm.user == SERVICE_USER:
+                r.log(f"✔ {name}: Proxer already logs in as '{SERVICE_USER}'")
+                r.event("host", vm=name, status="done")
+                continue
+            why = self.hands_off(vm, c) or self._move_login(r, vm, key, c)
+            r.event("host", vm=name, status="failed" if why else "done", **({"error": why} if why else {}))
+            if why:
+                r.log(f"✘ {name}: {why}")
+                ok = False
+        return ok
+
+    def _move_login(self, r: Reporter, vm: Machine, key: str, c: ProxmoxClient | None) -> str:
+        """One machine for service_user. Returns why it was left as it is, '' when Proxer works as SERVICE_USER now."""
+        host = self.address(vm, c)
+        if not host:
+            return "no address yet (static IP, or a running guest agent, is needed)"
+
+        def login(user: str) -> Connection:
+            conn = self.connect(vm.model_copy(update={"user": user}), host)
+            if isinstance(conn, SSHConnection):
+                conn.unshare()  # a login from before says nothing about now
+            return conn
+
+        new = login(SERVICE_USER)
+        if not new.run("true", timeout=60).ok:
+            # the name in the spec, or the one the machine was made with when somebody changed the spec since
+            tried = list(dict.fromkeys(u for u in (vm.user, self.open.login_fixed(vm)[1]) if u and u != SERVICE_USER))
+            for user in tried:
+                old = login(user)
+                if (res := old.run("true", timeout=60)).ok:
+                    break
+            else:
+                return f"no login as {' or '.join(tried)}: {_last_line(res.err)}"
+            r.log(f"… {vm.name}: logged in as '{user}', setting up '{SERVICE_USER}'")
+            who = Host(name=vm.name, address=host, user=SERVICE_USER, ssh_port=vm.ssh_port)
+            res = old.run("set -- --force\n" + bootstrap_script(who, key), timeout=900)
+            if not res.ok:
+                return f"the account '{SERVICE_USER}' could not be set up: {_last_line(res.err or res.out)}"
+            new = login(SERVICE_USER)
+        # every command goes through sudo (ssh.py), so this tests both
+        res = new.run("id -u", timeout=60)
+        if not res.ok or res.out.strip() != "0":
+            return (f"'{SERVICE_USER}' is set up but cannot log in and use sudo ({_last_line(res.err)}). Proxer stays "
+                    f"with '{vm.user}'. Often the SSH server limits who may log in (AllowUsers, AllowGroups)")
+        with self.store.lock:
+            now = self.store.get_machine(vm.name)
+            if now is None:
+                return "it is no longer in the spec"
+            moved = now.model_copy(update={"user": SERVICE_USER})
+            if isinstance(moved, Host):
+                state = self.store.load_host_states().get(vm.name)
+                self.store.save_host(moved, _actor(r))
+                if state:
+                    self.store.save_host_state(vm.name, {**state, "endpoint": moved.endpoint})
+            else:
+                self.store.save_vm(moved, _actor(r))
+            folder = "hosts" if isinstance(moved, Host) else "vms"
+            self.store.commit(f"proxer: {vm.name} logs in as {SERVICE_USER}", paths=[f"{folder}/{vm.name}.yaml"])
+        self.open.login(vm.name, SERVICE_USER)
+        self.open.access(vm.name, True)
+        r.log(f"✔ {vm.name}: Proxer logs in as '{SERVICE_USER}' now. The account '{vm.user}' stays as it is")
+        return ""
 
     def power_all(self, r: Reporter, names: list[str], action: str) -> bool:
         """One after the other; a machine that does not do it is no reason to leave out the others."""
@@ -1693,6 +1784,10 @@ class _Quiet:
 
     def event(self, etype: str, **data: object) -> None:
         pass
+
+
+def _last_line(text: str) -> str:
+    return (text.strip().splitlines() or ["no answer"])[-1][:200]
 
 
 def _actor(r: Reporter) -> str:

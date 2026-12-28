@@ -31,8 +31,8 @@ from .store import Store
 NEXT = {"unmanaged": "manage", "new": "rollout", "no_access": "access", "incomplete": "continue", "changes": "rollout",
         "restart": "restart", "leftover": "remove"}
 # runs that change something on the machines they name
-WORKS = {"apply", "deploy", "configure", "app-install", "app-remove", "module-remove", "upgrade", "power", "pipeline",
-         "vm-restore", "vm-rename", "destroy"}
+WORKS = {"apply", "deploy", "configure", "app-install", "app-remove", "module-remove", "service-user", "upgrade",
+         "power", "pipeline", "vm-restore", "vm-rename", "destroy"}
 _FIELDS = {"cores": "cores", "memory": "memory", "ciuser": "login", "sshkeys": "SSH keys", "name": "host name",
            "nesting": "nesting"}
 

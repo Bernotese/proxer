@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
-from .engine.modules import base_id
+from .engine.modules import BUILTIN_IDS, base_id
 from .integrations.dns import DnsRecordOpts
 from .integrations.nas import NasShareOpts
 from .integrations.proxy import ProxyHostSpec
@@ -58,6 +58,8 @@ class Usage:
         for m in self._machines:
             me = (self._kind[m.name], m.name)
             for mid, _, origin in store.selections(m, baseline):
+                if base_id(mid) in BUILTIN_IDS:  # the area Users: no module a person could open
+                    continue
                 self._add(me, ("module", base_id(mid)), "from the baseline" if origin == "baseline" else
                           f"app {origin[4:]}" if origin.startswith("app:") else "")
             if not isinstance(m, Host) and not m.imported and not m.is_container:

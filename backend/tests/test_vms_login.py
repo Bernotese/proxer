@@ -10,15 +10,14 @@ def user(c, name="web01", **change):
     return c.put(f"/api/vms/{name}", json={**vm, **change})
 
 
-def test_the_user_is_free_until_the_machine_exists(env):  # noqa: F811
-    env.get("/api/open-changes")
+def test_the_user_is_no_choice(env):  # noqa: F811
+    assert env.put("/api/vms/web01", json={**WEB, "user": "ops"}).status_code == 422
     assert env.put("/api/vms/web01", json={**WEB, "vmid": 140}).json()["login_fixed"] is False
-    assert user(env, user="ops").status_code == 200
-    assert user(env, user="proxer").status_code == 200
+    assert user(env, user="ops").status_code == 422
     assert run(env, "deploy")["status"] == "succeeded"
     assert env.get("/api/vms/web01").json()["login_fixed"] is True
     r = user(env, user="ops")
-    assert r.status_code == 422 and "module 'users'" in r.json()["detail"]
+    assert r.status_code == 422 and "service-user" in r.json()["detail"] and "'users'" in r.json()["detail"]
     assert env.get("/api/vms/web01").json()["vm"]["user"] == "proxer"
     assert user(env, cores=6).status_code == 200
 
@@ -26,6 +25,8 @@ def test_the_user_is_free_until_the_machine_exists(env):  # noqa: F811
 def test_a_wrong_user_from_before_can_go_back(env):  # noqa: F811
     env.put("/api/vms/web01", json=WEB)
     run(env, "deploy")
+    # the note of a version before 0.26, and a name such a version saved
+    env.main.engine.open._edit(lambda d: d["web01"]["infra"].__setitem__("ciuser", "proxer"))
     store = env.main.store
     store.save_vm(store.get_vm("web01").model_copy(update={"user": "ops"}))  # saved by an older version
     assert user(env, user="someone").status_code == 422
@@ -33,7 +34,10 @@ def test_a_wrong_user_from_before_can_go_back(env):  # noqa: F811
 
 
 def test_an_older_version_does_not_bring_another_user_back(env):  # noqa: F811
-    env.put("/api/vms/web01", json={**WEB, "user": "ops"})
+    env.put("/api/vms/web01", json=WEB)
+    store = env.main.store
+    store.save_vm(store.get_vm("web01").model_copy(update={"user": "ops"}))
+    store.commit("an older version")
     first = env.get("/api/history").json()[0]
     user(env, user="proxer")
     run(env, "deploy")
@@ -56,7 +60,10 @@ def test_an_imported_machine_until_a_run_worked_on_it(env):  # noqa: F811
 def test_a_connected_host(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(env.main.engine, "connect", lambda vm, host: Guest(Result(0, FACTS, "")))
     host = add(env)["host"]
-    host["user"] = "admin"
+    assert env.put("/api/hosts/pi", json={**host, "user": "admin"}).status_code == 422
+    host["user"] = "admin"  # saved by an older version
+    store = env.main.store
+    store.save_host(store.get_host("pi").model_copy(update={"user": "admin"}))
     assert env.put("/api/hosts/pi", json=host).json()["login_fixed"] is False
     assert env.post("/api/hosts/pi/check").json()["connection"]["connected"]
     assert env.get("/api/hosts/pi").json()["login_fixed"] is True

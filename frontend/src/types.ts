@@ -71,9 +71,11 @@ export type ModuleCheck = {
   spec: ModuleSpec  // an unparsable draft returns {} here: check `parsed` first
   module: Omit<Module, 'used_by' | 'in_baseline' | 'drift_on' | 'overrides' | 'hub'>
 }
+/** An account of a person on a machine (models.LoginUser). `users: null`: the area was never used there. */
+export interface LoginUser { name: string; ssh_keys: string[]; sudo: boolean }
 export type StepParam = { key: string; type: 'string' | 'text' | 'bool' | 'int' | 'list' | 'choice' | 'mode' | 'map'; help: string; required: boolean; default: unknown; options: string[] }
 export type StepTypes = Record<string, { label: string; help: string; params: StepParam[] }>
-export type Baseline = { enabled: boolean; modules: ModuleSelection[]; exclude: string[] }
+export type Baseline = { enabled: boolean; modules: ModuleSelection[]; exclude: string[]; users?: LoginUser[] | null }
 
 export type Network = {
   bridge?: string | null; vlan?: number | null; mode: 'dhcp' | 'static'; address?: string | null; gateway?: string | null
@@ -158,6 +160,8 @@ export type VM = {
   replace_backup?: 'off' | 'warn' | 'block' | null
   /** further DNS names next to the one a DNS connection builds from its pattern */
   dns_names?: string[]
+  /** accounts of people, next to those of the baseline */
+  users?: LoginUser[] | null
 }
 export type VMOut = {
   vm: VM; secrets_set: string[]; address: string | null; drift: number
@@ -184,6 +188,7 @@ export type Host = {
   /** off by default, unlike a VM: the machine existed before */
   baseline: boolean
   dns_names: string[]
+  users?: LoginUser[] | null
 }
 export type HostFacts = {
   os_id: string; os_version: string; os_name: string; arch: string; kernel: string; hostname: string
@@ -234,7 +239,6 @@ export type Settings = {
   default_node: string
   default_storage: string
   default_bridge: string
-  ssh_user: string
   default_ssh_keys: string[]
   proxer_storage: string
   storage_mount: string
@@ -631,7 +635,7 @@ export type NodesInfo = { ok: boolean; error?: string; nodes?: Record<string, un
 export type JobAction = 'plan' | 'apply' | 'configure' | 'check' | 'deploy' | 'destroy' | 'drift' | 'image-build' | 'power'
   | 'updates' | 'upgrade' | 'dns-check' | 'dns-apply' | 'proxy-check' | 'proxy-apply' | 'nas-check' | 'nas-apply'
   | 'pbs-check' | 'pbs-apply' | 'vm-backup' | 'vm-restore' | 'restore-test' | 'certificate' | 'service-check' | 'space-check' | 'module-remove'
-  | 'app-install' | 'app-remove' | 'vm-rename'
+  | 'app-install' | 'app-remove' | 'vm-rename' | 'service-user'
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
 export type Job = {
   id: string; action: JobAction | 'pipeline'; target: string | null; options: Record<string, unknown>; source: string

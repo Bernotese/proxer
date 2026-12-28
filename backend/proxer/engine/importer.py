@@ -15,7 +15,7 @@ from urllib.parse import unquote
 
 from pydantic import ValidationError
 
-from ..models import MAX_NICS, NAME_RE, RESERVED_NAMES, TAG_RE, USER_RE, VM, Settings, Volume
+from ..models import MAX_NICS, NAME_RE, RESERVED_NAMES, SERVICE_USER, TAG_RE, USER_RE, VM, Settings, Volume
 from ..proxmox import ProxmoxClient, ProxmoxError
 from . import EngineError
 from .containers import CONTAINER_TAG, VOLUME_SLOT
@@ -180,7 +180,7 @@ def map_container(row: dict, config: dict, s: Settings, name: str) -> tuple[dict
     networks = _cards(config, notes, blocking, lambda i: str(config[f"net{i}"]))
     tags = _user_tags(config, notes)
     notes.append(f"SSH: for modules and update checks Proxer needs an SSH server in the container and its public key "
-                 f"in /root/.ssh/authorized_keys there; its first run then sets up the user '{s.ssh_user}'")
+                 f"in /root/.ssh/authorized_keys there; its first run then sets up the user '{SERVICE_USER}'")
     notes.append("template unknown: Proxer did not build this container, so it is marked 'imported' and is never "
                  "replaced or rebuilt")
     notes.append("baseline modules are switched off for the imported machine; switch them on in the editor when "
@@ -190,7 +190,7 @@ def map_container(row: dict, config: dict, s: Settings, name: str) -> tuple[dict
         "node": str(row.get("node")), "vmid": int(row["vmid"]), "image": UNKNOWN_IMAGE, "cores": cores,
         "memory_mb": state["memory"], "disk": {"size_gb": max(gb, 1), "storage": disk_storage(config)},
         "container": {"swap_mb": state["swap"], "nesting": state["nesting"], "volumes": volumes},
-        "networks": networks or [{}], "user": s.ssh_user, "tags": tags, "started": row.get("status") == "running",
+        "networks": networks or [{}], "user": SERVICE_USER, "tags": tags, "started": row.get("status") == "running",
         "on_boot": bool(int(config.get("onboot") or 0)), "modules": [], "baseline": False, "imported": True,
     }, notes, blocking
 
@@ -245,12 +245,12 @@ def map_vm(row: dict, config: dict, s: Settings, name: str) -> tuple[dict[str, A
     # access
     user = str(config.get("ciuser") or "")
     if not user:
-        user = s.ssh_user
-        notes.append(f"no cloud-init user on the VM: the spec uses '{user}'; a rollout of the "
-                     f"infrastructure sets it once Proxer manages the VM")
+        user = SERVICE_USER
+        notes.append(f"no cloud-init user on the VM: Proxer logs in as '{user}'. If there is no such account yet, run "
+                     f"the login script from the machine's page on it")
     elif not USER_RE.match(user):
-        notes.append(f"cloud-init user '{user}' is not a name the spec accepts; the spec uses '{s.ssh_user}'")
-        user = s.ssh_user
+        notes.append(f"cloud-init user '{user}' is not a name the spec accepts; the spec uses '{SERVICE_USER}'")
+        user = SERVICE_USER
     keys = [k.strip() for k in unquote(str(config.get("sshkeys") or "")).splitlines() if k.strip()]
     notes.append("SSH: modules and update checks need Proxer's public key on the guest; once Proxer manages the "
                  "VM, a rollout of the infrastructure adds it to the cloud-init keys"

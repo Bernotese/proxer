@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import difflib
+import functools
 import hashlib
 import ipaddress
 import json
@@ -588,19 +589,37 @@ def load_module(folder: Path, source: str) -> Module:
     return mod
 
 
+# Modules that are part of Proxer (proxer/builtin/<id>/): found by their id, but in no list, no hub and no editor.
+BUILTIN = Path(__file__).resolve().parent.parent / "builtin"
+USERS_MODULE = "proxer-users"  # the area Users of the baseline and of a machine (Store.selections)
+OWN_USERS = f"{USERS_MODULE}{COPY_SEP}own"
+BUILTIN_IDS = (USERS_MODULE,)
+
+
+@functools.cache
+def builtin_module(mid: str) -> Module:
+    return load_module(BUILTIN / mid, "proxer")
+
+
 class ModuleMap(dict[str, Module]):
     """The modules by id. A lookup with the key of a copy (``compose-app@paperless``) gives that module with the
     key as its id and the copy's name as the default of the input named by ``instances``; iterating yields the
     modules themselves only."""
 
     def __contains__(self, key: object) -> bool:
-        return dict.__contains__(self, base_id(key) if isinstance(key, str) else key)
+        base = base_id(key) if isinstance(key, str) else key
+        return dict.__contains__(self, base) or base in BUILTIN_IDS
 
     def __missing__(self, key: str) -> Module:
         base, sep, name = str(key).partition(COPY_SEP)
-        if not sep or not dict.__contains__(self, base):
+        if dict.__contains__(self, base) and sep:
+            mod = dict.__getitem__(self, base)
+        elif base in BUILTIN_IDS:
+            mod = builtin_module(base)
+        else:
             raise KeyError(key)
-        mod = dict.__getitem__(self, base)
+        if not sep:
+            return mod
         spec = mod.inputs.get(mod.instances)
         if spec is None:
             return mod.model_copy(update={"id": key, "errors": [

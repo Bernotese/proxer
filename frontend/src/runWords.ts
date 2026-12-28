@@ -11,7 +11,7 @@ const STEP_LABELS: Record<string, string> = Object.fromEntries(
 /** Actions that are no step of a job, or whose title reads better than the label in the picker. */
 const WORDS: Record<string, string> = {
   deploy: 'Roll out', apply: 'Roll out', configure: 'Roll out', check: 'Check', plan: 'Plan', destroy: 'Destroy',
-  'vm-restore': 'Restore', 'vm-rename': 'Rename', 'module-remove': 'Remove a module from', 'app-install': 'Install the app',
+  'vm-restore': 'Restore', 'vm-rename': 'Rename', 'service-user': 'Move the login on', 'module-remove': 'Remove a module from', 'app-install': 'Install the app',
   'app-remove': 'Remove the app', power: 'Power', updates: 'Update check', upgrade: 'Upgrade',
 }
 /** The part of a rollout a run is limited to, as on the Rollout page. */

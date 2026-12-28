@@ -17,6 +17,7 @@ import { go } from '../router'
 import { useRole } from '../me'
 import AddToMachine from '../components/AddToMachine'
 import DocsLink from '../components/DocsLink'
+import { UsersEditor } from '../components/UsersEditor'
 import { RollOutBaseline } from '../components/RolloutParts'
 import type { Baseline, InputUse, Module, ModuleDetail, ModuleSelection, Variables } from '../types'
 import { BaseSetup, HubModuleDialog, HubView, RemoveModuleDialog } from './Hub'
@@ -29,6 +30,8 @@ export default function Modules({ selected }: { selected?: string }) {
   const load = () => api.modules().then(setMods).catch((e) => setError(e.message))
   useEffect(() => { load() }, [])
   // #/modules/~baseline opens the baseline editor, #/modules/~hub the hub (module ids cannot start with ~)
+  // the area Users is part of Proxer, not a module with a page: it is edited with the baseline
+  if (selected?.startsWith('proxer-users')) return <Overview mods={mods} error={error} reload={load} editBaseline />
   if (selected && !selected.startsWith('~')) return <ModulePage key={selected} id={selected} all={mods ?? []} />
   return <Overview mods={mods} error={error} reload={load} editBaseline={selected === '~baseline'} hub={selected === '~hub'} />
 }
@@ -328,7 +331,7 @@ function BaselineCard({ mods, ready, onSaved, startEditing }: { mods: Module[]; 
   const [editing, setEditing] = useState(!!startEditing)
   const load = () => api.baseline().then((r) => { setB(r.baseline); setSecretsSet(r.secrets_set) }).catch(() => {})
   useEffect(() => { load() }, [])
-  if (!b || !ready || (!mods.length && !b.modules.length && !editing && (!canWrite || limited))) return null
+  if (!b || !ready || (!mods.length && !b.modules.length && !b.users?.length && !editing && (!canWrite || limited))) return null
   const byId = new Map(mods.map((m) => [m.id, m]))
   const ordered = [...b.modules].sort((x, y) => (byId.get(x.id)?.order ?? 50) - (byId.get(y.id)?.order ?? 50))
   return (
@@ -347,6 +350,7 @@ function BaselineCard({ mods, ready, onSaved, startEditing }: { mods: Module[]; 
               </a>
             )
           })}
+          {!!b.users?.length && <button type="button" className="chip" onClick={() => canWrite && setEditing(true)}><Icon name="users" size={12} /> {plural(b.users.length, 'user')}</button>}
           <span className="muted small">{!b.enabled ? 'Machines get only their own modules.'
             : ordered.length ? 'on every machine, in this order, before its own'
               : 'No modules yet. Add those every machine should have.'}
@@ -388,6 +392,8 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
         <p className="muted small">Every machine gets these modules. One that a machine lists itself is replaced there, with the machine's values. <DocsLink to="baseline" /></p>
         <ErrorBox error={error} />
         <label className="check"><input type="checkbox" checked={b.enabled} onChange={(e) => setB({ ...b, enabled: e.target.checked })} /> Baseline on</label>
+        <h3 className="muted">Users</h3>
+        <UsersEditor value={b.users} onChange={(users) => setB({ ...b, users })} />
         <h3 className="muted">Modules</h3>
         <div className="apps">
           {pickable(mods, initial.modules).map((m) => {

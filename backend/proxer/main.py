@@ -82,6 +82,7 @@ from .engine.backups import rule_clashes, rules_of
 from .engine.certs import deploy_again, start_pending_deploys
 from .engine.cron import validate as validate_cron
 from .engine.declared import change_step
+from .engine.hosts import bootstrap_script
 from .engine.modules import (
     Module,
     base_id,
@@ -124,6 +125,7 @@ from .models import (
     INTEGRATION_ACTIONS,
     NODE_RE,
     RESERVED_NAMES,
+    SERVICE_USER,
     VM,
     App,
     Baseline,
@@ -1271,6 +1273,8 @@ def put_baseline(b: Baseline, request: Request) -> BaselineOut:
     if len(ids) != len(set(ids)):
         raise HTTPException(422, "a module can be in the baseline only once")
     _validate_selections(b.modules, set(store.secret_keys(BASELINE_SECRETS)))
+    if "users" not in b.model_fields_set:  # a client that does not know the area takes nobody's account away
+        b.users = store.load_baseline().users
     _check_secret_rights(request, _selection_secrets(b.modules), _selection_secrets(store.load_baseline().modules))
     with _commit(request, "proxer: update baseline"), _approvals(request, BASELINE_SECRETS, b.modules):
         store.save_baseline(b, actor=_actor(request))
@@ -1423,17 +1427,39 @@ def get_vm(name: str, live: bool = False) -> VMOut:
     return _vm_out(vm)
 
 
+@app.get("/api/vms/{name}/login-script")
+def login_script(name: str) -> Response:
+    """The script that sets up Proxer's login on a machine Proxer cannot get into, such as an imported one: run it there
+    as root (`sudo bash`). It holds Proxer's public key and no secret. A VM Proxer makes needs none."""
+    vm = store.try_vm(name)
+    if vm is None:
+        raise HTTPException(404, "VM not found")
+    if vm.appliance:
+        raise HTTPException(409, f"{name} is an appliance: Proxer never logs in to it")
+    who = Host(name=vm.name, address="0.0.0.0", user=SERVICE_USER, ssh_port=vm.ssh_port)
+    try:
+        text = bootstrap_script(who, engine.proxer_key() or "")
+    except EngineError as e:
+        raise HTTPException(503, str(e)) from None
+    return Response(text, media_type="text/x-shellscript", headers={
+        "Content-Disposition": f'attachment; filename="proxer-login-{name}.sh"'})
+
+
 def _keep_login(old: Machine | None, new: Machine) -> None:
-    """The login user of a machine that is there cannot be changed in its spec: Proxer would try the new name, which
-    nobody has set up on the machine, and not get in any more. Back to the name it was rolled out with is fine."""
-    if old is None or old.user == new.user:
+    """The user Proxer logs in with is not a choice: SERVICE_USER on every machine it sets up. One from before 0.26
+    keeps its name until the run `service-user` has moved it: another name in the spec makes no account, it only locks
+    Proxer out. Free is only what nobody has worked on yet: an imported machine, whose user may be the wrong one."""
+    if old is not None and isinstance(old, Host) and isinstance(new, Host) and old.address != new.address:
+        old = None  # another machine; runs leave it alone until its connection check works
+    settled, known = engine.open.login_fixed(old) if old else (False, None)
+    if (old and new.user in (old.user, known)) or not settled and (
+            new.user == SERVICE_USER or getattr(new, "imported", False)):
         return
-    if isinstance(old, Host) and isinstance(new, Host) and old.address != new.address:
-        return  # another machine; runs leave it alone until its connection check works
-    settled, known = engine.open.login_fixed(old)
-    if settled and new.user != known:
+    own = "For accounts of your own use the list 'users' of the machine or of the baseline"
+    if settled and old:
         raise HTTPException(422, f"user: Proxer logs in to {old.name} as '{old.user}', and that cannot be changed on a "
-                                 f"machine that is set up. For accounts of your own add the module 'users'")
+                                 f"machine that is set up. The run 'service-user' moves it to '{SERVICE_USER}'. {own}")
+    raise HTTPException(422, f"user: Proxer logs in as '{SERVICE_USER}' on every machine it sets up. {own}")
 
 
 def _validate_vm(name: str, vm: VM) -> None:
@@ -2806,7 +2832,8 @@ def start_job(body: JobIn, request: Request) -> dict:
     machine, options.module = its id, or <id>@<instance> for one of several copies), app-install and app-remove
     (set an app up on its machine, or take it off again; target = app id; app-install takes off what the app's answers
     have switched off, delete = false leaves it), vm-rename (bring the name of a renamed
-    machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it).
+    machine to Proxmox and the DNS servers; target = the new name, options.old; the rename itself starts it),
+    service-user (move Proxer's login on a machine that has another one to the account 'proxer').
     configure, check, power and updates take several machines as options.machines = [names] instead of a target.
     apply options: allow_destroy (+ destroy_vmids, destroy_vms: the disks the plan showed), allow_replace
     (+ replace_vms: the replacements of the

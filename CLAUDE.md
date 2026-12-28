@@ -132,6 +132,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          name, the handler adds with `auditlog.note(...)`, never a value; audit_api.py: its route
   proxer/doctor.py, backup.py, config.py
   proxer/statefile.py    The small JSON state files (users, tokens, ...): a corrupt one is moved aside and not read; the caller gets the default, so e.g. no API token works until it is recovered
+  proxer/builtin/        Modules that are part of Proxer and in no list: proxer-users (the area Users; Store.selections adds it)
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
   proxer/engine/
     vms.py               Desired vs actual per VM (incl. data disks on scsi10+), plan, VMApplier, replace, destroy,

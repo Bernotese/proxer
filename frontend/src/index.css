@@ -1738,3 +1738,7 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
 }
 .rp .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .baseline-row + .baseline-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
+
+/* The accounts of people on a machine (components/UsersEditor.tsx) */
+.users { display: grid; gap: 10px; }
+.users-one { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--r-2); }

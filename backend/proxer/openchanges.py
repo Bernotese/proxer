@@ -42,6 +42,13 @@ REASON = 500  # characters of a reason that are kept
 SHOWN = {"cores", "memory", "disk_gb", "image", "node", "storage", "started", "onboot", "swap", "nesting"}
 
 
+def _note_infra(e: dict[str, Any], want: dict[str, Any]) -> None:
+    """A note from before 0.26 has the login user among the fields; it stays known (login_fixed)."""
+    if old := (e.get("infra") or {}).get("ciuser"):
+        e.setdefault("login", old)
+    e["infra"] = want
+
+
 def infra_of(vm: VM, s: Settings, key: str | None) -> dict[str, Any]:
     """Everything of a machine that an apply brings to Proxmox, in the words of the plan."""
     out = {**desired_state(vm, s, key), "node": vm.node or s.default_node}
@@ -192,6 +199,10 @@ class OpenChanges:
                 e["access"] = {"error": why[:REASON], "at": time.time()}
         self._edit(change)
 
+    def login(self, name: str, user: str) -> None:
+        """Proxer logs in with this account from now on (service_user)."""
+        self._edit(lambda d: d.setdefault(name, {"guest": {}}).__setitem__("login", user))
+
     def reboot_due(self, name: str, fields: Iterable[str]) -> None:
         """A change a running machine takes over with its next start."""
         def change(d: dict[str, dict]) -> None:
@@ -267,7 +278,7 @@ class OpenChanges:
                 e = d.setdefault(vp.vm.name, {"guest": {}})
                 e.pop("exists", None)  # the plan of a run beside this one may have looked before it was created
                 e.pop("failed", None)
-                e["infra"] = infra_of(vp.vm, s, self.proxer_key())
+                _note_infra(e, infra_of(vp.vm, s, self.proxer_key()))
         self._edit(change)
 
     def configured(self, name: str, was: dict[str, dict], now: dict[str, dict], res: RunResult,
@@ -326,7 +337,7 @@ class OpenChanges:
         changes = [c for c in vp.changes if not (c.kind == "update" and c.field == "image")]
         want = infra_of(vp.vm, s, self.proxer_key())
         if not changes:
-            e["infra"] = want
+            _note_infra(e, want)
         elif "infra" not in e and "error" not in kinds:
             # Not known yet, and Proxmox differs: what it has now is what was rolled out.
             e["infra"] = json.loads(json.dumps({**want, **{c.field: c.current for c in changes if c.field}}))
@@ -344,7 +355,7 @@ class OpenChanges:
             return False, None
         if not e.get("guest") and (m.imported or not e.get("infra")):
             return False, None
-        return True, (e.get("infra") or {}).get("ciuser")
+        return True, e.get("login") or (e.get("infra") or {}).get("ciuser")
 
     # --- read by the API --------------------------------------------------------------------------
     def report(self, only: Collection[str] | None = None) -> dict[str, Any]:

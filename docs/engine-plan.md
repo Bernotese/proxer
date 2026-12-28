@@ -95,7 +95,7 @@ means copying one drifted field of a managed VM into its spec.
 | `cores`, `memory_mb` | `cores`, `memory` | update, takes effect after a reboot (the plan says so) |
 | `disk.size_gb` | `scsi0` size | resize (grow only; shrink is refused) |
 | `networks[].bridge/vlan` | `net0`, `net1`, … (MAC kept) | update |
-| `networks[].mode/address/gateway`, `user`, `ssh_keys` | `ipconfig0`, `ipconfig1`, …, `ciuser`, `sshkeys` | update + cloud-init regenerate (applies on next boot) |
+| `networks[].mode/address/gateway`, `ssh_keys` (`user` only when the VM is made) | `ipconfig0`, `ipconfig1`, …, `sshkeys` (`ciuser`) | update + cloud-init regenerate (applies on next boot) |
 | `tags`, `description`, `on_boot` | `tags`, `description`, `onboot` | update |
 | `started` | status | start / stop |
 | `node` | location | replace (destroy + create): needs `allow_replace` |

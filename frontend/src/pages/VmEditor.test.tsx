@@ -23,7 +23,7 @@ vi.mock('../api', () => {
 const { ApiError } = await import('../api')
 
 const SETTINGS = {
-  default_node: 'pve', default_storage: 'local-lvm', default_bridge: 'vmbr0', ssh_user: 'proxer', default_ssh_keys: [],
+  default_node: 'pve', default_storage: 'local-lvm', default_bridge: 'vmbr0', default_ssh_keys: [],
   default_image: 'debian-13', templates: {}, replace_backup: 'warn',
 } as unknown as Settings
 const web01 = (): VM => ({ ...emptyVM(), name: 'web01', image: 'debian-13', description: 'first' })

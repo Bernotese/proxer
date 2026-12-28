@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ask } from '../components/Confirm'
-import LoginFixedHint from '../components/LoginFixedHint'
+import { ServiceLogin, UsersEditor } from '../components/UsersEditor'
 import { api } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, ListInput, ReadOnlyNote, Led } from '../components/ui'
 import { useRole } from '../me'
@@ -38,7 +38,6 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const lastSave = useLastSave()
-  const loginFixed = !!out?.login_fixed && out.host.address === host?.address
   const [renaming, setRenaming] = useState(false)
   const states = useStates(), own = name ? machineState(states, name) : undefined
   const { can, canWrite: canRename, limited, role } = useRole()
@@ -151,14 +150,9 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
                   <Field label="Address" hint="IP address or DNS name, without port. It should not change.">
                     <input className="mono" value={host.address} placeholder="192.168.1.60" onChange={(e) => set({ address: e.target.value.trim() })} />
                   </Field>
-                  <div className="row gap">
-                    <Field label="User" hint={loginFixed ? <LoginFixedHint /> : 'The bootstrap package creates it.'}>
-                      <input className="mono" value={host.user} disabled={loginFixed} onChange={(e) => set({ user: e.target.value.trim() })} />
-                    </Field>
-                    <Field label="SSH port">
-                      <input type="number" min={1} max={65535} value={host.ssh_port || ''} onChange={(e) => set({ ssh_port: Number(e.target.value) })} onBlur={() => { if (!host.ssh_port) set({ ssh_port: 22 }) }} />
-                    </Field>
-                  </div>
+                  <Field label="SSH port">
+                    <input type="number" className="narrow" min={1} max={65535} value={host.ssh_port || ''} onChange={(e) => set({ ssh_port: Number(e.target.value) })} onBlur={() => { if (!host.ssh_port) set({ ssh_port: 22 }) }} />
+                  </Field>
                   <Field label="Tags" hint="Comma separated. Jobs can pick machines by tag.">
                     <ListInput value={host.tags} onChange={(tags) => set({ tags })} />
                   </Field>
@@ -167,6 +161,10 @@ export default function HostEditor({ name, addModule, modulesFirst }: { name?: s
                   </Field>
                   <label className="check"><input type="checkbox" checked={host.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled: runs on all machines include this host</label>
                   <label className="check"><input type="checkbox" checked={host.guest_drift} onChange={(e) => set({ guest_drift: e.target.checked })} /> Check the modules on this host during drift checks</label>
+                  <h2 className="form-section">Users</h2>
+                  <UsersEditor value={host.users} onChange={(users) => set({ users })} baseline={host.baseline ? baseline : null} name={host.name} />
+                  <h2 className="form-section">Proxer’s login</h2>
+                  <ServiceLogin name={isNew ? null : host.name} user={host.user} />
                 </div>
               )}
               {tab === 'modules' && (

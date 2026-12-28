@@ -17,6 +17,7 @@ import re
 from typing import Annotated, Any, ClassVar, Literal, NamedTuple
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -641,6 +642,49 @@ class App(BaseModel):
         return _match(NAME_RE, "machine name", v) or v
 
 
+SERVICE_USER = "proxer"  # the account Proxer works with on a machine; nobody else's
+SSH_KEY_RE = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|"
+                        r"sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?$")
+
+
+class LoginUser(BaseModel):
+    """An account of a person or a program on a machine: made, changed and removed by a rollout of the software,
+    without a restart. Proxer's own login is another one and cannot be listed."""
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    ssh_keys: list[str] = Field(default_factory=list, max_length=50, description=(
+        "Public keys that may log in. One taken out is taken off the machine; keys Proxer never had are left alone."))
+    sudo: bool = Field(False, description="May use sudo, without a password.")
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        if v in ("root", SERVICE_USER):
+            why = ": Proxer itself logs in with it" if v == SERVICE_USER else ""
+            raise ValueError(f"'{v}' cannot be listed here{why}")
+        return _match(USER_RE, "Linux user name", v) or v
+
+    @field_validator("ssh_keys")
+    @classmethod
+    def _keys(cls, v: list[str]) -> list[str]:
+        out = list(dict.fromkeys(" ".join(k.split()) for k in v if k.strip()))
+        if bad := next((k for k in out if not SSH_KEY_RE.match(k)), None):
+            raise ValueError(f"'{bad[:40]}' is not a public SSH key (a line such as 'ssh-ed25519 AAAA... name@laptop')")
+        return out
+
+
+def _check_users(v: list[LoginUser] | None) -> list[LoginUser] | None:
+    names = [u.name for u in v or []]
+    if twice := next((n for n in names if names.count(n) > 1), None):
+        raise ValueError(f"'{twice}' is listed twice")
+    return v
+
+
+# None: nobody has used the area here. An empty list: the accounts that were on it are to go.
+Users = Annotated[list[LoginUser] | None, Field(max_length=100), AfterValidator(_check_users)]
+
+
 class VM(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -672,7 +716,10 @@ class VM(BaseModel):
     container: ContainerOptions | None = None
     # net0, net1, ...: the first card carries the default gateway and is the one Proxer reaches the VM on.
     networks: list[Network] = Field(default_factory=lambda: [Network()], min_length=1, max_length=MAX_NICS)
-    user: str = "proxer"
+    # The account Proxer logs in with: always `proxer` on a new machine. An older one may have another name here until
+    # it is moved over (the run `service-user`).
+    user: str = SERVICE_USER
+    users: Users = None  # accounts of people, next to those of the baseline; the same name here wins
     ssh_port: int = Field(22, ge=1, le=65535)  # the port Proxer connects to (see the ssh module)
     ssh_keys: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
@@ -806,7 +853,8 @@ class Host(BaseModel):
     description: str = ""
     address: str = Field(description="IP address or DNS name Proxer connects to.")
     ssh_port: int = Field(22, ge=1, le=65535)
-    user: str = "proxer"  # the login the bootstrap package sets up (passwordless sudo, Proxer's key only)
+    user: str = SERVICE_USER  # the login the bootstrap package sets up (passwordless sudo, Proxer's key only)
+    users: Users = None  # like VM.users
     tags: list[str] = Field(default_factory=list)
     enabled: bool = True  # false: runs leave the host out
     modules: list[ModuleSelection] = Field(default_factory=list)
@@ -885,6 +933,7 @@ class Baseline(BaseModel):
     modules: list[ModuleSelection] = Field(
         default_factory=lambda: [ModuleSelection(id=i) for i in BASELINE_MODULES])
     exclude: list[str] = Field(default_factory=list)  # VM names that do not get the baseline
+    users: Users = None  # accounts on every machine that gets the baseline
 
 
 class Template(BaseModel):
@@ -1185,6 +1234,10 @@ class RenameOpts(_Opts):
     @classmethod
     def _old(cls, v: str) -> str:
         return _match(NAME_RE, "machine name", v) or ""
+
+
+class ServiceUserOpts(_Several):
+    pass
 
 
 class PowerOpts(_Several):
@@ -1490,7 +1543,7 @@ OPTION_MODELS: dict[str, type[_Opts]] = {"restore-test": RestoreTestOpts,
                                          "apply": ApplyOpts, "deploy": DeployOpts, "destroy": DestroyOpts,
                                          "drift": DriftOpts, "power": PowerOpts, "upgrade": UpgradeOpts,
                                          "updates": UpdatesOpts, "configure": ConfigureOpts, "check": ConfigureOpts,
-                                         "vm-rename": RenameOpts,
+                                         "vm-rename": RenameOpts, "service-user": ServiceUserOpts,
                                          "module-remove": ModuleRemoveOpts, "app-install": AppInstallOpts}
 
 
@@ -2286,7 +2339,6 @@ class Settings(BaseModel):
     default_node: str = "pve"
     default_storage: str = "local-lvm"
     default_bridge: str = "vmbr0"
-    ssh_user: str = "proxer"
     default_ssh_keys: list[str] = Field(default_factory=list)
     # Directory storage on the Proxmox host (content: snippets, import), bind-mounted into
     # the container at storage_mount. Needed for image builds and cloud-init vendor data.
@@ -2405,7 +2457,3 @@ class Settings(BaseModel):
     def _pool(cls, v: str | None) -> str | None:
         return _match(STORAGE_RE, "pool id", v) if v else None
 
-    @field_validator("ssh_user")
-    @classmethod
-    def _duser(cls, v: str) -> str:
-        return _match(USER_RE, "Linux user name", v) or v

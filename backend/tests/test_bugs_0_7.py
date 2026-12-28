@@ -494,10 +494,10 @@ def test_failed_cloudinit_regeneration_fails_the_apply():
 
     ok, r = apply(vm)
     assert ok, r.lines
-    ok, r = apply(vm.model_copy(update={"vmid": 100, "user": "ops"}))
+    ok, r = apply(vm.model_copy(update={"vmid": 100, "ssh_keys": ["ssh-rsa NEW x"]}))
     assert not ok
     assert any(line.startswith("✘ web01: could not regenerate the cloud-init drive") for line in r.lines)
-    assert pve.vms[100]["config"]["ciuser"] == "ops"  # the config itself was saved
+    assert "NEW" in pve.vms[100]["config"]["sshkeys"]  # the config itself was saved
     client.close()
 
 

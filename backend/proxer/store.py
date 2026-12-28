@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from . import yamlcache
 from .engine import appsets, appupdate
 from .engine.appsets import AppSetError, LoadedSet, load_set, secret_name
-from .engine.modules import SECRET_REF, SEMVER_RE, Module, load_modules, version_tuple
+from .engine.modules import OWN_USERS, SECRET_REF, SEMVER_RE, USERS_MODULE, Module, load_modules, version_tuple
 from .engine.space import SpaceState
 from .grants import Grants
 from .models import (
@@ -60,6 +60,7 @@ from .models import (
     ImageVMDefaults,
     Integration,
     JobDef,
+    LoginUser,
     Machine,
     ModuleSelection,
     PipelineStep,
@@ -435,18 +436,24 @@ class Store:
         if vm.appliance:
             return []
         b = baseline if baseline is not None else self.load_baseline()
-        own = [(m.key, m.inputs, "vm") for m in vm.modules]
+        gets = b.enabled and vm.baseline and vm.name not in b.exclude
+        mine = {u.name for u in vm.users or []}
+        users = [] if vm.users is None else [_users(OWN_USERS, "own", "vm", vm.users, [
+            u.name for u in (b.users or [] if gets else []) if u.name not in mine])]
+        own = users + [(m.key, m.inputs, "vm") for m in vm.modules]
         taken = {m.key for m in vm.modules}
         for app in self.list_apps(vm.name):
             try:
-                mine = self.app_modules(app).on(vm.name)
+                parts = self.app_modules(app).on(vm.name)
             except AppSetError:
                 continue
-            own += [(m.key, m.inputs, f"app:{app.id}") for m in mine if m.key not in taken]
-            taken |= {m.key for m in mine}
-        if not (b.enabled and vm.baseline and vm.name not in b.exclude):
+            own += [(m.key, m.inputs, f"app:{app.id}") for m in parts if m.key not in taken]
+            taken |= {m.key for m in parts}
+        if not gets:
             return own
-        return [(m.key, m.inputs, "baseline") for m in b.modules if m.key not in taken] + own
+        shared = [] if b.users is None else [_users(USERS_MODULE, "baseline", "baseline", [
+            u for u in b.users if u.name not in mine], sorted(mine))]
+        return shared + [(m.key, m.inputs, "baseline") for m in b.modules if m.key not in taken] + own
 
     def run_secrets(self, vm: Machine | str, baseline: Baseline | None = None) -> dict[str, dict[str, str]]:
         """Stored secret inputs of the modules that run on a VM: {module id: {key: value}}. A module from
@@ -1863,6 +1870,12 @@ def input_secret_name(scope: str, module_id: str, key: str) -> str:
     """Vault entry of one secret module input: inputs/<vm or _baseline>/<module id>/<key>, with the copy's name
     between module and key for ``<module id>@<instance>``."""
     return f"{INPUTS_PREFIX}{scope}/{module_id.replace('@', '/', 1)}/{key}"
+
+
+def _users(key: str, scope: str, origin: str, users: list[LoginUser], keep: list[str]) -> tuple[str, dict, str]:
+    """The area Users of the baseline or of a machine as a selection of Proxer's own module (builtin/proxer-users).
+    ``keep``: accounts the other of the two lists has, which this one must not take away."""
+    return key, {"users": [u.model_dump(mode="json") for u in users], "keep": keep, "scope": scope}, origin
 
 
 def _drop_unknown_inputs(selections: list, mods: dict[str, Module]) -> None:

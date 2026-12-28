@@ -681,7 +681,6 @@ the list, marked *not on Proxmox*; while Proxmox does not answer they are text f
 | Bridge | The network bridge for new VMs (`default_bridge`, e.g. `vmbr0`) |
 | Default image | The image a new machine starts with in the editor, and the image of a `vms/*.yaml` file or an API request that names none (`default_image`). One of your images or static templates; "none" leaves the choice to each machine. |
 | Default disk layout | What a new machine starts with (`default_layout`): the size of its boot disk (`root_gb`) and its data disks with partitions, file systems and mount points. See [Disks and partitions](#disks-and-partitions). |
-| SSH user | The login user that cloud-init creates and that Proxer uses over SSH |
 | Default SSH public keys | One per line. Used for machines that have no keys of their own. |
 
 Changing the default image never changes an existing machine: every spec Proxer writes names its
@@ -1183,7 +1182,8 @@ networks:
 
 **Login.** A container has no cloud-init. Proxmox puts the SSH keys into root's account when it creates
 the container, and Proxer's first run then sets up the user of the spec with `sudo`. A later change
-of user or SSH keys in the spec does not reach a container that exists; use the module `users` for that.
+of SSH keys in the spec does not reach a container that exists; list people under
+[Users](#users-and-proxers-own-login) for that.
 
 **Address.** With DHCP, Proxer reads the address from Proxmox. No guest agent is needed.
 
@@ -1502,7 +1502,8 @@ keys and removes tags the spec does not list. Review the plan first. The key rea
 its next boot, so **reboot the VM once** before you configure software on it; cloud-init also
 creates new SSH host keys then, which your own SSH client will notice. To take a VM back, remove
 the tag in Proxmox. An imported container needs an SSH server and Proxer's public key in
-`/root/.ssh/authorized_keys`; the first run then sets up the user.
+`/root/.ssh/authorized_keys`; the first run then sets up the user. Without a reboot, the **Login script** on the machine's page does
+the same.
 
 An imported machine stays marked `imported: true`. Proxer did not build it, so there is no
 image to build it from: **it is never replaced**, whatever Image, Storage or Node say (a node
@@ -1917,6 +1918,34 @@ files* and kept as they are when you save.
 
 Input values are checked when a machine is saved (pattern, min/max, choice, required) and again
 before a run, so a typo in a port or a database name is caught before it reaches a guest.
+
+### Users, and Proxer's own login
+
+**Users** are the accounts of people, and of programs that log in. There is a list in the baseline, for every machine that gets the
+baseline, and one on each machine; the same name on the machine wins there. Each has a name, any number of SSH public keys and a tick for
+`sudo` without a password. Nobody gets a password: they log in with a key.
+
+- A rollout sets them up on the running machine, without a restart. After a change of the baseline that is
+  **Roll out to N machines** on the Modules page.
+- A key you take out of the list is taken off the machine with the next rollout. Proxer only ever removes keys it was given
+  in this list; a key somebody added by hand stays, and so do the accounts it does not know.
+- A user you remove can no longer log in. An account Proxer made is deleted, its home directory stays; one that was there
+  before only loses these keys and the right to use `sudo`. When programs of that user are still running, the run fails and says so.
+- A machine that leaves the baseline keeps the accounts it has.
+
+**Proxer's own login** is something else: the account `proxer`, with Proxer's key and `sudo`. It is the same on every
+machine and cannot be changed, listed as a user or taken away with one. cloud-init creates it on a new VM, the first run on a new
+container, the [bootstrap package](#hosts-machines-without-proxmox) on a physical host.
+
+A machine from before 0.26 may still have another name there. It goes on working. **Move it to proxer** on its page logs in with the
+old account, creates `proxer`, tests login and `sudo`, and only then switches; when that fails, everything stays as it was. The old
+account stays on the machine. Look first whether a module on it uses the login's name, such as the group of Docker or files in its
+home directory: with the next rollout those go to `proxer`.
+
+On an imported VM without Proxer's key, **Login script** on its page downloads what the run cannot do from outside. Run it there once
+with `sudo bash`; it holds Proxer's public key and no secret.
+
+The hub module `users` still works, for example for extra groups or another shell. Do not list the same person in both.
 
 ### Baseline: what every machine gets
 
@@ -3207,7 +3236,7 @@ route of the API that is not on the short list below.
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `get_what_runs`, `get_map`, `get_documentation`, `get_documentation_folder`, `test_documentation_folder`, `set_documentation_folder`, `write_documentation`, `choose_documentation_version`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `get_what_runs`, `get_map`, `get_documentation`, `get_documentation_folder`, `test_documentation_folder`, `set_documentation_folder`, `write_documentation`, `choose_documentation_version`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `get_login_script`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
@@ -3271,6 +3300,7 @@ The tools of the last row need an `admin` token, and so do `manage_imported_vm`,
 | `GET /api/vms`, `GET /api/vms/{name}` | Spec, stored secret names, address, drift count |
 | `PUT /api/vms/{name}` | Create or change a VM (validated, committed) |
 | `DELETE /api/vms/{name}` | Remove a VM from the spec |
+| `GET /api/vms/{name}/login-script` | The script that sets up [Proxer's login](#users-and-proxers-own-login) on a VM Proxer cannot get into |
 | `GET /api/vms/{name}/copy` | A draft for another machine like this one, with notes on what it leaves out. Saves nothing |
 | `POST /api/machines/{name}/rename` | Another name, everywhere: `{"name": "shop"}`. Starts the run `vm-rename`; `"run": false` does not |
 | `POST /api/machines/tags` | Tags of several machines in one commit: `{"machines": ["web01", "web02"], "add": ["prod"], "remove": []}` |
@@ -3825,7 +3855,7 @@ Proxer is built for a trusted home network. Know these points:
 - **Host keys belong to the machine.** Proxer remembers a guest's SSH host key under the machine's
   name and VM ID, not its address, so a guest that reports another machine's address is refused.
   The first contact with a new machine is trusted (it was just created from your image). After Proxer
-  changed the login user, SSH keys or address of a VM, cloud-init creates new host keys at the next
+  changed the SSH keys or the address of a VM, cloud-init creates new host keys at the next
   boot: Proxer then accepts one new key.
 - **The git remote** (*Settings › Git remote*) is reached with a key pair of its own and only over
   SSH; git and ssh get no other configuration than Proxer's. The remote's host key is stored at the
@@ -4348,12 +4378,7 @@ stays until you run `bootstrap.sh --remove` there.
 
 ### Users on a host
 
-The module `users` (from the hub) creates login users with SSH keys, groups and sudo, and removes the ones you
-list. It works on VMs too.
-
-The field **User** of a machine is something else: it is the login Proxer itself uses. Once the machine is set up (a
-host: once it is connected), it cannot be changed any more, because another name there creates no account on the machine
-and only locks Proxer out. The API, the CLI and the MCP server refuse it as well.
+Like on a VM: list them under **Users** on the host's page, see [Users, and Proxer's own login](#users-and-proxers-own-login).
 
 ### Find and import applications
 

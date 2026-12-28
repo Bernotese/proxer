@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 import httpx
 import yaml
 
-from ..models import Image, Settings
+from ..models import SERVICE_USER, Image, Settings
 from ..proxmox import ProxmoxClient, ProxmoxError
 from . import EngineError, Reporter, cancelled
 from .download import fetch
@@ -244,7 +244,7 @@ class ImageBuilder:
             if img.bios == "ovmf" else {}
         # An appliance keeps the screen: its console tells the address and takes the first commands.
         first_boot = {} if img.appliance else {
-            "scsi1": f"{storage}:cloudinit", "vga": "serial0", "ipconfig0": "ip=dhcp", "ciuser": s.ssh_user,
+            "scsi1": f"{storage}:cloudinit", "vga": "serial0", "ipconfig0": "ip=dhcp", "ciuser": SERVICE_USER,
             "cicustom": f"vendor={snippet}"}
         upid = self.c.post(
             f"/nodes/{node}/qemu", vmid=vmid, name=build_vm_name(img.id), **firmware, **first_boot,

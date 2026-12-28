@@ -36,7 +36,7 @@ Action = Literal["plan", "apply", "configure", "check", "deploy", "destroy", "dr
                  "updates", "upgrade", "dns-check", "dns-apply", "proxy-check", "proxy-apply", "nas-check", "nas-apply",
                  "pbs-check", "pbs-apply", "vm-backup", "vm-restore", "restore-test", "certificate", "service-check",
                  "space-check", "vm-rename",
-                 "module-remove", "app-install", "app-remove"]
+                 "module-remove", "app-install", "app-remove", "service-user"]
 Status = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 # How a run ended, in one word for the pages: ``status`` says whether it worked, and a run that worked may have left
 # something out ("notes") or found everything as it should be ("nothing").
@@ -736,6 +736,8 @@ class JobRunner:
                 if not job.target:
                     raise JobFailed("image-build needs a target image")
                 e.build_image(job, job.target)
+            elif job.action == "service-user":
+                ok = e.service_user(job, names)
             elif job.action == "power":
                 if not names:
                     raise JobFailed("power needs a target VM, or options.machines")

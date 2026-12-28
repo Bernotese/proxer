@@ -77,8 +77,8 @@ Change a VM
 1. get_vm(name), change the object, plan_vm(vm) before saving: `replace` in the answer means the change would
    destroy and rebuild the VM (image, disk storage or node changed) and lose its disks.
 2. save_vm(vm), rollout_preview(vm=name), start_job('deploy', name).
-`user` is Proxer's own login and cannot change on a machine that is set up. For a person's account add the module
-`users`.
+`user` is Proxer's own login and always `proxer` (start_job('service-user', name) moves an older machine). People go
+into the list `users` of the machine or of the baseline: name, ssh_keys, sudo.
 Disks only grow. A data disk removed from the list stays on Proxmox with its data.
 
 Only software changed: start_job('configure', name) is enough. start_job('check', name) runs the modules
