@@ -559,8 +559,8 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
               <Field label="Tags" hint="Comma separated. Proxmox shows them too.">
                 <ListInput value={vm.tags} onChange={(tags) => set({ tags })} />
               </Field>
-              {!ct && !vm.imported && (
-                <Field label="Backup before this VM is replaced" hint={vm.replace_backup ? 'Only for this machine.' : undefined}>
+              {!vm.imported && (
+                <Field label={`Backup before this ${noun} is replaced`} hint={vm.replace_backup ? 'Only for this machine.' : undefined}>
                   <select value={vm.replace_backup ?? ''} onChange={(e) => set({ replace_backup: (e.target.value || null) as VM['replace_backup'] })}>
                     <option value="">As in Settings ({BACKUP_RULES[settings.replace_backup].toLowerCase()})</option>
                     {(['block', 'warn', 'off'] as const).map((r) => <option key={r} value={r}>{BACKUP_RULES[r]}</option>)}

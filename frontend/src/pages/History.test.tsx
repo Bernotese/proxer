@@ -174,14 +174,16 @@ it('shows what a restore changes before it asks, and saves it as a new commit', 
   const lists = data.paths.length
   await click(inDialog('Restore this version'))
   expect(data.restores).toEqual([['abc1234', 'vms/db01.yaml']])
-  // the list has the new commit, and the answer says that nothing is rolled out yet
-  expect(data.paths.length).toBeGreaterThan(lists)
+  // the list stays as it is under the answer: a new commit must not push the one this dialog hangs on out of it
+  expect(data.paths.length).toBe(lists)
   expect(dialog()!.querySelector('h2')!.textContent).toBe('Restored')
   expect(dialog()!.textContent).toContain('It is saved, not rolled out.')
   expect(dialog()!.querySelector('a[href="#/history/new5678"]')).not.toBeNull()
   expect(inDialog('Review rollout')).toBeDefined()
+  expect(dialog()!.contains(document.activeElement)).toBe(true)
   await click(inDialog('Close'))
   expect(dialog()).toBeNull()
+  expect(data.paths.length).toBeGreaterThan(lists)
 })
 
 it('does not restore what the preview refuses or what is the same already', async () => {

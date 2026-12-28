@@ -3355,7 +3355,7 @@ The rule is a setting (Settings, or `proxer set replace_backup block`):
   is kept as it is. `unknown` blocks too.
 - `off`: no check.
 
-A machine can have a rule of its own: **Backup before this VM is replaced** under Basics on its page
+A machine can have a rule of its own: **Backup before this VM is replaced** (or *container*) under Basics on its page
 (`replace_backup: block`, `warn` or `off` in its file) holds for that machine instead of the setting. So the one machine whose data must not be lost is never replaced without a current backup
 while the rest only warn, or the other way round a test machine is let through. The plan says which rule holds
 (`backup.rule`). A machine that was removed from the spec has no file any more: for its destroy the setting counts,
