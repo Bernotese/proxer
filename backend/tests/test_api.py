@@ -247,9 +247,9 @@ def test_deleted_vm_needs_allow_destroy(env):
 
 def test_failed_job_reports(env):
     c = env
-    c.put("/api/vms/a", json={"name": "a", "image": "debian-12"})  # no template built
+    (c.ws / "vms" / "a.yaml").write_text("name: a\nimage: nope\n")  # nothing says how that one is built
     j = run(c, "apply")
-    assert j["status"] == "failed" and any("no template for image 'debian-12'" in line for line in j["log"])
+    assert j["status"] == "failed" and any("no template for image 'nope'" in line for line in j["log"])
     j = run(c, "image-build")
     assert j["status"] == "failed" and "needs a target" in j["log"][-1]
     assert c.post("/api/jobs", json={"action": "bogus"}).status_code == 422

@@ -4,15 +4,20 @@ import { appHref, freeId, mountPath, suggestAddress } from '../apps'
 import { AppIcon } from '../components/AppParts'
 import { ConnectInstead, useConnectable } from '../components/ConnectInstead'
 import DocsLink from '../components/DocsLink'
+import { discard, DraftNote, LeftOut } from '../components/Drafts'
 import { AppLook } from '../components/HubApps'
 import { HubUpdateBadge } from '../components/HubBits'
 import { Icon } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led } from '../components/ui'
+import NewMachineFields, { machineFor } from '../components/NewMachineFields'
+import WillCreate from '../components/WillCreate'
+import { useDraft } from '../drafts'
 import { useHub } from '../hub'
 import { useRole } from '../me'
 import { go, setFlash, useDirtyGuard } from '../router'
-import { emptyAddress, type AppAddress, type AppOffers, type AppOut, type AppPreview, type AppSetDetail, type AppSetOut, type AppSpec, type AppTakeOver, type HubAppSet, type ModuleInput } from '../types'
+import { emptyAddress, type AppAddress, type AppOffers, type AppOut, type AppPreview, type AppSetDetail, type AppSetOut, type AppSpec, type AppTakeOver, type Baseline, type Draft, type HubAppSet, type ImageOut, type Module, type ModuleInput, type Settings, type VM } from '../types'
+import { NAME_OK } from './machineSteps'
 import { HubSources, UploadDialog } from './Hub'
 
 /** The first step of a new app: what it should be. What is in the workspace first, then what the hub has besides. */
@@ -105,12 +110,12 @@ export function TakeOver({ from, names, on, agreed, onChange }: { from: AppTakeO
 
 const CHOICES = 4
 /** A choice between things that are there: radio buttons with a line of notes under each. */
-function Choices<T>({ legend, options, picked, onPick, disabled }: { legend: string; disabled?: boolean; picked: (v: T) => boolean; onPick: (v: T) => void
+function Choices<T>({ legend, options, picked, onPick, disabled, always }: { legend: string; disabled?: boolean; always?: string; picked: (v: T) => boolean; onPick: (v: T) => void
   options: { key: string; value: T; label: ReactNode; notes: string[]; ok: boolean }[] }) {
   const name = useId()
   const [all, setAll] = useState(false)
   // the suggestions come first; a long list starts short, with what is picked always in it
-  const shown = all || options.length <= CHOICES + 1 ? options : options.filter((o, i) => i < CHOICES || picked(o.value))
+  const shown = all || options.length <= CHOICES + 1 ? options : options.filter((o, i) => i < CHOICES || picked(o.value) || o.key === always)
   return (
     <fieldset className="choices" disabled={disabled}>
       <legend>{legend}</legend>
@@ -149,8 +154,8 @@ function StorageField({ name, spec, value, app, offers, onChange }: { name: stri
 
 const STATUS = { ok: 'is there', create: 'will be created', update: 'will be changed', conflict: 'is taken by something else', error: 'cannot be read' } as Record<string, string>
 
-/** Add an app (`set`: which one), or change one (`id`, with `version` to move it to another version). */
-export default function AppForm({ set: setId, id, version }: { set?: string; id?: string; version?: string }) {
+/** Add an app (`set`: which one, or `draft`: one that was begun earlier), or change one (`id`, with `version` to move it to another version). */
+export default function AppForm({ set: setId, id, version, draft: draftId }: { set?: string; id?: string; version?: string; draft?: string }) {
   const { writes, canWrite, canOn, limited } = useRole()
   const isNew = !id
   const [spec, setSpec] = useState<AppSpec | null>(null)
@@ -168,7 +173,20 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
   const [dirty, setDirty] = useState(false)
   const [round, setRound] = useState(0)  // counts the looks at the machines: each brings new offers
   const touched = useRef({ id: false, address: false, machine: false, database: false })
-  const leave = useDirtyGuard(dirty)
+  // a machine that is made together with the app
+  const [vm, setVm] = useState<VM | null>(null)
+  const [opened, setOpened] = useState<Draft | null>(null)
+  const draft = useDraft('app', isNew && canWrite && spec ? { ...spec, new_machine: vm } : null, dirty, opened)
+  const leave = useDirtyGuard(dirty && !(isNew && draft.state === 'saved'))
+  // what the choice "a new machine" needs: only for who may make one
+  const [parts, setParts] = useState<{ settings: Settings; images: ImageOut[]; baseline: Baseline | null; catalog: Module[] } | null>(null)
+  useEffect(() => {
+    if (!isNew || !canWrite) return
+    let gone = false
+    Promise.all([api.settings(), api.images().then((r) => r.images), api.baseline().then((r) => r.baseline).catch(() => null), api.modules().catch(() => [])])
+      .then(([settings, images, baseline, catalog]) => { if (!gone) setParts({ settings, images, baseline, catalog }) }).catch(() => {})
+    return () => { gone = true }
+  }, [isNew, canWrite])
 
   useEffect(() => {
     let gone = false
@@ -179,27 +197,37 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
         if (gone) return
         setOld(a); setSet(s); setSpec({ ...a.app, version: s.version, address: { ...emptyAddress(), ...a.app.address } }); setDirty(s.version !== a.app.version)
       } else {
-        const [s, all] = await Promise.all([api.appSet(setId!), api.apps()])
+        const d = draftId ? await api.draft(draftId) : null
+        const from = d?.data as (Partial<AppSpec> & { new_machine?: VM | null }) | undefined
+        // the version of the draft may be gone by now: then it goes on with the newest
+        const load = () => api.appSet(from?.set ?? setId!, from?.version).catch((e) => { if (from?.version) return api.appSet(from.set!); throw e })
+        const [s, all] = await Promise.all([load(), api.apps()])
         if (gone) return
         const ids = ['new', ...all.apps.map((a) => a.app.id), ...Object.keys(all.broken)]
         setTaken(ids); setSet(s)
-        setSpec({ id: freeId(s.id, ids), name: s.name || s.id, set: s.id, version: s.version, machine: '', values: {}, needs: {}, address: emptyAddress() })
+        const fresh: AppSpec = { id: freeId(s.id, ids), name: s.name || s.id, set: s.id, version: s.version, machine: '', values: {}, needs: {}, address: emptyAddress() }
+        if (from) {
+          touched.current = { id: true, address: !!from.address?.name, machine: !!from.machine, database: !!from.needs?.database }
+          setOpened(d); setVm(from.new_machine ?? null)
+        }
+        setSpec({ ...fresh, ...from && { ...Object.fromEntries(Object.entries(from).filter(([k]) => k !== 'new_machine')), version: s.version, address: { ...emptyAddress(), ...from.address } } })
       }
     }
     start().catch((e) => { if (!gone) setError((e as Error).message) })
     return () => { gone = true }
-  }, [id, setId, version])
+  }, [id, setId, version, draftId])
 
   const change = useCallback((patch: Partial<AppSpec>) => { setSpec((s) => (s ? { ...s, ...patch } : s)); setDirty(true) }, [])
   const address = (patch: Partial<AppAddress>) => { touched.current.address = true; setSpec((s) => (s ? { ...s, address: { ...s.address, ...patch } } : s)); setDirty(true) }
 
   // what is there that the app can use; the answer fills in what the person has not chosen
-  const ready = !!spec, machine = spec?.machine ?? '', name = spec?.address.name ?? '', setKey = spec?.set, setVersion = spec?.version
+  const vmBody = vm && NAME_OK.test(vm.name) ? JSON.stringify(vm) : ''
+  const ready = !!spec && (!vm || !!vmBody), machine = spec?.machine ?? '', name = spec?.address.name ?? '', setKey = spec?.set, setVersion = spec?.version
   useEffect(() => {
     if (!ready || !setKey) return
     let gone = false
     const t = window.setTimeout(() => {
-      api.appOffers({ set: setKey, version: setVersion, machine: machine || undefined, name: /\.[a-z]{2,}$/i.test(name) ? name : '' }).then((o) => {
+      api.appOffers({ set: setKey, version: setVersion, machine: machine || undefined, name: /\.[a-z]{2,}$/i.test(name) ? name : '', ...(vmBody && { new_machine: JSON.parse(vmBody) as VM }) }).then((o) => {
         if (gone) return
         setOffers(o)
         if (!isNew) return
@@ -215,10 +243,10 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
       }).catch((e) => { if (!gone) setError((e as Error).message) })
     }, 400)
     return () => { gone = true; window.clearTimeout(t) }
-  }, [ready, setKey, setVersion, machine, name, isNew, round])
+  }, [ready, setKey, setVersion, machine, name, isNew, round, vmBody])
 
   // what saving would mean, asked again a moment after the last change
-  const body = spec && spec.machine && spec.id ? JSON.stringify(spec) : ''
+  const body = spec && spec.machine && spec.id && (!vm || vmBody) ? JSON.stringify(vm ? { ...spec, new_machine: vm } : spec) : ''
   useEffect(() => {
     if (!body) { setPreview(null); return }
     let gone = false
@@ -240,7 +268,8 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
     if (!spec) return
     setSaving(true); setError(null)
     try {
-      const r = await api.saveApp(spec, isNew, takeOver, takes && { drop: takes.confirm })
+      const r = await api.saveApp(spec, isNew, takeOver, takes && { drop: takes.confirm }, vm)
+      if (isNew) void draft.drop()
       leave(); setDirty(false)
       if (r.warnings.length) setFlash(r.warnings.join('\n'))
       // an update goes through the page of the app: it asks about the backup first
@@ -265,12 +294,24 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
   const net = offers?.address, a = spec.address
   const unseen = isNew && offers?.machines.some((m) => !m.asked && m.kind !== 'host')
   const size = offers?.new_machine
+  // the machine of the app and, when it is on the same one, of its database
+  const place = (next: VM | null, name: string) => {
+    touched.current.machine = true
+    setVm(next)
+    const at = spec.needs.database
+    const follows = touched.current.database && !!vm && !!next && at?.machine === spec.machine
+    if (!follows) touched.current.database = false
+    change({ machine: name, needs: follows ? { database: { ...at!, machine: name } } : {} })
+  }
+  const NEW = '~new'
   const keep = (list: string[], v: string) => (v && !list.includes(v) ? [v, ...list] : list)
   return (
     <>
       <header className="page-head">
-        <div className="app-title"><AppIcon set={set} size={22} /><div>{back}<h1>{isNew ? `Add ${set.name || set.id}` : update ? `Update ${old!.name} to ${spec.version}` : `Change ${old?.name ?? id}`}</h1><p>{set.description}</p></div></div>
+        <div className="app-title"><AppIcon set={set} size={22} /><div>{back}<h1>{isNew ? `Add ${set.name || set.id}` : update ? `Update ${old!.name} to ${spec.version}` : `Change ${old?.name ?? id}`}</h1><p>{set.description}</p>{isNew && <DraftNote draft={draft} />}</div></div>
+        {isNew && draft.state !== 'none' && <button onClick={async () => { if (await discard(spec.name)) { await draft.drop(); leave(); go('/apps') } }}>Discard draft</button>}
       </header>
+      {isNew && <LeftOut names={opened?.left_out ?? []} />}
       <ErrorBox error={error} />
       <div className="wizard">
         <div className="stack">
@@ -283,18 +324,22 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
               {isNew && <Field label="ID" hint={taken.includes(spec.id) ? 'An app has this ID already.' : 'Names its folder and passwords. Fixed after saving.'}>
                 <input className="mono" value={spec.id} maxLength={32} aria-invalid={taken.includes(spec.id)} onChange={(e) => { touched.current.id = true; change({ id: e.target.value.toLowerCase() }) }} /></Field>}
               {!isNew ? <p className="muted small">Runs on <strong>{spec.machine}</strong>. This cannot be changed.</p> : <>
-                {offers && offers.machines.length > 0 && <Choices legend="Machine" picked={(m: string) => m === spec.machine}
-                  onPick={(m) => { touched.current.machine = true; if (!touched.current.database) change({ machine: m }); else { touched.current.database = false; change({ machine: m, needs: {} }) } }}
-                  options={offers.machines.map((m) => ({ key: m.machine, value: m.machine, ok: true,
+                {offers && (offers.machines.length > 0 || canWrite) && <Choices legend="Machine" picked={(m: string) => (vm ? m === NEW : m === spec.machine)}
+                  onPick={(m) => {
+                    if (m !== NEW) place(null, m)
+                    else if (!vm && parts) { const next = machineFor(spec.id, offers.machines.map((x) => x.machine), size, parts.settings, parts.images); place(next, next.name) }
+                  }}
+                  always={canWrite ? NEW : undefined}
+                  options={[...offers.machines.map((m) => ({ key: m.machine, value: m.machine, ok: true,
                     label: <><strong>{m.machine}</strong> {!m.fits && <Badge tone="warn">too small</Badge>}</>,
-                    notes: [m.fits && [m.docker && `Docker ${m.docker}`, m.free_gb != null && `${m.free_gb} GB free`, m.memory_free_mb != null && `${(m.memory_free_mb / 1024).toFixed(1)} GB of memory free`].filter(Boolean).join(', '), ...m.notes].filter((n): n is string => !!n) }))} />}
-                {offers?.machines.length === 0 && <p>There is no machine yet that could run it.</p>}
+                    notes: [m.fits && [m.docker && `Docker ${m.docker}`, m.free_gb != null && `${m.free_gb} GB free`, m.memory_free_mb != null && `${(m.memory_free_mb / 1024).toFixed(1)} GB of memory free`].filter(Boolean).join(', '), ...m.notes].filter((n): n is string => !!n) })),
+                  ...(canWrite ? [{ key: NEW, value: NEW, ok: !!parts, label: <strong>A new machine</strong>, notes: [size ? `Proxer creates it. The app needs at least ${size.cores} vCPU, ${size.memory_mb / 1024} GB of memory and ${size.root_gb} GB of disk` : 'Proxer creates it'] }] : [])]} />}
+                {vm && parts && <NewMachineFields vm={vm} images={parts.images} settings={parts.settings} onChange={(next) => (next.name === vm.name ? (setVm(next), setDirty(true)) : place(next, next.name))} />}
+                {offers?.machines.length === 0 && !canWrite && <p>There is no machine yet that could run it.</p>}
                 <div className="row gap center wrap">
                   {unseen && writes && <button type="button" disabled={looking} onClick={() => void survey()}><Icon name="search" />{looking ? 'Looking…' : 'Look at the machines'}</button>}
-                  {canWrite && <a className="dash-more" href="#/vms/new">Create a new machine<Icon name="right" size={14} /></a>}
                 </div>
                 {unseen && <p className="field-hint">Reads over SSH what is there. Nothing is changed.</p>}
-                {size && <p className="field-hint">A new machine should have {size.cores} cores, {size.memory_mb / 1024} GB of memory and {size.root_gb} GB of disk.</p>}
               </>}
             </div>
           </Card>
@@ -353,10 +398,11 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
         </div>
 
         <aside className="wizard-side" aria-label="What will happen">
-          <Card title="What will happen">
+          <Card title={isNew ? 'This will be created' : 'What will happen'}>
             {!body ? <p className="muted small">Choose a machine to see what is set up on it.</p> : !preview ? <p className="muted small" role="status">{checking ? 'Checking…' : 'No preview.'}</p> : <div className={checking ? 'app-plan checking' : 'app-plan'}>
               {preview.errors.length > 0 && <ul className="plan-notes" role="alert">{preview.errors.map((e) => <li key={e} className="bad-text"><Led tone="bad" />{e}</li>)}</ul>}
               {preview.warnings.length > 0 && <ul className="plan-notes">{preview.warnings.map((e) => <li key={e} className="warn-text"><Led tone="warn" />{e}</li>)}</ul>}
+              {vm && parts && <WillCreate vm={preview.new_machine ?? vm} {...parts} />}
               <dl className="app-facts">
                 {preview.address.url && <><dt>Address</dt><dd className="break">{preview.address.url}</dd></>}
                 {preview.address.dns && <><dt>DNS</dt><dd>record {STATUS[preview.address.dns.status] ?? preview.address.dns.status}</dd></>}
@@ -370,7 +416,7 @@ export default function AppForm({ set: setId, id, version }: { set?: string; id?
             </div>}
             {conflicts.length > 0 && <label className="check"><input type="checkbox" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)} /> Take over what has this address now</label>}
             <div className="app-save">
-              {!update && mayInstall && <button className="primary" disabled={!good || saving} onClick={() => void save(true)}><Icon name="play" />{saving ? 'Saving…' : 'Save and install'}</button>}
+              {!update && mayInstall && <button className="primary" disabled={!good || saving} onClick={() => void save(true)}><Icon name="play" />{saving ? 'Saving…' : vm ? 'Create and install' : 'Save and install'}</button>}
               <button className={update || !mayInstall ? 'primary' : undefined} disabled={!good || saving || !mayInstall || (!isNew && !dirty)} onClick={() => void save(false)}>{update ? `Save version ${spec.version}` : 'Save only'}</button>
             </div>
             {preview?.ok && undecided && <p className="warn-text small">Agree under <em>Already on this machine</em> first, or choose another machine.</p>}

@@ -178,13 +178,16 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     : route[0] === 'settings' && route[1] === 'update' ? ['proxer-update'] : route  // its address before it was a page of its own
   let page
   switch (at[0]) {
-    case 'vms': page = <P.VmEditor key={route[1] === 'new' ? `new/${route[2] ?? ''}` : route[1]} name={route[1] === 'new' ? undefined : route[1]} from={route[1] === 'new' ? route[2] : undefined}
+    case 'vms':
+      if (route[1] === 'draft') { page = <P.VmEditor key={`draft/${route[2]}`} draft={route[2]} />; break }
+      page = <P.VmEditor key={route[1] === 'new' ? `new/${route[2] ?? ''}` : route[1]} name={route[1] === 'new' ? undefined : route[1]} from={route[1] === 'new' ? route[2] : undefined}
       addModule={route[1] !== 'new' && route[2] === 'add-module' ? route[3] : undefined} modulesFirst={route[1] !== 'new' && route[2] === 'modules'} />; break
     case 'hosts':
       page = route[1] ? <P.HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} addModule={route[1] !== 'new' && route[2] === 'add-module' ? route[3] : undefined} modulesFirst={route[1] !== 'new' && route[2] === 'modules'} /> : <P.VmList key="hosts" kind="host" />
       break
     case 'apps':
       if (!route[1]) page = <P.Apps />
+      else if (route[1] === 'draft') page = <P.AppForm key={`draft-${route[2]}`} draft={route[2]} />
       else if (route[1] === 'new') page = route[2] ? <P.AppForm key={`new-${route[2]}`} set={route[2]} /> : <P.PickSet />
       else page = route[2] === 'edit' ? <P.AppForm key={`edit-${route[1]}`} id={route[1]} version={route[3]} /> : <P.AppPage key={route[1]} id={route[1]} />
       break

@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appLook, appState, chain, freeId, mountPath, suggestAddress, waitingVersion } from '../apps'
 import { MeContext } from '../me'
-import { emptyAddress, type AppOffers, type AppOut, type AppPreview, type AppSetDetail, type AppSpec, type BackupOverview, type Me, type ServiceCheck, type StatusReport } from '../types'
+import { emptyAddress, type AppOffers, type AppOut, type AppPreview, type AppSetDetail, type AppSpec, type BackupOverview, type Me, type ServiceCheck, type StatusReport, type VM } from '../types'
 import AppForm, { PickSet } from './AppForm'
 import Apps, { AppPage } from './Apps'
 import { attention, type DashboardData } from './dashboardUtils'
@@ -96,6 +96,7 @@ it('suggests an id, a folder and an address', () => {
 let root: Root
 let box: HTMLElement
 const said: unknown[][] = []
+const kept: Record<string, unknown>[] = [], dropped: string[] = []
 const text = () => document.body.textContent ?? ''
 const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label)
 const click = (label: string) => act(async () => { button(label)!.click() })
@@ -130,8 +131,13 @@ beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers({ shouldAdvanceTime: true })
   for (const k of Object.keys(calls)) delete calls[k]
-  said.length = 0
+  said.length = 0; kept.length = 0; dropped.length = 0
   Object.assign(calls, {
+    saveDraft: async (id: unknown, kind: unknown, data: unknown) => { kept.push(data as Record<string, unknown>); return { id, kind, data, left_out: [], by: 'user:x', created: NOW, updated: NOW } },
+    deleteDraft: async (id: unknown) => { dropped.push(String(id)); return { ok: true } }, drafts: async () => ({ drafts: [] }),
+    settings: async () => ({ default_image: 'debian-13', templates: {}, default_node: 'pve', default_storage: 'local-lvm', default_bridge: 'vmbr0' }),
+    images: async () => ({ images: [{ id: 'debian-13', name: 'Debian 13', versions: [] }] }), modules: async () => [], subnets: async () => ({ subnets: [{ id: 'lan', name: 'LAN', cidr: '10.0.0.0/24', ranges: ['x'] }] }),
+    baseline: async () => ({ baseline: { enabled: true, exclude: [], modules: [{ id: 'ssh', inputs: {} }] } }),
     apps: async () => ({ apps: [], broken: {} }), app: async () => app(), appSets: async () => ({ sets: [aset()] }), appSet: async (_: unknown, v: string) => aset(v ? { version: v } : {}), hub: async () => ({ sources: [], app_sets: [] }),
     appOffers: async () => offers(), previewApp: async () => preview(), saveApp: async (...a: unknown[]) => { said.push(['save', ...a]); return { ...app(), warnings: [] } },
     startJob: async (...a: unknown[]) => { said.push(['run', ...a]); return { id: 'j9' } }, jobs: async () => [],
@@ -235,6 +241,39 @@ describe('the form', () => {
     expect(said[1]).toEqual(['run', 'app-install', 'my-papers', {}])
   })
 
+  it('makes a machine for the app, in one save', async () => {
+    calls.appOffers = async (b: unknown) => offers({ machine: (b as { machine?: string }).machine ?? 'docker01', new_machine: { cores: 4, memory_mb: 4096, root_gb: 40 } })
+    await show(<AppForm set="paperless" />)
+    await wait(1500)
+    await act(async () => { [...document.querySelectorAll('.choice')].find((l) => l.textContent?.startsWith('A new machine'))!.querySelector('input')!.click() })
+    expect(field('Name of the machine').value).toBe('paperless')
+    expect(text()).toContain('The rollout builds it first')
+    await type('Name of the machine', 'docs01')
+    await wait(1500)
+    expect(text()).toContain('This will be created')
+    const facts = Object.fromEntries([...document.querySelectorAll('.will-create dt')].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent]))
+    expect(facts).toMatchObject({ Image: 'Debian 13 built first, which takes some minutes', 'From the baseline': 'ssh', 'Virtual machine': expect.stringContaining('4 vCPU · 4 GB · 40 GB') })
+    await click('Create and install')
+    const [, app, , , , machine] = said[0] as [string, AppSpec, boolean, boolean, null, VM]
+    expect([app.machine, machine.name, machine.memory_mb, machine.image]).toEqual(['docs01', 'docs01', 4096, 'debian-13'])
+    expect(said[1]).toEqual(['run', 'app-install', 'paperless', {}])
+    // the draft held the machine too, and is gone with the save
+    expect((kept.at(-1)!.new_machine as VM).name).toBe('docs01')
+    expect(dropped).toHaveLength(1)
+  })
+
+  it('goes on with a draft and asks for its passwords again', async () => {
+    calls.draft = async () => ({ id: 'd1', kind: 'app', data: { ...spec({ id: 'papers', name: 'Papers', set: 'paperless', machine: 'docker01', address: emptyAddress() }), new_machine: null }, left_out: ['Mail password'], by: 'user:x', created: NOW, updated: NOW })
+    await show(<AppForm draft="d1" />)
+    await wait(1500)
+    expect(field('Name').value).toBe('Papers')
+    expect(text()).toContain('Type this one again: Mail password')
+    expect(kept).toHaveLength(0)  // opening it changes nothing
+    await click('Save only')
+    expect(said[0][1]).toMatchObject({ id: 'papers', machine: 'docker01' })
+    expect(dropped).toEqual(['d1'])
+  })
+
   it('keeps what is taken off apart from what is set up', async () => {
     const row = (name: string, state: 'app' | 'remove') => ({ module: name, machine: 'docker01', name, state, from_hub: false, steps: [] })
     calls.previewApp = async () => preview({ modules: [row('Core', 'app'), row('DHCP', 'remove')] })
@@ -265,7 +304,7 @@ describe('the form', () => {
     await wait(1500)
     expect(button('Save and install')).toBeUndefined()
     await click('Save version 1.1.0')
-    expect(said).toEqual([['save', expect.objectContaining({ id: 'docs', version: '1.1.0' }), false, false, null]])
+    expect(said).toEqual([['save', expect.objectContaining({ id: 'docs', version: '1.1.0' }), false, false, null, null]])
     expect(window.location.hash).toBe('#/apps/docs')
   })
 
@@ -288,7 +327,7 @@ describe('the form', () => {
     expect(button('Save only')!.disabled).toBe(true)
     await tick('Registry')
     await click('Save only')
-    expect(said[0].slice(2)).toEqual([true, false, { drop: ['git/registry_url'] }])
+    expect(said[0].slice(2)).toEqual([true, false, { drop: ['git/registry_url'] }, null])
   })
 
   it('has no address for an account that reaches only some machines', async () => {

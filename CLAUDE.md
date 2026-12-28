@@ -115,6 +115,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call. A new route needs a
                          tool there or an entry in NOT_TOOLS with the reason (a test checks it); mcp_guide.py:
                          the workflow texts of the `guide` tool, update them with a new feature
+  proxer/drafts.py       New machines and apps that were begun and not saved (/api/drafts), outside of git; passwords are taken out here,
+                         not in the browser. src/drafts.ts keeps a form while it is filled in
   proxer/deletions.py    Deletions of a token with `approve_deletes` wait for a person: what deletes, in tables. A new writing
                          route or action needs an entry there (a test checks it); deletions_api.py: its routes
                          (/api/deletions) and the hook in the login guard

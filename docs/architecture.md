@@ -53,6 +53,7 @@ hub.lock.yaml         what was installed from the hub: version, source, checksum
 AGENTS.md             guide for people and AIs; rewritten on every start
 .proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, space.json, service-checks/,
                       outputs.json (addresses), rolled-out.json (what of the spec is rolled out),
+                      drafts.json (new machines and apps not saved yet, without passwords),
                       restores/ (a restore that is under way), rename.json (a rename that is under way),
                       schedules.json (trigger state), hosts.json (connection checks), job-tokens.json
                       (hashes of the jobs' trigger tokens), vault.enc (secret store),
@@ -916,8 +917,9 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/restore-tests/{id}` | One report with steps, checks, notes and `markdown` |
 | POST | `/api/restore-tests/{id}/look` `{what, name, lines}`, `.../notes` `{text}`, `.../finish` | A kept copy: ask one of a fixed list of read-only questions; add a note; delete it now |
 | GET, POST | `/api/backups/setup` | The guided setup: each step with `state` and `action`, and without a backup connection `storage_commands` (what lets Proxer write to a plain storage; `?storage=` asks for one Proxer cannot see); POST writes everything for a new backup server into the workspace (409 when a name is taken) and starts nothing |
-| GET, POST | `/api/apps`, `/api/apps/{id}`, `/api/apps/preview` | Apps with status, problem, update and last run; save a new one (`{app, install_modules, take_over, take_over_modules, drop_values}`); what it would set up. PUT changes, DELETE only forgets ([app-sets.md](app-sets.md)). Limited accounts: those on their machines |
+| GET, POST | `/api/apps`, `/api/apps/{id}`, `/api/apps/preview` | Apps with status, problem, update and last run; save a new one (`{app, new_machine, install_modules, take_over, take_over_modules, drop_values}`; `new_machine` = the spec of a machine made with it, in the same commit); what it would set up. PUT changes, DELETE only forgets ([app-sets.md](app-sets.md)). Limited accounts: those on their machines |
 | GET, POST | `/api/survey` | What the last look at the machines found (Docker, database servers, storage); POST looks now, at a physical host only when it is named |
+| GET, PUT, DELETE | `/api/drafts`, `/api/drafts/{id}` `{kind, data}` | New machines and apps that were begun and not saved; kept outside of git, without passwords (`left_out`). For the forms of the UI |
 | POST | `/api/apps/offers` `{set, version, machine, name}` | What of it an app can use, the suggestion first; with a DNS `name` also what the connections have for it |
 | GET, PUT, DELETE | `/api/app-sets`, `/api/app-sets/{id}`; POST `/api/app-sets/check` | The templates of apps in the workspace, one folder per version |
 | POST | `/api/app-sets/running`, `/api/app-sets/draft` | What runs in Docker on a machine; a template made from it or from a compose file, saved nowhere and without its passwords |

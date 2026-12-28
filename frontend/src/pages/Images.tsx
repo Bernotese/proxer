@@ -154,7 +154,7 @@ export default function Images({ focus }: { focus?: string }) {
             {custom(img).length > 0 && <div className="chips">{custom(img).map((c) => <span key={c} className="chip">{c}</span>)}{img.tags?.map((t) => <span key={t} className="chip tag">{t}</span>)}</div>}
             <div className="img-url" title="Image URL">{img.url}</div>
             {img.versions.length === 0
-              ? <p className="muted small">{pveError ? 'Whether it is built is unknown while Proxmox is unavailable.' : 'Not built yet. Build it once before you create machines from it.'}</p>
+              ? <p className="muted small">{pveError ? 'Whether it is built is unknown while Proxmox is unavailable.' : 'Not built yet. The first rollout of a machine that needs it builds it.'}</p>
               : (
                 <ol className="versions" aria-label="Built template">
                   {img.versions.map((v, i) => (
@@ -190,7 +190,7 @@ function Catalog({ onClose, onAdded, onUpdate, onCopy }: {
   useEffect(() => { api.hub().then(setHub).catch((e) => setError(e.message)) }, [])
   const add = async (c: HubImage) => {
     setBusy(c.id); setError(null)
-    try { const r = await api.hubAddImage(c.id); onAdded(`Added ${c.name} (version ${r.version}). Build it once before you create machines from it.`) }
+    try { const r = await api.hubAddImage(c.id); onAdded(`Added ${c.name} (version ${r.version}). You can create machines from it now; the first rollout builds it.`) }
     catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
   return (

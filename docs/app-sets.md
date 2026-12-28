@@ -53,6 +53,11 @@ of the baseline are, and are written nowhere. They run in every configure, check
 | Remove | run `app-remove`, target = app id | The `remove` steps of the app's own modules, then its file goes |
 | Forget | `DELETE /api/apps/<id>` | Only the file goes. What the app set up keeps running |
 
+**With a new machine.** `POST /api/apps` (and `.../preview`, `.../offers`) take `new_machine`, the spec of a machine that does
+not exist yet; the app names it as its `machine`. Both files are one commit. `app-install` then creates the machine (and
+builds its image first when needed), sets up its baseline and its own modules, and installs the app. When the machine cannot
+be made, the app is not installed and the run says why.
+
 **Removing an app deletes no data.** Its folders and volumes stay, and so do the passwords Proxer generated for it
 (`inputs/_app.<id>/...` in the secret store), because the data may need them: an app with the same id gets them again.
 Secrets a person typed in are deleted. A removal that fails leaves the app in the workspace and can be repeated.

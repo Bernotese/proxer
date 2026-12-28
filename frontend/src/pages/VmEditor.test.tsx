@@ -858,3 +858,62 @@ describe('a copy', () => {
     expect(sent.networks).toEqual([{ mode: 'static', bridge: 'vmbr1', gateway: '10.0.0.1', address: '10.0.0.23/24' }])
   })
 })
+
+describe('the draft of a new machine', () => {
+  const kept: { id: string; data: VM }[] = []
+  const wait = () => act(async () => { await new Promise((r) => setTimeout(r, 750)) })
+  const newOne = async (props: { draft?: string } = {}) => { await act(async () => root.render(<VmEditor {...props} />)); await flush() }
+  beforeEach(() => {
+    kept.length = 0
+    window.history.replaceState(null, '', '#/vms/new')
+    calls.images = async () => ({ images: [{ id: 'debian-13', name: 'Debian 13', versions: [] }, { id: 'ubuntu', name: 'Ubuntu', versions: [{ vmid: 9000 }] }] })
+    calls.saveDraft = async (id, _kind, data) => { kept.push({ id: String(id), data: data as VM }); return { id, updated: 1, left_out: [] } }
+    calls.deleteDraft = async (id) => { kept.push({ id: `gone ${id}`, data: emptyVM() }); return { ok: true } }
+  })
+
+  it('is kept while it is typed, under an address of its own, without a question on the way out', async () => {
+    await newOne()
+    await wait()
+    expect(kept).toHaveLength(0)  // nothing was typed yet
+    await type(field('Name'), 'web')
+    expect(hasUnsavedChanges()).toBe(true)
+    await type(field('Name'), 'web07')
+    await wait()
+    expect(kept.map((k) => k.data.name)).toEqual(['web07'])
+    expect(window.location.hash).toBe(`#/vms/draft/${kept[0].id}`)
+    expect(hasUnsavedChanges()).toBe(false)
+    expect(box.textContent).toContain('Draft, saved')
+    // left in the middle of a word: the last text is kept too
+    await type(field('Name'), 'web08')
+    await act(async () => root.unmount())
+    await flush()
+    root = createRoot(box)
+    expect(kept.map((k) => k.data.name)).toEqual(['web07', 'web08'])
+    expect(kept[1].id).toBe(kept[0].id)
+  })
+
+  it('stays a question when it could not be kept', async () => {
+    calls.saveDraft = async () => { throw new Error('offline') }
+    await newOne()
+    await type(field('Name'), 'web07')
+    await wait()
+    expect(box.textContent).toContain('The draft could not be saved')
+    expect(hasUnsavedChanges()).toBe(true)
+  })
+
+  it('opens again, says which passwords are missing, and ends with the save', async () => {
+    calls.draft = async () => ({ id: 'd1', kind: 'machine', data: { name: 'db01', cores: 6, image: 'debian-13' }, left_out: ['PostgreSQL: db_password'], updated: 5 })
+    calls.createVm = async (vm) => { expect((vm as VM).cores).toBe(6); return out(vm as VM) }
+    await newOne({ draft: 'd1' })
+    expect(field('Name').value).toBe('db01')
+    expect(box.textContent).toContain('Type this one again: PostgreSQL: db_password')
+    expect(box.textContent).toContain('The rollout builds it first')
+    for (let i = 0; i < 3; i++) await ctrlEnter()
+    expect(box.textContent).toContain('This will be created')
+    expect(box.querySelector('.will-create')!.textContent).toContain('Debian 13 built first')
+    await ctrlEnter()
+    await flush()
+    expect(kept.map((k) => k.id)).toEqual(['gone d1'])
+    expect(window.location.hash).toBe('#/rollout/db01')
+  })
+})
