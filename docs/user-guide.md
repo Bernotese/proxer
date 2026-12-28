@@ -2545,6 +2545,9 @@ curl -X POST -H "X-Proxer-Token: pxj_…" -H 'Content-Type: application/json' \
 curl -X POST "https://proxer.lab:8443/api/hooks/jobs/nightly?token=pxj_…"
 ```
 
+A body that is not JSON but a form, as some git servers send their webhooks, is not read: the run starts without
+parameters.
+
 With a login or an API token (scope `write`) the normal endpoint works too:
 `POST /api/job-defs/<id>/run` with `{"params": {...}}`.
 

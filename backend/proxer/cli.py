@@ -101,14 +101,14 @@ def main(argv: list[str] | None = None) -> int:
     im = sub.add_parser("image", help="OS images and templates")
     ims = im.add_subparsers(dest="image_cmd", required=True)
     ims.add_parser("build", help="build a template from an image").add_argument("id")
-    dn = sub.add_parser("dns", help="DNS records on the DNS connections (Integrations)")
+    dn = sub.add_parser("dns", help="DNS records on the DNS connections (Connections)")
     dns = dn.add_subparsers(dest="dns_cmd", required=True)
     dc = dns.add_parser("check", help="show missing, different and conflicting records; changes nothing")
     dc.add_argument("connection", nargs="?", help="only this connection (default: every enabled DNS connection)")
     da = dns.add_parser("apply", help="create and update the records; remove Proxer's own that are no longer wanted")
     da.add_argument("connection", nargs="?", help="only this connection (default: every enabled DNS connection)")
     da.add_argument("--keep", action="store_true", help="do not remove records that are no longer wanted")
-    px = sub.add_parser("proxy", help="proxy hosts on the proxy connections (Integrations: Nginx Proxy Manager)")
+    px = sub.add_parser("proxy", help="proxy hosts on the proxy connections (Connections: Nginx Proxy Manager)")
     pxs = px.add_subparsers(dest="proxy_cmd", required=True)
     pc = pxs.add_parser("check", help="show missing, different and conflicting proxy hosts; changes nothing")
     pc.add_argument("connection", nargs="?", help="only this connection (default: every enabled proxy connection)")
@@ -117,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     pa.add_argument("connection", nargs="?", help="only this connection (default: every enabled proxy connection)")
     pa.add_argument("--keep", action="store_true", help="do not remove hosts and certificates that are no longer "
                                                         "wanted")
-    na = sub.add_parser("nas", help="datasets, volumes and shares on the NAS connections (Integrations: TrueNAS)")
+    na = sub.add_parser("nas", help="datasets, volumes and shares on the NAS connections (Connections: TrueNAS)")
     nas = na.add_subparsers(dest="nas_cmd", required=True)
     nc = nas.add_parser("check", help="show missing, different and conflicting datasets and shares; changes nothing")
     nc.add_argument("connection", nargs="?", help="only this connection (default: every enabled NAS connection)")
@@ -128,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     vb = sub.add_parser("vm-backup", help="back up machines with Proxmox (page Backups)")
     vb.add_argument("vm", nargs="?", help="only this machine (default: every one)")
     vb.add_argument("--storage", help="storage in Proxmox (default: the one of the backup connection)")
-    pb = sub.add_parser("pbs", help="retention and checks on the backup server (Integrations: Proxmox Backup Server)")
+    pb = sub.add_parser("pbs", help="retention and checks on the backup server (Connections: Proxmox Backup Server)")
     pbs = pb.add_subparsers(dest="pbs_cmd", required=True)
     for verb, what in (("check", "show what differs; changes nothing"), ("apply", "set what the connection wants")):
         pbs.add_parser(verb, help=what).add_argument("connection", nargs="?",
@@ -788,7 +788,7 @@ def _doctor() -> int:
         if not c.ok and c.hint:
             print(f"     {c.hint}")
         failed += 0 if c.ok or c.warn_only else 1
-    print("\nReady to deploy." if not failed else f"\n{failed} check(s) failed.")
+    print("\nReady to roll out." if not failed else f"\n{failed} check(s) failed.")
     return 1 if failed else 0
 
 

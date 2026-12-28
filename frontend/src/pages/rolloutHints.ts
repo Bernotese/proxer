@@ -7,7 +7,8 @@ const are = (names: string[]) => (names.length === 1 ? 'is' : 'are')
  * What a run does with the destroys and replacements of the plan that are not ticked, in the words
  * shown next to the start button. The two differ (backend: VMApplier.run and jobs.skipped_replacements):
  * a VM that is no longer in the spec is simply left alone and the run goes on, while a replacement
- * that is left out fails the run, and a deploy then skips the software stage for every machine.
+ * that is left out fails the run, and a deploy then leaves that machine out of its software stage (jobs.left_out);
+ * the others get theirs.
  * `destroys` and `replaces` are the machines of a plan the action applies; pass none for an action
  * that does not touch Proxmox.
  */
@@ -19,7 +20,7 @@ export function skipHints(action: JobAction, destroys: string[], replaces: strin
   }
   if (replaces.length && !allow.replace) {
     out.push(`Without the tick ${list(replaces)} ${are(replaces)} not replaced and the run fails: the other changes on Proxmox are still made`
-      + (action === 'deploy' ? ', but no software is installed or configured on any machine.' : ', but the spec is not applied for ' + (replaces.length === 1 ? 'it.' : 'them.')))
+      + (action === 'deploy' ? `, and the other machines get their software, but none is installed or configured on ${replaces.length === 1 ? 'it' : 'them'}.` : ', but the spec is not applied for ' + (replaces.length === 1 ? 'it.' : 'them.')))
   }
   return out
 }

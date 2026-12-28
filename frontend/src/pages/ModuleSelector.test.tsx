@@ -113,3 +113,16 @@ describe('the modules an app brings', () => {
     expect(box.textContent).not.toContain('From apps')
   })
 })
+
+describe('a module that needs another one', () => {
+  const needy = (requires: string[]) => ({ ...plain, id: 'site', name: 'Site', requires }) as Module
+  const render = (mod: Module) => act(async () => root.render(
+    <ModuleSelector name="web" modules={[{ id: 'site', inputs: {} }]} getsBaseline={false} baseline={null} catalog={[mod, plain]} secretsSet={[]} onChange={() => {}} />))
+  it('offers to add one the workspace has, and the hub for one it has not', async () => {
+    await render(needy(['motd']))
+    expect(button('Add motd')).toBeDefined()
+    await render(needy(['nginx']))
+    expect(button('Add nginx')).toBeUndefined()
+    expect(box.querySelector('a[href="#/modules/~hub"]')!.textContent).toBe('get it from the hub')
+  })
+})

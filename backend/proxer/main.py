@@ -3038,7 +3038,8 @@ def revoke_trigger_token(job_id: str) -> dict:
 @app.post("/api/hooks/jobs/{job_id}")
 async def hook_job(job_id: str, request: Request) -> dict:
     """Start a run with the job's trigger token: header ``X-Proxer-Token`` (or ``?token=``). Needs
-    ``triggers.api: true``; no session or API token. Body (optional): ``{"params": {...}}``."""
+    ``triggers.api: true``; no session or API token. Body (optional): ``{"params": {...}}``. A body sent as a
+    form (a git server's webhook) is not read: the run starts without params."""
     client = request.client.host if request.client else "?"
     wait = hook_limiter.allow(client)
     if wait:
@@ -3055,6 +3056,11 @@ async def hook_job(job_id: str, request: Request) -> dict:
         try:
             data = json.loads(raw)
         except ValueError as e:
+            # A git server may send its event as a form. That is no params, and no reason to refuse the token's
+            # owner: the run starts without. Whoever says JSON, or nothing, and sends something else gets told.
+            kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+            if kind in ("application/x-www-form-urlencoded", "multipart/form-data"):
+                return _start_def(jd, {}, "hook", "hook").summary()
             raise HTTPException(422, "the body must be JSON: {\"params\": {...}}") from e
         if not isinstance(data, dict) or not isinstance(data.get("params", {}), dict):
             raise HTTPException(422, "the body must be JSON: {\"params\": {...}}")

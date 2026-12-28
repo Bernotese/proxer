@@ -100,7 +100,9 @@ export default function ModuleSelector({ name, modules, getsBaseline, baseline, 
                     {mod.in_baseline && <span className="chip"> baseline</span>}
                     <div className="muted small">{mod.description}</div>
                     {sel && missing.map((r) => (
-                      <div key={r} className="bad-text small">Needs the {r} module too. <button className="link small" onClick={(e) => { e.preventDefault(); toggleModule(r) }}>Add {r}</button></div>
+                      <div key={r} className="bad-text small">Needs the {r} module too. {catalog.some((x) => x.id === r)
+                        ? <button className="link small" onClick={(e) => { e.preventDefault(); toggleModule(r) }}>Add {r}</button>
+                        : <>It is not in the workspace: <a href="#/modules/~hub">get it from the hub</a>, then add it here.</>}</div>
                     ))}
                     {sel && clash.map((r) => <div key={r} className="bad-text small">Conflicts with {r} on the same machine.</div>)}
                   </div>

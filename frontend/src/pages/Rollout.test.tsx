@@ -235,7 +235,7 @@ describe('what the start button says about unticked changes', () => {
     expect(hints()).toHaveLength(2)
     expect(hints()[0]).toContain('old01 (#101) is left as it is')
     expect(hints()[1]).toContain('web01 (#102) is not replaced and the run fails')
-    expect(hints()[1]).toContain('no software is installed or configured')
+    expect(hints()[1]).toContain('none is installed or configured on it')
     await click(radio('apply'))
     expect(hints()[1]).toContain('the spec is not applied for it')
     await click(ticks()[0])

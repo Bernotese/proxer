@@ -383,7 +383,9 @@ function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?
         {meta.description && <p className="vault-desc">{meta.description}</p>}
         {input && (
           <p className="muted small">
-            Secret module input of {input[1] === '_baseline' ? <a href="#/modules">the baseline</a> : <>machine <a href={machineHref(input[1], meta.used_by?.some((u) => u.kind === 'host' && u.id === input[1]) ? 'host' : 'vm')}>{input[1]}</a></>}.
+            {input[1].startsWith('_app.') ? <>Secret of the app <a href={`#/apps/${encodeURIComponent(input[1].slice(5))}`}>{input[1].slice(5)}</a></>
+              : input[1].startsWith('_job.') ? <>Secret of the job <a href={`#/jobs/def/${encodeURIComponent(input[1].slice(5))}`}>{input[1].slice(5)}</a></>
+              : <>Secret module input of {input[1] === '_baseline' ? <a href="#/modules">the baseline</a> : <>machine <a href={machineHref(input[1], meta.used_by?.some((u) => u.kind === 'host' && u.id === input[1]) ? 'host' : 'vm')}>{input[1]}</a></>}</>}.
           </p>
         )}
         {canRead ? (
