@@ -6,7 +6,7 @@ import HostAnalysis from './HostAnalysis'
 import { composePreview, workspaceModule } from './hubFixtures'
 
 const calls = vi.hoisted(() => ({
-  hostAnalysis: vi.fn(), modules: vi.fn(), hub: vi.fn(), hubModule: vi.fn(), hubInstall: vi.fn(), importHostApps: vi.fn(),
+  integrationTypes: vi.fn(async () => [] as unknown[]), hostAnalysis: vi.fn(), modules: vi.fn(), hub: vi.fn(), hubModule: vi.fn(), hubInstall: vi.fn(), importHostApps: vi.fn(),
 }))
 vi.mock('../api', () => {
   class ApiError extends Error {

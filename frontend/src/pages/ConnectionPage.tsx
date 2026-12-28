@@ -49,7 +49,7 @@ export default function ConnectionPage({ title, intro, path, only, data, kind, e
         </div>
       )}
       {list && list.length === 0 && !error && (
-        <Card><Empty title={empty.title} action={canWrite ? <button className="primary" onClick={() => go('/integrations/new')}><Icon name="plus" />New connection</button> : undefined}>{empty.text}</Empty></Card>
+        <Card><Empty title={empty.title} action={canWrite ? <button className="primary" onClick={() => go('/integrations/new')}><Icon name="plus" />Connect a service</button> : undefined}>{empty.text}</Empty></Card>
       )}
       {only && list && list.length > 0 && shown.length === 0 && <p className="muted">There is no such connection: <code>{only}</code>. <a href={`#/${path}`}>Show all</a></p>}
       {shown.map((d) => {

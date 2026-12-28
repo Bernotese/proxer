@@ -61,6 +61,9 @@ class Provider:
     needs_username: ClassVar[bool] = False
     default_endpoint: ClassVar[str] = ""  # an example or the fixed address of a cloud service
     https_only: ClassVar[bool] = False  # a plain http endpoint is refused before anything is sent
+    # What installs this product from the hub: the UI offers "Already running? Connect it" beside it.
+    hub_modules: ClassVar[tuple[str, ...]] = ()
+    hub_app_sets: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, integration: Integration, secret: str | None, username: str | None,
                  transport: httpx.BaseTransport | None = None):
@@ -201,6 +204,7 @@ def describe_types() -> list[dict[str, Any]]:
     return [{"type": c.type, "label": c.label, "capabilities": sorted(c.capabilities), "products": c.products,
              "credentials_help": c.credentials_help, "permissions": c.permissions,
              "needs_username": c.needs_username, "default_endpoint": c.default_endpoint, "https_only": c.https_only,
+             "hub_modules": list(c.hub_modules), "hub_app_sets": list(c.hub_app_sets),
              "config_schema": c.Config.model_json_schema()}
             for c in sorted(_REGISTRY.values(), key=lambda c: c.label.lower())]
 

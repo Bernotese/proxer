@@ -51,7 +51,7 @@ export function OsLogo({ image }: { image: string }) {
 export const KIND_LOOK: Record<'vm' | 'container' | 'host', Look> = { vm: ['server', 'blue'], container: ['box', 'teal'], host: ['host', 'coral'] }
 
 /** Area of the side bar -> hue. */
-export const AREA_HUE: Record<string, string> = { overview: 'blue', apps: 'pink', machines: 'teal', network: 'purple', storage: 'coral', activity: 'blue', blocks: 'blue', settings: 'gray' }
+export const AREA_HUE: Record<string, string> = { overview: 'blue', apps: 'pink', machines: 'teal', network: 'purple', storage: 'coral', services: 'blue', activity: 'blue', blocks: 'blue', settings: 'gray' }
 
 const RUN: Record<string, Look> = {
   check: ['eye', 'purple'], drift: ['eye', 'purple'], 'service-check': ['activity', 'purple'], 'space-check': ['disc', 'purple'], apply: ['server', 'blue'], deploy: ['play', 'blue'], configure: ['wrench', 'blue'],

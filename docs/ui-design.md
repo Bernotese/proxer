@@ -192,7 +192,7 @@ everything.
   a help only, the numbers are in the text above it and in its accessible name.
 
 - **Settings of a connection and its contents are two places.** The connection (address, credentials) is under
-  Settings > Connections (`#/integrations`). What it holds is where one looks for it: DNS records and proxy hosts in the network area,
+  External services (`#/integrations`). What it holds is where one looks for it: DNS records and proxy hosts in the network area,
   datasets and shares on the page Storage (`ConnectionPage.tsx`: one section per connection, with its state, Check and
   Apply), a backup server on the page Backups. Each links to the other.
 - **Pages that edit `proxer.yaml`** (Settings, Notifications) share `useSettingsDraft()` and the button `<SettingsSave>`. A save

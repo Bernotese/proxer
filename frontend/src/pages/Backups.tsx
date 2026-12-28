@@ -118,7 +118,7 @@ export default function Backups() {
           : (
             <Card>
               <Empty title="No backup server yet" action={canWrite ? <button className="primary" onClick={() => setForm(true)}>Set up a backup server…</button> : <ReadOnlyNote role={role} />}>
-                Proxer can set up Proxmox Backup Server on a small virtual machine, with the backups on your NAS. Updates of apps need one. Runs already? <a href="#/integrations/new">Connect it</a> instead.
+                Proxer can set up Proxmox Backup Server on a small virtual machine, with the backups on your NAS. Updates of apps need one. Runs already? <a href="#/integrations/new/pbs">Connect it</a> instead.
               </Empty>
             </Card>
           ))}
@@ -441,7 +441,7 @@ export function SetupForm({ nas, place, onCancel, onDone }: { nas: BackupSetup['
             <section className="stack tight" aria-labelledby="setup-1">
               <h3 id="setup-1">1. On the NAS: a share for the backups</h3>
               <label className="setup-choice"><input type="radio" name="where" checked={where === 'nas'} disabled={!nas.length} onChange={() => setWhere('nas')} />
-                <span><strong>Create a new share on TrueNAS</strong><span className="muted small">It does not have to exist. Proxer creates the dataset and the NFS share, and lets only the backup server in.{!nas.length && <> For this, <a href="#/integrations/new">connect TrueNAS</a> first.</>}</span></span></label>
+                <span><strong>Create a new share on TrueNAS</strong><span className="muted small">It does not have to exist. Proxer creates the dataset and the NFS share, and lets only the backup server in.{!nas.length && <> For this, <a href="#/integrations/new/truenas">connect TrueNAS</a> first.</>}</span></span></label>
               <label className="setup-choice"><input type="radio" name="where" checked={where === 'nfs'} onChange={() => setWhere('nfs')} />
                 <span><strong>Use an NFS share that exists</strong><span className="muted small">You have created it on the NAS already. Proxer changes nothing there.</span></span></label>
               {where === 'nas' ? (

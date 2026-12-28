@@ -39,6 +39,7 @@ def _rtype(answer: str) -> str | None:
 class AdGuardHome(DnsProvider):
     type = "adguard"
     label = "AdGuard Home"
+    hub_modules = ("adguard-home",)
     products = ("AdGuard Home v0.107.30 or newer, including v1.x (DNS rewrites; checked against v0.107.67 and "
                 "v1.0.2). Older 0.107 versions work too: an update is then remove + add.")
     credentials_help = "User name and password of an AdGuard Home user (the web interface login)."

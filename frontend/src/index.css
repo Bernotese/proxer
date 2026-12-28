@@ -1188,6 +1188,11 @@ select.ro-pick { width: auto; max-width: 240px; }
 
 /* --- integrations: connections and their DNS records (pages/Integrations.tsx, IntegrationEditor.tsx) --- */
 .integ-sub { margin-left: 20px; max-width: 520px; }
+/* what depends on a service: one line per kind */
+.depends { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; } .depends:empty::before { content: "–"; color: var(--muted); }
+.services td { vertical-align: top; } .services td.nowrap { white-space: nowrap; }
+.service-group { margin: 0; } .service-group + p { margin: 2px 0 10px; }
+.service-pick { flex-direction: row; align-items: center; gap: 12px; min-height: 56px; color: inherit; text-decoration: none; } a.service-pick:hover { border-color: var(--field-edge); background: var(--panel-2); }
 .integ-test { max-width: 100%; min-width: 0; }
 .integ-test span:last-child { overflow-wrap: anywhere; }
 .integ-records td { vertical-align: top; }

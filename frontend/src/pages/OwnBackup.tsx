@@ -85,7 +85,7 @@ function TargetForm({ keep: keepNow, nfs: nfsNow, managed, busy, onCancel, onSav
     <form className="form" onSubmit={(e) => { e.preventDefault(); if (ready && !busy) onSave(where === 'nas' ? { nas: conn, dataset, keep } : { nfs, keep }) }}>
       <fieldset className="hub-choice plain">
         <legend>Where the copies go</legend>
-        <label className="check"><input type="radio" name="own-where" checked={where === 'nas'} disabled={!nas.length} onChange={() => setWhere('nas')} /> <span>On TrueNAS: Proxer creates the dataset and a share only it may use{!nas.length && <> (<a href="#/integrations/new">connect TrueNAS</a> first)</>}</span></label>
+        <label className="check"><input type="radio" name="own-where" checked={where === 'nas'} disabled={!nas.length} onChange={() => setWhere('nas')} /> <span>On TrueNAS: Proxer creates the dataset and a share only it may use{!nas.length && <> (<a href="#/integrations/new/truenas">connect TrueNAS</a> first)</>}</span></label>
         <label className="check"><input type="radio" name="own-where" checked={where === 'nfs'} onChange={() => setWhere('nfs')} /> An NFS share that is there already</label>
       </fieldset>
       <div className="row gap wrap">

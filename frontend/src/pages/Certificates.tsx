@@ -207,7 +207,7 @@ function Editor({ id }: { id?: string }) {
                 <ListInput rows={3} className="mono" value={cert.domains} placeholder={'example.org\n*.example.org'} onChange={(domains) => set({ domains })} />
               </Field>
               <Field label="DNS connection" hint={conns && !txt.length
-                ? 'No connection that can set TXT records yet. Add one (e.g. Cloudflare or Technitium) under Settings > Connections.'
+                ? 'No connection that can set TXT records yet. Add one (e.g. Cloudflare or Technitium) under External services.'
                 : 'Sets the _acme-challenge TXT record for every name. The names must be in a zone this connection manages.'}>
                 <select value={cert.dns} onChange={(e) => set({ dns: e.target.value })}>
                   <option value="">choose…</option>

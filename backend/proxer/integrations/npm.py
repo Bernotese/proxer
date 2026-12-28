@@ -84,6 +84,7 @@ def parse_time(value: Any) -> float | None:
 class NginxProxyManager(ProxyProvider):
     type = "npm"
     label = "Nginx Proxy Manager"
+    hub_app_sets = ("nginx-proxy-manager",)
     products = ("Nginx Proxy Manager 2.9 or newer (checked against the API schema of 2.9.22 to 2.17.1). Proxy "
                 "hosts, custom certificates and access lists by name; redirection hosts, 404 hosts, streams and "
                 "custom locations are not managed.")

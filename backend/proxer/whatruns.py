@@ -32,7 +32,8 @@ def _by(kind: str, ident: str = "", name: str = "") -> dict[str, str]:
 
 
 class WhatRuns:
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, connections: list[Integration] | None = None):
+        """``connections``: the ones a caller has read already, so that both talk about the same."""
         self.store = store
         self.machines = store.list_machines()
         self.jobs = {j.id: j for j in store.list_jobdefs()}
@@ -47,13 +48,13 @@ class WhatRuns:
         self._modules()
         for app in self.apps.values():
             for name in app.machines:
-                self._put("apps", name, {"id": app.id, "name": self._app_name(app.id), "set": app.set,
+                self._put("apps", name, {"id": app.id, "name": self.app_name(app.id), "set": app.set,
                                          "part": "app" if name == app.machine else "database"})
         for jd in self.jobs.values():
             self._job(jd)
         for file, error in store.broken_integrations().items():
             self.unread.append({"id": Path(file).stem, "name": Path(file).stem, "error": error})
-        for integ in store.list_integrations():
+        for integ in store.list_integrations() if connections is None else connections:
             if integ.enabled:
                 self._connection(integ)
 
@@ -69,7 +70,7 @@ class WhatRuns:
         elif kind in self.elsewhere:
             self.elsewhere[kind].append(entry)
 
-    def _app_name(self, app_id: str) -> str:
+    def app_name(self, app_id: str) -> str:
         app = self.apps.get(app_id)
         found = self.store.get_set(app.set, app.version) if app and not app.name else None
         return (app.name if app else "") or (found.spec.name if found and found.spec else "") or app_id
@@ -77,7 +78,7 @@ class WhatRuns:
     def _of(self, job: str | None, app: str | None, integ: Integration) -> dict[str, str]:
         if job:
             return _by("job", job, self.jobs[job].name if job in self.jobs else "")
-        return _by("app", app, self._app_name(app)) if app else _by("connection", integ.id, integ.name)
+        return _by("app", app, self.app_name(app)) if app else _by("connection", integ.id, integ.name)
 
     # --- on the machine ----------------------------------------------------------------------------
     def _modules(self) -> None:
@@ -86,7 +87,7 @@ class WhatRuns:
         for m in self.machines:
             for key, _, origin in self.store.selections(m, baseline):
                 app = origin.removeprefix("app:") if origin.startswith("app:") else ""
-                by = _by("app", app, self._app_name(app)) if app else _by("machine" if origin == "vm" else origin)
+                by = _by("app", app, self.app_name(app)) if app else _by("machine" if origin == "vm" else origin)
                 self._put("modules", m.name, {"id": key, "name": name.get(base_id(key), base_id(key)), "by": by})
         # modules a job brings along itself: they run on the machine without being in its file
         for jd in self.jobs.values():

@@ -5,7 +5,7 @@
  */
 const KEPT = new Set(['status', 'vms', 'hosts', 'nodes', 'jobs', 'job-defs', 'updates', 'vulns', 'drift', 'certificates',
   'service-checks?history=true', 'space', 'what-runs', 'needs', 'checks', 'schedules', 'backups', 'restore-tests', 'apps', 'app-sets', 'modules', 'images', 'hub',
-  'secrets', 'secret-envs', 'integrations', 'subnets', 'history'].map((u) => `/api/${u}`))
+  'secrets', 'secret-envs', 'integrations', 'integrations?uses=true', 'integrations/types', 'subnets', 'history'].map((u) => `/api/${u}`))
 const KEPT_FOR = 10 * 60_000
 const last = new Map<string, { text: string; data: unknown; at: number }>()
 const asking = new Map<string, Promise<unknown>>()

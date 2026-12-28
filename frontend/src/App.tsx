@@ -194,7 +194,8 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'storage': page = <P.Storage only={route[1]} />; break
     case 'images': page = <P.Images focus={route[1]} />; break
     case 'integrations':
-      page = route[1] ? <P.IntegrationEditor key={route[1]} id={route[1] === 'new' ? undefined : route[1]} /> : <P.Integrations />
+      if (route[1] === 'new') page = <P.IntegrationEditor key={`new/${route[2] ?? ''}`} type={route[2]} />
+      else page = route[1] ? <P.IntegrationEditor key={`id/${route[1]}`} id={route[1]} /> : <P.Integrations />
       break
     case 'import': page = <P.ImportVms />; break
     case 'rollout': page = <P.RolloutPage key={route[1] ?? ''} vm={route[1]} />; break

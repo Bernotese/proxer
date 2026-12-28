@@ -8,6 +8,7 @@ import { HubStateBadge, HubUpdateBadge } from '../components/HubBits'
 import { hubOf, plural, sourceLabel, useHubSources } from '../hub'
 import { Icon, categoryLook } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
+import { ConnectInstead, useConnectable } from '../components/ConnectInstead'
 import { EffectList, StepLink, StepTimeline, WhatItDoes, setsUp } from '../components/ModuleWork'
 import UsageCard from '../components/UsageCard'
 import { machineHref } from '../machines'
@@ -431,6 +432,7 @@ function BaselineEditor({ initial, mods, secretsSet, onClose, onSaved }: {
 function ModulePage({ id, all }: { id: string; all: Module[] }) {
   const { canWrite, writes, limited } = useRole()
   const sources = useHubSources(limited)
+  const connectable = useConnectable()
   const [m, setM] = useState<ModuleDetail | null>(null)
   const [vars, setVars] = useState<Variables | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -472,7 +474,7 @@ function ModulePage({ id, all }: { id: string; all: Module[] }) {
             <ModIcon m={m} size={24} />
             <div>
               <h1>{m.name}</h1>
-              <div className="chips"><span className="muted small mono">{m.id}</span><SourceBadges m={m} /></div>
+              <div className="chips"><span className="muted small mono">{m.id}</span><SourceBadges m={m} /><ConnectInstead type={connectable('module', m.id)} /></div>
             </div>
           </div>
         </div>

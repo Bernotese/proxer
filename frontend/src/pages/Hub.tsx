@@ -7,7 +7,8 @@ import { cmpVersion, moduleUse, plural, sourceLabel, onHubQuery, takeHubQuery, u
 import { Icon, categoryLook } from '../components/icons'
 import { useRole } from '../me'
 import AddToMachine from '../components/AddToMachine'
-import type { HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, MachineRef, Module, StepInfo, UsageRef } from '../types'
+import { ConnectInstead, useConnectable } from '../components/ConnectInstead'
+import type { IntegrationType, HubCatalog, HubFile, HubModule, HubPreview, HubSet, HubSource, MachineRef, Module, StepInfo, UsageRef } from '../types'
 import { usageHref, usageLabel } from '../usage'
 import { CatalogFilter } from '../components/CatalogFilter'
 import { ModIcon } from '../components/looks'
@@ -47,6 +48,7 @@ const HUB_FILTERS: [HubFilter, string, (m: HubModule) => boolean][] = [
 export function HubView({ onChanged }: { onChanged: () => void }) {
   const { canWrite } = useRole()
   const { hub, error, load, refresh, refreshing } = useHub()
+  const connectable = useConnectable()
   const [query, setQuery] = useState(takeHubQuery)
   useEffect(() => onHubQuery(() => setQuery(takeHubQuery())), [])
   const [category, setCategory] = useState('')
@@ -132,7 +134,7 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
         return (
           <section key={g} className="mod-group">
             <h3 className="mod-group-head"><span className={`dot c-${color}`} /><Icon name={icon} size={14} /> {g} <span className="muted">{inGroup.length}</span></h3>
-            <div className="mod-grid compact">{inGroup.map((m) => <HubCard key={m.id} m={m} onOpen={() => setOpen(m)} />)}</div>
+            <div className="mod-grid compact">{inGroup.map((m) => <HubCard key={m.id} m={m} connect={connectable('module', m.id)} onOpen={() => setOpen(m)} />)}</div>
           </section>
         )
       })}
@@ -144,7 +146,7 @@ export function HubView({ onChanged }: { onChanged: () => void }) {
   )
 }
 
-function HubCard({ m, onOpen }: { m: HubModule; onOpen: () => void }) {
+function HubCard({ m, connect, onOpen }: { m: HubModule; connect?: IntegrationType; onOpen: () => void }) {
   const action = !m.compatible ? null : m.update ? `Update to ${m.update}` : m.installed ? 'Show' : 'Preview & install'
   return (
     <div className="mod-card compact hub-card">
@@ -164,6 +166,7 @@ function HubCard({ m, onOpen }: { m: HubModule; onOpen: () => void }) {
         {m.conflicts.map((r) => <span key={r} className="chip conflict">not with {r}</span>)}
         <span className="grow" />
         {m.os.length > 0 && <span title="Systems">{m.os.join(', ')}</span>}
+        <ConnectInstead type={connect} />
         {action && <button className="small" onClick={onOpen}>{action}</button>}
       </div>
     </div>
@@ -188,6 +191,7 @@ export function HubModuleDialog({ id, version, versions = [], sources: given, on
 }) {
   const { canWrite, role } = useRole()
   const loaded = useHubSources(!!given)
+  const connectable = useConnectable()
   const sources = given ?? loaded
   const [ver, setVer] = useState(version ?? '')
   // the answer is kept with the version it was asked for, so a slower answer for another version is never shown
@@ -304,6 +308,7 @@ export function HubModuleDialog({ id, version, versions = [], sources: given, on
         )}
         <div className="row gap modal-foot center">
           {!canWrite && <ReadOnlyNote role={role} />}
+          <ConnectInstead type={connectable('module', id)} />
           <span className="grow" />
           <button onClick={onClose}>{kind === 'same' || kind === 'own' ? 'Close' : 'Cancel'}</button>
           {canWrite && (kind === 'install' || kind === 'update') && (
