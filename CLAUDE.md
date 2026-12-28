@@ -43,6 +43,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
   proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
   proxer/image_api.py    Routes for newer image versions (/api/image-updates): where the workspace has the image, save it
+  proxer/history_api.py  An older version of a file back as a save of today, one new commit (/api/history/{commit}/restore): only
+                         machines, hosts, jobs and the baseline, nothing is removed, the history is never rewritten
   proxer/machines_api.py  Routes for machines as a whole: rename, the draft for a copy, tags of several (/api/machines/...)
   proxer/rename.py       Another name for a machine, everywhere Proxer knows it by the old one; journal .proxer/rename.json, only ever
                          rolled forward. A new state file or field that holds a machine's name = a line there
@@ -70,6 +72,10 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          with where it is written down (GET /api/what-runs)
   proxer/labmap.py       The map (GET /api/map): `connections(store)` = what depends on what, from the workspace alone and in a fixed
                          order; `States` = how each part is, from results that are there already. The two do not mix
+  proxer/documentation.py  The homelab as notes for Obsidian (path -> text), from the workspace alone; each field on a page is
+                         named there, nothing is written that is not. markdown.py: escaping, links, tables, file names;
+                         pagesecrets.py: is a value of the secret store on a page; documentation_api.py: its routes
+                         (/api/documentation)
   proxer/needs.py        What each function needs and what is missing (GET /api/needs, the page Requirements, "Good to know" on
                          the pages): texts in FEATURES, one `needs_<id>` per function; a new function that rests on another part =
                          an entry there and a row in the user guide (a test compares them)
@@ -195,14 +201,14 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
-  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, VmList (`#/machines`: VMs, containers and hosts), LabMap (`#/map`), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, Documentation, VmList (`#/machines`: VMs, containers and hosts), LabMap (`#/map`), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Deletions, Drift, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= External services) + PickService + IntegrationEditor, Variables, CodeBrowser,
                          HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login
   src/workspacePaths.ts  From a file of the workspace to the page that edits it (the links of History and Code)
   src/components/        Shared UI (ui.tsx, icons.tsx, CatalogFilter, ModuleInputs, PlanTable, RunButtons, LiveStatus,
                          SecretRef, CommandPalette, SessionExpired; looks.tsx: the one map of things to icon, hue and logo;
-                         ModuleWork.tsx: what a module does, and its steps;
+                         ModuleWork.tsx: what a module does, and its steps; Markdown.tsx: the small renderer of the notes;
                          Confirm.tsx: `ask()`, the one question before something goes; Saved.tsx: `saved()` for what is
                          saved the moment it is chosen)
 install/                 Bash installers in the style of the Proxmox community scripts

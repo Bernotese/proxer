@@ -582,6 +582,12 @@ TOOLS: list[Tool] = [
                     "what was found last; no check is started. Use it to say what a failure affects, or what to look "
                     "at first when an app does not answer: follow its connections to the part with a problem.",
          "GET", lambda a: "/api/map", sample="/api/map"),
+    Tool("get_documentation", "The homelab as notes for Obsidian (Markdown), made from the workspace: the list of the "
+                              "pages (machines, apps, external services, networks, jobs, an overview), and with page "
+                              "(a path of the list) the text of one. It is what is wanted, not whether it runs. "
+                              "held = pages that are not given out, leak: because a text on them holds a value of the "
+                              "secret store. Tell the user which one, so that they take it out there.",
+         "GET", lambda a: "/api/documentation", {"page": S}, query=_pick("page"), sample="/api/documentation"),
     Tool("get_needs", "What each function of Proxer needs before it works (app updates, backups, DNS, certificates, "
                       "NAS, notifications ...) and what is missing: per function state (ready; partly = something "
                       "optional is missing; missing = in use and cannot work; unused = not set up; unknown), needs "
@@ -989,6 +995,18 @@ TOOLS: list[Tool] = [
     Tool("get_commit", "One commit of the workspace (id from history): its files with a diff each and the runs that "
                        "started from this state.", "GET", lambda a: f"/api/history/{_q(a['commit'])}",
          {"commit": S}, ["commit"], sample="/api/history/abc"),
+    Tool("preview_restore", "What bringing one file back to its version of a commit would do, without doing it: "
+                            "change (create, modify, same), the diff from now to then, problems that stop it and "
+                            "warnings that do not. Only the file of a machine (vms/x.yaml), a host, a job or the "
+                            "baseline.", "GET", lambda a: f"/api/history/{_q(a['commit'])}/restore",
+         {"commit": S, "path": S}, ["commit", "path"], query=lambda a: {"path": a["path"]},
+         sample="/api/history/abc/restore"),
+    Tool("restore_file", "Bring one file back to its version of a commit (ids from history; look at preview_restore "
+                         "first). It is a save of today with the older content: one new commit, the history is not "
+                         "rewritten, nothing is removed and nothing is rolled out (open_changes, then a rollout). "
+                         "Secrets and data are not part of the history.", "POST",
+         lambda a: f"/api/history/{_q(a['commit'])}/restore", {"commit": S, "path": S}, ["commit", "path"],
+         body=lambda a: {"path": a["path"]}, sample="/api/history/abc/restore", read_only=False, destructive=True),
     Tool("pending_commits", "Changes saved in the workspace that git could not commit yet (normally empty).", "GET",
          lambda a: "/api/history/pending", sample="/api/history/pending"),
     Tool("get_git_remote", "The mirror of the workspace in a private git repository: address, Proxer's public key, "
@@ -1245,6 +1263,7 @@ NOT_TOOLS: dict[str, str] = {
     "GET /api/jobs/{job_id}/stream": "A live stream; get_job with wait follows a run",
     "POST /api/hooks/jobs/{job_id}": "Called by other systems with a job's trigger token; run_job_def starts a job",
     "POST /api/hub/upload": "Takes an archive file; save_module and save_app_set write from text",
+    "GET /api/documentation/zip": "An archive file for a person; get_documentation has the same pages as text",
     "GET /api/app-sets/{set_id}/archive": "An archive file for a person; share_app_set has the same files as text",
     "POST /api/secrets": "put_secret creates entries too",
     "POST /api/discord/webhooks": "put_secret with kind url stores a webhook",

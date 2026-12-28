@@ -49,6 +49,7 @@ from .steps import COMMON_KEYS, STEP_SCHEMA, STEP_TYPES, Step, StepError, q
 log = logging.getLogger(__name__)
 
 COPY_SEP = "@"  # compose-app@paperless: the copy "paperless" of the module compose-app on a machine
+MIN_MASKED = 4  # shortest value that is looked for in logs, reports and documentation: a shorter one is everywhere
 MIN_SECRET = 6  # shortest secret input value (shorter ones could not be masked in logs)
 VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
 VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
@@ -1120,12 +1121,12 @@ class MaskingReporter:
 
     def __init__(self, inner: Reporter, secrets: list[str]):
         self.inner = inner
-        self.secrets = sorted({x for x in secrets if len(x) >= 4}, key=len, reverse=True)
+        self.secrets = sorted({x for x in secrets if len(x) >= MIN_MASKED}, key=len, reverse=True)
 
     def add(self, *values: str) -> None:
         """More values to hide (read from the vault while the run goes on). Multi-line values (keys,
         certificates) also hide each of their longer lines, in case one is printed on its own."""
-        new = {str(v) for v in values if v is not None and len(str(v)) >= 4}
+        new = {str(v) for v in values if v is not None and len(str(v)) >= MIN_MASKED}
         new |= {ln.strip() for v in list(new) if "\n" in v for ln in v.splitlines() if len(ln.strip()) >= 16}
         if new - set(self.secrets):
             self.secrets = sorted({*self.secrets, *new}, key=len, reverse=True)

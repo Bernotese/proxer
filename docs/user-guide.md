@@ -408,6 +408,43 @@ you rely on them. When something you use lacks a part that is set up on another 
 Over the API it is `GET /api/needs` (`?fresh=true` asks Proxmox again), for agents the tool `get_needs`. Whether Proxer itself
 is ready for the first machine is a different question: [Ready to roll out?](#ready-to-roll-out).
 
+### Documentation for Obsidian
+
+**Overview > Documentation** (`#/documentation`) writes your homelab down as linked notes: an overview with a diagram of
+what depends on what, and one page for each machine, app, external service, subnet and job. The page shows every note as
+it will be; **Download ZIP** gives you all of them as Markdown files. They are made for [Obsidian](https://obsidian.md),
+and any other program that reads Markdown can open them too.
+
+**Open the ZIP in Obsidian**
+
+1. Download the ZIP and unpack it. It holds one folder, `Homelab`.
+2. Move `Homelab` to the top of your vault. Without a vault: make an empty folder, move `Homelab` into it, and choose
+   **Open folder as vault** in Obsidian.
+3. Open `Homelab/Overview`. The links lead to the other pages, and Obsidian draws the diagram.
+
+For a newer version delete the folder `Homelab` in your vault and put the new one in its place.
+
+**Your own notes** belong outside of `Homelab`, because everything in it is replaced. Each page links to a note of yours,
+such as `Homelab notes/Machines/git`. Proxer never writes it: Obsidian creates it when you click the link, and it stays
+connected to the page.
+
+What to know:
+
+- The pages come from what is **saved** in Proxer. A machine or app that is not rolled out yet says so on its page. Whether something
+  runs, answers or has updates is not in them, and neither is the time they were made: without a change in Proxer you
+  get the same files again. Only a new address from DHCP can change which machine a DNS record or proxy host leads to.
+- An address from DHCP is not written down, only that it comes from DHCP.
+- **Left out on purpose:** secrets, the inputs of modules, the answers given to an app, commands and URLs of job steps,
+  and webhook addresses.
+- **A page is held back** when a text on it, such as a description, holds a value of the [secret
+  store](#secrets-the-secret-store). It is then missing in the ZIP as well. The page lists it with the name of the secret; take the
+  value out of the text. A password Proxer does not know cannot be found this way, so read the pages before you share them.
+- In Proxer the diagram is shown as its source text.
+- Accounts and tokens limited to [machine groups](#machine-groups) cannot open the documentation: it is about everything.
+
+Over the API it is `GET /api/documentation` (`?text=true` for the texts, `?page=` for one page) and
+`GET /api/documentation/zip`, for agents the tool `get_documentation`.
+
 ### Users and roles
 
 The installer creates the owner account `admin`. Under **Settings > Users** an admin adds further
@@ -2658,14 +2695,40 @@ remembers the commit it started from, its page links to that commit ("from commi
 commit names the runs that started from it. Each file of a commit has links: to the page that edits it (the
 machine, the job, the module…), to **the file as it is now** on the page Code, and to the **history of this file**
 (`#/history/file/<path>`: only the commits that changed it; `GET /api/history?path=…`). The commit named after a
-save links to that commit. The view is read-only; to put an old value back, save
-it again or use git in the workspace. What it shows is bounded and cleaned:
+save links to that commit. What it shows is bounded and cleaned:
 
 - values that look like credentials (passwords, tokens, private keys) and every value that is in
   the secret store are masked as `***`;
 - files under `.proxer/` and a `secrets.yml` of an old workspace are only counted, never shown;
 - a binary file is listed without content, and a large change is cut (400 lines per file, 50 files
   with a diff per commit); `git show <hash>` in the workspace has all of it.
+
+#### Bring an older version back
+
+The file of a machine, a physical host, a job or the baseline can go back to the version a commit left
+(`GET /api/history/<hash>/restore?path=…` shows what that would do, `POST /api/history/<hash>/restore` with
+`{"path": "vms/web01.yaml"}` does it; the MCP tools are `preview_restore` and `restore_file`). It is a save of today
+with the older content:
+
+- **The history only grows.** The result is one new commit, "proxer: restore vms/web01.yaml as of 1a2b3c4", under your
+  name. No commit is changed or removed, so you can go back to the version from before in the same way.
+- **Every check of a save holds.** A name or an address that is taken by now, a module that is no longer in the
+  workspace: the preview names it under `problems` for a machine, a job and the baseline. The save checks everything
+  again and refuses as it would on the page, also what only it can know (a host, a secret you may not refer to). A version that no longer loads with today's format is refused too.
+- **Nothing is rolled out.** Saving is not rolling out: the bar with the open changes leads to the rollout, where you
+  see what Proxmox and the machines would get.
+- **Nothing is removed.** A file the commit did not have stays; remove the machine or the job on its page.
+- **The VM ID of today stays.** It is what Proxmox gave the machine, not a setting: an older version never points
+  the spec at another VM. A machine that is not in the spec today comes back without an ID.
+- **No stored secret is deleted.** If a secret input has a value of its own today and the older version names another
+  secret for it, saving would delete that value. The restore stops and says so; change the input on the page.
+- **Secrets and data are not in the history.** Secret inputs live in the secret store and were deleted with a
+  machine that was removed; a secret the older version refers to may be gone (the preview lists the missing ones for
+  an admin). The file of a machine that was destroyed brings back its definition, not its disks: the next rollout
+  builds a new machine. For the data, [restore a backup](#restore-a-machine).
+
+Other files (settings, modules, app sets, connections) are not offered yet: the page Code shows any file as it is
+now and the commit shows what changed, so a value can be copied back by hand.
 
 After a save the editor shows the commit next to the button; it links to this page. If git cannot
 commit (a lock file left behind, a full disk), the save still counts: the files are written and in
@@ -3011,13 +3074,13 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 A complete setup with Hermes Agent, its permissions and how to look for errors with it: [hermes.md](hermes.md).
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 194 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 195 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `get_what_runs`, `get_map`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `get_what_runs`, `get_map`, `get_documentation`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
@@ -3035,7 +3098,7 @@ route of the API that is not on the short list below.
 | Restore tests | `list_restore_tests`, `get_restore_test`, `look_at_restore_copy`, `add_restore_note`, `finish_restore_test` |
 | Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
 | Secret store | `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`, `generate_secret`, `list_secret_envs`, `secrets_usage`, `secrets_audit`, `list_secret_approvals`, `approve_secret_use`, `revoke_secret_approval`, `list_discord_webhooks`, `test_discord_webhook` |
-| Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `pending_commits`, `get_git_remote`, `get_settings` |
+| Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `preview_restore`, `restore_file`, `pending_commits`, `get_git_remote`, `get_settings` |
 | Admin token only | `save_settings`, `list_notification_events`, `get_logs`, `get_audit_log`, `test_git_remote`, `sync_git_remote`, `new_git_remote_key`, `forget_git_remote_host_keys` |
 
 **How an agent learns to use it.** It needs no knowledge of Proxer in advance:
@@ -3086,6 +3149,7 @@ The tools of the last row need an `admin` token, and so do `manage_imported_vm`,
 | `POST /api/preview` | What a VM spec would mean (YAML, Proxmox settings, module steps) |
 | `GET /api/plan` | Current plan |
 | `GET /api/open-changes` | What is saved but not rolled out yet, per machine |
+| `GET /api/documentation`, `GET /api/documentation/zip` | The homelab as notes for Obsidian: the pages, and all of them as a ZIP |
 | `GET /api/rollout[?vm=]` | Rollout preview by stage (spec, Proxmox, guests, verify) |
 | `POST /api/mcp` | MCP server (JSON-RPC) for AI agents, see above |
 | `POST /api/jobs` | Start an ad-hoc run: `{"action": "deploy", "target": "web01", "options": {}}`. 409 when another run is in the way; the body names it (`job: {id, action, target}`). With `"queue": true` the run waits instead (`waiting`, `position`, `waits_for`, `waits_why`); 409 then only when 20 runs wait already |
@@ -3112,6 +3176,7 @@ The tools of the last row need an `admin` token, and so do `manage_imported_vm`,
 | `GET /api/doctor`, `GET /api/proxmox/check` | Readiness checks, connection test |
 | `GET /api/history`, `GET /api/files`, `GET /api/files/content?path=…` | Git history and workspace files |
 | `GET /api/history/<hash>` | One commit: files, diff, runs that started from it |
+| `GET /api/history/<hash>/restore?path=…`, `POST /api/history/<hash>/restore` | What bringing a file back to its version of that commit would do; do it (a machine, a host, a job, the baseline; one new commit) |
 | `GET /api/history/pending` | Changes that are saved but not committed yet |
 
 Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `image-build` (target:

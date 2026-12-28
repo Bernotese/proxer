@@ -496,6 +496,11 @@ class Vault:
         with self._lock:
             return {n: e["value"] for n, e in self._load().items() if n.startswith(prefix)}
 
+    def entries(self) -> list[dict]:
+        """Every entry with its values (documentation.py looks for them in its pages; not for the API)."""
+        with self._lock:
+            return [dict(e) for _, e in sorted(self._load().items())]
+
     # --- writing -------------------------------------------------------------------------------------
     @staticmethod
     def _validate(name: str, value: str, kind: str, fields: dict[str, str] | None) -> None:

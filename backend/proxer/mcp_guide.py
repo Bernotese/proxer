@@ -42,7 +42,8 @@ How every change works
 
 First calls in a new session: whoami (what your token may do), proxer_info, doctor (is the installation
 healthy), list_vms and status; get_what_runs: what is on which machine and which job brings it; get_map: what depends
-on what, with the state of each part; get_needs: what each function needs, and what is not set up yet.
+on what, with the state of each part; get_documentation: the same as readable pages; get_needs: what each function
+needs, and what is not set up yet.
 With an admin token get_logs reads Proxer's own log when something fails outside a run, and get_audit_log says
 who changed or started what.
 
@@ -103,6 +104,11 @@ plan returned them. Ask the user first, every time.
 
 Drift: start_job('drift') compares spec and reality; get_drift shows the result. Either run apply/deploy to put
 the spec back, or adopt_drift(vm, field, expected) to take the value Proxmox has into the spec.
+
+An older version back: history(path='vms/web01.yaml') lists the commits of the file, preview_restore(commit, path)
+says what would change and what stops it, restore_file(commit, path) saves the older content as one new commit. Also
+for hosts/, jobs/ and baseline.yaml. It removes nothing and rolls nothing out; secrets and the data of a machine are
+not in the history.
 
 Physical hosts: guide('import').
 """

@@ -18,6 +18,7 @@ const HOME: NavArea = { id: 'overview', label: 'Overview', icon: 'dashboard', pa
   page('map', 'Map', 'map'),
   page('what-runs', 'What runs where', 'machines'),
   page('requirements', 'Requirements', 'list'),
+  page('documentation', 'Documentation', 'file'),
 ] }
 /** The digit keys 1, 2, ... jump to these, in this order. */
 const AREAS: NavArea[] = [
@@ -68,13 +69,13 @@ const SETTINGS: NavArea = { id: 'settings', label: 'Settings', icon: 'settings',
 /** Pages only admins can use. */
 const ADMIN_PAGES = new Set(['users', 'logs', 'service'])
 /** Pages about every machine at once: closed to somebody who is limited to some (access.py). */
-const WHOLE_PAGES = new Set(['deletions', 'variables', 'checks', 'schedules', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications', 'proxer-update'])
+const WHOLE_PAGES = new Set(['documentation', 'deletions', 'variables', 'checks', 'schedules', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications', 'proxer-update'])
 
 /** What this account sees: pages it cannot use are left out, and an area without a page as well. */
 export function navFor({ admin, limited, deletions = true }: NavAccess): { home: NavArea; areas: NavArea[]; settings: NavArea } {
   const open = (a: NavArea): NavArea => ({ ...a, pages: a.pages.filter((p) => (admin || !ADMIN_PAGES.has(p.path)) && !(limited && WHOLE_PAGES.has(p.path))
     && (deletions || p.path !== 'deletions')) })
-  return { home: HOME, areas: AREAS.map(open).filter((a) => a.pages.length > 0), settings: open(SETTINGS) }
+  return { home: open(HOME), areas: AREAS.map(open).filter((a) => a.pages.length > 0), settings: open(SETTINGS) }
 }
 
 /** Where an area's entry leads: its first page. */
@@ -87,7 +88,7 @@ export const pageOf = (route: string[]) => PART_OF[route[0]] ?? route[0] ?? ''
 
 /** Other words a page is found by in the search: what people call it, and what is on it. */
 const ALSO: Record<string, string> = {
-  '': 'dashboard start home', map: 'topology diagram dependencies graph live status systems', requirements: 'needs missing setup', machines: 'vms containers lxc hosts hardware inventory',
+  '': 'dashboard start home', map: 'topology diagram dependencies graph live status systems', requirements: 'needs missing setup', documentation: 'docs obsidian markdown notes wiki export zip', machines: 'vms containers lxc hosts hardware inventory',
   rollout: 'deploy apply plan roll out', drift: 'differences adopt revert', 'what-runs': 'services ports where',
   updates: 'apt upgrade packages container images', images: 'templates cloud image build',
   subnets: 'subnet ipam ip address network range', dns: 'records names zone', proxy: 'nginx proxy manager hosts reverse',
