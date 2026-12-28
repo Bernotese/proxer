@@ -334,8 +334,9 @@ management (subnets), the caddy module in the hub, signed release manifests, and
 
 Done in 0.20 to 0.23: the page Requirements, space checks and newer versions of container images, appliances (Home Assistant OS),
 capacity warnings, a queue and runs at the same time, deletions of API tokens that wait for approval, renaming and duplicating
-machines, the page Checks, modules explained in words. Done after 0.23.0: the configuration of the service and the update of
-Proxer in the web UI.
+machines, the page Checks, modules explained in words. Done in 0.24: the configuration of the service and the update of
+Proxer in the web UI, external services watched in the background with a page of their own, one question dialog for what
+deletes, machines removed from the list, and the round of small things from the workflow review.
 
 Open:
 

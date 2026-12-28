@@ -40,6 +40,36 @@
         }
       ]
     },
+    "nginx-proxy-manager": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "app-sets/nginx-proxy-manager/nginx-proxy-manager-1.0.0.tar.gz",
+          "category": "Web",
+          "database": null,
+          "description": "Reverse proxy with a web page. Your domains lead to the right machine, with certificates from Let's Encrypt.",
+          "homepage": "https://nginxproxymanager.com",
+          "icon": "globe",
+          "images": [
+            "docker.io/jc21/nginx-proxy-manager:2.17.1"
+          ],
+          "machine": {
+            "cores": 1,
+            "memory_mb": 1024,
+            "root_gb": 16
+          },
+          "min_proxer": "0.14.0",
+          "modules": [
+            "docker",
+            "compose-app"
+          ],
+          "name": "Nginx Proxy Manager",
+          "sha256": "0b33e1d839fc4bee2bd59f396138c281e20852578ed439058eb03dafbc2bc30e",
+          "size": 2945,
+          "version": "1.0.0"
+        }
+      ]
+    },
     "paperless-ngx": {
       "latest": "1.0.0",
       "versions": [
@@ -216,6 +246,31 @@
     }
   },
   "modules": {
+    "adguard-home": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/adguard-home/adguard-home-1.0.0.tar.gz",
+          "category": "Network",
+          "conflicts": [
+            "dns-forwarder"
+          ],
+          "description": "DNS server for your network that blocks ads and trackers, with a web page and your own DNS names.",
+          "homepage": "https://github.com/AdguardTeam/AdGuardHome",
+          "icon": "shield",
+          "min_proxer": "0.13.0",
+          "name": "AdGuard Home",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "0448b2b118ebbfef0c9265062c589a44d897802eb37ab6a6fd168f4914615a57",
+          "size": 9864,
+          "version": "1.0.0"
+        }
+      ]
+    },
     "ai-projects": {
       "latest": "1.1.0",
       "versions": [
@@ -238,6 +293,29 @@
           "sha256": "71af1de1531a6033893feda4d7a7bed6b45543143873b43de44de89580b563aa",
           "size": 14629,
           "version": "1.1.0"
+        }
+      ]
+    },
+    "alloy": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/alloy/alloy-1.0.0.tar.gz",
+          "category": "Monitoring",
+          "conflicts": [],
+          "description": "Grafana Alloy sends the metrics and logs of a machine to Prometheus and Loki.",
+          "homepage": "https://grafana.com/docs/alloy/latest/",
+          "icon": "activity",
+          "min_proxer": "0.13.0",
+          "name": "Alloy",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "6d8be61ac5c242cf576bd4fb9b5ae2cc1876785e4e0b8b6e45f80b251233dc85",
+          "size": 4813,
+          "version": "1.0.0"
         }
       ]
     },
@@ -666,13 +744,13 @@
       ]
     },
     "grafana": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/grafana/grafana-1.1.0.tar.gz",
+          "archive": "modules/grafana/grafana-1.2.0.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
-          "description": "Grafana dashboards from the official Grafana repository, with an optional Prometheus data source.",
+          "description": "Grafana dashboards from the official Grafana repository, with Prometheus and Loki as data sources and dashboards for machines and logs.",
           "homepage": "https://grafana.com/docs/grafana/latest/",
           "icon": "activity",
           "min_proxer": "0.13.0",
@@ -682,9 +760,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "1dc943a06ba20cc6151f346bb1169e8e26e13812341a2a73fa3799fbc269c520",
-          "size": 2657,
-          "version": "1.1.0"
+          "sha256": "36e32ae3f4ecaacf209007aab8daf71e8fbc9992d04605b0cc8ae7a5bfc993ce",
+          "size": 9557,
+          "version": "1.2.0"
         }
       ]
     },
@@ -753,6 +831,29 @@
           "requires": [],
           "sha256": "6e2a21ca2b4e7b24e19a21f186c07d37b16a574aef622aa18114990272c2430c",
           "size": 1945,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "loki": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/loki/loki-1.0.0.tar.gz",
+          "category": "Monitoring",
+          "conflicts": [],
+          "description": "Loki stores the logs of all machines in one place and deletes them after a set time.",
+          "homepage": "https://grafana.com/docs/loki/latest/",
+          "icon": "layers",
+          "min_proxer": "0.13.0",
+          "name": "Loki",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "328ec933010abe96d6a03d46240e69d79c8413b1bbb2a20982569e9d4d31680e",
+          "size": 2713,
           "version": "1.0.0"
         }
       ]
@@ -1044,10 +1145,10 @@
       ]
     },
     "prometheus": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "modules/prometheus/prometheus-1.1.0.tar.gz",
+          "archive": "modules/prometheus/prometheus-1.2.0.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
           "description": "Prometheus server that collects metrics from node exporters and other targets and keeps them for a set time.",
@@ -1060,9 +1161,9 @@
             "debian"
           ],
           "requires": [],
-          "sha256": "bda2b8ba98bc48ff88fc50f45b7fc8de927406ab60ce77be06a5f700dddf0c77",
-          "size": 2886,
-          "version": "1.1.0"
+          "sha256": "e6ea49574ed03f093879e84d7654499e89071753b58dae422064366c9e090fcb",
+          "size": 3515,
+          "version": "1.2.0"
         }
       ]
     },
@@ -1453,6 +1554,17 @@
         "gitlab-runner"
       ],
       "name": "GitLab"
+    },
+    "monitoring": {
+      "description": "One machine that collects the metrics and logs of all others and shows them - Prometheus, Loki and Grafana, with Alloy for the machine itself. Every further machine only needs the module Alloy with the two URLs of this one. 2 cores, 2 GB of memory and 20 GB of disk are enough to start with a few machines; more machines, more logs and a longer time to keep them need more.",
+      "images": [],
+      "modules": [
+        "prometheus",
+        "loki",
+        "grafana",
+        "alloy"
+      ],
+      "name": "Monitoring"
     },
     "router": {
       "description": "Turns a machine with two network cards into a router - NAT, a firewall, port forwarding, DHCP and DNS for the network behind it.",
