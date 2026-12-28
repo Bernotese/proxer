@@ -271,10 +271,13 @@ Manual check after a change to the navigation or a list page, in light and dark:
 
 ## Questions and "Saved"
 
-One question for everything that goes or cannot be taken back: `ask(text, { action, danger, usedBy, typed })`
+One question for everything that goes or cannot be taken back: `ask(text, { action, danger, usedBy, typed, title })`
 (`components/Confirm.tsx`). It resolves to the answer; `<ConfirmHost>` in the shell shows it as a dialog whose heading is
 the first sentence of `text` and whose button carries the verb of the button that opened it. No `window.confirm`
 for these (the questions about leaving unsaved input stay the browser's: only it can hold a page).
+A question is answered, not clicked away: a click beside it does nothing, Escape and Cancel say no, and so does
+leaving the page. The focus starts on Cancel when something is lost and on the action otherwise. A text that does not
+start with its question gets a `title`.
 
 - A change to a **draft** asks nothing: it is not saved yet, and the page says "unsaved".
 - What **deletes in the workspace** or changes something outside Proxer asks, red (`danger`), and names what still

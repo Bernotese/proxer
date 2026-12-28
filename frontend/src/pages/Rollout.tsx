@@ -227,6 +227,8 @@ export default function RolloutPage({ vm }: { vm?: string }) {
       // the same second question as for a replace: what goes, disk by disk, and the newest backup
       if (!await ask(`Destroy ${destroys.length === 1 ? 'this machine' : `these ${destroys.length} machines`}?\n\n${destroyLines(changes).join('\n')}\n\n${destroys.length === 1 ? 'It is' : 'They are'} no longer in the spec. The machine is deleted with its disks. This cannot be undone.`, { action: 'Destroy', danger: true, typed: typedFor(destroys) })) return
     }
+    // the questions took time: the plan may be read again by now, or a start may be on its way
+    if (launching.current || (touchesPve && !freshPlan.current)) return
     if (touchesPve) {
       Object.assign(options, { allow_destroy: allowDestroy, allow_replace: allowReplace,
         destroy_vmids: changes.filter((c) => c.kind === 'destroy' && c.vmid).map((c) => c.vmid) })

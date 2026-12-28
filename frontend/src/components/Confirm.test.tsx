@@ -63,3 +63,41 @@ it('falls back to the question of the browser where no dialog layer is mounted',
   expect(await ask('Remove x?', { action: 'Remove', usedBy: ['job nightly'] })).toBe(true)
   expect(seen).toEqual(['Remove x?\n\nStill used by:\n- job nightly'])
 })
+
+it('ends the heading at the end of a sentence, and takes one that is given', async () => {
+  expect(parts('Remove the record a=b?c of web01? It stays.')).toEqual({ title: 'Remove the record a=b?c of web01?', body: 'It stays.' })
+  expect(blocks('- one\n   - not an item of its own')).toEqual([{ lead: '', items: [{ text: 'one', more: ['- not an item of its own'] }] }])
+  await act(async () => root.render(<ConfirmHost />))
+  await act(async () => { void ask('A long statement. Then the question?', { action: 'Save anyway', title: 'Save it?' }) })
+  expect(dialog()!.querySelector('h2')!.textContent).toBe('Save it?')
+  expect(dialog()!.querySelector('.confirm-text')!.textContent).toContain('A long statement. Then the question?')
+})
+
+it('stays when the page is clicked beside it, lands on Cancel when something is lost, and is read with its text', async () => {
+  await act(async () => root.render(<ConfirmHost />))
+  let answer: boolean | undefined
+  await act(async () => { void ask('Remove web01? It stays on Proxmox.', { action: 'Remove', danger: true }).then((a) => { answer = a }) })
+  await act(async () => { document.querySelector('.modal-backdrop')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })) })
+  expect(dialog()).not.toBeNull()
+  expect(document.activeElement!.textContent).toBe('Cancel')
+  expect(document.getElementById(dialog()!.getAttribute('aria-describedby')!)!.textContent).toContain('It stays on Proxmox.')
+  await press('Remove')
+  expect(answer).toBe(true)
+  await act(async () => { void ask('Restart Proxer?', { action: 'Restart' }) })
+  expect(document.activeElement!.textContent).toBe('Restart')
+})
+
+it('answers no when another question takes its place, when the page changes and when the layer goes', async () => {
+  await act(async () => root.render(<ConfirmHost />))
+  const answers: boolean[] = []
+  await act(async () => { void ask('First?').then((a) => answers.push(a)) })
+  await act(async () => { void ask('Second?').then((a) => answers.push(a)) })
+  expect(answers).toEqual([false])
+  expect(dialog()!.querySelector('h2')!.textContent).toBe('Second?')
+  await act(async () => { window.dispatchEvent(new Event('hashchange')) })
+  expect(answers).toEqual([false, false])
+  expect(dialog()).toBeNull()
+  await act(async () => { void ask('Third?').then((a) => answers.push(a)) })
+  await act(async () => root.render(<div />))
+  expect(answers).toEqual([false, false, false])
+})
