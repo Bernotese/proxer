@@ -63,7 +63,6 @@
     "users": ["setup/users-and-login/", "users and roles"],
     "loginProvider": ["setup/users-and-login/#login-provider", "the login provider"],
     "machineGroups": ["setup/users-and-login/#limit-an-account-to-some-machines", "machine groups"],
-    "tokens": ["ai/permissions/", "tokens and scopes"],
     "agents": ["ai/connect-mcp/", "connecting an AI agent"],
     "ownBackup": ["operate/backup/", "backups of Proxer itself"],
     "requirements": ["start/tour/#requirements", "the page Requirements"]

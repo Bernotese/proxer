@@ -299,7 +299,7 @@ The UI says what is there and what happens. Why it is so and how it works is in 
   something, and the next action of an empty state. The place where somebody decides says the consequence itself; a
   link does not replace it.
 - Background gets a `<DocsLink to="…" />` (`components/DocsLink.tsx`): "Docs", in a new tab, with a name for screen
-  readers. At most one in the head of a page and one in a card. Never in the hint of a `<Field>`: that is inside its
+  readers. At most one in the head of a page and one in a card (or a section of it). Never in the hint of a `<Field>`: that is inside its
   label.
 - The pages it leads to are in `src/docTargets.json`, one line each, and nowhere else. The backend's links
   (`doc` in `needs.py`, `updatecheck.py`) start with `config.DOCS_SITE`, the same address.

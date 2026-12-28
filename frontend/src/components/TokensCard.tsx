@@ -37,7 +37,7 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
   return (
     <Card id="s-tokens" title="API tokens" actions={<a className="small" href="/api/docs" target="_blank" rel="noreferrer">API docs</a>}>
       <ErrorBox error={error} />
-            <p className="muted small"><strong>read</strong> only looks, <strong>write</strong> changes and rolls out, <strong>admin</strong> can do everything, <strong>secrets</strong> reaches only the secret store. <DocsLink to="tokens" /></p>
+            <p className="muted small"><strong>read</strong> only looks, <strong>write</strong> changes and rolls out, <strong>admin</strong> can do everything, <strong>secrets</strong> reaches only the secret store.</p>
       <p className="muted small">MCP server for AI agents: <code>{window.location.origin}/api/mcp</code>. <DocsLink to="agents" /></p>
       {created && (
         <div className="warn small token-secret"><span>Token <strong>{created.name}</strong> is shown only once. Copy it now:</span><code className="break">{created.token}</code>
