@@ -12,9 +12,13 @@ not used: it is gone in TrueNAS 27. Verified live against 25.10.9 and against th
     sharing.nfs.query | create | update | delete      sharing.smb.query | create | update | delete
     service.query | update | control                  control is a job: core.get_jobs
 
-TrueNAS revokes an API key that arrives over plain http, so only https endpoints are accepted and nothing
-is sent to any other. It allows 20 logins a minute per address and closes a connection after 60 idle
-seconds: every operation here uses one connection for all its calls.
+TrueNAS revokes an API key that arrives unencrypted, so only https endpoints are accepted and nothing is
+sent to any other. That does not protect the key behind a reverse proxy that forwards to TrueNAS over plain
+http: TrueNAS sees the unencrypted part, revokes the key at once and answers EXPIRED. Later logins with a
+revoked key can be answered with AUTH_ERR instead.
+
+TrueNAS allows 20 logins a minute per address and closes a connection after 60 idle seconds: every
+operation here uses one connection for all its calls.
 
 Errors come as ``{"error": {"code", "message", "data": {"errname", "reason", "trace"}}}``. Only ``reason``
 is shown; the trace is dropped.
@@ -231,7 +235,9 @@ class TrueNAS(NasProvider):
                 "utilisation; manages datasets, volumes, NFS and SMB shares. Creating pools, users and permissions "
                 "and deleting datasets stay in the TrueNAS web interface.")
     credentials_help = ("The API key as the secret, and as the user name the TrueNAS user it belongs to (in TrueNAS: "
-                        "Credentials > Users, then the user's API keys). A user of its own for Proxer is best.")
+                        "Credentials > Users, then the user's API keys). A user of its own for Proxer is best. "
+                        "Do not connect through a reverse proxy that forwards to TrueNAS over http: TrueNAS then "
+                        "revokes the key at the first test.")
     permissions = ("The role Sharing Admin (SHARING_ADMIN) to manage datasets and shares; it cannot delete "
                    "datasets. To only look at the NAS, Readonly Admin (READONLY_ADMIN) is enough.")
     needs_username = True
@@ -270,9 +276,13 @@ class TrueNAS(NasProvider):
                                        "api_key": self.secret}, what="the login")
         answer = str(r.get("response_type") if isinstance(r, dict) else r)
         if answer != "SUCCESS":
-            why = {"EXPIRED": "the API key has expired or was revoked: create a new one in TrueNAS",
-                   "DENIED": f"the user {self.username} may not use the API"}.get(
-                       answer, f"TrueNAS refused the API key for the user {self.username}")
+            refused = f"TrueNAS refused the API key for the user {self.username}"
+            why = {"EXPIRED": "the API key has expired or TrueNAS revoked it. TrueNAS revokes a key that reaches it "
+                              "unencrypted, for example through a reverse proxy that forwards over http. First use "
+                              "the https address of TrueNAS itself or make the proxy forward over https, then "
+                              "create a new key",
+                   "AUTH_ERR": f"{refused}: the key must belong to this user and must not be revoked",
+                   "DENIED": f"the user {self.username} may not use the API"}.get(answer, refused)
             raise IntegrationError(why, kind="auth")
         self.version = str(rpc.call("system.version", what="reading the version") or "")
         m = re.search(r"(\d+)\.(\d+)", self.version)

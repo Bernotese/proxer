@@ -141,13 +141,21 @@ def test_a_redirect_is_not_followed(provider, nas, tls):
         other.close()
 
 
-@pytest.mark.parametrize(("answer", "words"), [("AUTH_ERR", "refused the API key"), ("EXPIRED", "expired"),
-                                               ("DENIED", "may not use the API")])
+@pytest.mark.parametrize(("answer", "words"), [
+    ("AUTH_ERR", ["refused the API key for the user proxer", "belong to this user", "not be revoked"]),
+    # the way out in the order that works: a new key made first is revoked like the old one
+    ("EXPIRED", ["has expired or TrueNAS revoked it", "reverse proxy that forwards over http",
+                 "First use the https address", "then create a new key"]),
+    ("DENIED", ["may not use the API"]),
+    ("OTP_REQUIRED", ["refused the API key for the user proxer"])])
 def test_login_problems(provider, nas, answer, words):
     nas.login_answer = answer
-    with pytest.raises(IntegrationError, match=words) as e:
+    with pytest.raises(IntegrationError) as e:
         provider.test()
-    assert e.value.kind == "auth" and nas.KEY not in str(e.value)
+    text = str(e.value)
+    found = [text.find(w) for w in words]
+    assert -1 not in found and found == sorted(found), text
+    assert e.value.kind == "auth" and nas.KEY not in text
 
 
 def test_errors_are_readable_and_carry_no_trace(provider, nas):
