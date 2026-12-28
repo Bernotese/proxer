@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
 import DocsLink from '../components/DocsLink'
+import Drafts from '../components/Drafts'
 import GoodToKnow, { NoBackupPlace } from '../components/GoodToKnow'
 import { appBackup, appLook, appState, chain, waitingVersion } from '../apps'
 import { AppIcon, AppNow, AppTable, Chain } from '../components/AppParts'
@@ -76,6 +77,7 @@ export default function Apps() {
       {apps?.length === 0 && <Card><Empty title="No apps yet"
         action={writes ? <button className="primary" onClick={() => go('/apps/new')}><Icon name="plus" />Add the first app</button> : undefined}>
         Pick one, such as Paperless-ngx or Immich, and say where it runs. Proxer sets up the rest.</Empty></Card>}
+      <Drafts kind="app" />
       {apps && apps.length > 0 && <Card><AppTable apps={apps} offered={offered} sets={sets} services={services} backups={backups} tests={tests} /></Card>}
     </>
   )

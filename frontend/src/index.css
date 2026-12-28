@@ -1393,6 +1393,11 @@ input[aria-invalid='true'] { border-color: var(--led-crit); }
   .chain-wire.cut { background: repeating-linear-gradient(180deg, var(--led-crit) 0 3px, transparent 3px 5px); }
 }
 .app-facts { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 9px 12px; margin: 0; font-size: var(--fs-sm); }
+.will-create { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 9px 12px; margin: 0; font-size: var(--fs-sm); }
+.will-create dt { color: var(--muted); } .will-create dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.will-create + .app-facts { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); }
+.new-machine { margin: 0; padding: 2px 0 2px 16px; border: 0; border-left: 2px solid var(--rule); min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.app-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .app-facts dt { color: var(--muted); } .app-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .plain-list { list-style: none; margin: 0; padding: 0; }
 .app-picks { list-style: none; margin: 0; padding: 0; }

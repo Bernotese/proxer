@@ -3,6 +3,7 @@ import DocsLink from '../components/DocsLink'
 import FirstSteps from '../components/FirstSteps'
 import { seen } from '../answers'
 import { api } from '../api'
+import Drafts from '../components/Drafts'
 import GoodToKnow from '../components/GoodToKnow'
 import { ErrorBox, Led } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -200,12 +201,13 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
         <section className="card" aria-label="No machines yet">
           <div className="empty">
             <h2>Create the first machine</h2>
-            <p className="muted">It needs an image that is built.</p>
+            <p className="muted">It needs an image. One that is not built yet is built by the first rollout.</p>
             <Readiness />
             <FirstSteps />
           </div>
         </section>
       )}
+      <Drafts kind="machine" />
       {groups.map(([node, list]) => (
         <section key={node} className="mlist" aria-label={node ? `Node ${node}` : 'Machines'}>
           <div className="mlist-head"><h2>{node || 'Not created yet'}</h2><span>{count(list.length)}</span></div>
