@@ -25,6 +25,7 @@ import subprocess
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -101,6 +102,10 @@ class _OldSchedule(BaseModel):
     target: str | None = None  # image id for image-build, VM name for the others (empty = all)
     enabled: bool = True
     options: dict[str, Any] = Field(default_factory=dict)
+
+
+# Store.planned(): per request, never seen by a run or by another request
+_PLANNED: ContextVar[VM | None] = ContextVar("planned_machine", default=None)
 
 
 class Store:
@@ -519,7 +524,19 @@ class Store:
         if not NAME_RE.match(name or ""):
             return None  # never build a path from something that is not a VM name
         p = self.vms_dir / f"{name}.yaml"
+        if not p.exists() and (vm := _PLANNED.get()) and vm.name == name:
+            return vm.model_copy(deep=True)
         return self._read_vm(p) if p.exists() else None
+
+    @contextmanager
+    def planned(self, vm: VM) -> Iterator[None]:
+        """In here ``vm`` is found by its name although it is not saved yet: for an app that is previewed or saved
+        together with the machine it runs on. It is in no list, and its file counts as soon as there is one."""
+        token = _PLANNED.set(vm)
+        try:
+            yield
+        finally:
+            _PLANNED.reset(token)
 
     def try_vm(self, name: str) -> VM | None:
         """Like get_vm, but None also for a file that does not load (see broken_vms())."""

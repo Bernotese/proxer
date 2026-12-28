@@ -1542,16 +1542,21 @@ def _check_changes(request: Request, old: Machine | None, new: Machine) -> None:
         raise HTTPException(403, f"{', '.join(fields)}: only somebody with access to every machine changes this")
 
 
+def _check_new_vm(vm: VM, request: Request) -> None:
+    """A machine that is not there yet as a save would check it; it gets its address. Hold ipam.lock to save it."""
+    if store.name_taken(vm.name):
+        raise HTTPException(409, f"a machine named {vm.name} already exists")
+    ipam.fill(vm)
+    _validate_vm(vm.name, vm)
+    _check_secret_rights(request, _selection_secrets(vm.modules))
+
+
 @app.post("/api/vms", status_code=201)
 def create_vm(vm: VM, request: Request) -> VMOut:
     """Create a new VM spec; 409 when one with this name exists (PUT would replace it)."""
     auditlog.note(vm.name)
-    if store.name_taken(vm.name):
-        raise HTTPException(409, f"a machine named {vm.name} already exists")
     with ipam.lock:  # from picking a free address until it is saved
-        ipam.fill(vm)
-        _validate_vm(vm.name, vm)
-        _check_secret_rights(request, _selection_secrets(vm.modules))
+        _check_new_vm(vm, request)
         with _commit(request, f"proxer: add vm {vm.name}"), _approvals(request, vm.name, vm.modules):
             store.save_vm(vm, actor=_actor(request))
     return _vm_out(store.try_vm(vm.name))  # type: ignore[arg-type]
@@ -3649,7 +3654,8 @@ register_hub(app, hub=hub, author=_commit_author, approvals=_approvals)
 put_app, describe_app = register_apps(app, store=store, engine=engine, hub=hub, runs=runner.all, commit=_commit,
                                       actor=_actor, author=_commit_author, machines=_machines,
                                       approvals=_approvals, check_rights=_check_secret_rights,
-                                      secret_names=_selection_secrets, principal=_principal)
+                                      secret_names=_selection_secrets, principal=_principal,
+                                      new_machine=_check_new_vm, addresses=ipam.lock)
 register_images(app, store=store, lock=ipam.lock, machines=_machines, put_vm=put_vm, put_host=put_host,
                 put_jobdef=put_jobdef,
                 put_app=lambda spec, request: put_app(spec.id, AppIn(app=spec), request))

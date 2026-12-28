@@ -582,8 +582,10 @@ Install
    hub_app_set_preview(id), then hub_install_app_set(id). get_app_set(id): `set.ask` holds the questions with type,
    default and required.
 2. make_survey, then app_offers(set): machines, database servers and places for data that are there, the suggestion
-   first. Offer the user the choice; `ok: false` has the reason in `notes`. No machine fits: create one first,
-   `new_machine` says what it should have. A physical host is only looked at when the user agrees.
+   first. Offer the user the choice; `ok: false` has the reason in `notes`. No machine fits: `new_machine`
+   says what a new one should have. Give its spec (as for save_vm, app.machine = its name) as new_machine to
+   preview_app and save_app: both are saved together, and app-install makes the machine first. A physical host is only
+   looked at when the user agrees.
 3. preview_app({id, set, machine, values, needs}). `errors` must be empty. Tell the user which containers start, every
    entry of `risks` in full, and every warning.
    needs.database is a `choice` of app_offers: bundled, existing (own database and user on that server, nothing else

@@ -821,6 +821,11 @@ class Engine:
         or of an image) starts with a backup of its machines."""
         app, found = self._app(app_id)
         _within_limit(r, app)
+        made = self._make_machines(r, app)
+        if made is None:
+            r.log(f"✘ app '{app_id}' is not set up: its machine is not there")
+            return False
+        app, found = self._app(app_id)  # an address its machine has only now can be in the inputs
         running = self.store.app_running(app_id)
         update = appupdate.compare(running, app, found)
         if update and update.jumps and not (running or {}).get("removed"):
@@ -858,8 +863,39 @@ class Engine:
                   + ("; versions of its own are under `images` in its file, take the new ones out there"
                      if app.images else ""))
         ok = ok and Publisher(self, r, _actor(r)).up(app) and self._ask_address(r, app, found.last)
+        if ok and not made:
+            r.log(f"! {app.machine}: not everything of its own software is set up, see above")
+            ok = False
         r.log(f"✔ app '{app_id}' runs on {app.machine}" if ok else
               f"! app '{app_id}' is not completely set up on {app.machine}; the run can be repeated")
+        return ok
+
+    def _make_machines(self, r: Reporter, app: App) -> bool | None:
+        """Make the machines of an app that are in the spec and not on Proxmox yet, with their baseline and their own
+        modules. None: one is not there. False: they are, but some of their own software did not work out."""
+        outputs = self.store.load_outputs()
+        maybe = {n for n in app.machines if n not in outputs and isinstance(vm := self.store.get_machine(n), VM)
+                 and not vm.imported}
+        if not maybe:
+            return True
+        c = self._client_or_none()
+        if c is None:
+            return True  # no Proxmox: the run says itself what it cannot reach
+        try:
+            missing = {vp.vm.name for vp in self.plan(c).vms if vp.vm.name in maybe and not vp.exists}
+        finally:
+            c.close()
+        if not missing:
+            return True
+        r.log(f"… {', '.join(sorted(missing))}: not on Proxmox yet, made first")
+        if not self.apply(r, ApplyOptions(only=missing)) or cancelled(r):
+            return None
+        ok = True
+        for name in sorted(missing):
+            vm = self.store.get_machine(name)
+            assert vm is not None
+            mine = {i for i, _, origin in self.store.selections(vm) if origin != f"app:{app.id}"}
+            ok = self._app_run(r, name, mine) and ok
         return ok
 
     def _app_run(self, r: Reporter, name: str, only: set[str], remove: bool = False) -> bool:
