@@ -589,7 +589,8 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   and the VM stays read-only (plan: `unmanaged`) until `POST /api/vms/<name>/manage
   {"vmid": N, "confirm": true}` adds the `proxer` tag. That step needs an admin token and is the user's decision.
 - **Tokens have scopes.** A `write` token (the usual one for agents) cannot manage users or
-  tokens, read the system log or the audit log or change settings; a `read` token only reads (it cannot use
+  tokens, read the system log or the audit log or change settings; a `read` token only reads, also in the secret store whatever its
+  environments grant (it cannot use
   `POST /api/modules/validate` either: linting a draft needs `write`). Ask the user for more
   instead of working around it.
 - **Words.** A *job* is a job definition (`jobs/<id>.yaml`, `/api/job-defs`); a *run* is one

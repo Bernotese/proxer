@@ -125,6 +125,8 @@ def access_level(env: dict | None, who: Principal) -> str:
     for g in env.get("access") or []:
         if g.get("subject") in subjects and g.get("level") in LEVELS:
             best = max(best, LEVELS.index(g["level"]))
+    if who.kind == "token" and who.role == "read":  # its scope: it changes nothing, whatever it was granted
+        best = min(best, LEVELS.index("read"))
     return LEVELS[best]
 
 

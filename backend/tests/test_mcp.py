@@ -50,6 +50,11 @@ def test_mcp_respects_scopes(env):  # noqa: F811
     ro = token(c, "reader", "read")
     names = {t["name"] for t in rpc(c, ro, "tools/list")["result"]["tools"]}
     assert "list_vms" in names and "save_vm" not in names and "start_job" not in names
+    assert {"list_secrets", "get_secret", "reveal_secret", "generate_secret"} <= names
+    assert "list_secret_approvals" in names
+    assert not {"put_secret", "delete_secret", "approve_secret_use", "revoke_secret_approval"} & names
+    res = call(c, ro, "put_secret", name="x", value="yyyyyy")
+    assert res["isError"] and "has scope 'read'" in res["content"][0]["text"]
     # calling a hidden tool anyway is refused by the REST layer
     res = call(c, ro, "save_vm", vm=WEB)
     assert res["isError"] and "403" in res["content"][0]["text"]
