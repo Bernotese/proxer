@@ -81,8 +81,17 @@ describe('external services', () => {
     await type_('Host', 'fd00::5')
     expect(button().disabled).toBe(true)
     await type_('Port', '2049')
+    const radio = (n: number) => act(async () => host.querySelectorAll<HTMLInputElement>('input[type=radio]')[n].click())
+    await radio(0)
+    await radio(1)
     await act(async () => button().click())
     expect(saved).toEqual([expect.objectContaining({ id: 'web', type: 'web', endpoint: 'tcp://[fd00::5]:2049', credentials: { secret: null, username: null } })])
+    // written as an address: it lands in the two fields
+    await show(<IntegrationEditor key="again" type="web" />)
+    await type_('Web address', 'tcp://nas.lab.example:2049')
+    await type_('Port', '445')
+    await act(async () => button().click())
+    expect(saved[1]).toMatchObject({ endpoint: 'tcp://nas.lab.example:445' })
   })
 
   it('are offered beside software of the hub that runs somewhere already', async () => {

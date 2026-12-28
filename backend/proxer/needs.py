@@ -186,8 +186,8 @@ FEATURES: dict[str, Feature] = {
         "service-checks-does-it-really-answer"),
     "connection_checks": Feature(
         "Watching external services", "Activity", "Asks every few minutes whether the DNS servers, proxies, NAS and "
-        "backup servers you connected answer, and any other web "
-        "address or port you name, and compares them once an hour with what Proxer wants on them.",
+        "backup servers you connected answer, and any other web address or port you name. What Proxer manages on "
+        "them is compared once an hour with what it wants there.",
         "#/integrations", "An external service that is down is noticed when the next run fails.",
         ("One failure is no outage: you are told when the next try fails as well.",
          "Refused credentials are tried again after 15 minutes and then once an hour at most, so that the service does "

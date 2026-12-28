@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 from test_api import env  # noqa: F401 - pytest fixture
 
-from proxer import claims
+from proxer import claims, integrations
 from proxer.connectionchecks import ConnectionMonitor
 from proxer.integrations import IntegrationError, check_integration, instantiate
 from proxer.models import Integration
@@ -36,6 +37,7 @@ def test_the_status_of_a_web_address_counts():
     assert ask("https://photos.lab.example/health", httpx.Response(200)) == "answers with HTTP 200"
     # a redirect is an answer, and it is not followed
     assert "302" in ask("http://photos.lab.example", httpx.Response(302, headers={"location": "http://other.example"}))
+    assert "302" in ask("http://photos.lab.example", httpx.Response(302, headers={"location": "http://other:bad/"}))
     assert "401" in ask("http://photos.lab.example", httpx.Response(401), status=401)
     # a page behind a login is no refused login: that would be asked again only once an hour
     for status, config in ((401, {}), (502, {}), (200, {"status": 204})):
@@ -45,6 +47,29 @@ def test_the_status_of_a_web_address_counts():
     with pytest.raises(IntegrationError, match="refused the connection") as e:
         ask("http://photos.lab.example", httpx.ConnectError("[Errno 111] Connection refused"))
     assert e.value.kind == "connect"
+
+
+def test_a_path_is_asked_as_it_is_written():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200 if request.url.path == "/health/" else 404)
+
+    with instantiate(web("http://photos.lab.example/health/"), None, transport=httpx.MockTransport(handler)) as p:
+        assert p.test() == "answers with HTTP 200"
+    assert web("http://photos.lab.example/").endpoint == "http://photos.lab.example"
+    dns = Integration(id="x", type="adguard", endpoint="http://dns.lab.example/base/")
+    assert dns.endpoint == "http://dns.lab.example/base"  # the base of an API
+
+
+def test_asked_too_often_is_an_answer(env, monkeypatch):  # noqa: F811
+    c = env
+    codes = [200, 429]
+    monkeypatch.setattr(integrations, "TEST_TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(codes.pop(0))))
+    body = {"id": "app", "name": "App", "type": "web", "endpoint": "http://app.lab.example"}
+    assert c.put("/api/integrations/app", json=body).status_code == 200
+    m, now = ConnectionMonitor(c.main.store, c.main.engine, SimpleNamespace(all=lambda: [])), time.time()
+    assert m.run_due(now) == ["app"] == m.run_due(now + 300)
+    health = c.get("/api/integrations").json()["integrations"][0]["health"]
+    assert health["state"] == "ok" and health["next"] >= now + 300 + 900
 
 
 def test_a_long_page_is_not_read():

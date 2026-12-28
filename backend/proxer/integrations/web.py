@@ -25,6 +25,12 @@ class WebConfig(BaseModel):
                                                                  "empty = any from 200 to 399")
 
 
+def _stay(response: httpx.Response) -> None:
+    """Only the status counts: httpx reads where a redirect leads even when it does not follow it, and fails on an
+    address that is none."""
+    response.headers.pop("location", None)
+
+
 @register
 class WebAddress(Provider):
     type = "web"
@@ -43,6 +49,8 @@ class WebAddress(Provider):
         super().__init__(integration, None, None, transport)
         self.http = None if integration.endpoint.lower().startswith("tcp://") else \
             Http(integration, transport, headers={"User-Agent": "Proxer"})
+        if self.http is not None:
+            self.http.client.event_hooks["response"].append(_stay)
 
     def close(self) -> None:
         if self.http is not None:
@@ -74,5 +82,7 @@ class WebAddress(Provider):
             raise connect_error(http.origin, e) from e
         if code == want or want is None and 200 <= code < 400:
             return f"answers with HTTP {code}"
+        if code == 429:  # it answers, and wants to be asked less often: the monitor waits longer
+            raise IntegrationError(f"{http.origin} limits requests right now (HTTP 429)", kind="rate", status=code)
         raise IntegrationError(f"{http.origin} answers with HTTP {code}, wanted is {want or '200 to 399'}", kind="http",
                                status=code)

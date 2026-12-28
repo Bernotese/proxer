@@ -245,10 +245,16 @@ const PORT_RE = /^tcp:\/\/(\[[^\]]*\]|[^:/]*):?(\d*)$/i
 function WatchedAddress({ draft, set }: { draft: Integration; set: (patch: Partial<Integration>) => void }) {
   const [[host, port], setAt] = useState(() => { const m = PORT_RE.exec(draft.endpoint); return [m?.[1].replace(/^\[|\]$/g, '') ?? '', m?.[2] ?? ''] })
   const isPort = draft.endpoint.toLowerCase().startsWith('tcp://')
-  const tcp = (h: string, p: string) => {
+  const tcp = (h: string, p: string, more: Partial<Integration> = {}) => {
     const name = h.trim(), number = p.replace(/\D/g, '')
     setAt([name, number])
-    set({ endpoint: `tcp://${name.includes(':') ? `[${name}]` : name}:${number}` })
+    set({ endpoint: `tcp://${name.includes(':') ? `[${name}]` : name}:${number}`, ...more })
+  }
+  // a port written as an address belongs into the two fields
+  const web = (v: string) => {
+    if (!v.toLowerCase().startsWith('tcp://')) return set({ endpoint: v })
+    const m = PORT_RE.exec(v)
+    tcp(m?.[1].replace(/^\[|\]$/g, '') ?? '', m?.[2] ?? '', { config: {} })
   }
   const status = draft.config.status as number | undefined
   return (
@@ -256,7 +262,7 @@ function WatchedAddress({ draft, set }: { draft: Integration; set: (patch: Parti
       <fieldset className="choices">
         <legend>What is it?</legend>
         <label className="check"><input type="radio" name="watched" checked={!isPort} onChange={() => set({ endpoint: '', config: {} })} /> <span>A web address</span></label>
-        <label className="check"><input type="radio" name="watched" checked={isPort} onChange={() => { set({ endpoint: `tcp://${host}:${port}`, config: {} }) }} /> <span>A port, for example of an NFS server</span></label>
+        <label className="check"><input type="radio" name="watched" checked={isPort} onChange={() => tcp(host, port, { config: {} })} /> <span>A port, for example of an NFS server</span></label>
       </fieldset>
       {isPort ? (
         <div className="row gap">
@@ -265,7 +271,7 @@ function WatchedAddress({ draft, set }: { draft: Integration; set: (patch: Parti
         </div>
       ) : <>
         <Field label="Web address" hint="With a path, if you like. Proxer never follows a redirect; it counts as an answer.">
-          <input className="mono" value={draft.endpoint} placeholder="https://photos.lab.example" onChange={(e) => set({ endpoint: e.target.value.trim() })} />
+          <input className="mono" value={draft.endpoint} placeholder="https://photos.lab.example" onChange={(e) => web(e.target.value.trim())} />
         </Field>
         <Field label="Expected HTTP status" hint="Empty = any from 200 to 399. For a page behind a login often 401.">
           <input className="num" type="number" min={100} max={599} value={status ?? ''} onChange={(e) => set({ config: e.target.value ? { status: Number(e.target.value) } : {} })} />
