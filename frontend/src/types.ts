@@ -1063,6 +1063,8 @@ export type UpdateRun = {
   state: 'idle' | 'requested' | 'running' | 'succeeded' | 'failed' | 'refused' | 'interrupted'
   from: string | null; to: string | null; started: number | null; finished: number | null
   step: string; error: string; rollback: 'none' | 'done' | 'failed'
+  /** the rollback point of this update, '' when it has none or was put back */
+  point: string
   installed: string; log: string
 }
 

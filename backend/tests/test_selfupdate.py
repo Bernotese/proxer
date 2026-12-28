@@ -89,7 +89,8 @@ def test_an_update_that_works(box: Box):
     # an environment of its own: the version, "keep following the latest release", and no unsigned release
     got = dict(line.split("=", 1) for line in box.seen.read_text().splitlines())
     assert (got["PROXER_VERSION"], got["PROXER_TRACK"], got["PROXER_VERIFY"]) == ("0.13.0", "latest", "require")
-    assert {k for k in got if k.startswith("PROXER_")} == {"PROXER_VERSION", "PROXER_TRACK", "PROXER_VERIFY"}
+    assert {k for k in got if k.startswith("PROXER_")} == {"PROXER_VERSION", "PROXER_TRACK", "PROXER_VERIFY",
+                                                              "PROXER_UPDATE_RUN"}
     assert (box.spots.state / "update.log").stat().st_mode & 0o777 == 0o640
     assert (box.spots.state / "status.json").stat().st_mode & 0o777 == 0o644
 
@@ -290,11 +291,49 @@ def test_running_and_cut_off(box: Box):
     state.save(state="running", **{"from": "0.12.0", "to": "0.13.0"}, started=time.time(), step="Building", error="")
     assert up.state()["state"] == "running" and up.held() and up.state()["step"] == "Building"
     state.save(ticks=1)                      # that process is gone, another one has its number
-    assert up.state()["state"] == "interrupted" and up.held() is None and "proxer-rollback" in up.state()["error"]
+    assert up.state()["state"] == "interrupted" and up.held() is None
     state.save(ticks=box.root.started_ticks(os.getpid()), boot="another start")
     assert up.state()["state"] == "interrupted"
     (box.spots.state / "status.json").write_text("[1")
     assert up.state()["state"] == "idle"
+
+
+@pytest.mark.parametrize(("note", "says", "point"), [
+    (None, ["before it changed anything", "Proxer 0.12.0 is installed as before", "Do not run proxer-rollback"], ""),
+    ("7 20261228-0100-v0.12.0", ["proxer-rollback 20261228-0100-v0.12.0.", "replaces everything"],
+     "20261228-0100-v0.12.0"),
+    ("7 20261228-0100-v0.12.0 undone", ["Proxer 0.12.0 was put back"], ""),
+    ("- 20261228-0100-v0.12.0", ["It is not known", "(Proxer 0.11.2, saved 2026-12-20 12:20)", "everything saved"], ""),
+    ("rubbish", ["It is not known"], ""),
+])
+def test_what_to_do_after_an_update_that_was_cut_off(box: Box, note: str | None, says: list[str], point: str):
+    """Only what root wrote down counts: a rollback goes to the newest point, which can be from months ago."""
+    up = service(box)
+    box.i.paths.rollback_list.write_text("20261220-122006-v0.11.2\t0.11.2\t2026-12-20T12:20:06+01:00\t9\n")
+    state = box.root.State(box.spots.state, os.getgid())
+    state.save(state="running", run="7", **{"from": "0.12.0", "to": "0.13.0"}, started=time.time(), ticks=1)
+    if note:
+        (box.spots.state / "point").write_text(note + "\n")
+    st = up.state()
+    assert st["state"] == "interrupted" and st["point"] == point
+    for text in says:
+        assert text in st["error"]
+    if point == "" and note is None:
+        state.data.pop("run")  # an update of a version that wrote nothing down
+        state.save()
+        assert "It is not known" in up.state()["error"]
+
+
+def test_the_installer_gets_the_number_of_the_update(box: Box):
+    """What it writes next to the name of its rollback point, and the note of an update before is gone by then."""
+    box.spots.state.mkdir(exist_ok=True)
+    (box.spots.state / "point").write_text("1 old\n")
+    box.good()
+    up = service(box)
+    up.request("0.13.0", up.check.status(lookup=True)["changes"]["breaking"]["mark"], False)
+    assert box.root.main() == 0
+    assert f"PROXER_UPDATE_RUN={box.status()['run']}\n" in box.seen.read_text()
+    assert not (box.spots.state / "point").exists() and up.state()["point"] == ""
 
 
 def test_a_request_nobody_answers_is_taken_back(box: Box):

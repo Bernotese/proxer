@@ -65,7 +65,7 @@ export function updateRows(s: UpdateStatus): UpdateRow[] {
       ? {
           id: 'rollback', label: 'Last rollback point', tone: 'ok',
           value: `Proxer ${last.version}, saved ${day(last.created)}${last.size ? `, ${fmtBytes(last.size)}` : ''}`,
-          hint: `${last.name}${s.rollback.points.length > 1 ? ` (and ${s.rollback.points.length - 1} older)` : ''}. Back to it: proxer-rollback. As listed by the last update.`,
+          hint: `${last.name}${s.rollback.points.length > 1 ? ` (and ${s.rollback.points.length - 1} older)` : ''}. Back to it: proxer-rollback, which replaces everything saved since then. As listed by the last update.`,
         }
       : { id: 'rollback', label: 'Last rollback point', tone: 'none', value: 'none yet', hint: 'The next update saves one before it changes anything.' })
   rows.push({

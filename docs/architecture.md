@@ -691,6 +691,8 @@ oneshot of root's, `proxer-self-update.py`, in a unit of its own, because the up
   newer genuine release.
 - **State** is in `/var/lib/proxer-update`, written by root only: `status.json` and the log without control characters and
   secrets. It is outside of what a rollback puts back. A `running` whose process is gone reads as `interrupted`.
+  `point` names the rollback point of the update: the installer writes it to the disk before it replaces anything, so
+  after an interruption the page knows whether anything was changed. `proxer-rollback` adds `undone` to it.
 - **A request is carried out once.** It is taken away before the update starts, `/run` is empty after a boot, and the
   service takes back one that nobody answered for a minute.
 - **No run starts** from the request to the end of the update (`JobRunner.held`), and none may be going at its start.

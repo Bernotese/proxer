@@ -241,6 +241,7 @@ check "it is reported" interrupted "$(get .state "$got")"
 check "and does not start again" inactive "$(in_ct systemctl is-active proxer-self-update.service || true)"
 check "the old version runs" "$BASE" "$(get .installed "$got")"
 check "with its web UI" "of $BASE" "$(ui)"
+[[ "$(get .error "$got")" == *"before it changed anything"* ]] || check "it says that nothing was changed" yes "$(get .error "$got")"
 
 echo "One that is cut off while it saves the rollback point"
 in_ct runuser -u proxer -- sh -c 'head -c 400M /dev/urandom >/var/lib/proxer/large' # that takes a while then
@@ -269,6 +270,22 @@ in_ct umount /var/lib/proxer-rollback
 in_ct rm -f /var/lib/proxer/large
 in_ct systemctl restart proxer.service # it started with that file system and would keep seeing it
 up
+
+echo "One that is cut off after its rollback point"
+check "started" requested "$(get '.state // .detail' "$(api POST /api/update/start "$order")")"
+# shellcheck disable=SC2016  # for the shell in the container
+in_ct sh -c 'for _ in $(seq 1 6000); do [ -s /var/lib/proxer-update/point ] && exit; sleep 0.1; done; exit 1'
+docker kill -s KILL "$NAME" >/dev/null
+docker start "$NAME" >/dev/null
+wait_for_systemd "$NAME"
+point="$(in_ct cut -d ' ' -f 2 /var/lib/proxer-update/point)"
+in_ct test -d "/var/lib/proxer-rollback/$point"
+in_ct proxer-rollback --yes --no-backup "$point"
+up
+login
+got="$(api GET /api/update/run)"
+check "gone back by hand" "interrupted $BASE of $BASE" "$(get .state "$got") $(version) $(ui)"
+[[ "$(get .error "$got")" == *"was put back"* ]] || check "it says so" yes "$(get .error "$got")"
 
 echo "An update that works"
 before="$(get .instance "$(api GET /api/health)")"

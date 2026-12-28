@@ -249,7 +249,7 @@ function Progress({ first, onEnd }: { first: UpdateRun; onEnd: (r: UpdateRun) =>
       <Card title={<><Led tone="busy" /> Updating {run.from} to {run.to}</>}>
         <p role="status"><strong>{step}</strong></p>
         {away === 'long'
-          ? <p className="warn-text">Proxer has not answered for more than five minutes. In the container, <code>journalctl -u proxer-self-update</code> says how the update goes and <code>proxer-rollback</code> goes back.</p>
+          ? <p className="warn-text">Proxer has not answered for more than five minutes. In the container, <code>journalctl -u proxer-self-update</code> says how the update goes. If it does not go on, restart the container and open this page again. If Proxer does not start any more, <code>proxer-rollback</code> goes back to the newest rollback point: it names the version and the date and asks first.</p>
           : <p className="muted">{away === 'yes' ? 'It does not answer for a moment. This page goes on by itself.' : 'You can close this page: the update goes on without it.'}</p>}
         {run.log && <pre ref={log} className="code log" tabIndex={0} aria-label="Log of the update">{run.log}</pre>}
       </Card>
@@ -266,16 +266,18 @@ function LastUpdate({ run }: { run: UpdateRun }) {
   const good = run.state === 'succeeded'
   if (run.state === 'idle' || goes(run) || (good && (run.installed !== run.to || now - (at ?? 0) > DAY))) return null
   // another version is there since: it was updated in a terminal
-  if (!good && run.installed !== run.from && !(run.rollback === 'failed' && run.installed === run.to)) return null
+  const half = run.rollback === 'failed' || (run.state === 'interrupted' && !!run.point)
+  if (!good && run.installed !== run.from && !(half && run.installed === run.to)) return null
+  const back = <code>proxer-rollback{run.point && ` ${run.point}`}</code>
   const title = good ? `Proxer was updated to ${run.to}` : run.state === 'refused' ? `The update to ${run.to ?? 'a new version'} was refused`
     : run.state === 'interrupted' ? `The update to ${run.to} was cut off` : `The update to ${run.to} failed`
   return (
     <Card title={<><Led tone={good ? 'ok' : 'bad'} /> {title}</>} actions={<span className="muted small">{when}</span>}>
-      {good ? <p>It was {run.from} before. <code>proxer-rollback</code> in the container goes back.</p> : (
+      {good ? <p>It was {run.from} before. {back} in the container goes back and replaces everything saved in Proxer since the update.</p> : (
         <>
           {run.error && <p>{run.error[0].toUpperCase() + run.error.slice(1)}</p>}
           {run.rollback === 'done' && <p className="ok-text">Proxer went back to {run.from} by itself.</p>}
-          {run.rollback === 'failed' && <p className="bad-text">Going back to {run.from} failed as well. Run <code>proxer-rollback</code> in the container.</p>}
+          {run.rollback === 'failed' && <p className="bad-text">Going back to {run.from} failed as well. Run {back} in the container.</p>}
           {run.rollback === 'none' && run.state === 'failed' && <p>Proxer {run.installed} runs on.</p>}
         </>
       )}

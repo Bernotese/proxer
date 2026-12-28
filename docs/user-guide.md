@@ -3445,19 +3445,27 @@ follows releases from then on, also when it was pinned to one before). Then it
 
 If a step before the rollback point fails, or the update is interrupted there (also by a power loss), the
 installed Proxer stays as it is. (After a power loss in the short moment in which `proxer.sh --source` exchanges the
-source folder, the web UI is missing until you run the update again.) If the power fails after the rollback point,
-nothing goes back by itself: run `proxer-rollback`, or the update again. If any step after the rollback point fails, or the new version does not answer, the installer puts
-the rollback point back by itself and the old version runs again. Nothing is left half-updated.
+source folder, the web UI is missing until you run the update again.) If any step after the rollback point fails, or
+the new version does not answer, the installer puts the rollback point back by itself and the old version runs again.
+
+A power loss, or a container that is stopped hard, can cut an update off. What to do then depends on how far it was.
+After an update from the web UI, the page *Proxer update* says which case it is:
+
+| The update was cut off | What to do |
+|---|---|
+| before its rollback point | Nothing was changed. Start the update again. **Do not run `proxer-rollback`:** the newest rollback point is then from an earlier update, and everything saved since would be replaced. |
+| after its rollback point | Repeat the update with `proxer-update`, or go back with `proxer-rollback <name>`. The page names the rollback point of this update. |
+| not known (for example, another update ran in a terminal since) | Repeat the update with `proxer-update`. Before you go back, look at the version and the date of the rollback point. |
 
 To go back by hand after an update that went through:
 
 ```bash
 pct exec <CTID> -- proxer-rollback --list     # the rollback points (the two newest are kept)
-pct exec <CTID> -- proxer-rollback            # back to the state before the last update (asks first)
+pct exec <CTID> -- proxer-rollback            # back to the newest rollback point (names its version and date, asks first)
 pct rollback <CTID> proxer-pre-update-<date>  # the whole container, also the system packages
 ```
 
-`proxer-rollback` replaces everything written since the update (spec changes, secrets, settings)
+`proxer-rollback` replaces everything written since the rollback point (spec changes, secrets, settings)
 with the saved state; before it does, it adds the current state to the normal backups
 (`/var/lib/proxer/backups`), which a rollback never touches. VMs on Proxmox are not changed by a
 rollback. The rollback points are in `/var/lib/proxer-rollback` (root only, because they hold the

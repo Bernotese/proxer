@@ -28,7 +28,7 @@ const status = (breaking = NONE, more: Partial<UpdateStatus> = {}): UpdateStatus
   start: { possible: true, blockers: [] }, ...more,
 })
 const run = (state: UpdateRun['state'], more: Partial<UpdateRun> = {}): UpdateRun => ({
-  state, from: '0.23.0', to: '0.24.0', started: Date.now() / 1000 - 60, finished: null, step: '', error: '', rollback: 'none', installed: '0.23.0', log: '', ...more,
+  state, from: '0.23.0', to: '0.24.0', started: Date.now() / 1000 - 60, finished: null, step: '', error: '', rollback: 'none', point: '', installed: '0.23.0', log: '', ...more,
 })
 const user = (admin: boolean) => ({ name: 'anna', kind: 'user', role: admin ? 'admin' : 'viewer', scope: admin ? 'admin' : 'read', admin, machines: null }) as unknown as Me
 
@@ -136,6 +136,19 @@ it('says how it ended: failed and gone back, or done', async () => {
   api.updateRun.mockResolvedValue(run('succeeded', { installed: '0.24.0', finished: Date.now() / 1000 - 2 * 86400 }))
   await show(<ProxerUpdate key="later" />)
   expect(box.textContent).not.toContain('Proxer was updated')
+})
+
+it('names the rollback point of an update that was cut off, also when the new version is there already', async () => {
+  const cut = { error: 'The update was cut off.', point: 'p1' }
+  api.updateRun.mockResolvedValue(run('interrupted', { ...cut, installed: '0.24.0' }))
+  await show(<ProxerUpdate />)
+  expect(box.textContent).toContain('The update to 0.24.0 was cut off')
+  api.updateRun.mockResolvedValue(run('failed', { ...cut, rollback: 'failed' }))
+  await show(<ProxerUpdate key="failed" />)
+  expect(box.textContent).toContain('Run proxer-rollback p1 in the container')
+  api.updateRun.mockResolvedValue(run('interrupted', { error: 'x', installed: '0.24.0' }))
+  await show(<ProxerUpdate key="other" />)
+  expect(box.textContent).not.toContain('was cut off')
 })
 
 it('says why it cannot start', async () => {

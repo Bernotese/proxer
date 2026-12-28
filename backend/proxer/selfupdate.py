@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .notifications import Message
-from .updatecheck import UpdateCheck, _key, _origin
+from .updatecheck import UpdateCheck, _key, _origin, read_rollback
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +30,7 @@ GITHUB = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?")
 ANSWER_SECONDS = 60  # systemd starts the program at once; after this the request is taken back
 LOG_TAIL = 64 * 1024
 RETRY_SECONDS = 3600  # after a look that failed
+POINT = re.compile(r"[A-Za-z0-9._+-]+")
 ENDED = ("succeeded", "failed", "refused", "interrupted")
 HELD = "Proxer is being updated: nothing is started until that is done"
 
@@ -96,8 +97,9 @@ class SelfUpdate:
         log.warning("the update to %s was not started: proxer-self-update.path does not answer", version)
         self._unanswered = {
             "state": "failed", "from": self.check.installed, "to": version, "started": asked, "finished": self.now(),
-            "step": "", "rollback": "none", "error": "The update service of the container did not answer, so nothing "
-            "was changed (systemctl status proxer-self-update.path)."}
+            "step": "", "rollback": "none", "point": "",
+            "error": "The update service of the container did not answer, so nothing was changed "
+                     "(systemctl status proxer-self-update.path)."}
         return None
 
     def state(self) -> dict[str, Any]:
@@ -106,7 +108,7 @@ class SelfUpdate:
         # The request first: root writes the state before it takes the request away, so one of the two is always seen.
         version, st = self._waiting(), self._status()
         out = {"state": "idle", "from": None, "to": None, "started": None, "finished": None, "step": "", "error": "",
-               "rollback": "none"}
+               "rollback": "none", "point": ""}
         if st.get("state") == "running" and self._alive(st):
             return {**out, **{k: st.get(k, v) for k, v in out.items()}}
         if version:
@@ -117,9 +119,48 @@ class SelfUpdate:
             return out
         got = {**out, **{k: st.get(k, v) for k, v in out.items()}}
         if got["state"] == "running":
-            got.update(state="interrupted", step="", error="The update was cut off, for example because the container "
-                       "stopped. If something does not work, proxer-rollback goes back to the version before.")
-        return got
+            got.update(state="interrupted", step="", error=self._cut_off(st, got))
+        point, undone = self._point(st)
+        return {**got, "point": "" if undone else point or ""}
+
+    def _point(self, st: dict[str, Any]) -> tuple[str | None, bool]:
+        """The rollback point of the update ``st`` ("": it had none yet, None: not known), and whether proxer-rollback
+        has put it back. The installer writes it down before it replaces anything (UPDATE_POINT there)."""
+        run = st.get("run")
+        if not isinstance(run, str) or not run:
+            return None, False  # started by a version that does not write it down
+        try:
+            note = (self.spots.state / "point").read_text().split()
+        except FileNotFoundError:
+            return "", False
+        except (OSError, ValueError):
+            return None, False
+        if len(note) < 2 or note[0] != run or not POINT.fullmatch(note[1]):
+            return None, False  # there was another update since, in a terminal
+        return note[1], note[2:] == ["undone"]
+
+    def _cut_off(self, st: dict[str, Any], got: dict[str, Any]) -> str:
+        """What to do after an update that was cut off. A rollback is only advised to its own rollback point."""
+        why, before = "for example because the container stopped", got["from"]
+        point, undone = self._point(st)
+        if undone:
+            return (f"The update was cut off, {why}. Since then Proxer {before} was put back as it was before the "
+                    "update.")
+        if point == "":
+            return (f"The update was cut off before it changed anything, {why}. Proxer {before} is installed as "
+                    "before: start the update again. Do not run proxer-rollback, it would go back to an older state.")
+        if point:
+            return (f"The update was cut off while it replaced Proxer, {why}. In the container, as root, repeat it "
+                    f"with proxer-update, or go back to Proxer {before} as it was right before the update with "
+                    f"proxer-rollback {point}. Going back replaces everything saved in Proxer since then.")
+        points = read_rollback(self.check.paths)["points"]
+        newest = ""
+        if points:
+            newest = f" (Proxer {points[0]['version']}, saved {points[0]['created'][:16].replace('T', ' ')})"
+        return (f"The update was cut off, {why}. It is not known whether it had changed anything already. Repeat it "
+                "with proxer-update in the container, as root. proxer-rollback goes back to the newest rollback "
+                f"point{newest}. That one can be from an earlier update, and everything saved in Proxer since then is "
+                "replaced.")
 
     def log_text(self) -> str:
         """The end of the installer's output."""
