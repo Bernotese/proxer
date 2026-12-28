@@ -398,6 +398,7 @@ you rely on them. When something you use lacks a part that is set up on another 
 | [Service checks](#service-checks-does-it-really-answer) | A check every few minutes (on by default). Optional: software that brings checks, a notification channel | Services are asked only during runs, so a failure in between goes unnoticed. |
 | [Watching external services](#external-services-do-they-answer) | A check every few minutes (on by default), a connection. Optional: a notification channel | An external service that is down is noticed when the next run fails. |
 | [Mirror of the workspace](#mirror-the-workspace-in-a-private-git-repository) | A private repository that knows Proxer's SSH key | The history of the workspace is only on this machine and in Proxer's own backups. |
+| [Documentation in a folder](#keep-the-notes-in-a-vault-on-a-machine) | A machine with the folder of the vault. Optional: a notification channel | You download the notes as a ZIP and unpack them yourself. |
 
 - **Two backup servers:** a backup in front of an update names no storage. With more than one connected backup server it cannot
   choose and the update stops. Switch off all connections but one. A job can name the storage in its backup step.
@@ -422,9 +423,10 @@ and any other program that reads Markdown can open them too.
    **Open folder as vault** in Obsidian.
 3. Open `Homelab/Overview`. The links lead to the other pages, and Obsidian draws the diagram.
 
-For a newer version delete the folder `Homelab` in your vault and put the new one in its place.
+For a newer version delete the folder `Homelab` in your vault and put the new one in its place. Or let Proxer
+[keep the pages up to date](#keep-the-notes-in-a-vault-on-a-machine) by itself.
 
-**Your own notes** belong outside of `Homelab`, because everything in it is replaced. Each page links to a note of yours,
+**Your own notes** belong outside of `Homelab`, because Proxer writes the pages in it. Each page links to a note of yours,
 such as `Homelab notes/Machines/git`. Proxer never writes it: Obsidian creates it when you click the link, and it stays
 connected to the page.
 
@@ -444,6 +446,67 @@ What to know:
 
 Over the API it is `GET /api/documentation` (`?text=true` for the texts, `?page=` for one page) and
 `GET /api/documentation/zip`, for agents the tool `get_documentation`.
+
+#### Keep the notes in a vault on a machine
+
+Proxer can write the pages into a folder on one of your machines, a VM, a container or a physical host, and keep them up to date after
+every change. Something else brings the folder to your own devices: Syncthing, a share of your NAS or Obsidian Sync, see below.
+
+1. Make the folder of the vault on the machine, owned by the account that works with it, for example
+   `sudo install -d -o sam -g sam /srv/notes/vault`. Proxer does not create it.
+2. **Overview > Documentation > Choose a folder**: pick the machine and enter the full path. **Test** looks at the folder and writes
+   nothing. **Switch on** tests it as well and then writes the pages. Only an admin can do this.
+
+The machine needs `python3`; most images of Debian and Ubuntu have it.
+
+**When it writes.** A few seconds after a saved change, a changed secret or the end of a run, several changes together. Without a difference the machine is not
+asked at all. **Write now** compares every page. While a run works on the machine Proxer waits. When the machine cannot be
+reached it tries again after 1, 5 and 15 minutes and then every hour, and tells the
+[channels](#notifications) with the event *Documentation not written* once.
+
+**What it leaves alone**
+
+- Proxer writes only in `Homelab`, as the owner of the vault folder and with the rights that folder has. It follows no links. A folder of
+  `root` is used only when no other account can change it or a folder above it.
+- **A page you changed** stays as it is, and so does a file that was there before. The page Documentation lists it: **Use Proxer's version**
+  writes Proxer's page and moves yours to `Homelab/Archive`. **Keep mine** leaves it alone until you take that back.
+- **A page you deleted** stays away and is listed too: **Use Proxer's version** brings it back, **Leave it out** settles it.
+- **A machine or app you removed from Proxer:** its page moves to `Homelab/Archive`, unless you changed it. Proxer deletes nothing there, and never
+  touches a page in the archive again. While a file of the workspace does not load, nothing is moved.
+- **A page that is held back** because of a secret is not written. If an older version lies in the vault, it stays there and may hold the
+  value: Proxer says so, delete it yourself. Programs like Syncthing and Obsidian may keep further versions.
+- **The folder is missing, or none of the pages is there any more:** Proxer writes nothing, because probably a share is not mounted. If you did
+  empty the folder on purpose, **Write all pages again** starts over.
+- Another machine or another path starts afresh there. The old folder stays as it is.
+
+**With Syncthing.** Install it on the machine and on your devices as [its documentation](https://docs.syncthing.net/intro/getting-started.html)
+says, and run it on the machine as the account that owns the vault: `sudo systemctl enable --now syncthing@sam.service`. Its web page
+answers only on the machine itself; from a Linux or macOS computer open a tunnel, `ssh -N -L 9090:127.0.0.1:8384 sam@machine`, and go to
+`http://localhost:9090`. Share the folder `/srv/notes/vault` with your devices and open it there as a vault in Obsidian. The files
+Proxer writes for a moment begin with `.syncthing.`, which Syncthing never syncs. Leave the folder type at *Send & Receive* if you also want
+your own notes on the machine.
+
+**On a share of the NAS.** Mount the share on a machine, for example with the module `nfs`, and give Proxer the folder of the vault below the mount point. Use a
+folder inside the share and not the mount point itself: when the share is not mounted, that folder is missing and Proxer stops. On an NFS
+share the owner of the folder on the NAS has to be allowed to write from this machine. Your devices open the
+same folder over SMB or NFS.
+
+**With Obsidian Sync.** [Obsidian Headless](https://obsidian.md/help/headless) is a command line program of Obsidian (open beta) that keeps a folder in
+step with Obsidian Sync, without the app. It needs a subscription to Obsidian Sync and Node.js 22 or later. Proxer does not set it up. As the owner of the folder:
+
+```bash
+npm install -g obsidian-headless
+ob login
+cd /srv/notes/vault
+ob sync-list-remote                 # the names of your vaults
+ob sync-setup --vault "My Vault"
+ob sync                             # once; `ob sync --continuous` keeps running
+```
+
+Make a backup of the vault first, and do not use the Sync of the desktop app on the same machine. To keep it running, start
+`ob sync --continuous` from a systemd service of that account.
+
+Over the API: `GET` and `PUT /api/documentation/folder`, and `POST` to `.../test`, `.../write` and `.../choice`. The setting is `documentation` in `proxer.yaml`.
 
 ### Users and roles
 
@@ -706,6 +769,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Restore test failed | A [restore test](#restore-test-does-the-backup-really-work) found something wrong, or could not be carried out |
 | Schedule missed | A scheduled job waited more than 30 minutes for another run (only with one run at a time or a full queue), or could not start. The same schedule is reported at most every 12 hours; a drift check that had to wait is not reported |
 | Git mirror failed | The first background push to the [git remote](#git-remote) that fails, until one works again |
+| Documentation not written | The first time the [folder of the documentation](#keep-the-notes-in-a-vault-on-a-machine) cannot be written, until it works again. A machine that is switched off on purpose is not reported |
 | Login locked | An address was locked out after five failed logins; at most one message in 15 minutes |
 | Deletion waits for approval | An API token asked to delete something and [a person has to decide](#deletions-that-need-your-approval). Sent once per request |
 | Service does not answer | A [service check](#service-checks-does-it-really-answer) that was good fails, or its machine cannot be reached any more; one more message when it answers again |
@@ -3080,7 +3144,7 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 A complete setup with Hermes Agent, its permissions and how to look for errors with it: [hermes.md](hermes.md).
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 195 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 202 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |

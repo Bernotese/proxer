@@ -267,6 +267,8 @@ export type Settings = {
   git_remote: GitRemote
   /** the second place for the backups of Proxer itself: an NFS share (server:/path, '' = none) and how many copies stay there (0 = all) */
   own_backup?: OwnBackupTarget
+  /** the folder of a vault on a machine the documentation is written to (set on the page Documentation) */
+  documentation?: NotesFolder
   /** where modules and images are installed from (Settings > Hub) */
   hub?: HubSettings
   templates: Record<string, Template>
@@ -585,6 +587,18 @@ export type DocPage = { path: string; kind: 'overview' | 'machine' | 'host' | 'a
 /** A page that is not given out. `leak`: a text on it holds a value of the secret store, `secrets`: of these entries, as far as this account may list them. */
 export type DocHeld = { path: string; kind: DocPage['kind']; id: string; leak: boolean; secrets: string[] }
 export type Documentation = { folder: string; own_folder: string; pages: DocPage[]; held: DocHeld[]; unread: string[] }
+/** proxer.yaml `documentation`: the vault folder on a machine the pages are written to, in `Homelab/` below it */
+export type NotesFolder = { enabled: boolean; machine: string | null; path: string }
+/** GET /api/documentation/folder. `waiting`: pages that are left alone until somebody decides, `mine`: pages the user keeps,
+ * `left`: older versions of held pages, `machines`: those that can be chosen (admins only) */
+export type NotesFolderStatus = NotesFolder & {
+  writing: boolean; pending: boolean; next: number | null
+  last: { at: number; ok: boolean; kind: string | null; message: string; written: number | null; archived: number | null } | null
+  waiting: { path: string; why: 'changed' | 'there' | 'deleted' | 'gone'; since: number }[]
+  mine: string[]; left: string[]
+  machines: { name: string; kind: 'vm' | 'container' | 'host' }[]
+}
+export type NotesFolderTest = { ok: boolean; message: string; owner?: string; obsidian?: boolean; empty?: boolean; homelab?: boolean }
 /** GET /api/map: what is deployed, what depends on what, and how each part is. */
 export type MapPart = {
   id: string; kind: 'node' | 'machine' | 'app' | 'database' | 'service'; name: string
@@ -749,7 +763,7 @@ export type EnvSubjects = {
 export type SecretUse = { kind: 'vm' | 'host' | 'baseline' | 'job' | 'app' | 'module' | 'integration' | 'settings'; id: string; generate: boolean }
 export type UsageKind = 'machine' | 'module' | 'job'
 export type UsageRef = {
-  kind: 'vm' | 'host' | 'baseline' | 'module' | 'job' | 'app' | 'image' | 'certificate' | 'integration' | 'secret'
+  kind: 'vm' | 'host' | 'baseline' | 'module' | 'job' | 'app' | 'image' | 'certificate' | 'integration' | 'secret' | 'documentation'
   id: string; how: string[]; missing: boolean
 }
 export type Usage = { used_by: UsageRef[]; uses: UsageRef[] }
