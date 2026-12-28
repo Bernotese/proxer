@@ -247,7 +247,7 @@ class File(Step):
                   f"tmp=$(mktemp \"$dir/.proxer.XXXXXX\")\n"
                   f"printf '%s' {q(b64(self.content()))} | base64 -d > \"$tmp\"\n"
                   f"chown {q(self.p('owner', 'root'))}:{q(self.p('group', 'root'))} \"$tmp\"\n"
-                  f"chmod {mode} \"$tmp\"\nmv -f \"$tmp\" {d}\n")
+                  f"chmod {mode} \"$tmp\"\nmv -fT \"$tmp\" {d}\n")
         run(conn, script, f"write {self.p('dest')}")
         return f"wrote {self.p('dest')}"
 
@@ -355,7 +355,7 @@ class Download(Step):
         script = (f"dir=$(dirname {d}); [ -d \"$dir\" ] || install -d \"$dir\"; tmp=$(mktemp \"$dir/.proxer.XXXXXX\")\n"
                   f"curl -fsSL --retry 3 -o \"$tmp\" {q(self.p('url'))}\n{verify}"
                   f"chown {q(self.p('owner', 'root'))}:{q(self.p('group', 'root'))} \"$tmp\"\n"
-                  f"chmod {_mode(self.p('mode'), '0644'):04o} \"$tmp\"\nmv -f \"$tmp\" {d}\n")
+                  f"chmod {_mode(self.p('mode'), '0644'):04o} \"$tmp\"\nmv -fT \"$tmp\" {d}\n")
         run(conn, script, f"download {self.p('url')}")
         return f"downloaded {self.p('dest')}"
 

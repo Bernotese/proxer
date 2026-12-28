@@ -4,6 +4,7 @@ import time
 import pytest
 from test_api import WEB, env, run  # noqa: F401 - the fixture is used by name
 
+from proxer.engine.modules import RunResult, StepResult
 from proxer.engine.ssh import Result
 
 
@@ -74,6 +75,20 @@ def test_a_failed_installation_is_incomplete_until_a_run_finishes_it(c):
     again = run(c, "deploy", "web01")
     assert again["status"] == "succeeded" and sum("/clone" in str(x) for x in c.pve.calls) == clones
     assert state(c)["state"] == "ready"
+
+
+def test_after_a_cancel_the_state_names_the_module_it_stopped_at(c):
+    notes = c.main.engine.open
+    notes.begins("web01", "r1", ["docker", "apt", "timezone"])  # kept in the order of the alphabet
+    res = RunResult("web01", cancelled=True, done={"timezone"})
+    res.results = [StepResult("timezone", "Zone", "ok"), StepResult("apt", "Packages", "changed"),
+                   StepResult("docker", "module", "skipped", "cancelled before it")]
+    notes.ended("web01", "r1", res)
+    assert notes._load()["web01"]["work"]["module"] == "apt"
+    res.results.pop(1)
+    notes.begins("web01", "r2", [])
+    notes.ended("web01", "r2", res)
+    assert notes._load()["web01"]["work"]["module"] == "docker"
 
 
 def test_infrastructure_only_leaves_the_software_open(c):

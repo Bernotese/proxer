@@ -1,5 +1,8 @@
 """A cancel takes effect before the next step, "end now" ends the command on the machine, and what was left out is
 done by the next run, with the handlers that were still owed."""
+import getpass
+import grp
+import os
 import subprocess
 import threading
 import time
@@ -86,6 +89,19 @@ def test_a_failed_step_owes_its_handlers_too(mods):
     assert res.failed and res.owed == {"one": ["restart"]} and res.done == {"two"}
     look = go(found, Run(), owed=res.owed, check_only=True)
     assert any(x.step == "handler restart" and x.status == "drift" for x in look.results) or look.counts()
+
+
+def test_a_folder_where_a_file_belongs_is_a_failure(tmp_path):
+    """mv would put the file into it and be content."""
+    (tmp_path / "x.conf").mkdir()
+    d = tmp_path / "modules" / "one"
+    d.mkdir(parents=True)
+    me = f"owner: {getpass.getuser()}, group: {grp.getgrgid(os.getgid()).gr_name}"
+    (d / "module.yaml").write_text(f"name: one\nsteps:\n  - file: {{dest: {tmp_path}/x.conf, content: a, {me}}}\n")
+    found = load_modules(tmp_path / "modules")
+    assert not found["one"].errors
+    res = run_modules(LocalWithFacts(), {"name": "m"}, [("one", {})], found, {}, Run())
+    assert res.failed and "director" in res.results[0].detail and not list((tmp_path / "x.conf").iterdir())
 
 
 def test_without_a_cancel_nothing_is_marked(mods):

@@ -176,8 +176,10 @@ class OpenChanges:
             broken = {r.module for r in res.results if r.status == "failed"}
             left = [m for m in work.get("modules") or [] if m not in res.done or m in broken]
             if left or res.error:
+                # the first of them in the order of the run, which is not the one of the note
+                first = next((r.module for r in res.results if r.module in left), left[0] if left else None)
                 e["work"] = {"state": "cancelled" if res.cancelled else "failed", "run": run, "at": time.time(),
-                             "modules": left, "module": bad.module if bad else left[0] if left else None,
+                             "modules": left, "module": bad.module if bad else first,
                              "step": bad.step if bad else None,
                              "reason": (res.error or (bad.detail if bad else "")).strip()[:REASON]}
                 if left and not res.error and all(r.step.startswith("check: ") for r in res.results
