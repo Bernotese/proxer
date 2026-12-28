@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import logging
 import tempfile
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -91,6 +91,15 @@ class AppIn(BaseModel):
                                     "stored secrets. Nothing is installed again.")
     drop_values: list[str] = Field(default_factory=list, max_length=500, description="The values the app does not "
                                    "keep, agreed to one by one: `takes_over.confirm` of the preview.")
+    new_machine: VM | None = Field(None, description="A new app: the machine it runs on, saved in the same commit. "
+                                   "The run app-install makes it first.")
+
+
+class PreviewIn(App):
+    new_machine: VM | None = Field(None, description="A machine that is not there yet, which the app would run on.")
+
+    def app(self) -> App:
+        return App.model_validate(self.model_dump(exclude={"new_machine"}, exclude_unset=True))
 
 
 class SetIn(BaseModel):
@@ -140,6 +149,7 @@ class OffersIn(BaseModel):
     machine: str = Field("", description="Where the app would run; left out: the best one found.")
     name: str = Field("", max_length=253, description="The DNS name the app should get: asks the DNS and proxy "
                                                       "connections what they have for it.")
+    new_machine: VM | None = Field(None, description="A machine that is not there yet, which the app would run on.")
 
 
 class Plan(BaseModel):
@@ -165,9 +175,26 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
              approvals: Callable[..., AbstractContextManager[None]],
              check_rights: Callable[..., None],
              secret_names: Callable[[list[ModuleSelection]], dict[str, dict]],
-             principal: Callable[[Request], Principal]
+             principal: Callable[[Request], Principal],
+             new_machine: Callable[[VM, Request], None], addresses: AbstractContextManager[Any]
              ) -> tuple[Callable[..., dict], Callable[[App], dict[str, Any]]]:
-    """Returns the handler that saves an app, and what describes one as /api/apps does."""
+    """Returns the handler that saves an app, and what describes one as /api/apps does. ``new_machine``: checks one that
+    is to be saved as a save of its own would, and gives it its address; ``addresses``: the lock from picking a free
+    address until it is saved."""
+
+    @contextmanager
+    def with_new(vm: VM | None, request: Request, spec: App | None = None) -> Iterator[None]:
+        """In here the machine that is made together with the app is known, although it is not saved."""
+        if vm is None:
+            yield
+            return
+        if machines(request) is not None:
+            raise HTTPException(403, "new_machine: only somebody with access to every machine makes one")
+        if spec and vm.name not in spec.machines:
+            raise HTTPException(422, f"new_machine: the app is not on {vm.name}")
+        new_machine(vm, request)
+        with store.planned(vm):
+            yield
 
     def the_app(app_id: str, request: Request, right: str = "read") -> App:
         try:
@@ -602,14 +629,20 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         return describe(the_app(app_id, request))
 
     @app.post("/api/apps/preview")
-    def preview_app(spec: App, request: Request) -> dict:
+    def preview_app(body: PreviewIn, request: Request) -> dict:
         """What saving and installing this app means, without changing anything: its modules with inputs and steps
         (``state``: app = its own, add = goes into the machine's module list, present = is there already, remove = its
         answers switch it off and app-install runs its `remove` steps, stays = switched off without such steps),
         modules that come from the hub first, the containers its compose file starts with their ``risks``, the secrets,
         and ``errors`` that keep it from being saved. ``takes_over``: modules the machine has in its own list and a
         new app would take over (``take_over_modules``), with the answers and secrets that come from them (``values``,
-        ``secrets``), the inputs that change (``changes``) and those that need a yes (``confirm``, ``drop_values``)."""
+        ``secrets``), the inputs that change (``changes``) and those that need a yes (``confirm``, ``drop_values``).
+        With ``new_machine`` the machine is made together with the app; ``new_machine`` in the answer is its spec."""
+        with with_new(body.new_machine, request, spec := body.app()):
+            return {**preview(spec, request),
+                    "new_machine": body.new_machine.model_dump(mode="json") if body.new_machine else None}
+
+    def preview(spec: App, request: Request) -> dict[str, Any]:
         need(machines(request), spec.machines, "read")
         old = store.try_app(spec.id)
         if old:
@@ -619,6 +652,11 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         out, a = shown(p), p.app.address
         if a.name and not p.errors and (a.dns or a.proxy) and machines(request) is None:
             found = publish.look(store, p.app, engine.address, actor(request))
+            vm = store.try_machine(p.app.machine)
+            if isinstance(vm, VM) and vm.vmid is None and engine.address(vm) is None:
+                # DHCP: nothing is wrong, app-install knows the address once the machine runs
+                found |= {"dns": None, "proxy": None, "problems": [
+                    f"{vm.name} gets its address when it is made; {p.app.address.name} is set up after that"]}
             out["address"] |= {k: found[k] for k in ("dns", "proxy")}
             out["address"]["conflicts"] = publish.conflicts(found)
             out["warnings"] = [*out["warnings"], *found["problems"], *out["address"]["conflicts"]]
@@ -659,6 +697,12 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
         return spec, found
 
     def save(body: AppIn, old: App | None, request: Request) -> dict:
+        if body.new_machine and old:
+            raise HTTPException(422, "new_machine: only a new app comes with its machine")
+        with addresses if body.new_machine else nullcontext(), with_new(body.new_machine, request, body.app):
+            return save_app(body, old, request)
+
+    def save_app(body: AppIn, old: App | None, request: Request) -> dict:
         need(machines(request), body.app.machines, "run")
         own_address(request, body.app, old)
         found = None
@@ -695,11 +739,19 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             takes = p.takes.modules if p.takes else []
             changed = list(dict.fromkeys([*(m.machine for m in p.add), *(t["machine"] for t in takes)]))
             what = f"proxer: {'update' if old else 'add'} app {p.app.id}"
+            new = body.new_machine
+            if new:
+                what += f" on the new machine {new.name}"
+                auditlog.note(p.app.id, f"with the new machine {new.name}")
             if takes:
                 what += f", with {', '.join(t['module'] for t in takes)} of {' and '.join(changed)}"
                 auditlog.note(p.app.id, f"took over {', '.join(t['module'] for t in takes)}")
-            with commit(request, what), store.all_or_nothing(app=p.app, machines=changed), \
+            with commit(request, what), store.all_or_nothing(
+                    app=p.app, machines=[*changed, *([new.name] if new and new.name not in changed else [])]), \
                     approvals(request, place, provided=names_of(p.app)):
+                if new:
+                    with approvals(request, new.name, new.modules):
+                        store.save_vm(new, actor(request))
                 for key, move in p.moves.items():
                     store.vault.put(secret_name(p.app.id, key), move.value, "password",
                                     f"{key} of the app {p.app.id}", actor(request))
@@ -804,6 +856,13 @@ def register(app: FastAPI, *, store: Store, engine: Engine, hub: Hub, runs: Call
             raise HTTPException(422, f"{body.set} {found.version}: {'; '.join(found.errors)}")
         mine, survey = in_reach(request, "run"), store.load_survey()
         ranked = places(found.spec, mine, survey)
+        with with_new(body.new_machine, request):
+            return offers(body, request, found, [*mine, *([body.new_machine] if body.new_machine else [])], survey,
+                          ranked)
+
+    def offers(body: OffersIn, request: Request, found: LoadedSet, mine: list[Any], survey: dict[str, dict],
+               ranked: list[dict]) -> dict[str, Any]:
+        assert found.spec is not None
         if body.machine:
             need(machines(request), [body.machine], "run")
             if store.try_machine(body.machine) is None:

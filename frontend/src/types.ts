@@ -81,6 +81,8 @@ export type Network = {
   bridge?: string | null; vlan?: number | null; mode: 'dhcp' | 'static'; address?: string | null; gateway?: string | null
   /** fixed MAC; empty = keep the one Proxmox generated */
   mac?: string | null
+  /** only on the way to the API: it gives the card an address of this subnet */
+  subnet?: string | null
   /** Proxmox firewall flag on the card; null = leave it as it is */
   firewall?: boolean | null
 }
@@ -156,6 +158,8 @@ export type VM = {
   imported?: boolean
   /** a finished system that Proxer runs but does not configure; its image decides, by hand only for an imported VM */
   appliance?: boolean | null
+  /** where its web interface is: http://{address}:8123, or a name of its own */
+  web?: string | null
   /** the rule "backup before a replace" for this machine alone; left out = the setting */
   replace_backup?: 'off' | 'warn' | 'block' | null
   /** further DNS names next to the one a DNS connection builds from its pattern */
@@ -408,6 +412,13 @@ export type ImportCandidate = {
   vmid: number; name: string; node: string | null; type: 'qemu' | 'lxc'; status: string | null; tags: string[]
   tagged: boolean; cores: number | null; memory_mb: number; managed_by: string | null; importable: boolean; reason: string
 }
+/** A machine on Proxmox that is not in the workspace. `linkable`: it can be taken in, `reason` says why not. */
+export type ForeignGuest = {
+  vmid: number; name: string; node: string | null; type: 'qemu' | 'lxc'; status: string | null; tags: string[]; tagged: boolean; cores: number | null
+  memory_mb: number; disk_gb: number; uptime: number; pool: string | null; suggested_name: string; linkable: boolean; reason: string
+}
+/** `sees_all`: Proxmox shows Proxer every machine, or only its pool; `command` gives it the right. */
+export type ForeignGuests = { ok: boolean; error: string | null; sees_all: boolean | null; command: string; guests: ForeignGuest[] }
 export type ImportEntry = {
   vmid: number; proxmox_name: string; node: string | null; name: string; suggested_name: string; vm: VM | null
   tagged: boolean; unmapped: string[]; conflicts: string[]
@@ -744,8 +755,11 @@ export const emptyVM = (): VM => ({
   started: true, on_boot: true, guest_drift: false, baseline: true, imported: false, modules: [],
 })
 
+/** A new machine or app somebody began to fill in: what the form held, without passwords (`left_out` names them). */
+export type Draft = { id: string; kind: 'machine' | 'app'; data: Record<string, unknown>; left_out: string[]; by: string; created: number; updated: number }
+
 /** The draft of a copy (GET /api/vms/{name}/copy): a card with `subnet` still has to get its address there. */
-export type VMDraft = Omit<VM, 'networks'> & { networks: (Network & { subnet?: string })[] }
+export type VMDraft = Omit<VM, 'networks'> & { networks: Network[] }
 /** `files`: what changed; `mentions`: where a free text still has the old name, as "file: field". */
 export type RenameResult = { files: string[]; mentions: string[]; run: Job | null }
 
@@ -1209,6 +1223,8 @@ export type AppPreview = {
   services: { module: string; service: string; image: string; ports: string[]; risks: string[] }[]
   secrets: { name: string; generate: boolean; exists: boolean | null }[]; file: string
   takes_over?: AppTakeOver | null
+  /** the machine that is made with it, as it will be saved */
+  new_machine?: VM | null
 }
 /** Modules the machine has in its own list and a new app would take over. `confirm`: changes that need a yes, by `name`. */
 export type AppTakeOver = {

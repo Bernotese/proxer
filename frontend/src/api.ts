@@ -1,5 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
-import type { StepOutput, Documentation, NotesFolder, NotesFolderStatus, NotesFolderTest, RestorePreview, RestoreResult } from './types'
+import type { Draft, StepOutput, Documentation, NotesFolder, NotesFolderStatus, NotesFolderTest, RestorePreview, RestoreResult } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
@@ -7,7 +7,7 @@ import { noteSave } from './saveState'
 import { runTitle } from './runWords'
 import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateRun, UpdateStatus,
   ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
-  ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
+  ForeignGuests, ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, CheckRow, ScheduleRow, ServiceReport, SpaceReport, NeedsReport, MapReport, WhatRuns, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMDraft, VMOut, RenameResult,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
   Certificate, CertificateOut, NextAddress, Subnet, SubnetList, SubnetOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
@@ -72,7 +72,7 @@ export class ApiError extends Error {
 
 /** A POST that only calculates something. The exact routes: a machine may be called `preview`. */
 const DRY = /^\/api\/(preview|(images|cron|plan|apps|import\/vms|hosts\/[^/]+|integrations\/[^/]+\/proxy\/import)\/preview|apps\/offers)$/
-const isDry = (method: string, url: string) => method === 'POST' && DRY.test(url)
+const isDry = (method: string, url: string) => (method === 'POST' && DRY.test(url)) || url.startsWith('/api/drafts/')
 
 /** Starts that have no answer yet, by address and body. */
 const starting = new Map<string, Promise<Job>>()
@@ -298,6 +298,9 @@ export const api = {
   /** expected: the value on Proxmox the user saw (the item's `current`); 409 when Proxmox has another one by now */
   adopt: (vm: string, field: string, expected: unknown) => req<VMOut>('POST', '/api/drift/adopt', { vm, field, expected: expected ?? null }),
   planPreview: (vm: VM) => req<PlanPreview>('POST', '/api/plan/preview', vm),
+  /** what is on Proxmox and not in the workspace */
+  guests: () => req<ForeignGuests>('GET', '/api/guests'),
+  linkAppliance: (vmid: number, body: { name: string; address: string | null; web: string | null }) => req<{ vm: VM; tagged: boolean }>('POST', `/api/guests/${vmid}/appliance`, body),
   importCandidates: () => req<{ vms: ImportCandidate[] }>('GET', '/api/import/vms'),
   importPreview: (vmids: number[], names: Record<number, string> = {}) =>
     req<{ vms: ImportEntry[] }>('POST', '/api/import/vms/preview', { vmids, names }),
@@ -334,14 +337,20 @@ export const api = {
     req<{ hosts: ProxyImportEntry[] }>('POST', `/api/integrations/${encodeURIComponent(id)}/proxy/import/preview`, { host_ids }),
   apps: () => req<AppsReport>('GET', '/api/apps'),
   app: (id: string) => req<AppOut>('GET', `/api/apps/${encodeURIComponent(id)}`),
-  previewApp: (app: AppSpec) => req<AppPreview>('POST', '/api/apps/preview', app),
+  /** What a form of a new machine or app holds, kept while it is filled in; passwords are left out by the server. */
+  drafts: () => req<{ drafts: Draft[] }>('GET', '/api/drafts'),
+  draft: (id: string) => req<Draft>('GET', `/api/drafts/${encodeURIComponent(id)}`),
+  saveDraft: (id: string, kind: Draft['kind'], data: Record<string, unknown>) => req<Draft>('PUT', `/api/drafts/${encodeURIComponent(id)}`, { kind, data }),
+  deleteDraft: (id: string) => req<{ ok: boolean }>('DELETE', `/api/drafts/${encodeURIComponent(id)}`),
+  /** `new_machine`: one that is not there yet, made together with the app. */
+  previewApp: (app: AppSpec & { new_machine?: VM | null }) => req<AppPreview>('POST', '/api/apps/preview', app),
   /** Modules the app needs come from the hub. `takeOver`: a DNS record or proxy host that has the address already becomes Proxer's. */
   /** `modules`: a new app takes the modules in `takes_over` of its preview from the machine's list, `drop`: the values it does not keep. */
-  saveApp: (app: AppSpec, create: boolean, takeOver = false, modules: { drop: string[] } | null = null) =>
-    req<AppOut & { warnings: string[] }>(create ? 'POST' : 'PUT', create ? '/api/apps' : `/api/apps/${encodeURIComponent(app.id)}`, { app, install_modules: true, take_over: takeOver, ...(modules && { take_over_modules: true, drop_values: modules.drop }) }),
+  saveApp: (app: AppSpec, create: boolean, takeOver = false, modules: { drop: string[] } | null = null, newMachine: VM | null = null) =>
+    req<AppOut & { warnings: string[] }>(create ? 'POST' : 'PUT', create ? '/api/apps' : `/api/apps/${encodeURIComponent(app.id)}`, { app, install_modules: true, take_over: takeOver, ...(modules && { take_over_modules: true, drop_values: modules.drop }), ...(newMachine && { new_machine: newMachine }) }),
   /** Only the file goes: what the app set up keeps running. The run app-remove takes it off the machine. */
   forgetApp: (id: string) => req<{ ok: boolean; note: string }>('DELETE', `/api/apps/${encodeURIComponent(id)}`),
-  appOffers: (body: { set: string; version?: string; machine?: string; name?: string }) => req<AppOffers>('POST', '/api/apps/offers', body),
+  appOffers: (body: { set: string; version?: string; machine?: string; name?: string; new_machine?: VM }) => req<AppOffers>('POST', '/api/apps/offers', body),
   appSets: () => req<{ sets: AppSetOut[] }>('GET', '/api/app-sets'),
   appSet: (id: string, version = '') => req<AppSetDetail>('GET', `/api/app-sets/${encodeURIComponent(id)}${version ? `?version=${encodeURIComponent(version)}` : ''}`),
   /** One version leaves the workspace; refused while an app uses it. */

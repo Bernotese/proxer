@@ -31,8 +31,8 @@ class Info(NamedTuple):
 
 
 CHECKS: dict[str, Info] = {
-    "drift": Info("Drift", "Do Proxmox and the machines still match the workspace?", "#/drift", ("drift",), ("drift",),
-                  ("drift_interval_min", "minutes", 10080)),
+    "drift": Info("Drift", "Do Proxmox and the machines still match the workspace?", "#/rollout/~drift",
+                  ("drift",), ("drift",), ("drift_interval_min", "minutes", 10080)),
     "updates": Info("Updates and vulnerabilities", "Pending packages and container images on every running machine, "
                     "and known vulnerabilities", "#/updates", ("updates",), ("updates", "vulns"),
                     ("updates_interval_hours", "hours", 720)),

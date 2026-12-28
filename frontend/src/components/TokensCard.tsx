@@ -67,7 +67,7 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
       {scope !== 'read' && (
         <label className="check small" style={{ marginTop: 8 }}>
           <input type="checkbox" checked={asks} onChange={(e) => setAsks(e.target.checked)} />
-          <span>Deletions need approval <span className="muted">(they wait under <a href="#/deletions">Deletions</a> until a person approves them)</span></span>
+          <span>Deletions need approval <span className="muted">(they wait under <a href="#/rollout/~deletions">Rollout &gt; Deletions</a> until a person approves them)</span></span>
         </label>
       )}
     </Card>

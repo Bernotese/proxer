@@ -7,26 +7,24 @@ import type { ImageOut } from '../types'
 import { Icon } from './icons'
 import { Led } from './ui'
 
-const built = (images: ImageOut[] | undefined) => (images ? images.some((i) => i.versions.length > 0) : null)
 const any = (images: ImageOut[] | undefined) => (images ? images.length > 0 : null)
 
 /**
- * The buttons of an instance without machines. A machine needs a built image, so while there is none the way to
- * the images is the main button; with one, creating the machine is. `steps`: above them the way as a list that is
+ * The buttons of an instance without machines. A machine needs an image, so while there is none the way to
+ * the images is the main button; with one, creating the machine is (a rollout builds it when it has to). `steps`: above them the way as a list that is
  * ticked off, so the thread of the setup dialog is not lost with it.
  */
 export default function FirstSteps({ hardware = false, steps = false }: { hardware?: boolean; steps?: boolean }) {
   const { canWrite } = useRole()
-  const [image, setImage] = useState(() => built(seen<{ images: ImageOut[] }>('/api/images')?.images))
   const [added, setAdded] = useState(() => any(seen<{ images: ImageOut[] }>('/api/images')?.images))
-  useEffect(() => { api.images().then((r) => { setImage(built(r.images)); setAdded(any(r.images)) }).catch(() => {}) }, [])
-  const first = image === false
-  const create = canWrite && <button key="create" className={first ? undefined : 'primary'} title={first ? 'It needs a built image to pick' : undefined} onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>
-  const images = <button key="images" className={first ? 'primary' : undefined} onClick={() => go('/images')}>{first ? 'Build an image first' : 'Go to images'}</button>
+  useEffect(() => { api.images().then((r) => setAdded(any(r.images))).catch(() => {}) }, [])
+  const first = added === false
+  const create = canWrite && <button key="create" className={first ? undefined : 'primary'} title={first ? 'It needs an image to pick' : undefined} onClick={() => go('/vms/new')}><Icon name="plus" />Create a machine</button>
+  const images = <button key="images" className={first ? 'primary' : undefined} onClick={() => go('/images')}>{first ? 'Add an image first' : 'Go to images'}</button>
   const list: [boolean | null, string, string, string][] = [
     [added, 'Add an OS image', 'from the hub, on the page Images', '#/images'],
-    [image, 'Build it once', 'into a template on Proxmox', '#/images'],
     [false, 'Create the first machine', 'size it, pick the image and the modules to install', '#/vms/new'],
+    [false, 'Roll it out', 'builds the image, creates the machine and sets it up', '#/rollout'],
   ]
   const next = list.findIndex(([done]) => !done)
   return (

@@ -5,6 +5,7 @@ import { seen } from '../answers'
 import { api } from '../api'
 import { Icon } from '../components/icons'
 import { Badge, Card, Empty, ErrorBox, PageSkeleton, type Tone } from '../components/ui'
+import { RolloutViews } from '../components/Views'
 import type { Deletion } from '../types'
 
 const POLL_MS = 10000
@@ -59,6 +60,7 @@ export default function Deletions() {
           <h1>Deletions</h1>
           <p>What an API token wants to delete. Approving does it, once. <DocsLink to="deletions" /></p>
         </div>
+        <RolloutViews at="deletions" />
       </header>
       <ErrorBox error={error} />
       <div className="stack">

@@ -70,6 +70,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/machines/{name}/rename": ("machine", "Renamed machine"),
     "POST /api/machines/tags": ("machine", "Changed the tags of"),
     "POST /api/vms/{name}/manage": ("machine", "Took over machine"),
+    "POST /api/guests/{vmid}/appliance": ("machine", "Linked as an appliance:"),
     "POST /api/import/vms": ("machine", "Imported machines from Proxmox:"),
     "POST /api/drift/adopt": ("machine", "Adopted the value of Proxmox for"),
     "POST /api/hosts": ("machine", "Added physical host"),
@@ -168,6 +169,8 @@ NOT_RECORDED: dict[str, str] = {
         "POST /api/git-remote/test", "POST /api/documentation/folder/test",
         "POST /api/oidc/test", "POST /api/discord/test",
         "POST /api/notifications/test", "POST /api/restore-tests/{test_id}/look")},
+    **{r: "What a form holds and nobody saved yet" for r in (
+        "PUT /api/drafts/{draft_id}", "DELETE /api/drafts/{draft_id}")},
     "POST /api/mcp": "Each tool call is recorded as the REST request it makes",
     "POST /api/hooks/jobs/{job_id}": "The run it starts is recorded",
 }

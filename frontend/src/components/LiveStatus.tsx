@@ -46,7 +46,8 @@ const pct = (part: number, whole: number) => (whole ? Math.min(100, Math.round((
 export function liveState(st: VMStatus | undefined, vm: VM, report: StatusReport | null): { tone: Tone | 'none'; text: string; hint?: string } {
   if (!report) return { tone: 'none', text: 'checking…' }
   if (!report.ok) return { tone: 'none', text: report.configured ? 'status unavailable' : 'no token' }
-  if (!st || !st.found) return { tone: 'none', text: 'not created' }
+  if (!st) return { tone: 'none', text: 'checking…' }  // the answer is from before this machine was in Proxer
+  if (!st.found) return { tone: 'none', text: 'not created' }
   if (st.lock) return { tone: 'busy', text: `${st.lock}…` }
   const s = st.status ?? 'unknown'
   const tone: Tone = s === 'running' ? 'ok' : s === 'paused' ? 'warn' : s === 'stopped' ? 'off' : 'bad'
@@ -88,12 +89,13 @@ export function MiniUsage({ st, vm }: { st?: VMStatus; vm: boolean }) {
   )
 }
 
-/** Full live panel for the VM editor. `web`: where the image says its web interface is (http://{address}:8123); `proxmox`: the
+/** Full live panel for the VM editor. `web`: where the machine or its image says its web interface is (http://{address}:8123); `proxmox`: the
  *  address of Proxmox from the settings, for the links to its own pages. */
 export function LivePanel({ vm, report, web, address, proxmox }: { vm: VM; report: StatusReport | null; web?: string | null; address?: string | null; proxmox?: string }) {
   const st = report?.vms[vm.name]
   // the guest may have more addresses (bridges of its containers): only the one Proxer knows it by, or its only one
-  const at = st?.status === 'running' && (address && st.ipv4.includes(address) ? address : st.ipv4.length === 1 && st.ipv4[0])
+  const at = st?.status === 'running' && (address && (st.ipv4.includes(address) || st.ipv4.length === 0) ? address : st.ipv4.length === 1 && st.ipv4[0])
+  const link = web && (!web.includes('{address}') ? web : at && web.replace('{address}', at))
   const links = proxmoxLinks(proxmox, st, vm)
   return (
     <div className="live">
@@ -115,7 +117,7 @@ export function LivePanel({ vm, report, web, address, proxmox }: { vm: VM; repor
             <span><span className="muted">Node</span> {st.node}</span>
             <span><span className="muted">Uptime</span> {fmtUptime(st.uptime)}</span>
             <span><span className="muted">IP</span> {st.ipv4.length ? st.ipv4.join(', ') : st.status === 'running' ? (vm.type === 'container' ? 'no address yet' : 'no guest agent') : '–'}</span>
-            {web && at && <span><span className="muted">Web interface</span> <a className="text-link" href={web.replace('{address}', at)} target="_blank" rel="noreferrer">{web.replace('{address}', at)}</a></span>}
+            {link && <span><span className="muted">Web interface</span> <a className="text-link" href={link} target="_blank" rel="noreferrer">{link}</a></span>}
             {links && <span><span className="muted">In Proxmox</span> <a className="text-link" href={links.page} target="_blank" rel="noreferrer">Open</a>, <a className="text-link" href={links.console} target="_blank" rel="noreferrer">Console</a></span>}
             <span><span className="muted">Net</span> ↓{fmtBytes(st.netin)} ↑{fmtBytes(st.netout)}</span>
           </div>

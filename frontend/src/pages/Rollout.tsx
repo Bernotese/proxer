@@ -7,6 +7,7 @@ import FitWarnings from '../components/FitWarnings'
 import { Icon } from '../components/icons'
 import { show } from '../components/PlanTable'
 import { Badge, Card, ErrorBox, Led, ReadOnlyNote, type Tone } from '../components/ui'
+import { DeletionsWait, RolloutViews } from '../components/Views'
 import { machineHref } from '../machines'
 import { go, takeFlash } from '../router'
 import { plural } from '../hub'
@@ -31,7 +32,7 @@ const checksFor = (vm: string | undefined, machines: number | null): { action: J
   { action: 'check', title: `Software on ${vm ?? 'the machines'}`,
     text: 'Says what the modules would change. Proxmox is not compared.' },
   { action: 'drift', title: `Proxmox and software, ${driftReach(machines)}`,
-    text: 'The drift check. The result is on the page Drift.' },
+    text: 'The drift check. The result is under Drift.' },
 ]
 
 const STAGES: { id: RolloutStage; n: number; title: string; sub: string; icon: string }[] = [
@@ -267,6 +268,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
           <p className="muted">Brings what is saved onto Proxmox and into the machines. <DocsLink to="rollout" /></p>
         </div>
         <div className="row gap wrap">
+          <RolloutViews at="rollout" vm={vm} />
           <select className="ro-pick" aria-label="Rollout of" value={vm ?? ''} onChange={(e) => go(e.target.value ? `/rollout/${encodeURIComponent(e.target.value)}` : '/rollout')}>
             <option value="">All machines</option>
             {[...new Set([...(vm ? [vm] : []), ...(inventory ?? [])])].sort().map((n) => <option key={n} value={n}>{n}</option>)}
@@ -274,6 +276,7 @@ export default function RolloutPage({ vm }: { vm?: string }) {
           <button onClick={load} disabled={loading}><Icon name="loop" /> {loading ? 'Reading…' : 'Refresh'}</button>
         </div>
       </header>
+      {!vm && <DeletionsWait />}
       {data && !fresh && (
         <p className="warn" role="status">
           <Icon name="alert" size={14} />
@@ -484,8 +487,8 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
 function VerifyStage({ r, on }: { r: Rollout; on: boolean }) {
   const v = r.verify
   return (
-    <StageCard id="verify" n={4} title="Verify: does reality match the spec?" on={on} actions={<a href="#/drift" className="small">see the drift</a>}>
-      <p className="muted small">A drift check changes nothing. You decide about each difference on the page Drift.</p>
+    <StageCard id="verify" n={4} title="Verify: does reality match the spec?" on={on} actions={<a href="#/rollout/~drift" className="small">see the drift</a>}>
+      <p className="muted small">A drift check changes nothing. You decide about each difference under Drift.</p>
       {v.checked == null ? <p className="muted">Never checked yet.</p> : (
         <p><Led tone={v.error ? 'bad' : v.ok ? 'ok' : 'drift'} /> {v.error ? v.error : v.ok ? 'Everything matched the spec' : `${v.infra} on Proxmox and ${v.guest} on the guests differ`} <span className="muted small">({when(v.checked)})</span></p>
       )}

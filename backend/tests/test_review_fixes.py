@@ -6,7 +6,7 @@ from test_api import WEB, env, run  # noqa: F401 - pytest fixture
 
 from proxer.jobs import Job
 
-BROKEN = {"name": "broken01", "image": "debian-12"}  # an image without a template: its plan is an error
+BROKEN = {"name": "broken01", "vmid": 9000}  # the ID of a template: its plan is an error
 
 
 def test_deploy_configures_the_machines_its_proxmox_part_worked_for(env):  # noqa: F811

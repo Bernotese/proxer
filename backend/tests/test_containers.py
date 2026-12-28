@@ -199,7 +199,7 @@ def test_proxers_own_container_is_never_a_machine(pve, client):
     with pytest.raises(Exception, match="refusing to destroy"):
         VMApplier(client, Settings(), KEY, NullReporter(), None, None, ApplyOptions()).destroy(
             200, "pve", "proxer", container=True)
-    assert importer.candidates(client, [], {})[0]["importable"] is False
+    assert importer.candidates(client, Settings(), [], {})[0]["importable"] is False
     with pytest.raises(EngineError, match="does not manage itself"):
         importer.manage(client, ct("proxer", vmid=200, imported=True, image="unknown"), 200)
     assert writes(pve) == []
@@ -333,7 +333,7 @@ def test_import_and_hand_over(pve, client):
     pve.add_ct(120, "Pihole", tags="community-script", status="running", cores=2, memory=1024, unprivileged=0,
                features="nesting=1,keyctl=1", mp0="local-lvm:vm-120-disk-1,mp=/srv,size=4G",
                mp1="/tank/x,mp=/x", rootfs="local-lvm:vm-120-disk-0,size=6G")
-    assert importer.candidates(client, [], {})[0]["importable"]
+    assert importer.candidates(client, Settings(), [], {})[0]["importable"]
     [e] = importer.preview(client, Settings(), [], {}, set(), [120], {120: "pihole"})
     assert e["conflicts"] == [] and e["type"] == "lxc"
     notes = "\n".join(e["unmapped"])

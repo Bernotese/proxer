@@ -16,6 +16,8 @@ export interface MachineItem extends MachineFacts {
   report?: UpdateReport; st?: VMStatus; vm?: VMOut; host?: HostOut
   /** Its one state (src/states.ts), once it is known. */
   own?: MachineState
+  /** The link to its web interface, when the machine says where that is. */
+  web?: string
 }
 
 const gb = (mb: number) => (mb < 1024 ? `${mb} MB` : `${(mb / 1024).toFixed(mb % 1024 ? 1 : 0)} GB`)
@@ -32,11 +34,12 @@ export function vmItem(v: VMOut, live: StatusReport | null, report?: UpdateRepor
   const container = vm.type === 'container'
   const { tone, text, hint } = liveState(st, vm, live)
   const address = st?.ipv4[0] ?? v.address ?? ''
+  const web = vm.web && (!vm.web.includes('{address}') ? vm.web : address && vm.web.replace('{address}', address))
   return {
-    name: vm.name, kind: container ? 'container' : 'vm', href: machineHref(vm.name), description: vm.description, tags: vm.tags,
+    web: web || undefined, name: vm.name, kind: container ? 'container' : 'vm', href: machineHref(vm.name), description: vm.description, tags: vm.tags,
     ips: [...(st?.ipv4 ?? []), ...(v.address ? [v.address] : [])], vmid, state: tone, tone, text, hint, node: st?.node ?? vm.node ?? '',
     address, addressNote: vmid ? `${container ? 'CT' : 'VM'} ${vmid}` : container ? 'container, no ID' : 'no VM ID',
-    size: `${vm.cores} CPU, ${gb(vm.memory_mb)}`, sizeNote: `${vm.disk.size_gb} GB disk, ${vm.image}`,
+    size: `${vm.cores} CPU, ${gb(vm.memory_mb)}`, sizeNote: `${vm.disk.size_gb} GB disk${vm.imported ? '' : `, ${vm.image}`}`,
     ...modulesOf(vm.modules, v.modules_effective), drift: v.drift, updates: hasUpdates(report), report, st, vm: v, own, is: own?.state,
   }
 }

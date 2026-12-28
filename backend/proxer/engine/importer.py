@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import unquote
@@ -21,7 +22,18 @@ from . import EngineError
 from .containers import CONTAINER_TAG, VOLUME_SLOT
 from .containers import actual as container_state
 from .pveconf import COPY_TAG, nic_mac, parse_kv, size_gb, tags_of
-from .vms import DISK_KEYS, MANAGED_TAG, NIC_KEY, SOURCE_TAG, boot_disk, disk_storage, is_managed, row_managed
+from .vms import (
+    DISK_KEYS,
+    IMAGE_TAG,
+    MANAGED_TAG,
+    NIC_KEY,
+    SOURCE_TAG,
+    boot_disk,
+    disk_storage,
+    elsewhere,
+    is_managed,
+    row_managed,
+)
 
 log = logging.getLogger(__name__)
 
@@ -49,28 +61,73 @@ def _own_container(row: dict) -> str:
     return ""
 
 
-def candidates(client: ProxmoxClient, vms: list[VM], known_vmids: dict[str, int]) -> list[dict]:
+def _another_proxers(row: dict, s: Settings) -> str:
+    """Its tag would make this Proxer the one that manages it at once, without a hand-over."""
+    if row_managed(row) and elsewhere(row, s):
+        return f"another Proxer manages it: it has the tag '{MANAGED_TAG}' and is in the pool {row.get('pool')}"
+    return ""
+
+
+def candidates(client: ProxmoxClient, s: Settings, vms: list[VM], known_vmids: dict[str, int]) -> list[dict]:
     """Every VM and container Proxmox shows to Proxer's token (templates left out), and whether it is
     already in the spec (matched by VM ID) or can be imported."""
     owners = _owners(vms, known_vmids)
     out = []
     for r in sorted(_rows(client), key=lambda r: int(r.get("vmid") or 0)):
-        if r.get("template"):
+        tags = tags_of(r.get("tags"))
+        # right after a node started Proxmox does not say yet that something is a template; Proxer's own have a tag
+        if r.get("template") or IMAGE_TAG in tags:
             continue
         vmid = int(r["vmid"])
-        tags = tags_of(r.get("tags"))
         reason = ""
         if vmid in owners:
             reason = f"already in the spec as {owners[vmid]}"
-        elif reason := _own_container(r):
-            pass
+        else:
+            reason = _own_container(r) or _another_proxers(r, s)
         out.append({
             "vmid": vmid, "name": r.get("name") or "", "node": r.get("node"), "type": r.get("type"),
+            "suggested_name": suggest_name(str(r.get("name") or ""), vmid), "pool": r.get("pool") or None,
+            "uptime": int(r.get("uptime") or 0), "disk_gb": int(r.get("maxdisk") or 0) >> 30,
             "status": r.get("status"), "tags": tags, "tagged": row_managed(r),
             "cores": r.get("maxcpu"), "memory_mb": int(r.get("maxmem") or 0) >> 20,
             "managed_by": owners.get(vmid), "importable": not reason, "reason": reason,
         })
     return out
+
+
+READ_ROLE = "ProxerRead"
+
+
+def sees_all(client: ProxmoxClient) -> bool | None:
+    """Whether Proxmox shows Proxer's token every machine, or only those of its pool. None: it does not say."""
+    try:
+        perms = client.get("/access/permissions") or {}
+    except ProxmoxError as e:
+        log.debug("the rights of the token cannot be read: %s", e)
+        return None
+    return any("VM.Audit" in (perms.get(p) or {}) for p in ("/vms", "/"))
+
+
+def read_command(token: str | None) -> str:
+    """What root on the Proxmox host runs so that Proxer sees every machine: a role that can read their configuration
+    and state and do nothing else. What Proxer may change stays with its pool."""
+    user = (token or "proxer@pve!proxer").split("=", 1)[0]
+    # A privilege-separated token has what both its user and the token itself are granted.
+    who = [f"--users {shlex.quote(user.split('!')[0])}", *([f"--tokens {shlex.quote(user)}"] if "!" in user else [])]
+    # /pool: without it Proxmox hides whose pool a machine is in, and vms.elsewhere() could not tell
+    role = f"{READ_ROLE} --privs VM.Audit,Pool.Audit"
+    return "\n".join([f"pveum role add {role} 2>/dev/null || pveum role modify {role}",
+                      *(f"pveum acl modify {path} {w} --roles {READ_ROLE}" for path in ("/vms", "/pool") for w in who)])
+
+
+def as_appliance(vm: dict[str, Any], address: str | None, web: str | None, prefix: int) -> VM:
+    """The spec of an import as an appliance: Proxer never logs in to it. ``address``: what a person says it has;
+    of a VM that Proxer may only read, Proxmox does not tell. The network of a container is left as Proxmox has it."""
+    vm = {**vm, "appliance": True, "web": web, "ssh_keys": []}
+    if address and vm.get("type") != "container":
+        first, *rest = vm["networks"]
+        vm["networks"] = [{**first, "mode": "static", "address": f"{address}/{prefix}", "gateway": None}, *rest]
+    return VM(**vm)
 
 
 def suggest_name(name: str, vmid: int) -> str:
@@ -294,7 +351,7 @@ def preview(client: ProxmoxClient, s: Settings, vms: list[VM], known_vmids: dict
         if row is None:
             conflicts.append(f"VM {vmid} does not exist on Proxmox (or Proxer's API token may not see it)")
             continue
-        if own := _own_container(row):
+        if own := _own_container(row) or (vmid not in owners and _another_proxers(row, s)):
             conflicts.append(own)
             continue
         if row.get("template"):

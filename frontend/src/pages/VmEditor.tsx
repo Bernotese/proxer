@@ -24,15 +24,18 @@ import { LivePanel, useLiveStatus } from '../components/LiveStatus'
 import StateLine, { NextStep } from '../components/StateLine'
 import { machineState, useStates } from '../states'
 import GlideTabs from '../components/GlideTabs'
+import { DraftNote, discard, LeftOut } from '../components/Drafts'
 import { DataDisksEditor } from '../components/DiskLayout'
 import DocsLink from '../components/DocsLink'
 import SshKeysInput from '../components/SshKeysInput'
 import MachineOverview from '../components/MachineOverview'
 import { ServiceLogin, UsersEditor } from '../components/UsersEditor'
 import SubnetPick from '../components/SubnetPick'
+import WillCreate, { BUILT_FIRST, imageOf } from '../components/WillCreate'
 import { VolumesEditor } from '../components/VolumesEditor'
 import { describeDisk, describeVolume } from '../diskLayout'
-import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type ImageOut, type Module, type ModuleSelection, type Network, type NodesInfo, type PlanPreview, type Settings, type VM, type VMOut } from '../types'
+import { useDraft } from '../drafts'
+import { emptyVM, MAX_NICS, type Baseline, type ContainerTemplates, type Draft, type ImageOut, type Module, type ModuleSelection, type Network, type NodesInfo, type PlanPreview, type Settings, type VM, type VMOut } from '../types'
 import { emptyContainer, gb, isContainer, NAME_OK, isAppliance, nounOf, sizeOf, sizesFor, STEPS, stepsFor, withImage, type Step } from './machineSteps'
 
 /** The rule before a replace, in the words of Settings. */
@@ -57,10 +60,11 @@ async function copyOf(from: string): Promise<{ vm: VM; notes: string[] }> {
   return { vm: { ...emptyVM(), ...vm, networks }, notes }
 }
 
-/** `from`: a new machine that starts as a copy of this one. */
-export default function VmEditor({ name, from, addModule, modulesFirst }: { name?: string; from?: string; addModule?: string; modulesFirst?: boolean }) {
+/** `from`: a new machine that starts as a copy of this one; `draft`: one that was begun earlier. */
+export default function VmEditor({ name, from, draft: draftId, addModule, modulesFirst }: { name?: string; from?: string; draft?: string; addModule?: string; modulesFirst?: boolean }) {
   const isNew = !name
-  const [vm, setVm] = useState<VM | null>(isNew && !from ? emptyVM() : null)
+  const [vm, setVm] = useState<VM | null>(isNew && !from && !draftId ? emptyVM() : null)
+  const [opened, setOpened] = useState<Draft | null>(null)
   const [notes, setNotes] = useState<string[]>([])  // what the copy leaves out
   const [renaming, setRenaming] = useState(false)
   const [address, setAddress] = useState<string | null>(null)
@@ -101,7 +105,9 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
   const states = useStates(), own = name ? machineState(states, name) : undefined
   const { can, canWrite: allMachines, limited, admin, role } = useRole()
   const canWrite = can(name)
-  const leave = useDirtyGuard(dirty && canWrite)
+  const draft = useDraft('machine', isNew && canWrite ? vm : null, dirty, opened)
+  // what the server keeps is not lost
+  const leave = useDirtyGuard(dirty && canWrite && !(isNew && draft.state === 'saved'))
 
   const keepSizes = (v: VM) => {
     setSavedBoot(v.disk.size_gb)
@@ -114,7 +120,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
     const loaded = api.settings().then((st) => {
       setSettings(st)
       // a new machine starts with the SSH user, the default image and the default disk layout from Settings
-      if (!name && !from) setVm((v) => (v ? {
+      if (!name && !from && !draftId) setVm((v) => (v ? {
         ...v, image: v.image || st.default_image,
         disk: { ...v.disk, size_gb: st.default_layout?.root_gb ?? v.disk.size_gb }, disks: structuredClone(st.default_layout?.disks ?? []),
       } : v))
@@ -125,7 +131,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
       setImages(r.images)
       const st = await loaded
       // without a default image a new machine starts with one that exists: the first built one, else the first one
-      if (!name && !from && st) setVm((v) => {
+      if (!name && !from && !draftId && st) setVm((v) => {
         if (!v) return v
         const id = v.image || ((r.images.find((i) => i.versions.length > 0) ?? r.images[0])?.id ?? '')
         return r.images.find((i) => i.id === id)?.appliance ? withImage(v, id, r.images, st, true) : { ...v, image: id }
@@ -143,10 +149,11 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
       const image = st.default_image || ((all.find((i) => i.versions.length > 0) ?? all[0])?.id ?? '')
       setVm(withImage(c.vm, image, all, st, false))  // false: it keeps the size of the original
     }).catch(fail)
+    if (draftId) api.draft(draftId).then((d) => { setOpened(d); setVm({ ...emptyVM(), ...d.data }) }).catch(fail)
     api.nodes().then(setNodes).catch(() => {})
     api.baseline().then((r) => setBaseline(r.baseline)).catch(() => {})
     if (name) api.vm(name).then((r) => { setVm(r.vm); setAddress(r.address); keepSizes(r.vm); setSecretsSet(r.secrets_set); setEffective(r.modules_effective ?? []); setWarnings(r.module_warnings ?? []) }).catch(fail)
-  }, [name, from])
+  }, [name, from, draftId])
 
   // the images may arrive after the step was opened, and an appliance has no modules
   const step: Step | 'overview' = picked === 'modules' && vm && isAppliance(vm, images) ? 'network' : picked
@@ -275,7 +282,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
       setWarnings(r.module_warnings ?? [])
       if (edits.current === sent) { setVm(r.vm); setSaved(true); setDirty(false) }
       setTickedNote((n) => (n?.module ? null : n))
-      if (isNew) { leave(); go(then === 'rollout' ? `/rollout/${encodeURIComponent(r.vm.name)}` : `/vms/${r.vm.name}`) }
+      if (isNew) { void draft.drop(); leave(); go(then === 'rollout' ? `/rollout/${encodeURIComponent(r.vm.name)}` : `/vms/${r.vm.name}`) }
     } catch (e) { setError((e as Error).message); window.scrollTo({ top: 0 }) } finally { busy.current = false; setSaving(false) }
   }
   const remove = async () => {
@@ -333,7 +340,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
   const diskOf = (z: { disk_gb: number }) => (exists ? Math.max(savedBoot, z.disk_gb) : z.disk_gb)
   const size = customSize ? undefined : sizeOf(vm) ?? sizesFor(vm).find((z) => z.cores === vm.cores && z.memory_mb === vm.memory_mb && diskOf(z) === vm.disk.size_gb)
   const planErrors = impactState === 'known' ? (impact?.changes ?? []).filter((c) => c.kind === 'error') : []
-  const imageName = ct ? vm.image : images.find((i) => i.id === vm.image)?.name ?? settings.templates[vm.image]?.label ?? (vm.image || 'no image yet')
+  const { name: imageName, missing: notBuilt } = imageOf(vm, images, settings)
   const baselineOn = !appliance && !!baseline?.enabled && baseline.modules.length > 0 && vm.baseline !== false && !baseline.exclude.includes(vm.name)
   const moduleName = (m: ModuleSelection) => moduleLabel(moduleKey(m), catalog.find((x) => x.id === m.id)?.name)
   const changes = impact?.changes ?? []
@@ -355,6 +362,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
           <div className="title-row">
             <h1>{!isNew ? vm.name : from ? `Copy of ${from}` : 'New machine'}</h1>
             {own && <span className="page-facts" role="status"><StateLine s={own} /></span>}
+            {isNew && <DraftNote draft={draft} />}
             {isNew && <span className="page-facts">Step {at + 1} of {steps.length}: {steps[at][1]}</span>}
           </div>
         </div>
@@ -364,7 +372,8 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
           {!isNew && allMachines && <button title="A new machine with the same settings, without its data" onClick={() => go(`/vms/new/${encodeURIComponent(vm.name)}`)}>Duplicate</button>}
           {!isNew && allMachines && <button disabled={dirty} title={dirty ? 'Save or drop your changes first' : 'Another name, everywhere at once'} onClick={() => setRenaming(true)}>Rename…</button>}
           {can(name, 'delete') && !isNew && <button className="danger" title="Out of the spec. It stays on Proxmox until a rollout destroys it." onClick={remove}>Remove</button>}
-          {isNew && <button onClick={() => go('/machines')}>Cancel</button>}
+          {isNew && (draft.state === 'none' ? <button onClick={() => go('/machines')}>Cancel</button>
+            : <button onClick={async () => { if (await discard(vm.name)) { await draft.drop(); leave(); go('/machines') } }}>Discard draft</button>)}
           {!canWrite ? <ReadOnlyNote role={role} />
             : !isNew && (!overview || dirty) && <button className="primary" disabled={saving} title={`${MOD}+Enter`} onClick={() => save()}>{saving ? 'Saving…' : saved ? savedLabel(lastSave?.pending) : dirty ? 'Save & commit •' : 'Save & commit'}</button>}
           {saved && !saving && <SaveNote />}
@@ -372,6 +381,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
       </header>
       <EditorKeys onForward={forward} onBlueprint={review || overview ? undefined : () => setBlueprint((b) => !b)} />
       <ErrorBox error={error} />
+      {isNew && <LeftOut names={opened?.left_out ?? []} />}
       {tickedNote && (!tickedNote.module || vm.modules.some((m) => m.id === tickedNote.module)) && <p className="status-line" role="status"><Led tone="busy" />{tickedNote.text}</p>}
       {renaming && <RenameMachine name={vm.name} kind={ct ? 'container' : 'vm'} onClose={() => setRenaming(false)} />}
       {notes.length > 0 && <div className="stack-gap"><Card title="Before you save the copy"><ul className="plain-list">{notes.map((n) => <li key={n}>{n}</li>)}</ul></Card></div>}
@@ -418,7 +428,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
         </div>
       )}
       {!isNew && <div className="stack-gap"><Card className={live ? undefined : 'live-wait'}><LivePanel vm={vm} report={live} address={address} proxmox={settings.proxmox_endpoint}
-        web={vm.imported ? null : images.find((i) => i.id === vm.image)?.web} /></Card></div>}
+        web={vm.web ?? (vm.imported ? null : images.find((i) => i.id === vm.image)?.web)} /></Card></div>}
 
       {isNew ? (
         <ol className="steps" aria-label="Steps">
@@ -478,8 +488,8 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
                 </Field>
               ) : <Field label="Image" hint={vm.imported ? 'Not used: this VM was imported from Proxmox, not built from an image.' : exists
                 ? 'Another image replaces the VM: all data on its disks is lost.'
-                : noImage ? <>There is no image yet. Add and build one under <a href="#/images">Images</a> first.</>
-                  : 'An image has to be built once, under Images.'}>
+                : noImage ? <>There is no image yet. Add one under <a href="#/images">Images</a> first.</>
+                  : notBuilt ? BUILT_FIRST : undefined}>
                 <select value={vm.image} disabled={!!vm.imported} onChange={(e) => pickImage(e.target.value)}>
                   {images.map((i) => (
                     <option key={i.id} value={i.id}>{i.name}{i.versions.length ? ` (template #${i.versions[0].vmid})` : ' (not built yet)'}</option>
@@ -488,12 +498,18 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
                   {!images.some((i) => i.id === vm.image) && !(vm.image in settings.templates) && <option value={vm.image}>{vm.image ? `${vm.image} (unknown)` : '(no image yet)'}</option>}
                 </select>
               </Field>}
-              {!ct && vm.imported && (
+              {vm.imported && (
                 <label className="check"><input type="checkbox" checked={!!vm.appliance} onChange={(e) => set({ appliance: e.target.checked || null, ...(e.target.checked ? { modules: [] } : {}) })} />
                   <span>Appliance <span className="muted small">a finished system such as Home Assistant OS. Proxer never logs in to it: no modules, no updates</span></span></label>
               )}
               {appliance && !vm.imported && (
                 <p className="muted small" role="note"><strong>An appliance:</strong> no login, modules or updates from Proxer. You set it up in its own web interface. <DocsLink to="appliances" /></p>
+              )}
+
+              {(vm.imported || appliance || vm.web) && (
+                <Field label="Web interface" hint="Optional. The page of the machine links there; {address} stands for its IP address.">
+                  <input className="mono" value={vm.web ?? ''} placeholder="https://{address}:8443" onChange={(e) => set({ web: e.target.value || null })} />
+                </Field>
               )}
 
               <div className="field">
@@ -611,19 +627,21 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
           {review && (
             <div className="form">
               {!isNew && !dirty ? <SavedState name={vm.name} state={impactState === 'invalid' ? 'unknown' : impactState} impact={impact} /> : <>
+              {isNew && <div>
+                <h2>This will be created</h2>
+                <p className="muted small review-note">Nothing is created before you roll out.</p>
+                <WillCreate vm={vm} images={images} settings={settings} baseline={baseline} catalog={catalog} appliance={appliance} />
+              </div>}
               <div>
-                <h2>What happens on Proxmox</h2>
-                <p className="muted small review-note">
-                  {isNew ? 'Nothing changes on Proxmox until you roll out.'
-                    : 'The plan for the machine as edited here. Save before you roll out.'}
-                </p>
+                <h2>{isNew ? 'The plan from Proxmox' : 'What happens on Proxmox'}</h2>
+                {!isNew && <p className="muted small review-note">The plan for the machine as edited here. Save before you roll out.</p>}
                 {nameError && isNew ? <p className="warn-text">{nameError}</p>
                   : impactState === 'invalid' ? <p className="bad-text" role="alert">Fix this first, then the plan is read: {checked?.invalid}</p>
                   : impactState === 'unknown' ? <p className="warn-text">The plan could not be read from Proxmox: what happens there is unknown. {checkAgain}</p>
                     : impact && impactState === 'known' ? <PlanTable changes={changes} empty="Proxmox already matches this spec." />
                       : <p className="muted">Reading the plan from Proxmox…</p>}
               </div>
-              <div>
+              {!isNew && <div>
                 <h2>On the guest</h2>
                 <p className="review-mods">
                   {baselineOn && baseline!.modules.map((b) => <span key={`b-${moduleKey(b)}`} className="chip">{moduleName(b)} <span className="muted">baseline</span></span>)}
@@ -631,7 +649,7 @@ export default function VmEditor({ name, from, addModule, modulesFirst }: { name
                   {appliance && <span className="muted">Nothing: you set an appliance up in its own interface.</span>}
                   {!appliance && !baselineOn && vm.modules.length === 0 && <span className="muted">No modules: the machine is created and left as the {source} made it.</span>}
                 </p>
-              </div>
+              </div>}
               </>}
               {blueprintCard}
             </div>

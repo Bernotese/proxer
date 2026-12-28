@@ -41,7 +41,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          alone until it is in one of the tables there (a test lists those that do)
   proxer/pipelines.py    Runs a job definition (stages, steps, host scopes, params), trigger tokens, hook limiter
   proxer/certificates_api.py  Routes of the certificate definitions (/api/certificates)
-  proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview)
+  proxer/import_api.py   Routes of the Proxmox import (/api/import/..., /api/vms/{name}/manage, /api/plan/preview) and of the
+                         machines that are not Proxer's (/api/guests: listed to look at, linked as an appliance)
   proxer/image_api.py    Routes for newer image versions (/api/image-updates): where the workspace has the image, save it
   proxer/history_api.py  An older version of a file back as a save of today, one new commit (/api/history/{commit}/restore): only
                          machines, hosts, jobs and the baseline, nothing is removed, the history is never rewritten
@@ -115,6 +116,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/mcp.py          MCP server (POST /api/mcp): each tool is one in-process REST call. A new route needs a
                          tool there or an entry in NOT_TOOLS with the reason (a test checks it); mcp_guide.py:
                          the workflow texts of the `guide` tool, update them with a new feature
+  proxer/drafts.py       New machines and apps that were begun and not saved (/api/drafts), outside of git; passwords are taken out here,
+                         not in the browser. src/drafts.ts keeps a form while it is filled in
   proxer/deletions.py    Deletions of a token with `approve_deletes` wait for a person: what deletes, in tables. A new writing
                          route or action needs an entry there (a test checks it); deletions_api.py: its routes
                          (/api/deletions) and the hook in the login guard
@@ -191,7 +194,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/api.ts             Typed fetch wrapper for every endpoint (holds GETs while the session is expired);
                          src/types.ts mirrors the Pydantic models
   src/nav.ts             The areas of the side bar and their pages (tabs); components/Navigation.tsx draws them. A new page
-                         = a line there
+                         = a line there, an address that
+                         moves = a line in MOVED; components/Views.tsx: the switch between the sides of one page
   src/lazyPages.tsx      Every page is a file of its own, loaded when it is opened or when the browser is idle. A new page = a line there
   src/answers.ts         The last answers of the lists: `seen(url)` is what a page starts with, forgotten with every write
   src/motion.ts          The sliding marker of tabs and side bar, the fade of a new page
@@ -212,8 +216,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
-  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, Documentation, VmList (`#/machines`: VMs, containers and hosts), LabMap (`#/map`), WhatRuns, VmEditor, HostEditor (+ Host*), Rollout, Checks + Schedules,
-                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Deletions, Drift, Modules + ModuleEditor + Hub, Secrets,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, Documentation, VmList (`#/machines`: VMs, containers and hosts), LabMap + WhatRuns (`#/map`, `#/map/list`), VmEditor, HostEditor (+ Host*), Rollout + Drift + Deletions, Checks + Schedules,
+                         Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= External services) + PickService + IntegrationEditor, Variables, CodeBrowser,
                          HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login
   src/workspacePaths.ts  From a file of the workspace to the page that edits it (the links of History and Code)

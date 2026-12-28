@@ -1,3 +1,4 @@
+import { askedText } from '../deletions'
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
 import { appHref, appState, waitingVersion } from '../apps'
@@ -111,8 +112,8 @@ const ORDER: Record<AttentionTone, number> = { bad: 0, warn: 1, drift: 2 }
 export function attention(d: DashboardData, now: number): AttentionItem[] {
   const items: AttentionItem[] = []
   const { live } = d
-  const asked = (d.deletions ?? []).filter((x) => x.can_decide)
-  if (asked.length) items.push({ key: 'deletions', tone: 'warn', text: asked.length === 1 ? `Waits for you: ${asked[0].title}` : `${asked.length} deletions wait for your approval`, detail: asked.length === 1 ? `asked for by the token ${asked[0].token}` : names(asked.map((x) => x.title), 2), href: '#/deletions', action: 'Decide' })
+  const asked = askedText(d.deletions ?? [])
+  if (asked) items.push({ key: 'deletions', tone: 'warn', ...asked, href: '#/rollout/~deletions', action: 'Decide' })
   if (live && !live.ok) {
     items.push(live.configured
       ? { key: 'proxmox', tone: 'bad', text: 'Proxmox is unreachable', detail: live.error ?? undefined, href: '#/settings/proxmox', action: 'Check the connection' }
@@ -208,13 +209,13 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
   const nas = (d.nas ?? []).filter((n) => n.available)
   if (nas.length) items.push({ key: 'nas-update', tone: 'warn', text: `Update for ${names(nas.map((n) => n.name))}`, detail: names(nas.map((n) => n.available!)), href: '#/updates', action: 'See the update' })
   for (const s of d.schedules) {
-    if (s.enabled && s.error) items.push({ key: `schedule-${s.id}`, tone: 'warn', text: `Schedule ${s.name || s.id} cannot run`, detail: s.error, href: '#/schedules', action: 'See the schedules' })
+    if (s.enabled && s.error) items.push({ key: `schedule-${s.id}`, tone: 'warn', text: `Schedule ${s.name || s.id} cannot run`, detail: s.error, href: '#/checks/schedules', action: 'See the schedules' })
   }
   if (d.drift) {
-    if (!d.drift.ok && d.drift.checked) items.push({ key: 'drift-error', tone: 'warn', text: 'The last drift check failed', detail: d.drift.error ?? undefined, href: '#/drift', action: 'Compare' })
+    if (!d.drift.ok && d.drift.checked) items.push({ key: 'drift-error', tone: 'warn', text: 'The last drift check failed', detail: d.drift.error ?? undefined, href: '#/rollout/~drift', action: 'Compare' })
     const drifting = [...new Set(d.drift.items.map((i) => i.vm))]
     if (drifting.length) {
-      items.push({ key: 'drift', tone: 'drift', text: `${plural(d.drift.items.length, 'difference')} between spec and reality`, detail: names(drifting), href: '#/drift', action: 'Compare' })
+      items.push({ key: 'drift', tone: 'drift', text: `${plural(d.drift.items.length, 'difference')} between spec and reality`, detail: names(drifting), href: '#/rollout/~drift', action: 'Compare' })
     }
   }
   return items.sort((a, b) => ORDER[a.tone] - ORDER[b.tone])

@@ -342,7 +342,7 @@ def new_drift(known: set[str], report: dict, guests: bool, partial: bool) -> tup
 
 
 def drift_message(fresh: list[dict], total: int) -> Message:
-    """Links to the page Drift, for one machine to its part of it."""
+    """Links to the drift, for one machine to its part of it."""
     by_vm: dict[str, list[str]] = {}
     for i in fresh:
         what = f"{i.get('module')}: {i.get('step')}" if i.get("level") == "guest" else \
@@ -352,7 +352,7 @@ def drift_message(fresh: list[dict], total: int) -> Message:
     lines = [f"{vm}: {_names(dict.fromkeys(w), 6)}" for vm, w in sorted(by_vm.items())]
     lines = lines[:20] + ([f"+{len(lines) - 20} more machines"] if len(lines) > 20 else [])
     n = len(by_vm)
-    path = f"drift/{next(iter(by_vm))}" if n == 1 else "drift"
+    path = f"rollout/~drift/{next(iter(by_vm))}" if n == 1 else "rollout/~drift"
     return Message(f"New drift on {n} machine{'' if n == 1 else 's'}",
                    [*lines, f"{len(fresh)} new, {total} in all"], path, "warn",
                    data={"machines": sorted(by_vm), "new": len(fresh), "total": total})

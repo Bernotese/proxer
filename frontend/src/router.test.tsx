@@ -42,6 +42,18 @@ describe('useRoute', () => {
   })
 })
 
+describe('an address from before two pages became one', () => {
+  it('becomes the new one, on arrival and later, and "back" does not end up in between', async () => {
+    window.history.replaceState(null, '', '#/drift/web%2001')
+    await render(false)
+    expect([route, window.location.hash]).toEqual([['rollout', '~drift', 'web 01'], '#/rollout/~drift/web%2001'])
+    await visit('/what-runs')
+    expect([route, window.location.hash]).toEqual([['map', 'list'], '#/map/list'])
+    await visit('/deletions')
+    expect(route).toEqual(['rollout', '~deletions'])
+  })
+})
+
 describe('a page whose file is still on its way', () => {
   it('takes no edits meanwhile, and is guarded again when the user comes back to it', async () => {
     let open!: () => void

@@ -130,6 +130,7 @@ class VMPlan:
     config: dict = field(default_factory=dict)  # raw Proxmox config of an existing VM
     status: str | None = None
     resume: bool = False  # a create that was interrupted: the machine is there and only has to be finished
+    build: str = ""  # the image it is made from has no template yet: the run builds that first (Engine.apply)
 
     @property
     def new_cloudinit(self) -> bool:
@@ -405,6 +406,19 @@ def actual_state(config: dict, status: str | None, container: bool = False) -> d
 
 
 # --- finding VMs --------------------------------------------------------------------------
+def elsewhere(row: dict, s: Settings) -> bool:
+    """Whether a machine or template is in a pool of somebody else, for example of another Proxer on the cluster. Its
+    tags are then not a word to this one. Only told apart where Proxer has a pool of its own."""
+    own, pool = s.proxmox_pool, str(row.get("pool") or "")
+    return bool(own and pool and pool != own and not pool.startswith(f"{own}/"))
+
+
+def _ours(rows: list[dict], s: Settings, vms: list[VM], known_vmids: dict[str, int]) -> list[dict]:
+    """The rows a plan is about. What the spec names by its ID counts wherever it is."""
+    named = {i for vm in vms if (i := vm.vmid or known_vmids.get(vm.name))} | {t.vmid for t in s.templates.values()}
+    return [r for r in rows if r.get("vmid") in named or not elsewhere(r, s)]
+
+
 def find_row(vm: VM, rows: list[dict], known_vmid: int | None = None) -> dict | None:
     vmid = vm.vmid or known_vmid
     if vmid:
@@ -452,6 +466,13 @@ def image_templates(rows: list[dict], image_id: str) -> list[dict]:
                   reverse=True)
 
 
+def unsure_template(rows: list[dict], image_id: str) -> dict | None:
+    """A template of the image Proxmox says nothing about at the moment: right after a node started, or while it cannot
+    be reached, /cluster/resources has only its ID and its tags. It is there, so nothing is built in its place."""
+    return next((r for r in rows if r.get("status") == "unknown" and not r.get("template")
+                 and {IMAGE_TAG, image_tag(image_id)} <= set(tags_of(r.get("tags")))), None)
+
+
 def image_tag(image_id: str) -> str:
     return f"img-{image_id}"
 
@@ -469,6 +490,9 @@ def resolve_source(vm: VM, s: Settings, rows: list[dict]) -> tuple[int, str] | s
         if not row.get("template"):
             return f"VM {t.vmid} for '{vm.image}' exists but is not a template"
         return t.vmid, t.node or str(row.get("node"))
+    if r := unsure_template(rows, vm.image):
+        return (f"Proxmox does not know the state of template {r['vmid']} on {r.get('node')} right now: the node has "
+                f"just started or cannot be reached. Try again in a minute")
     return (f"no template for image '{vm.image}' yet: build it under Images "
             f"(or add a static template in Settings)")
 
@@ -476,13 +500,17 @@ def resolve_source(vm: VM, s: Settings, rows: list[dict]) -> tuple[int, str] | s
 # --- planning -------------------------------------------------------------------------------
 def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | None,
          known_vmids: dict[str, int] | None = None, broken: dict[str, str] | None = None,
-         files: list[str] | None = None, half_made: dict[str, dict] | None = None) -> Plan:
+         files: list[str] | None = None, half_made: dict[str, dict] | None = None,
+         images: Container[str] = (), noted: Container[int] = ()) -> Plan:
     """``files``: the spec file of each entry of ``vms`` (same order), for messages. A file's name and
     the name inside it are not tied to each other, so two files can describe the same machine.
-    ``half_made``: machines a run began to make and may not have finished (OpenChanges.half_made)."""
+    ``half_made``: machines a run began to make and may not have finished (OpenChanges.half_made). ``noted``: the VM
+    IDs Proxer remembers of its machines. With a pool of its own, only those and what is in the pool are taken for
+    machines that left the spec: the tag alone could be somebody else's."""
     known_vmids = known_vmids or {}
     files = files if files is not None else [f"vms/{vm.name}.yaml" for vm in vms]
     rows = [r for r in (client.get("/cluster/resources", type="vm") or []) if r.get("type") in ("qemu", "lxc")]
+    rows = _ours(rows, s, vms, known_vmids)
     qemu = [r for r in rows if r.get("type") == "qemu"]
     out = Plan()
     for path, reason in sorted((broken or {}).items()):
@@ -514,6 +542,10 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
                                         note="the imported VM no longer exists on Proxmox; remove the machine "
                                              "from the spec, or set an image and remove 'imported' to let "
                                              "Proxer build it"))
+            elif isinstance(src, str) and buildable(vm, s, images) and not unsure_template(qemu, vm.image):
+                p.build = vm.image
+                p.changes.append(Change(vm.name, "create", vmid=vm.vmid,
+                                        note=f"builds the image {vm.image} first, then clones it to {node}"))
             elif isinstance(src, str):
                 p.changes.append(Change(vm.name, "error", note=src))
             elif isinstance(src, ct.SystemTemplate):
@@ -571,7 +603,7 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
         if p.node != node:
             p.changes.append(Change(vm.name, "replace", "node", p.node, node, vmid=vmid, destructive=True,
                                     note=f"it runs on {p.node}, the spec says {node}. If Proxmox moved it, "
-                                         f"adopt the node (Drift page). Rolling this out builds the machine "
+                                         f"adopt the node (Rollout > Drift). Rolling this out builds the machine "
                                          f"again on {node}; data on its disk is lost",
                                     loses=lost_disks(p.config), backup=backup_of(client, s, p.node, vmid, vm)))
             continue
@@ -583,7 +615,9 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
             ch.backup = proof
         if replace:
             src = _source(client, vm, s, qemu, node)
-            if isinstance(src, str):
+            if isinstance(src, str) and buildable(vm, s, images):
+                p.build = vm.image
+            elif isinstance(src, str):
                 p.changes.append(Change(vm.name, "error", vmid=vmid, note=f"cannot replace: {src}"))
             p.changes.extend(replace)
             continue
@@ -600,7 +634,8 @@ def plan(client: ProxmoxClient, s: Settings, vms: list[VM], proxer_key: str | No
             c.machine = p.vm.type
     for r in rows:
         if row_managed(r) and int(r["vmid"]) not in COPY_IDS and IMAGE_TAG not in tags_of(r.get("tags")) \
-                and not r.get("template") and int(r["vmid"]) not in claimed:
+                and not r.get("template") and int(r["vmid"]) not in claimed \
+                and (not s.proxmox_pool or r.get("pool") or int(r["vmid"]) in noted):
             out.orphans.append(Change(str(r.get("name")), "destroy", vmid=int(r["vmid"]), destructive=True,
                                       current=r.get("node"), machine="container" if r.get("type") == "lxc" else "vm",
                                       note="tagged 'proxer' on Proxmox but no longer in the spec"))
@@ -630,6 +665,11 @@ def _source(client: ProxmoxClient, vm: VM, s: Settings, qemu: list[dict],
             node: str) -> tuple[int, str] | ct.SystemTemplate | str:
     """What the machine is built from, or why it cannot be."""
     return ct.resolve_template(client, vm.image, node) if vm.is_container else resolve_source(vm, s, qemu)
+
+
+def buildable(vm: VM, s: Settings, images: Container[str]) -> bool:
+    """Whether a run can make the missing template itself: the workspace says how (images/<id>.yaml)."""
+    return not vm.is_container and vm.image in images and vm.image not in s.templates
 
 
 def making_mark() -> str:
@@ -1025,6 +1065,8 @@ class VMApplier:
     def _one(self, vp: VMPlan) -> None:
         vm = vp.vm
         if not vp.exists:
+            if vp.build:  # the build before this has failed or was cancelled, and said why
+                raise EngineError(f"not created: the image {vp.build} is not built")
             self.create(vp)
             return
         replace = [c for c in vp.changes if c.kind == "replace"]

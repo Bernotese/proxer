@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -73,6 +74,7 @@ from .dns_api import register as register_dns
 from .doctor import run_checks
 from .documentation_api import Pages
 from .documentation_api import register as register_documentation
+from .drafts import register as register_drafts
 from .engine import EngineError, containers, restore
 from .engine import dns as dns_engine
 from .engine import nas as nas_engine
@@ -1541,16 +1543,21 @@ def _check_changes(request: Request, old: Machine | None, new: Machine) -> None:
         raise HTTPException(403, f"{', '.join(fields)}: only somebody with access to every machine changes this")
 
 
+def _check_new_vm(vm: VM, request: Request) -> None:
+    """A machine that is not there yet as a save would check it; it gets its address. Hold ipam.lock to save it."""
+    if store.name_taken(vm.name):
+        raise HTTPException(409, f"a machine named {vm.name} already exists")
+    ipam.fill(vm)
+    _validate_vm(vm.name, vm)
+    _check_secret_rights(request, _selection_secrets(vm.modules))
+
+
 @app.post("/api/vms", status_code=201)
 def create_vm(vm: VM, request: Request) -> VMOut:
     """Create a new VM spec; 409 when one with this name exists (PUT would replace it)."""
     auditlog.note(vm.name)
-    if store.name_taken(vm.name):
-        raise HTTPException(409, f"a machine named {vm.name} already exists")
     with ipam.lock:  # from picking a free address until it is saved
-        ipam.fill(vm)
-        _validate_vm(vm.name, vm)
-        _check_secret_rights(request, _selection_secrets(vm.modules))
+        _check_new_vm(vm, request)
         with _commit(request, f"proxer: add vm {vm.name}"), _approvals(request, vm.name, vm.modules):
             store.save_vm(vm, actor=_actor(request))
     return _vm_out(store.try_vm(vm.name))  # type: ignore[arg-type]
@@ -1777,7 +1784,9 @@ def _may_preview(request: Request, vm: VM) -> None:
 
 register_import(app, store=store, engine=engine, proxer_key=proxer_public_key, commit=_commit, actor=_actor,
                 clear_status=status.clear, may_preview=_may_preview,
-                warnings=lambda request, p: capacity.check(p, names=_sees(request)))
+                warnings=lambda request, p: capacity.check(p, names=_sees(request)), token=status.token,
+                prefix_of=lambda ip: next((s.network.prefixlen for s in store.list_subnets()
+                                           if ipaddress.IPv4Address(ip) in s.network), 24))
 
 
 def _validate_host(request: Request, host: Host, old: Host | None) -> None:
@@ -1797,6 +1806,7 @@ put_host = register_hosts(
 renamer = register_machines(app, store=store, engine=engine, runner=runner, access=access, commit=_commit,
                             actor=_actor)
 runner.blocked = renamer.blocked
+register_drafts(app, store=store, actor=_actor)
 renamer.notes = notes_folder
 register_oidc(app, oidc=oidc, auth=auth, set_session=_set_session, actor=_actor, audit=vault.audit,
               off=AUTH_DISABLED)
@@ -3647,7 +3657,8 @@ register_hub(app, hub=hub, author=_commit_author, approvals=_approvals)
 put_app, describe_app = register_apps(app, store=store, engine=engine, hub=hub, runs=runner.all, commit=_commit,
                                       actor=_actor, author=_commit_author, machines=_machines,
                                       approvals=_approvals, check_rights=_check_secret_rights,
-                                      secret_names=_selection_secrets, principal=_principal)
+                                      secret_names=_selection_secrets, principal=_principal,
+                                      new_machine=_check_new_vm, addresses=ipam.lock)
 register_images(app, store=store, lock=ipam.lock, machines=_machines, put_vm=put_vm, put_host=put_host,
                 put_jobdef=put_jobdef,
                 put_app=lambda spec, request: put_app(spec.id, AppIn(app=spec), request))

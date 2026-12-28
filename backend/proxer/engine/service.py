@@ -71,6 +71,7 @@ from .vms import (
     plan,
     row_managed,
     ssh_keys_for,
+    unconfirmed_replaces,
 )
 from .vulns import Osv, finding_key, new_findings
 from .vulns import scan as vuln_scan
@@ -115,6 +116,7 @@ class Engine:
         self.health_sleep: Callable[[float], None] = time.sleep  # the pause of a staged update's health check
         # The callbacks above read and write state of their own, and machines and runs can go side by side
         self._telling = threading.Lock()
+        self._building = threading.Lock()  # one missing image at a time (_build_missing)
 
     # --- plumbing -------------------------------------------------------------
     def at_once(self) -> int:
@@ -202,7 +204,8 @@ class Engine:
             s = self.store.load_settings()
             p = plan(c, s, [vm for _, vm in specs], self.proxer_key(),
                      self.known_vmids(), broken=self.store.broken_vms(), files=[f for f, _ in specs],
-                     half_made=self.open.half_made())
+                     half_made=self.open.half_made(), images={i.id for i in self.store.list_images()},
+                     noted=self.open.vmids())
             self.open.planned(p, s)
             return p
         finally:
@@ -217,6 +220,8 @@ class Engine:
             self.tag_half_made(c, r)
             p = self.plan(c)
             self._report_plan(r, p, opts.only)
+            if self._build_missing(r, p, opts):
+                p = self.plan(c)
             created: list[str] = []
 
             def on_vmid(name: str, vmid: int) -> None:
@@ -241,8 +246,8 @@ class Engine:
                 self.store.record_address(name, vmid, ips)
                 vm = self.store.try_vm(name) if name in created else None
                 img = self.store.get_image(vm.image) if vm and not vm.imported else None
-                if img and img.web:
-                    r.log(f"✔ {name}: web interface {img.web.replace('{address}', ips[0])} (the first start may take "
+                if vm and (web := vm.web or (img.web if img else None)):
+                    r.log(f"✔ {name}: web interface {web.replace('{address}', ips[0])} (the first start may take "
                           f"some minutes)")
 
             def on_login(vm: VM, host: str) -> None:
@@ -284,6 +289,32 @@ class Engine:
             return ok
         finally:
             c.close()
+
+    def _build_missing(self, r: Reporter, p: Plan, opts: ApplyOptions) -> bool:
+        """Build the images the machines of this run are made from and that have no template yet. True: something
+        was built, so the plan has to be made again. A build that fails costs only the machines that need it."""
+        if unconfirmed_replaces(p, opts):
+            return False  # the run changes nothing, and says so
+        built = False
+        due = [vp for vp in p.vms if vp.build and (opts.only is None or vp.vm.name in opts.only)
+               and (not vp.exists or opts.allow_replace) and not any(ch.kind == "error" for ch in vp.changes)]
+        for image in dict.fromkeys(vp.build for vp in due):
+            # Another rollout may be building the same one right now: wait for it, then use what it made.
+            while not self._building.acquire(timeout=1):
+                if cancelled(r):
+                    return built
+            try:
+                if cancelled(r):
+                    return built
+                if not self.image_versions().get(image):
+                    r.log(f"… {image}: not built yet, building it first. This takes some minutes")
+                    self.build_image(r, image)
+                built = True
+            except (EngineError, ProxmoxError) as e:
+                r.log(f"✘ {image}: {e}")
+            finally:
+                self._building.release()
+        return built
 
     def tag_half_made(self, c: ProxmoxClient, r: Reporter) -> None:
         """Machines an interrupted run made and that no spec stands for any more get Proxer's tag: from then on they
@@ -791,6 +822,11 @@ class Engine:
         or of an image) starts with a backup of its machines."""
         app, found = self._app(app_id)
         _within_limit(r, app)
+        made = self._make_machines(r, app)
+        if made is None:
+            r.log(f"✘ app '{app_id}' is not set up: its machine is not there")
+            return False
+        app, found = self._app(app_id)  # an address its machine has only now can be in the inputs
         running = self.store.app_running(app_id)
         update = appupdate.compare(running, app, found)
         if update and update.jumps and not (running or {}).get("removed"):
@@ -828,8 +864,39 @@ class Engine:
                   + ("; versions of its own are under `images` in its file, take the new ones out there"
                      if app.images else ""))
         ok = ok and Publisher(self, r, _actor(r)).up(app) and self._ask_address(r, app, found.last)
+        if ok and not made:
+            r.log(f"! {app.machine}: not everything of its own software is set up, see above")
+            ok = False
         r.log(f"✔ app '{app_id}' runs on {app.machine}" if ok else
               f"! app '{app_id}' is not completely set up on {app.machine}; the run can be repeated")
+        return ok
+
+    def _make_machines(self, r: Reporter, app: App) -> bool | None:
+        """Make the machines of an app that are in the spec and not on Proxmox yet, with their baseline and their own
+        modules. None: one is not there. False: they are, but some of their own software did not work out."""
+        outputs = self.store.load_outputs()
+        maybe = {n for n in app.machines if n not in outputs and isinstance(vm := self.store.get_machine(n), VM)
+                 and not vm.imported}
+        if not maybe:
+            return True
+        c = self._client_or_none()
+        if c is None:
+            return True  # no Proxmox: the run says itself what it cannot reach
+        try:
+            missing = {vp.vm.name for vp in self.plan(c).vms if vp.vm.name in maybe and not vp.exists}
+        finally:
+            c.close()
+        if not missing:
+            return True
+        r.log(f"… {', '.join(sorted(missing))}: not on Proxmox yet, made first")
+        if not self.apply(r, ApplyOptions(only=missing)) or cancelled(r):
+            return None
+        ok = True
+        for name in sorted(missing):
+            vm = self.store.get_machine(name)
+            assert vm is not None
+            mine = {i for i, _, origin in self.store.selections(vm) if origin != f"app:{app.id}"}
+            ok = self._app_run(r, name, mine) and ok
         return ok
 
     def _app_run(self, r: Reporter, name: str, only: set[str], remove: bool = False) -> bool:
@@ -1767,7 +1834,7 @@ class Engine:
         c = self.client()
         try:
             b = ImageBuilder(c, self.store.load_settings(), _Quiet())
-            rows = b.rows()
+            rows = b.own_rows()
             return {img.id: b.versions(img.id, rows) for img in self.store.list_images()}
         finally:
             c.close()

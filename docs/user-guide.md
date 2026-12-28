@@ -170,6 +170,7 @@ form starts with:
 | Access token (private repository) | the one the checkout was cloned with | `PROXER_REPO_TOKEN` |
 | Backups | encrypted | `PROXER_BACKUP_ENCRYPT=yes\|no` |
 | Restore tests | the bridge `vmbrtest`, which leads nowhere, and a card on it for the container | `PROXER_RESTORE_NET=yes\|no` |
+| Other machines (Proxer may read all VMs and containers) | yes | `PROXER_READ_ALL=yes\|no` |
 
 Only as environment variables: `PROXER_TLS=no` (plain HTTP on `PROXER_PORT`), `PROXER_STORAGE_ID`
 and `PROXER_STORAGE_PATH` (the shared storage, default `proxer` at `/var/lib/proxer-storage`),
@@ -210,8 +211,11 @@ On the **host**:
   `VM.Allocate`, `VM.Clone`, `VM.Config.*`, `VM.PowerMgmt`, `VM.Audit`, `VM.GuestAgent.Audit`
   (on PVE 8: `VM.Monitor`), `Datastore.AllocateSpace`, `Datastore.Audit`, `SDN.Use`,
   `Sys.Audit` and `Pool.Audit`. There is no `Sys.Modify`, no console and no guest-agent exec:
-  Proxer cannot see or change VMs outside its pool. A VM disk on a storage added later needs the
+  Proxer cannot change VMs outside its pool. A VM disk on a storage added later needs the
   role on `/storage/<id>` as well (re-run `proxer.sh --fix-permissions <CTID>`).
+- A second role `ProxerRead` that only reads (`VM.Audit`, `Pool.Audit`), granted on `/vms` and `/pool`, so that the page Machines can show
+  [what else is on Proxmox](#machines-that-are-not-in-proxer). Say no in the form (`PROXER_READ_ALL=no`) and Proxer
+  sees its own pool only.
 - The cluster CA, copied to `/etc/proxer/pve-ca.pem`, so the container verifies the Proxmox
   certificate. The token is bound to the host's endpoint (`PROXMOX_VE_ENDPOINT`).
 
@@ -260,7 +264,7 @@ finished system such as Home Assistant OS) is not offered as the image new machi
 default image in the settings.
 
 Until the first machine exists, the overview keeps the way as a list that is ticked off: **Add an OS image**,
-**Build it once**, **Create the first machine**, with the next step as a link. The page of an image build that
+**Create the first machine**, **Roll it out**, with the next step as a link. The page of an image build that
 succeeded also leads on to the new machine.
 
 <picture>
@@ -826,7 +830,9 @@ the CPU type `host`, for the app *AI host*), and `home-assistant-os`, which is a
 
 ### Build an image
 
-**Images > Build now** (or `proxer image build ubuntu-24.04` in the container). The run:
+A rollout that creates a machine from an image that is not built yet builds it first; when that fails, the machine is not
+created and the run says why. **Images > Build now** (or `proxer image build ubuntu-24.04` in the container) does it
+beforehand, or again. The run:
 
 1. reads the checksum from the image's `SHA256SUMS` or `SHA512SUMS` file,
 2. downloads the image into `proxer:import/` and verifies it (skipped if the same file is already
@@ -912,8 +918,8 @@ What is different from other machines:
 - USB sticks (Zigbee, Z-Wave) are passed through in Proxmox itself (VM > Hardware > Add > USB Device). Proxer keeps
   what you add there.
 
-A Home Assistant VM that is there already can be [imported](#import-vms-that-already-exist-on-proxmox). Tick **Appliance** on
-its page, then Proxer does not try to log in to it.
+A Home Assistant VM, or any other system that is there already, can be
+[linked as an appliance](#link-one-as-an-appliance).
 
 ### Images from the hub
 
@@ -966,6 +972,52 @@ container there is also **Duplicate…** and [**Remove…**](#delete-a-machine),
 **Open in Proxmox** and **Console** lead to the page and the console of the machine in the web interface of Proxmox, in
 a new tab. The page of the machine has the same links under *On Proxmox*. They use the address of the
 [Proxmox connection](#proxmox-connection), so your browser has to reach it, and Proxmox asks for its own login.
+
+#### Machines that are not in Proxer
+
+**Not in Proxer**, at the end of the list, shows the other VMs and containers on Proxmox: name, state, ID, node and size.
+They are there to look at. Proxer has no code that changes, starts, stops, backs up or deletes one of them; the only
+entry that is always there is **Open in Proxmox**. From the three dots you can also
+
+- [**Link as an appliance…**](#link-one-as-an-appliance): Proxer knows it and leaves it alone.
+- [**Import…**](#import-vms-that-already-exist-on-proxmox): it becomes a machine Proxer can set up, after a hand-over.
+
+The search and the switch between VMs and containers count for them too, the other filters do not. An account that is
+limited to machine groups does not see them.
+
+**Left on Proxmox** lists machines that were removed from Proxer and still exist there. Only the
+[rollout](#rollout-plan-apply-configure-deploy) removes them, after a question.
+
+An older installation sees its own pool only. The list then says so, and shows an admin the command that changes it. Run
+it as root on the Proxmox host:
+
+```bash
+pveum role add ProxerRead --privs VM.Audit,Pool.Audit 2>/dev/null || pveum role modify ProxerRead --privs VM.Audit,Pool.Audit
+pveum acl modify /vms --users proxer@pve --roles ProxerRead
+pveum acl modify /vms --tokens 'proxer@pve!proxer' --roles ProxerRead
+pveum acl modify /pool --users proxer@pve --roles ProxerRead
+pveum acl modify /pool --tokens 'proxer@pve!proxer' --roles ProxerRead
+```
+
+`PROXER_READ_ALL=yes bash proxer.sh --fix-permissions <CTID>` does the same. The role lets Proxer read the
+configuration and the state of a VM and which pool it is in, nothing else. To take it back: `pveum role delete ProxerRead`.
+
+#### Link one as an appliance
+
+For a system you set up in its own interface, such as a NAS, a router or a Home Assistant that was there before Proxer.
+Operators and admins find it under **Not in Proxer**. The dialog asks for:
+
+| Field | What it is for |
+| --- | --- |
+| Name in Proxer | how jobs, records and the map call it |
+| IP address | for a VM: Proxer cannot ask it before the hand-over. Of a container Proxmox tells the address |
+| Web interface | a link on the list and on its page; `{address}` stands for its IP address |
+| Check that it answers | asks the web interface every few minutes, under [External services](#17-external-services-dns-records-for-your-machines) |
+| DNS record, Proxy host | written into the jobs *DNS records* and *Proxy hosts*, made with their next run |
+
+This writes `vms/<name>.yaml` and changes nothing on Proxmox. Proxer never logs in to the machine: no modules, updates or
+scans. Until an admin [hands it over](#import-vms-that-already-exist-on-proxmox), Proxer does not start, stop, back up
+or change it either. Backups by Proxer need the hand-over, and for it the machine has to be in Proxer's pool.
 
 #### Find machines
 
@@ -1023,6 +1075,16 @@ blueprint together with the plan: what a rollout would do on Proxmox. For a new 
 **Save & commit**. A field the API refuses (an address without its prefix, for example) is named in
 the preview and on top of the page; nothing is saved until it is fixed. A size card never shrinks the
 disk of a machine that exists: it says "keeps its N GB disk" and changes cores and memory only.
+
+The last step begins with **This will be created**: the image when it has to be built first, the machine with its size and
+disks, the network, the users and what the baseline and the modules bring. An image that is not built yet stops nothing:
+the form says so at the field, and the rollout [builds it first](#build-an-image).
+
+**Drafts.** What you type is kept as a draft on the server a moment later, so you can leave the page, reload it or go on in another
+browser. The list of machines has unfinished ones under **Drafts**; **Discard draft** throws one away, and saving the machine ends it. A new app
+([Apps](#apps-finished-applications)) has the same. A draft is no part of the workspace: it is not in git, no rollout
+sees it, and nothing exists of it on Proxmox. **Passwords are not kept**: the form names the ones to type again.
+References to the secret store stay. Every account that may write sees the drafts of the others; an account limited to some machines has none.
 
 ### The page of a machine
 
@@ -1339,7 +1401,7 @@ The page itself is the plan: it is read-only until you click the run button. Whi
 not reachable or the plan has an error, the run button of the actions that touch Proxmox
 (deploy, apply) is disabled and the page says why; **Software only** and the checks still work. The run's own
 page shows the same stage line and lights each stage as the run gets there. **Check drift** is also a
-button on the page Drift. The API behind the page is `GET /api/rollout[?vm=NAME]`.
+button under **Drift**, the second side of this page. The API behind the page is `GET /api/rollout[?vm=NAME]`.
 
 #### Does it fit?
 
@@ -1373,7 +1435,7 @@ Destructive changes need an explicit tick on the rollout page:
 |---|---|---|
 | `destroy` | A VM that is tagged `proxer` on Proxmox but is no longer in the spec | **Allow destroying `<names>`**: the tick names the VMs (with their VM IDs) it covers, then a second confirmation that lists each VM, every disk that is deleted with it and its newest backup, and has the name typed (as for a replace; a missing backup does not stop a destroy). This only works with an apply for *all* VMs, not for one. |
 | `replace` | The spec names another **image**, another **storage** for the disk, or another **node** than the VM has. An existing VM cannot change these in place: it is destroyed and built again. **All data on its disks is lost.** | **Allow replacing `<names>`**, then a second confirmation that lists each VM, the reason and every disk that is deleted with it; the name of the machine (or "2 machines") has to be typed before it goes on. The run is bound to exactly that: when the plan it makes at its start replaces anything else, it fails before it changes anything |
-| `error` | E.g. the disk would shrink, there is no template for the image, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
+| `error` | E.g. the disk would shrink, the image is in neither the workspace nor the static templates, or the VM ID belongs to a VM without the `proxer` tag | Fix the spec |
 | `unmanaged` | An [imported](#import-vms-that-already-exist-on-proxmox) VM that does not carry the `proxer` tag yet. Not an error: runs skip it. | Nothing, or hand it over on its machine page |
 
 **What a replace does, step by step.** (1) Before anything is touched, Proxer checks that the new
@@ -1493,8 +1555,7 @@ What to expect:
 another tool, into the spec:
 
 1. **Pick.** The list shows every VM Proxmox shows to Proxer's API token (templates left out).
-   An installed Proxer only sees the pool `proxer`: first add the VM there under
-   Datacenter > Pools > proxer > Members, which changes nothing on the VM. VMs that are already in
+   When one is missing, Proxer sees [its own pool only](#machines-that-are-not-in-proxer). VMs that are already in
    the spec, matched by VM ID, are marked and cannot be picked; neither can Proxer's own container.
 2. **Review.** For each VM the preview shows what would be written: VM ID, name, node, cores,
    memory, boot disk (size and storage), every network card (bridge, VLAN, MAC, address), user,
@@ -1512,7 +1573,8 @@ engine only touches VMs that carry the `proxer` tag. An imported VM without it s
 `unmanaged` ("not managed: tag missing") in the plan; apply, deploy, configure, updates, power
 and destroy leave it alone and do not fail because of it. To hand it over, an **admin** opens the
 machine and chooses **Let Proxer manage this VM…** (operators can import, but not widen what
-Proxer may change or destroy). That adds the `proxer` tag on Proxmox (one more
+Proxer may change or destroy). The machine has to be in Proxer's pool for that: add it in Proxmox under
+Datacenter > Pools > proxer > Members, which changes nothing on it. The hand-over adds the `proxer` tag on Proxmox (one more
 confirmation, nothing else changes); a container gets `proxer-ct` as well. From then on the plan compares the VM with its spec and an
 apply changes it like any other machine: typically it adds Proxer's SSH key to the cloud-init
 keys and removes tags the spec does not list. Review the plan first. The key reaches the guest at
@@ -1532,7 +1594,7 @@ the plan lists it as `destroy` like any other VM that left the spec.
 
 ### What runs where
 
-**Overview > What runs where** shows every machine with all that Proxer puts on it or points at it, and where each part is
+**Overview > Map > What runs where** (`#/map/list`) shows every machine with all that Proxer puts on it or points at it, and where each part is
 written down, so you know which job to open when you want to change it:
 
 | Part | What is listed | Where it can come from |
@@ -1554,6 +1616,8 @@ stands below. The same list is `GET /api/what-runs` (`?machine=` for one of them
 `GET /api/backups`.
 
 ### What depends on a machine, module or job
+
+The page of a module names the machines it is on right under its title.
 
 The pages of a machine, a module and a job have a card **References** with two linked lists. **Used by**:
 which jobs reach a machine (by name, by tag or because they run on every machine), which DNS and proxy
@@ -1631,7 +1695,7 @@ listed as skipped with the reason. The result is kept in `.proxer/updates.json` 
 
 This starts an `upgrade` run, which checks the machine again at the end. To update on a
 schedule, create a job with an `upgrade` step and a cron schedule (see
-[section 9](#9-jobs-pipelines-runs-and-history)); the Schedules page only lists schedules. An
+[section 9](#9-jobs-pipelines-runs-and-history)); **Checks > Schedules** only lists schedules. An
 automatic update check runs every 6 hours on a new installation (an instance that exists keeps
 what it had, which is off unless it was switched on; the Updates page says so). Change it under **Activity > [Checks](#10-checks-and-schedules)**
 (see [below](#known-vulnerabilities)) or schedule a job with an `updates` step.
@@ -2409,7 +2473,9 @@ archive** takes one from a file. The form asks for
 
 - the **machine**. The one that fits best is at the top, with what speaks against the others. **Look at the machines**
   reads over SSH what is there: free space and memory, Docker, database servers, mounted disks and shares. It changes
-  nothing and only runs when you press it. If nothing fits, the form says which size a new machine should have.
+  nothing and only runs when you press it. **A new machine** at the end of the list makes one
+  for the app: name, image, size and address, the rest as in Settings. Both are saved in one commit, and **Create and
+  install** makes the machine, sets up its baseline and then installs the app, in one run.
 - the **settings** of the app, for example where the data lives: a folder next to the app, a mounted share, or a folder
   you name.
 - the **database**, when the app needs one: in a container of the app, on a server that is there, or on a new one. The
@@ -2417,7 +2483,7 @@ archive** takes one from a file. The form asks for
 - the **address**. Type the DNS name, and Proxer suggests the DNS connection, the proxy and a certificate that fit it.
   Without a name the app is reached at the address and port of its machine.
 
-*What will happen* next to it follows every change: errors, what is set up where, the containers with their ports, and
+*What will happen* (*This will be created* with a new machine) next to it follows every change: errors, what is set up where, the containers with their ports, and
 what the DNS and proxy connections have for the name already. If something else has the address, you decide whether
 Proxer may take it over.
 
@@ -2548,7 +2614,7 @@ A drift check compares two things:
   a real check (plain commands without `creates`/`unless`/`onlyif`, and restarts) are left out.
 
 It runs every 15 minutes (change it under Activity > Checks) and on **Check drift**. Results appear in
-the page **Machines > Drift** and as a badge on each machine, which leads to its differences (`#/drift/<name>`).
+**Machines > Rollout > Drift** and as a badge on each machine, which leads to its differences (`#/rollout/~drift/<name>`).
 
 For each item you can:
 
@@ -3026,7 +3092,7 @@ uses it. It only reads.
 
 ### Schedules
 
-The **Schedules** page is the timetable of all runs that start by themselves, jobs and image rebuilds
+**Activity > Checks > Schedules** (`#/checks/schedules`) is the timetable of all runs that start by themselves, jobs and image rebuilds
 included. It lists every cron trigger, next run first, with its last run and result (and, for a run that failed to start or was missed, the reason). The page is a read-only list;
 schedules are edited where they belong:
 
@@ -3212,9 +3278,9 @@ Logging out ends the session on the server too: a copied session cookie stops wo
 A token can have the property **Deletions need approval**. It then creates and changes on its own, but what deletes is
 kept until a person approves it. That is meant for AI agents.
 
-**Where you decide:** **Activity > Deletions** (`#/deletions`). **Approve and delete** asks once more with the list of what goes. The tab is there from the first request on; before
-that the search and the link on the token card lead to the page. A waiting request is also shown under *What needs you* on the
-overview, and a [notification channel](#notifications) can tell you (*Deletion waits for approval*). The page
+**Where you decide:** **Machines > Rollout > Deletions** (`#/rollout/~deletions`). **Approve and delete** asks once more with the list of what goes. The switch to it is there from the first request on; before
+that the search and the link on the token card lead to it. A waiting request is also shown on the pages Machines and Rollout, under
+*What needs you* on the overview, and a [notification channel](#notifications) can tell you (*Deletion waits for approval*). The page
 shows what goes, which disks or data are lost, which token asked and when the request ends.
 
 - **Approve and delete** sends exactly the stored request, once, with the rights of its token.
@@ -3250,7 +3316,7 @@ Such a token cannot change accounts, tokens, machine groups or the login provide
 itself a token without the property.
 
 **For scripts:** the answer is `202` with `status: waiting_for_approval`, an `id` and the `page`: a link when
-**Settings > This Proxer > Public URL** is set, otherwise just *Activity > Deletions*. Nothing has been deleted then.
+**Settings > This Proxer > Public URL** is set, otherwise just *Machines > Rollout > Deletions*. Nothing has been deleted then.
 `GET /api/deletions/{id}` has the decision: `waiting`, `running`, `done` (with the `run` it started), `failed`, `rejected`,
 `expired` or `changed`. An apply that has nothing to delete answers `409`: send it with `delete: false`, or without
 `allow_destroy` and `allow_replace`. At most 20 requests of a token wait at a time.
@@ -3284,7 +3350,7 @@ route of the API that is not on the short list below.
 | Machines | `get_what_runs`, `get_map`, `get_documentation`, `get_documentation_folder`, `test_documentation_folder`, `set_documentation_folder`, `write_documentation`, `choose_documentation_version`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `get_login_script`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
-| Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm` |
+| Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm`, `list_foreign_guests`, `link_appliance` |
 | Modules and baseline | `list_modules`, `get_module`, `list_step_types`, `validate_module`, `save_module`, `delete_module`, `get_baseline`, `save_baseline`, `get_variables`, `get_usage` |
 | Apps | `list_apps`, `get_app`, `get_survey`, `make_survey`, `app_offers`, `preview_app`, `save_app`, `forget_app`, `list_app_sets`, `get_app_set`, `check_app_set`, `save_app_set`, `delete_app_set`, `list_running_apps`, `draft_app_set`, `share_app_set`, `submit_app_set` |
 | Hub | `hub_search`, `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
@@ -3364,7 +3430,10 @@ The tools of the last row need an `admin` token, and so do `manage_imported_vm`,
 | `GET /api/secrets`, `POST /api/secrets` | Secret store: metadata of every entry; create one (`{"name": "db/main", "kind": "password", "generate": true}`) |
 | `POST /api/secrets/{name}/reveal` | The value (needs read access to the entry's environment; every reveal is audited) |
 | `GET /api/drift`, `POST /api/drift/adopt` | Drift report; adopt one field: `{"vm": …, "field": …, "expected": <the item's current>}`. 409 with `current` when Proxmox has another value by now |
+| `GET /api/drafts`, `GET/PUT/DELETE /api/drafts/{id}` | [Drafts](#create-a-machine) of new machines and apps: `{"kind": "machine", "data": {…}}`; `left_out` names the passwords that were not kept |
 | `POST /api/plan/preview` | The Proxmox plan for one VM spec as given (unsaved): `changes`, `replace`, `unmanaged`, `warnings` ([what does not fit](#does-it-fit)) |
+| `GET /api/guests` | VMs and containers on Proxmox that are not in Proxer, to look at; `sees_all` = whether Proxmox shows Proxer all of them, `command` = what gives it that right |
+| `POST /api/guests/{vmid}/appliance` | Link one of them as an appliance: `{"name": "nas", "address": "192.0.2.20", "web": "https://{address}"}`. Needs write access. Nothing on Proxmox changes |
 | `GET /api/import/vms`, `POST /api/import/vms/preview`, `POST /api/import/vms` | Import existing Proxmox VMs: list, preview (`{"vmids": [101], "names": {"101": "web"}}`), write the spec files (`"confirm": true`). Needs write access. Nothing on Proxmox changes |
 | `POST /api/vms/{name}/manage` | Hand an imported VM over: adds the `proxer` tag on Proxmox (`{"vmid": 101, "confirm": true}`); admins only |
 | `GET /api/updates`, `GET /api/vms/{name}/updates` | Last update check (apt packages, reboot, docker stacks and images) |
@@ -3868,7 +3937,7 @@ Proxer is built for a trusted home network. Know these points:
 - **TLS to Proxmox** is verified against the pinned CA (`/etc/proxer/pve-ca.pem`). The doctor
   warns when verification is off, and the token only ever goes to the endpoint it is bound to.
 - **The Proxmox token is limited to the pool.** The `Proxer` role is granted on the pool, the
-  storages, the node (audit only) and the bridges; it cannot see or change other VMs, and it
+  storages, the node (audit only) and the bridges; other VMs it can read at most (`ProxerRead`), never change, and it
   cannot run commands in guests. Anyone who controls the container still controls Proxer's VMs.
   Keep the container updated and keep shell access to yourself.
 - **The service is sandboxed by systemd** (read-only system, private `/tmp`, no capability but
@@ -3970,7 +4039,7 @@ written. The log of a single run (what a job did on which machine) is on the run
 | 403 from Proxmox | The token lacks a privilege, or the VM, template or storage is outside the pool and paths the role is granted on. Run `bash proxer.sh --fix-permissions <CTID>` on the host, or check the `Proxer` role and ACLs under Datacenter > Permissions. |
 | "not the one the API token is bound to" | The endpoint in Settings differs from `PROXMOX_VE_ENDPOINT` in `secrets.env`. Run `proxer trust --endpoint URL` in the container. |
 | "certificate verify failed" | The Proxmox certificate does not match the pinned CA. Run `proxer trust` (or copy `/etc/pve/pve-root-ca.pem` to `/etc/proxer/pve-ca.pem`). |
-| Plan error: "no template for image … yet" | Build the image under Images first, or add a static template. |
+| Plan error: "no template for image …" | Proxer has no image and no static template of that id. Pick another image, or add it under Images. An image that is only not built yet is built by the rollout. |
 | Plan error: "VM … exists but is not managed by Proxer" | The VM ID in the spec belongs to a VM without the `proxer` tag. Pick another ID, or add the tag in Proxmox. |
 | Plan error: "disks can only grow" | Set the disk size back, or recreate the VM. |
 | Module `disks`: "disk … not found on the machine" | The disk is in the layout but not attached yet: run **apply** first (a full rollout does both in order). |

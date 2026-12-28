@@ -6,6 +6,7 @@ import GoodToKnow from '../components/GoodToKnow'
 import { show } from '../components/PlanTable'
 import RunButtons from '../components/RunButtons'
 import { Badge, Card, ErrorBox, Led } from '../components/ui'
+import { RolloutViews } from '../components/Views'
 import { hrefOf } from '../machines'
 import { useRole } from '../me'
 import { go } from '../router'
@@ -54,7 +55,7 @@ export default function DriftPage({ only }: { only?: string }) {
           <h1>Drift</h1>
           <p>Where the machines differ from what is saved. <DocsLink to="drift" /></p>
         </div>
-        <RunButtons />
+        <div className="row gap wrap"><RolloutViews at="drift" vm={only} /><RunButtons /></div>
       </header>
       <ErrorBox error={error ?? (!drift || drift.ok ? null : drift.error ?? 'Drift check failed')} />
       <GoodToKnow ids={['drift']} />
@@ -64,7 +65,7 @@ export default function DriftPage({ only }: { only?: string }) {
           {drift.checked ? `Checked ${when(drift.checked)}` : 'Not checked yet'}{drift.items.length > 0 && `, ${drift.items.length} ${drift.items.length === 1 ? 'difference' : 'differences'} on ${count}`}
         </p>
       )}
-      {only && <p className="muted">Only <strong>{only}</strong> is shown. <a href="#/drift">Show all machines</a></p>}
+      {only && <p className="muted">Only <strong>{only}</strong> is shown. <a href="#/rollout/~drift">Show all machines</a></p>}
       {drift && (
         <Card>
           {items.length === 0

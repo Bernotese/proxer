@@ -9,8 +9,9 @@
 #
 # Least privilege: the token (privilege separated) gets the role "Proxer" only on the pool
 # "proxer" (every VM and template Proxer creates goes there), the VM storages, the Proxer storage,
-# the node (Sys.Audit) and the local SDN zone (bridges). Not on /, so it cannot see or touch other
-# VMs, and it has no Sys.Modify and no guest-agent exec.
+# the node (Sys.Audit) and the local SDN zone (bridges). Not on /, so it cannot touch other VMs, and
+# it has no Sys.Modify and no guest-agent exec. A second role, "ProxerRead" on /vms and /pool, can only read
+# what other VMs are and whose pool they are in (VM.Audit, Pool.Audit), so that Proxer lists them; PROXER_READ_ALL=no leaves it out.
 #
 # Options:
 #   -y, --yes                use the defaults (or PROXER_* variables) without asking (unattended)
@@ -35,6 +36,8 @@
 # PROXER_BACKUP_ENCRYPT    yes (default): backups are encrypted, the passphrase is shown once at the end
 # PROXER_RESTORE_NET       yes (default): also make the network of the restore tests, a bridge vmbrtest without
 #                          a port and without an address, and a card on it for the container
+# PROXER_READ_ALL          yes (default): Proxer sees every VM and container of the cluster and lists those that are
+#                          not its own, read only. With --fix-permissions only when it is given as yes
 # PROXER_VERIFY            how what is downloaded is checked before it runs, against the manifest
 #                          (SHA256SUMS) of its release and the manifest's signature: auto (default;
 #                          a release from before releases were signed passes with a warning),
@@ -52,6 +55,8 @@ PROXER_REF="${PROXER_REF:-}"
 PROXER_BACKUP_ENCRYPT="${PROXER_BACKUP_ENCRYPT:-yes}"
 PROXER_VERIFY="${PROXER_VERIFY:-auto}"
 PROXER_RESTORE_NET="${PROXER_RESTORE_NET:-yes}"
+READ_ALL_GIVEN="${PROXER_READ_ALL:-}"
+PROXER_READ_ALL="${PROXER_READ_ALL:-yes}"
 PROXER_RELEASE_URL="${PROXER_RELEASE_URL:-}"
 # Where the in-container installer is downloaded from when this script does not run from a
 # checkout; set_raw fills in the default once the version is known.
@@ -81,6 +86,7 @@ SNAPSHOT_KEEP=2
 TOKEN_USER="proxer@pve"
 TOKEN_NAME="proxer"
 ROLE="Proxer"
+READ_ROLE="ProxerRead"  # the same name as in proxer/engine/importer.py, a test compares them
 POOL="${PROXER_POOL:-proxer}"
 # What Proxer's engine needs: clone, configure and power VMs in its pool, read guest-agent IPs
 # (VM.GuestAgent.Audit on PVE 9, VM.Monitor on PVE 8, which has nothing narrower), allocate disks
@@ -161,6 +167,7 @@ checkout this script runs from) PROXER_REPO_TOKEN (access token for a private re
 PROXER_VERSION (latest (default) or a release such as 0.10.0) PROXER_REF (development: a
 branch instead of a release) PROXER_BACKUP_ENCRYPT (yes/no: encrypted backups, default yes)
 PROXER_RESTORE_NET (yes/no: the bridge vmbrtest for restore tests, which leads nowhere, default yes)
+PROXER_READ_ALL (yes/no: Proxer lists the VMs and containers that are not its own, read only, default yes)
 PROXER_VERIFY (auto/require/no: the check of what is downloaded against the manifest of its release)
 PROXER_SNAPSHOT (yes/no: snapshot of the container before an update, default yes). For an update,
 PROXER_CTID names the container and PROXER_VERSION the release (default: the latest).
@@ -601,7 +608,7 @@ settings_form() {
     "Template storage" "Bridge" "VLAN tag" "IPv4 address" "Gateway" "HTTPS port" "HTTP port"
     "VM pool" "VM storage" "API token")
   [[ -n "$PROXER_SOURCE" ]] || order+=("Version" "Repository" "Access token")
-  order+=("Backups" "Restore tests" "Install")
+  order+=("Backups" "Restore tests" "Other machines" "Install")
   local sel="Install" problem items opts key i rows height text
   while true; do
     problem="$(check_settings)" || true
@@ -629,6 +636,7 @@ settings_form() {
         "Access token") items+=("$key" "$(if [[ -n "$REPO_CRED" ]]; then echo "set"; else echo "none (public repository)"; fi)") ;;
         "Backups") items+=("$key" "$(if [[ "$PROXER_BACKUP_ENCRYPT" == yes ]]; then echo "encrypted"; else echo "not encrypted"; fi)") ;;
         "Restore tests") items+=("$key" "$(if [[ "$PROXER_RESTORE_NET" == yes ]]; then echo "add the bridge vmbrtest for them"; else echo "no network for them"; fi)") ;;
+        "Other machines") items+=("$key" "$(if [[ "$PROXER_READ_ALL" == yes ]]; then echo "listed, read only"; else echo "not visible to Proxer"; fi)") ;;
         "Install") items+=("$key" "create the container with these settings") ;;
       esac
     done
@@ -691,6 +699,7 @@ settings_form() {
         ;;
       "Access token") edit_token ;;
       "Backups") yesno PROXER_BACKUP_ENCRYPT "$sel" "Encrypt the daily backups?\n\nThe passphrase is created in the container and shown once at the end. Without it a backup cannot be restored." ;;
+      "Other machines") yesno PROXER_READ_ALL "$sel" "May Proxer see the VMs and containers that are not its own?\n\nIt lists them and can link to them. The role $READ_ROLE only reads their configuration and state: Proxer cannot change, start or delete them." ;;
       "Restore tests") yesno PROXER_RESTORE_NET "$sel" "Prepare this host for restore tests?\n\nA test starts a copy of a machine from its backup, on a network of its own. This adds the bridge vmbrtest to /etc/network/interfaces, without a port and without an address, and a second network card on it for the container. Tests only run when you start or schedule them." ;;
       "Install")
         if problem="$(check_settings)"; then
@@ -760,6 +769,7 @@ VM defaults:    node $NODE, storage ${VM_STORAGE:-?}, bridge $BRIDGE
 Source:         ${PROXER_SOURCE:-$REPO_URL ($(source_label)$([[ -z "$REPO_CRED" ]] || echo ", with access token"))}
 Backups:        $(if [[ "$PROXER_BACKUP_ENCRYPT" == yes ]]; then echo encrypted; else echo "not encrypted"; fi)
 Restore tests:  $(if [[ "$PROXER_RESTORE_NET" == yes ]]; then echo "bridge vmbrtest, which leads nowhere"; else echo "no network for them"; fi)
+Other machines: $(if [[ "$PROXER_READ_ALL" == yes ]]; then echo "listed, read only (role $READ_ROLE)"; else echo "not visible to Proxer"; fi)
 EOF
 }
 
@@ -1092,6 +1102,27 @@ setup_access() {
   msg_ok "Role $ROLE ($(wc -w <<<"${privs[*]}") privileges) on $(acl_paths | sort -u | paste -sd' ')"
 }
 
+# Lets Proxer see the VMs and containers that are not its own: their configuration and state, nothing else.
+# What it may change stays with the pool.
+setup_read_all() {
+  [[ "$PROXER_READ_ALL" == yes ]] || return 0
+  local path
+  if pveum role list --output-format json | jq -e --arg r "$READ_ROLE" '.[] | select(.roleid==$r)' >/dev/null; then
+    pveum role modify "$READ_ROLE" --privs VM.Audit,Pool.Audit
+  else
+    pveum role add "$READ_ROLE" --privs VM.Audit,Pool.Audit
+  fi
+  # /pool: without it Proxmox hides whose pool a machine is in. The role on Proxer's own pool stays as it is.
+  for path in /vms /pool; do
+    if ! { pveum acl modify "$path" --users "$TOKEN_USER" --roles "$READ_ROLE" &&
+      pveum acl modify "$path" --tokens "$TOKEN_USER!$TOKEN_NAME" --roles "$READ_ROLE"; }; then
+      msg_warn "Could not grant $READ_ROLE on $path: Proxer may not list machines that are not its own"
+      return 0
+    fi
+  done
+  msg_ok "Proxer can read every VM and container (role $READ_ROLE on /vms and /pool), and change only those in pool $POOL"
+}
+
 # A privilege-separated token only has what is granted to the token itself (and the user).
 grant_token() {
   local path
@@ -1131,6 +1162,7 @@ create_token() {
   secret="$(pveum user token add "$TOKEN_USER" "$TOKEN_NAME" --privsep 1 --comment "Proxer LXC $CTID" --output-format json | jq -r .value)"
   [[ -n "$secret" && "$secret" != null ]] || die "Could not read the new token secret."
   grant_token
+  setup_read_all
   (
     umask 077
     printf '# Proxmox API token for Proxer, created by the Proxer installer. It is only sent to the endpoint below.\nPROXMOX_VE_API_TOKEN=%s!%s=%s\nPROXMOX_VE_ENDPOINT=%s\n' \
@@ -1159,6 +1191,7 @@ fix_permissions() {
   if token_exists; then
     pveum user token modify "$TOKEN_USER" "$TOKEN_NAME" --privsep 1
     grant_token
+    [[ -z "$READ_ALL_GIVEN" ]] || setup_read_all
     msg_ok "Token $TOKEN_USER!$TOKEN_NAME is privilege separated, granted on the same paths"
   else
     msg_warn "No token $TOKEN_USER!$TOKEN_NAME; grant $ROLE to your own token on: $(acl_paths | sort -u | paste -sd' ')"

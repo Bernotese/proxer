@@ -127,19 +127,8 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     return () => { stop = true; window.clearTimeout(timer) }
   }, [])
   useEffect(() => { api.settings().then((s) => setNode(s.default_node ?? '')).catch(() => {}) }, [])
-  // the tab Deletions is for those whose tokens ask before they delete: without a request, ever, it is not shown
-  const [deletions, setDeletions] = useState(false)
-  const onDeletions = route[0] === 'deletions'
-  useEffect(() => {
-    if (!me || me.machines) return
-    let stop = false
-    const ask = () => { api.deletions().then((d) => { if (!stop) setDeletions(d.length > 0) }).catch(() => {}) }
-    ask()
-    const timer = window.setInterval(ask, 60_000)
-    return () => { stop = true; window.clearInterval(timer) }
-  }, [me, onDeletions])
   const access = useMemo(() => ({ admin: !!me?.admin, limited: !!me?.machines }), [me])
-  const nav = useMemo(() => navFor({ ...access, deletions: deletions || onDeletions }), [access, deletions, onDeletions])
+  const nav = useMemo(() => navFor(access), [access])
   // keyboard: Ctrl/Cmd+K and "/" search, D the overview, digits jump to the areas, "," settings, T theme, ? the overview
   const keys = useRef({ toggleTheme, nav })
   useEffect(() => { keys.current = { toggleTheme, nav } })
@@ -178,18 +167,20 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     : route[0] === 'settings' && route[1] === 'update' ? ['proxer-update'] : route  // its address before it was a page of its own
   let page
   switch (at[0]) {
-    case 'vms': page = <P.VmEditor key={route[1] === 'new' ? `new/${route[2] ?? ''}` : route[1]} name={route[1] === 'new' ? undefined : route[1]} from={route[1] === 'new' ? route[2] : undefined}
+    case 'vms':
+      if (route[1] === 'draft') { page = <P.VmEditor key={`draft/${route[2]}`} draft={route[2]} />; break }
+      page = <P.VmEditor key={route[1] === 'new' ? `new/${route[2] ?? ''}` : route[1]} name={route[1] === 'new' ? undefined : route[1]} from={route[1] === 'new' ? route[2] : undefined}
       addModule={route[1] !== 'new' && route[2] === 'add-module' ? route[3] : undefined} modulesFirst={route[1] !== 'new' && route[2] === 'modules'} />; break
     case 'hosts':
       page = route[1] ? <P.HostEditor key={route[1]} name={route[1] === 'new' ? undefined : route[1]} addModule={route[1] !== 'new' && route[2] === 'add-module' ? route[3] : undefined} modulesFirst={route[1] !== 'new' && route[2] === 'modules'} /> : <P.VmList key="hosts" kind="host" />
       break
     case 'apps':
       if (!route[1]) page = <P.Apps />
+      else if (route[1] === 'draft') page = <P.AppForm key={`draft-${route[2]}`} draft={route[2]} />
       else if (route[1] === 'new') page = route[2] ? <P.AppForm key={`new-${route[2]}`} set={route[2]} /> : <P.PickSet />
       else page = route[2] === 'edit' ? <P.AppForm key={`edit-${route[1]}`} id={route[1]} version={route[3]} /> : <P.AppPage key={route[1]} id={route[1]} />
       break
-    case 'map': page = <P.LabMap />; break
-    case 'what-runs': page = <P.WhatRuns />; break
+    case 'map': page = route[1] === 'list' ? <P.WhatRuns /> : <P.LabMap />; break
     case 'documentation': page = <P.Documentation at={route.slice(1).join('/')} />; break
     case 'requirements': page = <P.Requirements />; break
     case 'code': page = <P.CodeBrowser initial={route.slice(1).join('/')} />; break
@@ -201,17 +192,15 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       if (route[1] === 'new') page = <P.IntegrationEditor key={`new/${route[2] ?? ''}`} type={route[2]} />
       else page = route[1] ? <P.IntegrationEditor key={`id/${route[1]}`} id={route[1]} /> : <P.Integrations />
       break
-    case 'import': page = <P.ImportVms />; break
-    case 'rollout': page = <P.RolloutPage key={route[1] ?? ''} vm={route[1]} />; break
+    case 'import': page = <P.ImportVms key={route[1] ?? ''} pick={Number(route[1]) || undefined} />; break
+    case 'rollout': page = route[1] === '~drift' ? <P.DriftPage only={route[2]} /> : route[1] === '~deletions' ? <P.Deletions /> : <P.RolloutPage key={route[1] ?? ''} vm={route[1]} />; break
     case 'modules':
       if (route[1] === 'new') page = <P.ModuleEditor key={`new-${route[2] ?? ''}`} from={route[2]} />
       else if (route[2] === 'edit') page = <P.ModuleEditor key={`edit-${route[1]}`} id={route[1]} />
       else page = <P.Modules key={route[1] ?? ''} selected={route[1]} />
       break
     case 'runs': page = <P.Runs state={route[1]} />; break
-    case 'drift': page = <P.DriftPage only={route[1]} />; break
-    case 'checks': page = <P.Checks />; break
-    case 'schedules': page = <P.Schedules />; break
+    case 'checks': page = route[1] === 'schedules' ? <P.Schedules /> : <P.Checks />; break
     case 'certificates': page = <P.Certificates key={route[1] ?? ''} route={route.slice(1)} />; break
     case 'dns': page = <P.Dns only={route[1]} />; break
     case 'proxy': page = <P.Proxy only={route[1]} />; break
@@ -222,7 +211,6 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     case 'history': page = route[1] === 'file' && route[2]
       ? <P.History key={`file/${route.slice(2).join('/')}`} side="changes" file={route.slice(2).join('/')} />
       : <P.History key="all" side="changes" open={route[1]} />; break
-    case 'deletions': page = <P.Deletions />; break
     case 'audit': page = <P.History side="audit" />; break
     case 'logs': page = <P.Logs />; break
     case 'users': page = <P.Users section={route[1]} minPassword={minPassword} />; break

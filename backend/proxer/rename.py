@@ -402,10 +402,10 @@ class Renamer:
             return [own(x) for x in v] if isinstance(v, list) else v
 
         for f in ("outputs.json", "updates.json", "vulns.json", "hosts.json", "analysis.json", "survey.json",
-                  "drift.json", "integrations.json"):
+                  "drift.json", "integrations.json", "drafts.json"):
             data = store._json(f, {})
             after = own(data)
-            if isinstance(after, dict) and old in after and f not in ("drift.json", "integrations.json"):
+            if isinstance(after, dict) and old in after and f not in ("drift.json", "integrations.json", "drafts.json"):
                 after[new] = after.pop(old)
             if after != data:
                 store._save_json(f, after)

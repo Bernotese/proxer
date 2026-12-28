@@ -107,6 +107,10 @@ def _obj(what: str) -> dict:
     return {"type": "object", "description": what}
 
 
+_NEW_MACHINE = ("a machine that does not exist yet, made together with the app: its spec, see get_schema('vm'); "
+                "app.machine is its name")
+
+
 def _ids(what: str) -> dict:
     return {"type": "array", "items": {"type": "integer"}, "description": what}
 
@@ -354,6 +358,18 @@ TOOLS: list[Tool] = [
     Tool("import_candidates", "VMs and containers on Proxmox (templates left out): already in the spec "
                               "(managed_by) or importable.",
          "GET", lambda a: "/api/import/vms", sample="/api/import/vms"),
+    Tool("list_foreign_guests", "VMs and containers on Proxmox that are not in the workspace, to look at only: Proxer "
+                                "never changes them. sees_all=false: Proxer only sees its own pool; `command` is what "
+                                "root runs on the Proxmox host to change that (give it to the user).",
+         "GET", lambda a: "/api/guests", sample="/api/guests"),
+    Tool("link_appliance", "Take a VM or container that is on Proxmox into the workspace as an appliance: a system set "
+                           "up in its own interface, which Proxer never logs in to. Then add_dns_record and "
+                           "add_proxy_host can name it. Nothing on Proxmox changes, it stays read-only until "
+                           "manage_imported_vm. address: its IPv4 address, which Proxer cannot find out for a VM.",
+         "POST", lambda a: f"/api/guests/{int(a['vmid'])}/appliance",
+         {"vmid": {"type": "integer"}, "name": S, "address": S,
+          "web": {"type": "string", "description": "its web interface: http://{address}:8123 or https://name/path"}},
+         ["vmid", "name"], body=_pick("name", "address", "web"), sample="/api/guests/101/appliance", read_only=False),
     Tool("import_preview", "What importing these VM IDs would write: the spec per VM, what cannot be mapped or is "
                            "missing (unmapped) and conflicts (name or VM ID taken, invalid name). names maps a VM ID "
                            "to another machine name. Changes nothing.",
@@ -447,9 +463,10 @@ TOOLS: list[Tool] = [
                         "refuse it. Show the risks to the user. takes_over: modules of the machine's own list the "
                         "app can take over, with the values that change.",
          "POST", lambda a: "/api/apps/preview", {"app": _obj("see get_schema('app'); values = answers "
-                                                             "to the questions of the app (get_app_set, set.ask)")},
+                                                             "to the questions of the app (get_app_set, set.ask)"),
+                                                  "new_machine": _obj(_NEW_MACHINE)},
          ["app"],
-         body=lambda a: a["app"], sample="/api/apps/preview"),
+         body=lambda a: {**a["app"], **_pick("new_machine")(a)}, sample="/api/apps/preview"),
     Tool("save_app", "Create or change an app (apps/<id>.yaml, committed). Installs missing modules from the hub and "
                      "adds shared ones to the machine's list. Nothing happens on the machine before "
                      "start_job('app-install', id). The machine of an app is fixed; a new version is a "
@@ -462,9 +479,10 @@ TOOLS: list[Tool] = [
                                 "preview_app from the machine's list into it; ask the user first"},
           "drop_values": _names("takes_over.confirm of preview_app: values the app does not keep, each agreed to by "
                                 "the user"),
+          "new_machine": _obj(_NEW_MACHINE),
           "create": {"type": "boolean", "description": "true for a new app"}}, ["app"],
          body=lambda a: {"app": a["app"], **_pick("install_modules", "take_over", "take_over_modules",
-                                                  "drop_values")(a)},
+                                                  "drop_values", "new_machine")(a)},
          method_for=lambda a: "POST" if a.get("create") else "PUT", also=[("POST", "/api/apps")],
          sample="/api/apps/x", read_only=False, destructive=True),
     Tool("forget_app", "Take an app out of the workspace only: what it set up keeps running and Proxer no longer looks "
@@ -1308,6 +1326,9 @@ NOT_TOOLS: dict[str, str] = {
         "POST /api/own-config/certificate", "POST /api/own-config/restart")},
     "GET /api/notifications/status": "Notification channels are tested by a person in the UI (page Notifications)",
     "POST /api/notifications/test": "Notification channels are tested by a person in the UI (page Notifications)",
+    **{r: "What a person's form holds before it is saved; an agent keeps its own draft and uses save_vm or save_app"
+       for r in ("GET /api/drafts", "GET /api/drafts/{draft_id}", "PUT /api/drafts/{draft_id}",
+                 "DELETE /api/drafts/{draft_id}")},
     "GET /api/health": "The liveness probe; proxer_info and doctor say more",
     "GET /api/jobs/{job_id}/stream": "A live stream; get_job with wait follows a run",
     "POST /api/hooks/jobs/{job_id}": "Called by other systems with a job's trigger token; run_job_def starts a job",

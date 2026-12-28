@@ -246,6 +246,24 @@ before="$(cat "$CONF")"
 migrate_storage_mount >/dev/null 2>&1
 check "not when the container has the mount" "$before" "$(cat "$CONF")"
 
+echo "Proxer may read the machines that are not its own"
+pveum() { if [[ "$1 $2" == "role list" ]]; then echo "${ROLES_JSON:-[]}"; else echo "$*" >>"$WORK/pveum"; fi; }
+setup_read_all >/dev/null 2>&1
+check "a role that only reads, for the user and the token" "role add ProxerRead --privs VM.Audit,Pool.Audit
+acl modify /vms --users proxer@pve --roles ProxerRead
+acl modify /vms --tokens proxer@pve!proxer --roles ProxerRead
+acl modify /pool --users proxer@pve --roles ProxerRead
+acl modify /pool --tokens proxer@pve!proxer --roles ProxerRead" "$(cat "$WORK/pveum")"
+rm "$WORK/pveum"
+ROLES_JSON='[{"roleid":"ProxerRead"}]' setup_read_all >/dev/null 2>&1
+check "a second run sets the same role" "role modify ProxerRead --privs VM.Audit,Pool.Audit" "$(head -n 1 "$WORK/pveum")"
+rm "$WORK/pveum"
+PROXER_READ_ALL=no
+setup_read_all
+check "PROXER_READ_ALL=no: nothing is granted" "" "$(cat "$WORK/pveum" 2>/dev/null)"
+PROXER_READ_ALL=yes
+unset -f pveum
+
 echo
 if [[ $FAILED -ne 0 ]]; then
   echo "install/proxer.sh: tests failed"
