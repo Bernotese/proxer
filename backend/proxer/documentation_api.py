@@ -1,21 +1,26 @@
-"""Routes of the documentation of the homelab (/api/documentation): the pages with their text, and all of them as a ZIP.
-Registered by main.py. They read only, and nothing of a page is kept. ``/api/docs`` is something else: the reference of
-this API."""
+"""Routes of the documentation of the homelab (/api/documentation): the pages with their text, all of them as a ZIP, and
+the folder on a machine they are written to (notesfolder.py; everything but its GET is for admins, see
+main._admin_only). Registered by main.py. ``/api/docs`` is something else: the reference of this API."""
 from __future__ import annotations
 
 import io
 import logging
 import zipfile
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from . import auditlog
 from .documentation import OWN, TOP, Built, Documentation
+from .models import NotesFolder
+from .notesfolder import Busy, FolderError, NotesFolderWriter
 from .openchanges import OpenChanges
 from .pagesecrets import SecretCheck
-from .store import Store
+from .store import Change, Store
 from .vault import VaultError
 
 log = logging.getLogger(__name__)
@@ -33,26 +38,56 @@ def archive(files: dict[str, str]) -> bytes:
     return out.getvalue()
 
 
-def register(app: FastAPI, *, store: Store, changes: OpenChanges, token: Callable[[], str | None],
-             shows_secret: Callable[[Request], Callable[[str], bool]]) -> None:
-    def build(request: Request) -> Built:
-        try:
-            entries = store.vault.entries()
-        except VaultError as e:  # what cannot be compared is not given out
-            raise HTTPException(500, f"the pages cannot be checked for secrets: {e}") from None
-        if proxmox := token():
+class Pages:
+    """The pages as they are now, checked against the secret store."""
+
+    def __init__(self, store: Store, changes: OpenChanges, token: Callable[[], str | None]):
+        self.store, self.changes, self.token = store, changes, token
+
+    def build(self, shows: Callable[[str], bool] = lambda name: False) -> Built:
+        """Raises VaultError when they cannot be compared. ``shows``: which entries of the store may be named."""
+        store = self.store
+        entries = store.vault.entries()
+        if proxmox := self.token():
             entries.append({"name": "Proxmox token", "kind": "token", "value": proxmox.rpartition("=")[2]})
         settings = store.load_settings()
         accounts = {settings.ssh_user, *(m.user for m in store.list_machines()),
                     *(i.credentials.username or "" for i in store.list_integrations())}
-        shows = shows_secret(request)
         try:
-            waiting: dict[str, Any] | None = changes.report()
+            waiting: dict[str, Any] | None = self.changes.report()
         except (yaml.YAMLError, TypeError, ValueError, OSError):  # baseline.yaml, which the overview then names
             log.warning("documentation: without what is not rolled out, a file of the workspace does not load")
             waiting = None
         return Documentation(store, SecretCheck(entries, accounts), waiting).build(
             lambda name: name == "Proxmox token" or shows(name))
+
+
+class PlaceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    machine: str
+    path: str
+
+
+class WriteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    again: bool = False
+
+
+class ChoiceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    paths: list[str] = Field(min_length=1, max_length=5000)
+    keep: bool
+
+
+def register(app: FastAPI, *, store: Store, pages: Pages, folder: NotesFolderWriter,
+             shows_secret: Callable[[Request], Callable[[str], bool]],
+             commit: Callable[[Request, str], AbstractContextManager[Change]],
+             is_admin: Callable[[Request], bool]) -> None:
+    def build(request: Request) -> Built:
+        try:
+            return pages.build(shows_secret(request))
+        except VaultError as e:  # what cannot be compared is not given out
+            raise HTTPException(500, f"the pages cannot be checked for secrets: {e}") from None
 
     @app.get("/api/documentation")
     def get_documentation(request: Request, page: str | None = None, text: bool = False) -> dict[str, Any]:
@@ -76,3 +111,84 @@ def register(app: FastAPI, *, store: Store, changes: OpenChanges, token: Callabl
         return Response(archive(build(request).files), media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="{ZIP_NAME}"',
                                  "Cache-Control": "no-store"})
+
+    # --- the folder on a machine ---------------------------------------------------------------------------
+    @app.get("/api/documentation/folder")
+    def get_folder(request: Request) -> dict[str, Any]:
+        """The folder on a machine the pages are written to: ``enabled``, ``machine`` and ``path``; ``last``: how the
+        last attempt went (``ok``, ``message``, ``written``, ``archived``), ``next``: when Proxer tries again by itself;
+        ``writing`` and ``pending``: it is at it, or will be in a moment. ``waiting``: pages that are left alone until
+        somebody decides, ``why``: changed (by hand), there (a file Proxer did not write), deleted (by hand), gone (not
+        part of the documentation any more, but changed by hand). ``mine``: pages the user keeps. ``left``: older
+        versions of pages that are held back now: they may hold the value of a secret. ``machines`` (admins only):
+        those that can be chosen."""
+        return {**folder.status(), "machines": folder.choices() if is_admin(request) else []}
+
+    def allowed(conf: NotesFolder) -> None:
+        if why := folder.refused(conf):
+            raise HTTPException(422, f"machine: {why}")
+
+    def checked(body: PlaceIn) -> NotesFolder:
+        try:
+            conf = NotesFolder(enabled=True, machine=body.machine, path=body.path)
+        except ValidationError as e:
+            err = e.errors()[0]
+            raise HTTPException(422, f"{'.'.join(map(str, err['loc'])) or 'folder'}: "
+                                     f"{err['msg'].removeprefix('Value error, ')}") from None
+        allowed(conf)
+        return conf
+
+    @app.put("/api/documentation/folder")
+    def put_folder(body: NotesFolder, request: Request) -> dict[str, Any]:
+        """Set where the pages are written, and switch it on or off. The folder has to exist: it is the vault, and
+        Proxer writes only in ``Homelab`` in it. Another machine or path starts afresh there; the files in the old
+        folder stay. Try it first with POST /api/documentation/folder/test."""
+        if body.enabled:
+            allowed(body)
+        else:  # switched off, what is left out stays
+            body = store.load_settings().documentation.model_copy(update=body.model_dump(exclude_unset=True)
+                                                                  | {"enabled": False})
+        auditlog.note(f"{body.machine}:{body.path}" if body.enabled else "off")
+        with commit(request, "proxer: folder of the documentation"):
+            settings = store.load_settings()
+            settings.documentation = body
+            store.save_settings(settings, commit=False)
+        folder.notify(afresh=True)
+        return get_folder(request)
+
+    @app.post("/api/documentation/folder/test")
+    def test_folder(body: PlaceIn) -> dict[str, Any]:
+        """Look at a folder on a machine and write nothing. ``ok`` with ``owner`` (the account the pages are written
+        as), ``obsidian`` (it is a vault Obsidian has opened), ``empty`` and ``homelab`` (there is a folder ``Homelab``
+        already); or ``ok`` false with a ``message``."""
+        try:
+            return {"ok": True, "message": "", **folder.test(checked(body))}
+        except FolderError as e:
+            return {"ok": False, "message": e.message}
+
+    @app.post("/api/documentation/folder/write")
+    def write_folder(request: Request, body: WriteIn | None = None) -> dict[str, Any]:
+        """Compare every page and write what differs, now. 502 with the reason when it fails. ``again``: none of the
+        pages is there any more and that is right, so write them all again (also those that were deleted by hand)."""
+        if not folder.conf().enabled:
+            raise HTTPException(409, "the documentation is not written to a folder yet")
+        try:
+            if body and body.again:
+                folder.again()
+            folder.write()
+        except Busy as e:
+            raise HTTPException(409, str(e)) from None
+        except FolderError as e:
+            raise HTTPException(502, e.message) from None
+        return get_folder(request)
+
+    @app.post("/api/documentation/folder/choice")
+    def choose_page(body: ChoiceIn, request: Request) -> dict[str, Any]:
+        """For pages that are ``waiting`` or ``mine``. ``keep`` true: the version in the folder is the user's, Proxer
+        leaves it alone until this is called with false. ``keep`` false: Proxer's version is written, and the one that
+        is there goes to ``Homelab/Archive``."""
+        try:
+            folder.choose(body.paths, body.keep)
+        except KeyError:
+            raise HTTPException(404, "one of the pages is not waiting for a decision") from None
+        return get_folder(request)

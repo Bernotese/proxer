@@ -89,6 +89,8 @@ class Built:
     pages: list[dict[str, str]]  # path, kind, id, title; the overview first
     held: list[Held] = field(default_factory=list)
     unread: list[str] = field(default_factory=list)  # files of the workspace that do not load
+    # the held pages: real path -> ``Held.path``. Not for an answer: a name can be what is secret
+    withheld: dict[str, str] = field(default_factory=dict)
 
 
 def when(expr: str) -> str:
@@ -194,7 +196,9 @@ class Documentation:
         for h in held:
             log.info("documentation: %s is held back", h.path)
         files = {(self.path(p) if p else OVERVIEW): md.bare(page) for p, page in good.items()}
-        return Built(dict(sorted(files.items())), pages, held, self.unread)
+        withheld = {(self.path(p) if p else OVERVIEW): self._hidden(self.path(p) if p else OVERVIEW)
+                    for p in [None, *parts] if p in self.found or p in self.failed}
+        return Built(dict(sorted(files.items())), pages, held, self.unread, withheld)
 
     def _page(self, part: Part, make: Callable[[Any], list[str]]) -> str | None:
         """One broken thing costs its own page and no other."""

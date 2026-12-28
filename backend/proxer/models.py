@@ -1987,6 +1987,8 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "schedule_missed": EventInfo("Schedule missed", "A scheduled job that waited too long for another run, or could "
                                  "not start"),
     "git_failed": EventInfo("Git mirror failed", "The first push that fails, until one works again"),
+    "documentation_failed": EventInfo("Documentation not written", "The first time the folder on a machine cannot be "
+                                      "written, until it works again"),
     "deletion_waiting": EventInfo("Deletion waits for approval", "An API token wants to delete something and may not "
                                   "do it alone"),
     "login_locked": EventInfo("Login locked", "Too many failed logins from one address"),
@@ -2210,6 +2212,37 @@ class OwnBackup(BaseModel):
         return v
 
 
+class NotesFolder(BaseModel):
+    """proxer.yaml ``documentation``: the folder of an Obsidian vault on a machine. Proxer keeps the documentation
+    of the homelab in ``Homelab/`` below it (notesfolder.py)."""
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    machine: str | None = None  # a VM, a container or a physical host
+    path: str = Field("", max_length=1000)  # the vault folder; it has to exist
+
+    @field_validator("machine")
+    @classmethod
+    def _machine(cls, v: str | None) -> str | None:
+        if v and not NAME_RE.match(v):
+            raise ValueError("the name of a machine")
+        return v or None
+
+    @field_validator("path")
+    @classmethod
+    def _path(cls, v: str) -> str:
+        v = v.rstrip("/") if v.strip("/") else v
+        if v and (not v.startswith("/") or not v.isprintable() or any(p in ("", ".", "..") for p in v[1:].split("/"))):
+            raise ValueError("the full path of a folder, like /srv/notes/vault")
+        return v
+
+    @model_validator(mode="after")
+    def _complete(self) -> NotesFolder:
+        if self.enabled and not (self.machine and self.path):
+            raise ValueError("a machine and a path are needed")
+        return self
+
+
 class Settings(BaseModel):
     proxmox_endpoint: str = "https://proxmox.local:8006/"
     # Skip TLS verification. Only used while no CA is configured (PROXMOX_VE_CA / pve-ca.pem next to
@@ -2273,6 +2306,8 @@ class Settings(BaseModel):
     git_remote: GitRemote = Field(default_factory=GitRemote)
     # A second place for the backups of Proxer itself: an NFS share, usually on the NAS.
     own_backup: OwnBackup = Field(default_factory=OwnBackup)
+    # Keep the documentation of the homelab in an Obsidian vault on a machine.
+    documentation: NotesFolder = Field(default_factory=NotesFolder)
     # Templates that already exist on Proxmox. A VM's `image` may name one of these.
     templates: dict[str, Template] = Field(default_factory=dict)
 
