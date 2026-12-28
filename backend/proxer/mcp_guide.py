@@ -458,8 +458,7 @@ Things to know
   that failure does not make the run fail: read the steps in get_job, not only the status.
 - A job tells nobody about its result unless it names a notification channel (`notify.channels: [{channel, on}]`)
   or a channel has the event run_failed or run_succeeded. The channels are `notifications` in get_settings; an
-  admin adds one with save_settings. `notify.discord` and `alerts.discord_webhook_secret` are the old way to
-  Discord: do not write them, they become channels at the next start and a later version does not read them.
+  admin adds one with save_settings.
 
 A job can never destroy or replace VMs: allow_destroy, destroy_vmids and allow_replace are refused in steps,
 and there is no destroy step. Those need an ad-hoc run (start_job) the user confirmed.

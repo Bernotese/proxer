@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any
 
 import yaml
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -112,6 +112,8 @@ from .mcp import _error as mcp_error
 from .models import (
     DECLARING,
     DEFAULT_CONTAINER_TEMPLATE,
+    GONE_JOB_FIELDS,
+    GONE_SETTINGS,
     ID_RE,
     INTEGRATION_ACTIONS,
     NODE_RE,
@@ -131,6 +133,7 @@ from .models import (
     PipelineStep,
     Settings,
     Subnet,
+    gone_fields,
 )
 from .nas_api import register as register_nas
 from .needs import Needs
@@ -1261,7 +1264,19 @@ def settings_connection() -> dict:
             "ca_file": str(ca) if ca else None}
 
 
-@app.put("/api/settings")
+def _refuse_gone(gone: dict[str, str]) -> Any:
+    """A value in a field that is no longer read is an error (422), not something to drop without a word."""
+    async def check(request: Request) -> None:
+        try:
+            body = await request.json()
+        except ValueError:  # sent as something else than JSON: the model of the route refuses it
+            return
+        if found := gone_fields(body, gone):
+            raise HTTPException(422, "; ".join(found))
+    return Depends(check)
+
+
+@app.put("/api/settings", dependencies=[_refuse_gone(GONE_SETTINGS)])
 def put_settings(s: Settings, request: Request) -> Settings:
     cur = store.load_settings()
     if "hub" not in s.model_fields_set:  # a client from before the hub: its settings form does not know the key
@@ -1275,12 +1290,6 @@ def put_settings(s: Settings, request: Request) -> Settings:
         status.check_endpoint(s.proxmox_endpoint)
     except ProxmoxError as e:
         raise HTTPException(422, str(e)) from e
-    hook = s.alerts.discord_webhook_secret
-    if hook and hook != cur.alerts.discord_webhook_secret:
-        log.warning("settings: alerts.discord_webhook_secret is deprecated, add a Discord channel with the event vulns")
-        m = _need(request, hook, "read")
-        if m["kind"] != "url":
-            raise HTTPException(422, f"alerts: the secret '{hook}' is not a webhook (kind url)")
     check_channels(s.notifications, cur.notifications, lambda name: _need(request, name, "read"))
     check_removed(s.notifications, cur.notifications, store.list_jobdefs())
     if s.default_image and s.default_image not in s.templates and not store.get_image(s.default_image):
@@ -2307,8 +2316,6 @@ def secret_usage() -> dict[str, list[dict]]:
     except Exception as e:  # noqa: BLE001 - a hand-edited proxer.yaml must not hide the secrets
         log.debug("secret usage without the settings: %s", type(e).__name__)
     else:
-        if settings.alerts.discord_webhook_secret:
-            add(settings.alerts.discord_webhook_secret, "settings", "alerts")
         for ch in settings.notifications:
             for name in channel_secrets(ch):
                 add(name, "settings", ch.name)
@@ -2845,9 +2852,6 @@ def _validate_jobdef(jd: JobDef) -> None:
                 errors.extend(f"{where}: {e}" for e in check_inputs(mod, substitute(sel.inputs, defaults), secrets_set))
     for clashes in (nas_engine.share_clashes, rule_clashes, dns_engine.step_clashes, proxy_engine.step_clashes):
         errors += clashes(store, jd)
-    d = jd.notify.discord
-    if d and not vault.exists(d.webhook_secret):
-        errors.append(f"Discord: no secret named '{d.webhook_secret}' in the secret store")
     if jd.notify.channels:
         there = {c.name for c in store.load_settings().notifications}
         errors.extend(f"notifications: no channel named '{c.channel}' in the settings"
@@ -2862,8 +2866,7 @@ def _save_jobdef(jd: JobDef, request: Request) -> None:
     was = store.get_jobdef(job_id)
     new = was is None
 
-    # A channel without events is there only for the jobs that name it: naming it takes the right to read its secrets,
-    # as a webhook written into the job did.
+    # A channel without events is there only for the jobs that name it: naming it takes the right to read its secrets.
     private = {c.name: channel_secrets(c) for c in store.load_settings().notifications if not c.events}
 
     def names(d: JobDef) -> dict[str, dict]:
@@ -2871,14 +2874,10 @@ def _save_jobdef(jd: JobDef, request: Request) -> None:
         defaults = {k: p.default for k, p in d.params.items()}
         out |= _selection_secrets([m.model_copy(update={"inputs": substitute(m.inputs, defaults)})
                                    for st in d.stages for step in st.steps for m in step.modules or []]) | out
-        if d.notify.discord:
-            out.setdefault(d.notify.discord.webhook_secret, {"generate": False, "env": None})
         for secret in [s for c in d.notify.channels for s in private.get(c.channel, [])]:
             out.setdefault(secret, {"generate": False, "env": None})
         return out
 
-    if jd.notify.discord:
-        log.warning("job %s: notify.discord is deprecated, name a channel in notify.channels", job_id)
     _check_secret_rights(request, names(jd), names(was) if was else None)
     _job_certificate_rights(request, jd, was)
     sels = [m for st in jd.stages for step in st.steps for m in step.modules or []]
@@ -2888,7 +2887,7 @@ def _save_jobdef(jd: JobDef, request: Request) -> None:
         store.save_jobdef(jd, actor=_actor(request))
 
 
-@app.put("/api/job-defs/{job_id}")
+@app.put("/api/job-defs/{job_id}", dependencies=[_refuse_gone(GONE_JOB_FIELDS)])
 def put_jobdef(job_id: str, jd: JobDef, request: Request, create: bool = False) -> dict:
     """Create or replace a job definition. ``?create=true``: 409 when there is one with this id."""
     if jd.id != job_id:

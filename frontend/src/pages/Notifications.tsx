@@ -40,7 +40,6 @@ export default function Notifications() {
                 </select>
               </Field>
             </div>
-            {s.alerts.discord_webhook_secret && <p className="warn-text small">New vulnerabilities also go to the Discord webhook <code>{s.alerts.discord_webhook_secret}</code>, set in the old way (<code>alerts.discord_webhook_secret</code>). It becomes a channel at the next start of Proxer. <button type="button" className="small" onClick={() => set({ alerts: { min_severity: s.alerts.min_severity } })}>Remove it</button></p>}
           </div></FormArea>
         </Card>
       </div>}

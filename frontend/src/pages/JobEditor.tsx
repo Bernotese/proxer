@@ -533,7 +533,6 @@ function NotifyOnChecks({ on, onChange }: { on: NotifyOn[]; onChange: (on: Notif
 
 /** Which channels tell about a run of this job: those it names, and those that hear of every run by their events. */
 export function NotifyCard({ jd, set }: CardProps) {
-  const old = jd.notify.discord
   const picked = jd.notify.channels
   const [channels, setChannels] = useState<NotifyChannel[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -559,7 +558,6 @@ export function NotifyCard({ jd, set }: CardProps) {
           </div>
         )
       })}
-      {old && <p className="warn-text small">This job still names the Discord webhook <code>{old.webhook_secret}</code> in the old way (<code>notify.discord</code>). It is used, and becomes a channel at the next start of Proxer. <button type="button" className="small" onClick={() => set({ notify: { ...jd.notify, discord: null } })}>Remove it</button></p>}
     </Card>
   )
 }

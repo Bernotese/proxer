@@ -9,7 +9,20 @@ from typing import Any
 
 import yaml
 
-_Fast = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+INT, STR = "tag:yaml.org,2002:int", "tag:yaml.org,2002:str"
+
+
+class _Fast(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]  # the safe loader, in C
+    """An unquoted file mode stays as it is written. YAML reads ``mode: 0644`` as the number 420, and 420 is a file
+    mode too, one that lets nobody write the file."""
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+        for key, value in node.value if isinstance(node, yaml.MappingNode) else []:
+            if key.value == "mode" and value.tag == INT and value.value.startswith("0"):
+                value.tag = STR
+        return super().construct_mapping(node, deep)
+
+
 MAX_BYTES = 16 * 2**20
 _kept: OrderedDict[str, bytes] = OrderedDict()
 _size = 0
@@ -17,9 +30,9 @@ _lock = threading.Lock()
 
 
 def parse(text: str) -> Any:
-    """``yaml.safe_load`` in C, nothing is kept."""
+    """``yaml.safe_load`` in C (a file mode keeps its zero, see above), nothing is kept."""
     try:
-        return yaml.load(text, Loader=_Fast)  # the safe loader, in C
+        return yaml.load(text, Loader=_Fast)
     except yaml.YAMLError:
         return yaml.safe_load(text)  # the same error with the line it is about, as people know it
 

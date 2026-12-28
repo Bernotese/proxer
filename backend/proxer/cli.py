@@ -361,7 +361,7 @@ def _set(key: str, value: str) -> int:
     from pydantic import ValidationError
 
     from .config import WORKSPACE
-    from .models import Settings
+    from .models import GONE_SETTINGS, Settings, gone_fields
     from .store import Store
 
     store = Store(WORKSPACE)
@@ -370,6 +370,9 @@ def _set(key: str, value: str) -> int:
         print(f"Unknown setting {key}. Known: {', '.join(sorted(data))}", file=sys.stderr)
         return 1
     data[key] = yaml.safe_load(value) if value != "" else None
+    if found := gone_fields(data, GONE_SETTINGS):
+        print("; ".join(found), file=sys.stderr)
+        return 1
     try:
         s = Settings(**data)
     except ValidationError as e:

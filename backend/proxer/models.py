@@ -1576,25 +1576,25 @@ class Triggers(BaseModel):
     api: bool = False  # POST /api/hooks/jobs/<id> with the job's trigger token
 
 
-class DiscordNotify(BaseModel):
-    """Deprecated since 0.21: a Discord webhook of the job's own. Store.migrate_discord() makes a channel of it at
-    the next start; until then it is read (notifications.Notifier.run_ended)."""
-    webhook_secret: str  # name of a secret-store entry (kind url) that holds the webhook URL
-    on: list[Literal["failure", "success", "always"]] = Field(default_factory=lambda: ["failure"])
-    mention: str | None = None  # @here, @everyone, <@user id> or <@&role id>
+# Up to 0.23 a Discord webhook could be named outside of the channels. A file may still have these fields: it loads,
+# they are not read, and the log says so at every start (Store.warn_old_discord). The API refuses a value in them.
+GONE_JOB_FIELDS = {
+    "notify.discord": "add a Discord channel on the page Notifications and name it in the job's notify.channels"}
+GONE_SETTINGS = {
+    "alerts.discord_webhook_secret": "add a Discord channel with the event vulns on the page Notifications",
+    "alerts.mention": "set the mention of the Discord channel on the page Notifications"}
 
-    @field_validator("webhook_secret")
-    @classmethod
-    def _secret(cls, v: str) -> str:
-        return _match(VAULT_NAME_RE, "secret name", v) or v
 
-    @field_validator("mention")
-    @classmethod
-    def _mention(cls, v: str | None) -> str | None:
-        v = (v or "").strip()
-        if v and not MENTION_RE.match(v):
-            raise ValueError("@here, @everyone, <@user id> or <@&role id>")
-        return v or None
+def gone_fields(raw: Any, gone: dict[str, str]) -> list[str]:
+    """One sentence per field of ``gone`` that still has a value in ``raw``. The value is never part of it."""
+    out = []
+    for path, instead in gone.items():
+        value = raw
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        if value:
+            out.append(f"{path} is no longer used: {instead}")
+    return out
 
 
 MAX_CHANNELS = 20
@@ -1607,7 +1607,6 @@ class ChannelNotify(BaseModel):
 
 
 class Notify(BaseModel):
-    discord: DiscordNotify | None = Field(None, json_schema_extra={"deprecated": True})  # use `channels`
     channels: list[ChannelNotify] = Field(default_factory=list, max_length=MAX_CHANNELS)
 
     @field_validator("channels")
@@ -1932,25 +1931,7 @@ class GitRemote(BaseModel):
 class Alerts(BaseModel):
     """From which severity on new vulnerabilities are told to the channels with the event ``vulns``
     (proxer.yaml ``alerts``)."""
-    # Deprecated since 0.21, with ``mention``: a Discord webhook only for this. Store.migrate_discord() makes a
-    # channel of it at the next start; until then it is read (notifications.Notifier.new_findings).
-    discord_webhook_secret: str | None = Field(None, json_schema_extra={"deprecated": True})
-    mention: str | None = Field(None, json_schema_extra={"deprecated": True})
     min_severity: Literal["critical", "high", "medium", "low"] = "high"
-
-    @field_validator("discord_webhook_secret")
-    @classmethod
-    def _secret(cls, v: str | None) -> str | None:
-        v = (v or "").strip()
-        return (_match(VAULT_NAME_RE, "secret name", v) or v) if v else None
-
-    @field_validator("mention")
-    @classmethod
-    def _mention(cls, v: str | None) -> str | None:
-        v = (v or "").strip()
-        if v and not MENTION_RE.match(v):
-            raise ValueError("@here, @everyone, <@user id> or <@&role id>")
-        return v or None
 
 
 class EventInfo(NamedTuple):
@@ -2023,7 +2004,10 @@ class DiscordChannel(ChannelBase):
     @field_validator("mention")
     @classmethod
     def _mention(cls, v: str | None) -> str | None:
-        return DiscordNotify._mention(v)
+        v = (v or "").strip()
+        if v and not MENTION_RE.match(v):
+            raise ValueError("@here, @everyone, <@user id> or <@&role id>")
+        return v or None
 
 
 class NtfyChannel(ChannelBase):

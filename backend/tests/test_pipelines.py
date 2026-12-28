@@ -64,15 +64,15 @@ def test_jobdef_model():
     assert jd.stages[0].steps[0].modules is None and jd.triggers.api is False
     assert jd.stages[0].steps[0].hosts.tags == ["web"]
     for bad in ({"id": "Bad Id"}, {"stages": []},
-                {"notify": {"discord": {"webhook_secret": "../x"}}},
-                {"notify": {"discord": {"webhook_secret": "hook", "mention": "<script>"}}},
+                {"notify": {"channels": [{"channel": "ops", "on": ["never"]}]}},
+                {"notify": {"channels": [{"channel": "ops"}, {"channel": "ops"}]}},
                 {"params": {"Bad-Name": {}}}):
         with pytest.raises(ValidationError):
             JobDef(**jobdef(**bad))
     with pytest.raises(ValidationError):
         HostScope(names=["Not A Name"])
-    ok = JobDef(**jobdef(notify={"discord": {"webhook_secret": "discord/ops", "mention": "<@&123456789>"}}))
-    assert ok.notify.discord.on == ["failure"]
+    ok = JobDef(**jobdef(notify={"channels": [{"channel": "ops"}]}))
+    assert ok.notify.channels[0].on == ["failure"]
 
 
 def test_resolve_hosts_and_params():
@@ -411,33 +411,35 @@ def test_discord_notification_on_run_end(env):  # noqa: F811
     assert c.get("/api/discord/webhooks").json() == [{"name": "discord/ops", "description": "Discord webhook"}]
     assert HOOK not in json.dumps(c.get("/api/discord/webhooks").json())
 
-    missing = jobdef(notify={"discord": {"webhook_secret": "discord/nope"}})
-    assert "no secret named" in c.put("/api/job-defs/nightly", json=missing).json()["detail"]
+    channel = {"type": "discord", "name": "ops", "secret": "discord/ops", "events": []}
+    assert c.put("/api/settings", json={**c.get("/api/settings").json(), "notifications": [channel]}).status_code == 200
+    missing = jobdef(notify={"channels": [{"channel": "nope"}]})
+    assert "no channel named" in c.put("/api/job-defs/nightly", json=missing).json()["detail"]
 
     assert c.put("/api/vms/ghost", json={"name": "ghost", "modules": [{"id": "timezone"}]}).status_code == 200
     failing = jobdef(stages=[{"name": "one", "steps": [{"name": "g", "action": "configure",
                                                         "hosts": {"names": ["ghost"]}}]}],
-                     notify={"discord": {"webhook_secret": "discord/ops", "on": ["failure"]}})
+                     notify={"channels": [{"channel": "ops", "on": ["failure"]}]})
     assert c.put("/api/job-defs/nightly", json=failing).status_code == 200
     j = start(c)
     assert c.main.notifier.flush()
     assert j["status"] == "failed" and len(sent) == 1
     e = sent[0]["embeds"][0]
     assert e["title"] == "Run failed: Nightly" and e["url"] == f"https://proxer.lab/#/jobs/{j['id']}"
-    assert "… notifying (Discord of nightly)" in j["log"]
+    assert "… notifying ops" in j["log"]
     saved = (c.ws / ".proxer" / "jobs" / f"{j['id']}.json").read_text()
     assert HOOK not in saved and "abcdef" not in saved
 
-    ok = jobdef(notify={"discord": {"webhook_secret": "discord/ops", "on": ["failure"]}})
+    ok = jobdef(notify={"channels": [{"channel": "ops", "on": ["failure"]}]})
     c.put("/api/job-defs/nightly", json=ok)
     assert start(c)["status"] == "succeeded" and c.main.notifier.flush() and len(sent) == 1  # not on success
 
     # Discord fails: kept without the URL, the run's status stays
-    boom = jobdef(name="boom", notify={"discord": {"webhook_secret": "discord/ops", "on": ["always"]}})
+    boom = jobdef(name="boom", notify={"channels": [{"channel": "ops", "on": ["always"]}]})
     c.put("/api/job-defs/nightly", json=boom)
     j = start(c)
     assert j["status"] == "succeeded" and c.main.notifier.flush() and len(sent) == 2
-    last = c.main.notifier.last["(Discord of nightly)"]
+    last = c.main.notifier.last["ops"]
     assert not last["ok"] and last["error"] == "Discord answered HTTP 500"
     assert HOOK not in json.dumps(j)
 
@@ -448,7 +450,7 @@ def test_discord_notification_on_run_end(env):  # noqa: F811
     c.main.DISCORD_TRANSPORT = httpx.MockTransport(down)
     j = start(c)
     assert j["status"] == "succeeded" and c.main.notifier.flush()
-    assert c.main.notifier.last["(Discord of nightly)"]["error"] == "cannot reach Discord (ConnectError)"
+    assert c.main.notifier.last["ops"]["error"] == "cannot reach Discord (ConnectError)"
     assert HOOK not in json.dumps(j)
 
     c.main.DISCORD_TRANSPORT = httpx.MockTransport(handler)

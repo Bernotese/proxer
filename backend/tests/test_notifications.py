@@ -382,7 +382,7 @@ def test_first_check_after_the_update_knows_the_old_report(env):  # noqa: F811
 
 
 # --- findings ---------------------------------------------------------------------------------------
-def test_new_findings_and_the_existing_alert(env):  # noqa: F811
+def test_new_findings(env):  # noqa: F811
     c = env
     secret(c)
     got = ntfy_sink(c)
@@ -390,11 +390,11 @@ def test_new_findings_and_the_existing_alert(env):  # noqa: F811
     c.main.DISCORD_TRANSPORT = httpx.MockTransport(lambda r: sent.append(json.loads(r.content)) or httpx.Response(204))
     c.post("/api/discord/webhooks", json={"name": "discord/ops", "url": HOOK})
     save(c, NTFY, {"type": "discord", "name": "ops", "secret": "discord/ops"},
-         alerts={"discord_webhook_secret": "discord/ops", "min_severity": "high"})
+         alerts={"min_severity": "high"})
     f = {"id": "CVE-1", "cve": "CVE-1", "package": "openssl", "severity": "critical", "fix": "fixable"}
     note = c.main.notifier.new_findings({"web01": [f]})
     c.main.notifier.flush()
-    assert note == "… new findings, notifying (Discord of alerts), phone"
+    assert note == "… new findings, notifying phone, ops"
     assert len(sent) == 1 and got[0][2]["title"] == "1 new known vulnerability on 1 machine"
     assert "web01: 1 critical" in got[0][2]["message"]
     assert c.main.notifier.new_findings({"web01": [{**f, "severity": "low"}]}) is None

@@ -74,6 +74,8 @@ def test_derive_and_files(tmp_path):
     ({"modules": [{"id": "app", "inputs": {"text": "{{ oops"}}]}, "not a valid template"),
     ({"modules": [{"id": "docker", "shared": True}]}, "at least one has to belong to the app"),
     ({"secrets": {"title": {}}}, "a question and a generated secret"),
+    ({"secrets": {"key": {"charset": "bogus"}}, "modules": [{"id": "app"}]},
+     "secret 'key': charset must be one of alnum, symbols, hex"),
     ({"needs": {"database": {"engine": "postgresql", "options": ["new"]}}, "secrets": {"database_password": {}},
       "modules": [{"id": "app"}]}, "`needs.database` generates"),
     ({"modules": [{"id": "app", "inputs": {"text": "{{ needs.database.host }}"}}]}, "there is no needs.database"),
