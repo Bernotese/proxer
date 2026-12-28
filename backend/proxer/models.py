@@ -1382,6 +1382,8 @@ class ModuleRemoveOpts(_Opts):
 class AppInstallOpts(_Opts):
     # An update of an app that runs backs up its machines first. False: go without, e.g. on a physical host.
     backup: StrictBool = True
+    # False: what the app's answers have switched off stays on the machine (and in its `switched_off`).
+    delete: StrictBool = True
 
 
 BACKUP_ID = r"^[A-Za-z0-9._-]+:[^\s,]+$"  # a volume ID like pbs:backup/vm/100/2026-01-31T03:00:00Z
