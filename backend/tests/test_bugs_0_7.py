@@ -601,10 +601,10 @@ def test_a_run_that_finished_its_work_is_not_labelled_cancelled(env):  # noqa: F
 
 # --- 16: runner.jobs ---------------------------------------------------------------------------------------
 def test_job_list_is_a_snapshot_and_pruning_keeps_the_newest(env, monkeypatch):  # noqa: F811
-    from proxer import jobs
+    from proxer.models import Settings
 
     c = env
-    monkeypatch.setattr(jobs, "KEEP_JOBS", 2)
+    monkeypatch.setattr(c.main.runner, "_settings", lambda: Settings.model_construct(keep_runs=2, keep_output_days=30))
     ids = [run(c, "plan")["id"] for _ in range(4)]
     snap = c.main.runner.all()
     assert isinstance(snap, list) and {j.id for j in snap} == set(ids[-2:])

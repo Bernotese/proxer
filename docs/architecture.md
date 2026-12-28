@@ -238,7 +238,7 @@ the workspace holds at that moment, so existing jobs keep running.
 | `cron.py` | Five-field cron plus `@hourly/@daily/@weekly/@monthly`. |
 | `service.py` | The `Engine` object that jobs, the scheduler and the API call. |
 
-`jobs.py` starts the runs (which go together: [below](#runs-at-the-same-time)) and keeps the last 200 runs (log and events) across restarts; of the runs a
+`jobs.py` starts the runs (which go together: [below](#runs-at-the-same-time)) and keeps the last 200 runs (`keep_runs`; log and events) across restarts; of the runs a
 schedule started that succeeded, only the newest 10 per schedule, so a check every few minutes does not push the
 last rollout out. A run
 (`/api/jobs`, a "job" in the API) is an ad-hoc action or a run of a job definition
@@ -248,6 +248,11 @@ drift check or a failed git commit afterwards fail the run. Cancel is cooperativ
 machines and steps, and before every further VM a run would destroy; the destroy that already
 started is finished). Starting a run while another one is in the way answers 409 with
 `{"detail": "another job is still running", "job": {id, action, target}}`.
+
+What the steps printed is not in the run but in a file beside it (`engine/steplog.py`): the connection a step works with
+is wrapped (`recorded(...)`), an event `doing` with a number `n` says that it began, and the event at its end has the
+same `n`. `GET /api/jobs/{id}/output/{n}` reads it, from memory while the step goes. Everything goes through
+`engine/masking.py` first and is cut only after that.
 
 With `queue: true` (what every button of the UI sends) that run waits instead: status `queued`, `waiting: true`,
 `position` (1 = first), `waits_for`, the run it waits for, and `waits_why` (both null when the account may not see that
@@ -918,7 +923,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/app-sets/running`, `/api/app-sets/draft` | What runs in Docker on a machine; a template made from it or from a compose file, saved nowhere and without its passwords |
 | GET, POST | `/api/app-sets/{id}/share`, `.../archive`, `.../submit` | What others would get, the archive for another Proxer, the pull request to the hub (admins) |
 | POST | `/api/jobs` `{action, target, options, queue}` | Start an ad-hoc run: `plan`, `apply`, `deploy`, `configure`, `check`, `destroy`, `drift`, `service-check`, `space-check` (options `max_used`, `storages`), `module-remove` (target = machine, `options.module`), `app-install` (`options.backup`, `options.delete`), `app-remove` (target = app id), `image-build`, `power`, `updates`, `upgrade`, `dns-check`, `dns-apply`, `proxy-check`, `proxy-apply`, `nas-check`, `nas-apply`, `pbs-check`, `pbs-apply` (target = connection id), `vm-backup` (target = machine or none = every one, `options.storage`, `options.mode`), `vm-restore` (target = machine; `options.backup`, `options.allow_overwrite`), `restore-test` (target = machine, or `options.count` machines), `certificate` (target = certificate id or none = every enabled one, `options.force`). 409 with the `job` that is in the way when it cannot start now. `configure`, `check`, `power` and `updates` take several machines as `options.machines` instead of a target; `vm-rename` (target = the new name, `options.old`) is started by the rename |
-| GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log, events and pipeline state, live SSE. A waiting run has `position`, `waits_for` and `waits_why` |
+| GET | `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/stream` | Runs, one run with log (`log_times`: when each line was written), events and pipeline state, live SSE. A waiting run has `position`, `waits_for` and `waits_why` |
+| GET | `/api/jobs/{id}/output/{n}` | What one step did in full: command, output, exit code; of a step that is going, what it printed so far. `n` is in its event |
 | POST | `/api/jobs/{id}/cancel`, `/api/jobs/{id}/rerun` | Cooperative cancel before the next step (`{now}`: the step in work is ended too), or take a waiting run out of the queue (`{waiting}`: only that); run again (`{queue}`) |
 | GET/PUT/DELETE | `/api/job-defs`, `/api/job-defs/{id}` | Job definitions with last runs, next run, token state |
 | POST | `/api/job-defs/{id}/step` `{step, options}` | Change the options of one declaring step (`step`: as it is now), or remove it (`options: null`), without touching the rest; 409 when the job does not have it any more |

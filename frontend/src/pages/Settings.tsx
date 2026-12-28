@@ -130,6 +130,10 @@ export default function SettingsPage({ section }: { section?: string }) {
               <Field label="Machines checked at once" hint="For runs that only read. 1 = one after the other"><input type="number" min={1} max={16} value={s.parallel_machines} onChange={(e) => set({ parallel_machines: Number(e.target.value) })} /></Field>
               <Field label="Runs at the same time" hint="Only runs that do not collide. 1 = one at a time"><input type="number" min={1} max={8} value={s.parallel_runs} onChange={(e) => set({ parallel_runs: Number(e.target.value) })} /></Field>
             </div>
+            <div className="row gap">
+              <Field label="Runs kept" hint="With their log. The oldest go first"><input type="number" min={20} max={2000} value={s.keep_runs} onChange={(e) => set({ keep_runs: Number(e.target.value) })} /></Field>
+              <Field label="Days the output of steps is kept" hint="0 = only while the run goes"><input type="number" min={0} max={365} value={s.keep_output_days} onChange={(e) => set({ keep_output_days: Number(e.target.value) })} /></Field>
+            </div>
             <p className="muted small">How often Proxer checks things is set under <a href="#/checks">Checks</a>.</p>
             <div className="row gap">
               <Field label="Backup before a VM is replaced" hint="A replace deletes the VM with its disks.">

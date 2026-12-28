@@ -9,7 +9,7 @@ import Settings from './Settings'
 const SETTINGS = {
   proxmox_endpoint: 'https://pve.example:8006/', proxmox_insecure: false, default_node: 'pve', default_storage: 'local-lvm',
   default_bridge: 'vmbr0', default_ssh_keys: [], proxer_storage: 'proxer', storage_mount: '/mnt/proxer-storage',
-  proxmox_pool: null, template_vmid_min: 9000, template_vmid_max: 9999, drift_interval_min: 15, parallel_machines: 4, parallel_runs: 2, updates_interval_hours: 0,
+  proxmox_pool: null, template_vmid_min: 9000, template_vmid_max: 9999, drift_interval_min: 15, parallel_machines: 4, parallel_runs: 2, keep_runs: 200, keep_output_days: 30, updates_interval_hours: 0,
   alerts: { min_severity: 'high' }, notifications: [], acme_email: null,
   default_image: '', default_layout: { root_gb: 32, disks: [] }, public_url: null, log_level: null, templates: {}, git_remote: { url: null, branch: 'main' },
   hub: { sources: ['https://hub.example/index.json', 'https://mirror.example/index.json'], refresh_hours: 6 },
@@ -134,7 +134,7 @@ describe('Settings: the form', () => {
       'Ready to roll out?', 'Proxmox connection', 'Defaults for new machines', 'Runs', 'This Proxer', 'Git remote', 'Hub', 'Proxmox resources', 'Logos'])
     const labels = (id: string) => [...document.querySelectorAll(`#${id} .field-label`)].map((x) => x.textContent)
     expect(labels('s-hub')).toEqual(['Indexes', 'Fetched again every (hours)'])
-    expect(labels('s-runs')).toEqual(['Machines checked at once', 'Runs at the same time', 'Backup before a VM is replaced', 'Current means at most (hours)'])
+    expect(labels('s-runs')).toEqual(['Machines checked at once', 'Runs at the same time', 'Runs kept', 'Days the output of steps is kept', 'Backup before a VM is replaced', 'Current means at most (hours)'])
     expect(labels('s-proxer')).toEqual(['Public URL', 'ACME account e-mail (optional)', 'Log level'])
     expect(document.querySelector<HTMLDetailsElement>('#s-resources details')!.open).toBe(false)
     expect(labels('s-resources')).toEqual(['Proxer storage', 'Mounted in the container at', 'Proxmox pool', 'Template VM IDs from', 'to', 'Static templates'])

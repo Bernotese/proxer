@@ -2361,6 +2361,11 @@ class Settings(BaseModel):
     # How many runs may go at the same time. Only runs that cannot get in each other's way do (proxer/claims.py):
     # those that only read, and changes to different machines. 1 = one run at a time.
     parallel_runs: int = Field(2, ge=1, le=8)
+    # How many runs are kept with their log. The oldest go first; of the successful runs of a schedule only the last few
+    # stay anyway (proxer/jobs.py).
+    keep_runs: int = Field(200, ge=20, le=2000)
+    # How long the full output of the steps of a run is kept (.proxer/run-output). 0 = only while the run goes.
+    keep_output_days: int = Field(30, ge=0, le=365)
     # Before a VM is replaced (destroyed and built again) Proxer looks for its newest backup on the backup
     # storages of Proxmox. "warn": plan and run say what was found; "block": without a backup that is at
     # most replace_backup_max_age_hours old the VM is not replaced (also when the storages cannot be

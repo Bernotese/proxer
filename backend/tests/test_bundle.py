@@ -41,6 +41,7 @@ class Log:
         self.lines.append(line)
 
     def event(self, etype: str, **data) -> None:
+        data.pop("seconds", None)  # never the same twice
         self.lines.append((etype, data))
 
 

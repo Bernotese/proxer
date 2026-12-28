@@ -79,6 +79,10 @@ class Step:
     def fix(self, conn: Connection) -> str:
         raise NotImplementedError
 
+    def command(self) -> str:
+        """What ``fix`` runs, for a person to read. Empty where that says nothing, such as for a file."""
+        return ""
+
 
 # --- packages ------------------------------------------------------------------------------
 class Package(Step):
@@ -114,6 +118,10 @@ class Package(Step):
                       "2>/dev/null | head -n1)\" ]; then apt-get -q -o DPkg::Lock::Timeout=600 update; fi\n")
         run(conn, APT_ENV + DPKG_REPAIR + update + f"apt-get $APT_OPTS install {names}", "apt-get install")
         return f"installed {', '.join(self.names())}"
+
+    def command(self) -> str:
+        what = "remove" if self.p("state", "present") == "absent" else "install"
+        return f"apt-get {what} {' '.join(q(n) for n in self.names())}"
 
 
 class AptRepo(Step):
@@ -463,6 +471,11 @@ class Command(Step):
         r = run(conn, self._prefix() + str(self.p("cmd")), "command")
         tail = "\n".join(r.out.strip().splitlines()[-5:])
         return "ran" + (f": {tail}" if tail else "")
+
+    def command(self) -> str:
+        chdir = f"cd {q(self.p('chdir'))}\n" if self.p("chdir") else ""
+        env = "".join(f"# {k} is set\n" for k in self.p("env") or {})  # its value may be a password
+        return env + chdir + str(self.p("cmd")).strip()
 
 
 STEP_TYPES: dict[str, type[Step]] = {

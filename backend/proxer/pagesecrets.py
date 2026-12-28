@@ -18,7 +18,7 @@ from collections.abc import Collection, Iterable
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, urlsplit
 
-from .engine.modules import MIN_MASKED
+from .engine.masking import MIN_MASKED
 
 SHORT = 8  # a shorter value counts only as a word of its own, and with its upper and lower case
 LONG_LINE = 16  # a line of a key or certificate, or a part of a stored URL, that counts on its own

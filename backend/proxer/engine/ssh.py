@@ -48,10 +48,11 @@ class Ended(Exception):
 
 def _run_capped(argv: list[str], script: str, timeout: float, limit: int = MAX_OUTPUT,
                 stop: Callable[[], bool] | None = None, on_stop: Callable[[], None] | None = None,
-                ) -> tuple[int, str, str]:
+                on_output: Callable[[str, bytes], None] | None = None) -> tuple[int, str, str]:
     """Like subprocess.run(capture_output=True), but stdout and stderr together never grow past
     ``limit`` bytes in memory (the process is killed), and undecodable bytes never raise. ``stop``: asked while the
-    command runs; when it says yes, ``on_stop`` ends the other side, the process is killed and ``Ended`` raised."""
+    command runs; when it says yes, ``on_stop`` ends the other side, the process is killed and ``Ended`` raised.
+    ``on_output``: told what comes ("out" or "err") as it comes."""
     import threading
 
     p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -60,13 +61,15 @@ def _run_capped(argv: list[str], script: str, timeout: float, limit: int = MAX_O
     lock = threading.Lock()
 
     def pump(stream, key: str) -> None:
-        for chunk in iter(lambda: stream.read(65536), b""):
+        for chunk in iter(lambda: stream.read1(65536), b""):
             with lock:
                 state["size"] += len(chunk)
                 if state["size"] > limit:
                     state["over"] = True
                 else:
                     bufs[key] += chunk
+                    if on_output is not None:
+                        on_output(key, chunk)
             if state["over"]:
                 p.kill()
                 break
@@ -152,6 +155,8 @@ class SSHConnection:
         self.known_hosts, self.control_dir = known_hosts, control_dir
         # Asked while a command runs: whether the run is to end in the middle of it (engine.cut_short)
         self.stop: Callable[[], bool] | None = None
+        # Told what a command prints while it runs (steplog.py)
+        self.on_output: Callable[[str, bytes], None] | None = None
 
     def control_path(self) -> Path:
         """One socket per machine, not per address: two VM entries with the same user, host and port
@@ -195,16 +200,16 @@ class SSHConnection:
             def end() -> None:
                 _run_capped(self.argv(), END_SCRIPT.replace("@NAME@", name), 30)
         try:
-            rc, out, err = _run_capped(argv, script, timeout, stop=self.stop, on_stop=end)
+            rc, out, err = _run_capped(argv, script, timeout, stop=self.stop, on_stop=end, on_output=self.on_output)
         except Ended:
             log.info("ssh %s@%s: ended after %.1fs, on request", self.user, self.host, time.monotonic() - t0)
-            return Result(130, "", ENDED)
+            return self._own_words(130, ENDED)
         except subprocess.TimeoutExpired:
             log.warning("ssh %s@%s: timed out after %ds", self.user, self.host, int(timeout))
-            return Result(124, "", f"timed out after {int(timeout)}s")
+            return self._own_words(124, f"timed out after {int(timeout)}s")
         except OSError as e:
             log.error("ssh %s@%s: cannot run ssh: %s", self.user, self.host, e)
-            return Result(127, "", f"cannot run ssh: {e}")
+            return self._own_words(127, f"cannot run ssh: {e}")
         if rc == 255 and self.rekey and self.rekey.exists() and "host key verification failed" in err.lower():
             log.info("%s: new SSH host key accepted, it was expected after the cloud-init change", self.alias)
             self.known_hosts.unlink(missing_ok=True)
@@ -218,14 +223,21 @@ class SSHConnection:
                       time.monotonic() - t0, len(script))
         return Result(rc, out, err)
 
+    def _own_words(self, rc: int, why: str) -> Result:
+        """A command that did not end by itself: Proxer says how it ended."""
+        if self.on_output is not None:
+            self.on_output("err", f"\n{why}\n".encode())
+        return Result(rc, "", why)
+
 
 class LocalConnection:
     """Runs the scripts on this machine. For tests and for `proxer module test --local`."""
 
     host = "localhost"
+    on_output: Callable[[str, bytes], None] | None = None
 
     def run(self, script: str, timeout: float = 900) -> Result:
         try:
-            return Result(*_run_capped(["bash", "-s"], script, timeout))
+            return Result(*_run_capped(["bash", "-s"], script, timeout, on_output=self.on_output))
         except subprocess.TimeoutExpired:
             return Result(124, "", f"timed out after {int(timeout)}s")

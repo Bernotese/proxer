@@ -368,7 +368,8 @@ def test_every_route_is_open_filtered_or_closed_on_purpose(env):  # noqa: F811
         POST restore-tests/{test_id}/finish|POST restore-tests/{test_id}/notes|POST restore-tests/{test_id}/look
         POST image-updates|POST image-updates/preview|POST preview|POST plan/preview|POST images/preview
         POST cron/preview|POST drift/adopt|GET jobs|GET jobs/{job_id}
-        GET jobs/{job_id}/stream|POST jobs|POST jobs/{job_id}/cancel|POST jobs/{job_id}/rerun|GET job-defs
+        GET jobs/{job_id}/stream
+        GET jobs/{job_id}/output/{n}|POST jobs|POST jobs/{job_id}/cancel|POST jobs/{job_id}/rerun|GET job-defs
         GET job-defs/{job_id}|POST job-defs/{job_id}/run|GET secret-envs|GET secret-approvals
         POST secret-approvals/approve|POST secret-approvals/revoke|GET secrets|POST secrets|GET secrets/audit
         GET deletions|GET deletions/{deletion_id}

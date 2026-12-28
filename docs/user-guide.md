@@ -699,6 +699,8 @@ Proxer can configure the guest. Add your own key here too, so that you can log i
 |---|---|---|
 | Machines checked at once | 4 | On how many machines a run that only reads works at the same time (`parallel_machines`, 1 to 16), see [Runs](#several-machines-at-once); `1`: one after the other |
 | Runs at the same time | 2 | How many runs go at once when they cannot get in each other's way (`parallel_runs`, 1 to 8), see [Runs](#several-runs-at-once); `1`: one run at a time |
+| Runs kept | 200 | How many runs are kept with their log (`keep_runs`, 20 to 2000) |
+| Days the output of steps is kept | 30 | See [the page of a run](#the-page-of-a-run) (`keep_output_days`, 0 to 365) |
 | Backup before a VM is replaced | Show the last backup and warn | What Proxer does about backups before it replaces a VM (`replace_backup`: `warn`, `block`, `off`), see [the last backup before a replace](#the-last-backup-before-a-replace) |
 | Current means at most (hours) | 24 | How old the newest backup may be to count (`replace_backup_max_age_hours`) |
 
@@ -2707,16 +2709,34 @@ page or the API. Narrow it to what is running, what waits for its turn or what f
 - **Job detail** (click a job): the pipeline as stage columns, the triggers with the next three
   times, the curl command for the webhook, and the history of runs (status, trigger, who,
   duration) with **Rerun**.
-- **Run view:** a run that failed starts with the card **What failed**: one row per machine (or connection,
-  certificate) with the step and the reason the run gave, at most 20 of them (the log has the rest), and above
-  them the line the run ended with when it says more than "finished with errors". What stopped the run comes
-  first; the failure of a step that may fail is marked *failed (allowed)*. In a job run **log** on a row opens
-  that step's part of the log. The card says only what the run reported; where a step gave no reason, it says
-  that the log has it. Below it the pipeline with a lamp per stage, step and machine, updated live. Click a step
-  or a machine to see only its part of the log. The log is split into collapsible sections per
-  step and machine (successful long sections start collapsed) and has a filter box. **Cancel**
-  stops the run [before its next step](#cancel-a-run); **Rerun** starts it again (a job definition
-  as it is now, with the same parameters).
+- **Run view:** the page of a run, [below](#the-page-of-a-run).
+
+#### The page of a run
+
+**Result** has one line per machine (or connection, certificate): done with the number of changes, nothing to do, or
+failed with the step and the reason the run gave. Beside a machine that is not in order stands its state *now* and the
+button for the next step, such as **Continue**. The failure of a step that may fail is marked *allowed to fail*. A job run
+has its pipeline below, with a lamp per stage, step and machine; click one to see only its part of the log.
+
+**Log** lists every step by machine and module, also those where everything was as wanted (they are folded), with the time
+and how long it took. A step that changed something opens to its **command**, everything it **printed** and its exit code.
+A step that is still going is open and shows what it has printed so far. **Text** is the log as plain lines with their
+time; the filter works on both, and **log** beside a failure jumps to its steps.
+
+- Secrets are replaced by `••••` before anything is saved or shown, also where a command prints them quoted, URL-encoded,
+  in base64 or in hex. Of a step that writes a file, the content is not in the log. When a secret has fewer than 4
+  characters, the output of the steps that get it is not kept at all.
+- Of one step up to 256 KB are kept, of a longer output its beginning and its end; of one run about 8 MB.
+- **Settings > Runs** says how many runs are kept (`keep_runs`) and for how many days the output of their steps
+  (`keep_output_days`; `0`: only while the run goes). All outputs together never take more than 512 MB, the oldest go
+  first. They are in `workspace/.proxer/run-output/` and not part of Proxer's own backup; the log of a run is.
+- Runs from before version 0.26 have neither times nor outputs. The output of what Proxmox itself does, such as a clone,
+  is in the task log of Proxmox. The commands of a job step show their output when they are finished.
+
+**Cancel** stops the run [before its next step](#cancel-a-run); **Rerun** starts it again (a job definition as it is now,
+with the same parameters).
+
+#### Runs that wait
 
 Up to two runs go at the same time, but only when they [cannot get in each other's way](#several-runs-at-once). Any
 other run waits: its page and the **Runs** page say **waiting**, for which run and why, and it starts by itself when its
@@ -2731,7 +2751,7 @@ token always gets that answer.
 A run ends in one of five ways: **succeeded**, **with notes** (it worked, but left something out or has something to look
 at: the lines of the log that begin with `!`), **nothing to do** (everything was as it should be already), **cancelled** or
 **failed**. Over the API that is `outcome` (`succeeded`, `notes`, `nothing`, `cancelled`, `failed`); `status` is
-`succeeded` for the first three. A run on a machine that is not in the spec is refused. Runs are kept in `workspace/.proxer/jobs/` (the last 200; of the successful
+`succeeded` for the first three. A run on a machine that is not in the spec is refused. Runs are kept in `workspace/.proxer/jobs/` (the last 200, `keep_runs` in the settings; of the successful
 runs of one schedule, such as the drift check, the newest 10) and survive
 restarts; a run that was going when Proxer stopped is shown as failed. A run only counts as succeeded when everything in
 it did: a skipped replacement, a plan with errors, a drift check that could not reach Proxmox or
@@ -3260,7 +3280,7 @@ route of the API that is not on the short list below.
 | Hub | `hub_search`, `hub_list`, `hub_refresh`, `hub_updates`, `hub_preview`, `hub_install`, `hub_update`, `hub_remove`, `hub_install_set`, `hub_app_set_preview`, `hub_install_app_set`, `hub_image_preview`, `hub_add_image`, `hub_update_image` |
 | Images | `list_images`, `image_catalog`, `preview_image`, `save_image`, `delete_image` |
 | States | `list_states` |
-| Runs | `start_job`, `get_job`, `list_jobs`, `cancel_job`, `rerun_job` |
+| Runs | `start_job`, `get_job`, `get_job_output`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Deletions that wait for a person | `list_deletions`, `get_deletion` |
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_checks`, `list_schedules`, `cron_preview` |
 | Updates and services | `get_updates`, `get_vm_updates`, `preview_image_update`, `save_image_update`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
@@ -3328,6 +3348,7 @@ The tools of the last row need an `admin` token, and so do `manage_imported_vm`,
 | `POST /api/mcp` | MCP server (JSON-RPC) for AI agents, see above |
 | `POST /api/jobs` | Start an ad-hoc run: `{"action": "deploy", "target": "web01", "options": {}}`. 409 when another run is in the way; the body names it (`job: {id, action, target}`). With `"queue": true` the run waits instead (`waiting`, `position`, `waits_for`, `waits_why`); 409 then only when 20 runs wait already |
 | `GET /api/jobs/{id}`, `GET /api/jobs/{id}/stream` | Result of a run (`status`: `queued`, `running`, `succeeded`, `failed`, `cancelled`), live log (Server-Sent Events) |
+| `GET /api/jobs/{id}/output/{n}` | What one step of a run did in full: command, output, exit code. `n` is in the step's event |
 | `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/rerun` | Cancel a run (it stops before its next step, with `{"now": true}` the step in work is ended too; a waiting one never starts); start it again |
 | `GET /api/job-defs`, `PUT /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | Job definitions; create or change one; start a run of it |
 | `GET /api/secrets`, `POST /api/secrets` | Secret store: metadata of every entry; create one (`{"name": "db/main", "kind": "password", "generate": true}`) |

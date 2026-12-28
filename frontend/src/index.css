@@ -1004,6 +1004,32 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--panel-2); }
 .log-filter { max-width: 220px; }
 .log-sections { display: flex; flex-direction: column; gap: 2px; max-height: 72vh; overflow: auto; background: var(--console); color: var(--console-ink); border: 1px solid var(--console-line); border-radius: var(--r-box); padding: 12px 16px; min-height: 200px; }
 .log-sections .muted { color: var(--console-dim); }
+.log-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; } .log-tools .log-filter { width: 200px; }
+.log-line { padding-left: 9ch; text-indent: -9ch; }
+.log-time { color: var(--console-dim); user-select: none; }
+/* the result of a run: a line per machine */
+.rr-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 14px; padding: 10px 0; font-size: var(--fs-sm); } .rr-row + .rr-row { border-top: 1px solid var(--rule); }
+.rr-state { flex: none; width: 108px; display: inline-flex; align-items: center; gap: 8px; }
+.rr-main { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.rr-main a:hover { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
+.rr-why { margin-top: 4px; } .rr-why pre { margin: 2px 0 0; white-space: pre-wrap; font-family: var(--mono); font-size: var(--fs-xs); color: var(--crit-ink); }
+.rr-next { display: flex; align-items: center; gap: 10px; }
+/* its steps, by machine and module */
+.rs { font-size: var(--fs-sm); }
+.rs summary { cursor: pointer; list-style: none; } .rs summary::-webkit-details-marker { display: none; }
+.rs-group { border-bottom: 1px solid var(--rule); }
+.rs-group > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 0; min-height: 40px; } .rs-group > summary:hover .rs-title { color: var(--accent-ink); }
+.rs-title { font-weight: 600; }
+.rs-group[open] > summary { padding-bottom: 6px; } .rs-group > :last-child { margin-bottom: 10px; }
+div.rs-step, .rs-step > summary { display: grid; grid-template-columns: 68px 76px minmax(0, 1fr) auto; gap: 10px; padding: 5px 0 5px 18px; align-items: baseline; }
+.rs-step > summary { position: relative; } .rs-step > summary::before { content: '›'; position: absolute; left: 4px; color: var(--muted); } .rs-step[open] > summary::before { transform: rotate(90deg); }
+.rs-step > summary:hover .rs-name { color: var(--accent-ink); }
+.rs-time, .rs-took { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rs-word { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); } .rs-changed, .rs-done { color: var(--ok-ink); } .rs-failed { color: var(--crit-ink); } .rs-drift { color: var(--drift-ink); } .rs-running { color: var(--busy-ink); }
+.rs-name { overflow-wrap: anywhere; }
+.rs-body, .rs-step > .rs-out { margin: 0 0 10px 18px; } .rs-body > .small { margin: 6px 0 4px; }
+.rs-out { margin: 0; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.6; background: var(--console); color: var(--console-ink); border: 1px solid var(--console-line); border-radius: var(--r-box); padding: 8px 12px; }
+@media (max-width: 560px) { div.rs-step, .rs-step > summary { grid-template-columns: 62px minmax(0, 1fr) auto; } .rs-step .rs-name { grid-column: 1 / -1; grid-row: 2; } }
 .log-section > summary { cursor: pointer; font-size: var(--fs-sm); padding: 4px 2px; display: flex; gap: 8px; align-items: center; color: var(--console-ink); border-bottom: 1px solid var(--rule); }
 .log-section .log-body { margin: 2px 0 6px; white-space: pre-wrap; max-height: none; background: none; border: none; color: var(--console-ink); padding: 4px 0 4px 18px; }
 .net-conn .table + p { margin-top: 12px; }
