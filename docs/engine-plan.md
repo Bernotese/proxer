@@ -347,7 +347,7 @@ machines, users apart from Proxer's own login, a page per machine, a result and 
 by the rollout, an app with a new machine in one save, the other machines of Proxmox to look at and to link, fewer pages,
 scheduled checks in the background.
 
-Done after 0.26: the dashboard of the services (`dashboard.py`, `dashboard.yaml`) in the side bar, in the style of Homarr and
+Done in 0.27: the dashboard of the services (`dashboard.py`, `dashboard.yaml`) in the side bar, in the style of Homarr and
 Dashy. The tiles come from apps, external services, proxy hosts and Proxmox, with links of one's own beside them. The kiosk
 mode shows it alone in a new tab. It uses the normal login, which ends after 12 hours: a link for a screen on the wall that stays
 signed in and shows only the dashboard is not built.
