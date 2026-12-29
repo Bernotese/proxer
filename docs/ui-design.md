@@ -155,7 +155,7 @@ everything.
 - Pages that belong together are one tab with a switch in the head (`components/Views.tsx`: map and list, rollout and drift and
   deletions, checks and schedules). A page that moves keeps its old address: a line in `MOVED` (`nav.ts`).
 - A page an account cannot use has no tab, and an area without a page has no entry (`navFor`).
-- Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`7` the areas, `,` settings, `T` light/dark,
+- Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`8` the areas, `,` settings, `T` light/dark,
   `?` the list of keys. They do nothing while typing in a field or while a dialog is open. A text that names the key
   uses `MOD` (`shortcuts.ts`): the command key on a Mac, Ctrl elsewhere. A click beside a `<Modal>` closes it only
   while nothing was entered in it.
@@ -173,6 +173,9 @@ everything.
   and a broken line is red *and* dashed. Every line is there in words too: that is what a phone and a screen reader get.
 - A choice between things that exist is a `.choices` list: radio buttons, the suggestion first, what speaks against one
   under it. More than five are shortened.
+- The **dashboard** of the services (`ServiceDashboard.tsx`, the rules in `src/serviceDashboard.ts`) is a grid of tiles that are links. Its kiosk
+  mode (`#/dashboard/kiosk`) is drawn by the shell without side bar, tabs, bars and keys. A tile has the hue of what it is until somebody
+  picks another one of the `--cat-*` hues; its state is a lamp and a word like everywhere.
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
   (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.
   A fact that filters the list below is a button `.fact.fact-switch` with `aria-pressed`; `.active` while it is set.

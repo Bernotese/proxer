@@ -6,7 +6,7 @@ import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApprova
 import { noteSave } from './saveState'
 import { runTitle } from './runWords'
 import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateRun, UpdateStatus,
-  ApiToken, AuthStatus, Connection, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
+  ApiToken, AuthStatus, Connection, DashboardConfig, DashboardReport, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ForeignGuests, ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, CheckRow, ScheduleRow, ServiceReport, SpaceReport, NeedsReport, MapReport, WhatRuns, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMDraft, VMOut, RenameResult,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
@@ -436,6 +436,8 @@ export const api = {
   choosePages: (paths: string[], keep: boolean) => req<NotesFolderStatus>('POST', '/api/documentation/folder/choice', { paths, keep }),
   documentationZip: () => req<Blob>('GET', '/api/documentation/zip', undefined, true),
   map: () => req<MapReport>('GET', '/api/map'),
+  dashboard: () => req<DashboardReport>('GET', '/api/dashboard'),
+  saveDashboard: (d: DashboardConfig) => req<DashboardReport>('PUT', '/api/dashboard', d),
   whatRuns: (machine?: string) => req<WhatRuns>('GET', `/api/what-runs${machine ? `?machine=${encodeURIComponent(machine)}` : ''}`),
   needs: (fresh = false) => req<NeedsReport>('GET', `/api/needs${fresh ? '?fresh=true' : ''}`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),

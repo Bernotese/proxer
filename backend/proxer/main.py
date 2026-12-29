@@ -67,6 +67,7 @@ from .config import (
     proxer_public_key,
 )
 from .connectionchecks import ConnectionMonitor
+from .dashboard import register as register_dashboard
 from .deletions import FILE_NAME as DELETIONS_FILE
 from .deletions import Approved, Deletions, Judge, approved
 from .deletions_api import register as register_deletions
@@ -132,6 +133,7 @@ from .models import (
     App,
     Baseline,
     Certificate,
+    Dashboard,
     DiscordChannel,
     Host,
     HostScope,
@@ -1024,13 +1026,13 @@ def info() -> dict:
 SCHEMAS: dict[str, type[BaseModel]] = {"vm": VM, "image": Image, "module": Module, "settings": Settings,
                                        "baseline": Baseline, "job": JobDef, "integration": Integration,
                                        "certificate": Certificate, "host": Host, "subnet": Subnet,
-                                       "app": App, "app-set": AppSet}
+                                       "app": App, "app-set": AppSet, "dashboard": Dashboard}
 
 
 @app.get("/api/schema/{kind}")
 def schema(kind: str) -> dict:
     """JSON Schema of a workspace file type: vm, host, image, module, settings, baseline, job, certificate, subnet,
-    app, app-set (sets/<id>/<version>/set.yaml),
+    app, app-set (sets/<id>/<version>/set.yaml), dashboard,
     integration (the provider-specific ``config`` of a connection: GET /api/integrations/types)."""
     model = SCHEMAS.get(kind)
     if not model:
@@ -1886,9 +1888,27 @@ def get_map(request: Request) -> dict:
     are what the workspace wants. The states come from results that are there already: this starts no check, it only
     reads the list of Proxmox (``proxmox``: whether it answered). ``unread``: what is missing because its file does
     not load. Limited accounts get their machines with what is on them, and no external services."""
-    return labmap.report(store, engine, status.cluster(store.load_settings()), describe_app,
+    return _map(request, describe_app)
+
+
+def _map(request: Request, describe: Callable[[App], dict]) -> dict:
+    return labmap.report(store, engine, status.cluster(store.load_settings()), describe,
                          [j for j in runner.all() if _shows_run(request, j)],
                          _sees(request), _machines(request) is not None)
+
+
+def _map_with_urls(request: Request) -> tuple[dict, dict[str, str]]:
+    urls: dict[str, str] = {}
+
+    def describe(a: App) -> dict:
+        out = describe_app(a)
+        urls[a.id] = out["url"]
+        return out
+
+    return _map(request, describe), urls
+
+
+register_dashboard(app, store=store, look=_map_with_urls, limited=lambda r: _machines(r) is not None, commit=_commit)
 
 
 @app.get("/api/needs")

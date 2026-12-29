@@ -19,6 +19,7 @@ const HOME: NavArea = { id: 'overview', label: 'Overview', icon: 'dashboard', pa
 ] }
 /** The digit keys 1, 2, ... jump to these, in this order. */
 const AREAS: NavArea[] = [
+  { id: 'dashboard', label: 'Dashboard', icon: 'screen', pages: [page('dashboard', 'Dashboard', 'screen')] },
   { id: 'apps', label: 'Apps', icon: 'grid', pages: [page('apps', 'Apps', 'grid')] },
   { id: 'machines', label: 'Machines', icon: 'machines', pages: [
     page('machines', 'Machines', 'machines'),
@@ -85,7 +86,7 @@ export const pageOf = (route: string[]) => PART_OF[route[0]] ?? route[0] ?? ''
 
 /** Other words a page is found by in the search: what people call it, and what is on it. */
 const ALSO: Record<string, string> = {
-  '': 'dashboard start home', map: 'topology diagram dependencies graph live status systems', requirements: 'needs missing setup', documentation: 'docs obsidian markdown notes wiki export zip', machines: 'vms containers lxc hosts hardware inventory',
+  '': 'start home', dashboard: 'services links tiles start homepage homarr dashy kiosk bookmarks', map: 'topology diagram dependencies graph live status systems', requirements: 'needs missing setup', documentation: 'docs obsidian markdown notes wiki export zip', machines: 'vms containers lxc hosts hardware inventory',
   rollout: 'deploy apply plan roll out',
   updates: 'apt upgrade packages container images', images: 'templates cloud image build',
   subnets: 'subnet ipam ip address network range', dns: 'records names zone', proxy: 'nginx proxy manager hosts reverse',
@@ -101,6 +102,7 @@ const ALSO: Record<string, string> = {
 /** Places inside a page that people look for by name, and the things one starts from the search. */
 const INSIDE: { label: string; hint: string; icon: string; path: string; page: string; also?: string; whole?: boolean }[] = [
   { label: 'What runs where', hint: 'Map', icon: 'machines', path: '/map/list', page: 'map', also: 'services ports where list' },
+  { label: 'Dashboard alone (kiosk)', hint: 'Dashboard', icon: 'external', path: '/dashboard/kiosk', page: 'dashboard', also: 'wall screen tablet full screen' },
   { label: 'Drift', hint: 'Rollout', icon: 'eye', path: '/rollout/~drift', page: 'rollout', also: 'differences adopt revert' },
   { label: 'Deletions', hint: 'Rollout', icon: 'trash', path: '/rollout/~deletions', page: 'rollout', also: 'approval approve tokens', whole: true },
   { label: 'Schedules', hint: 'Checks', icon: 'clock', path: '/checks/schedules', page: 'checks', also: 'cron next runs timetable' },

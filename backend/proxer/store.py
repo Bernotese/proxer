@@ -5,6 +5,7 @@
     images/<id>.yaml   OS images that become templates
     modules/<id>/      modules: installed from the hub (docs/hub.md) or written here
     baseline.yaml      modules every machine gets
+    dashboard.yaml     what somebody arranged on the dashboard of the services (no file: nothing)
     jobs/<id>.yaml     job definitions: pipelines of stages and steps, with triggers and notifications
     integrations/<id>.yaml  connections to external applications (DNS servers, ...)
     subnets/<id>.yaml  networks and the address ranges Proxer assigns from
@@ -53,6 +54,7 @@ from .models import (
     App,
     Baseline,
     Certificate,
+    Dashboard,
     Disk,
     DiskLayout,
     Host,
@@ -415,6 +417,14 @@ class Store:
             _drop_unknown_inputs(b.modules, self.modules())
             self._split_secrets(BASELINE_SECRETS, b.modules, actor)
             _write_yaml(self.root / "baseline.yaml", b.model_dump(mode="json", exclude_none=True))
+
+    # --- dashboard -----------------------------------------------------------
+    def load_dashboard(self) -> Dashboard:
+        p = self.root / "dashboard.yaml"
+        return Dashboard(**(yamlcache.load(p.read_text()) or {})) if p.exists() else Dashboard()
+
+    def save_dashboard(self, d: Dashboard) -> None:
+        _write_yaml(self.root / "dashboard.yaml", d.model_dump(mode="json", exclude_defaults=True))
 
     def _split_secrets(self, scope: str, selections: list, actor: str) -> None:
         """Take secret input values out of the selections and into the vault. An empty value keeps the

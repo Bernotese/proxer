@@ -636,6 +636,18 @@ export type MapReport = {
   checked: number; proxmox: { ok: boolean; error: string | null }; parts: MapPart[]; connections: MapLink[]; states: Record<string, MapState>
   unread: { kind: 'service' | 'machine' | 'app' | 'job' | 'baseline'; id: string; name: string; error: string }[]
 }
+/** The dashboard of the services (GET /api/dashboard). `own`: what Proxer says of a tile, without the changes in dashboard.yaml. */
+export const DASHBOARD_COLORS = ['blue', 'teal', 'amber', 'purple', 'green', 'red', 'gray', 'pink', 'coral']
+type TileFields = { name: string; url: string; description: string; icon: string; color: string; group: string }
+export type DashboardTile = TileFields & {
+  id: string; kind: 'app' | 'service' | 'host' | 'proxmox' | 'link'; hidden: boolean; own: TileFields
+  /** null: Proxer does not watch it */
+  state: MapState | null
+  set?: string; category?: string; set_icon?: string; capabilities?: string[]
+}
+/** dashboard.yaml; of a tile only what differs. */
+export type DashboardConfig = { title: string; groups: string[]; tiles: ({ id: string; hidden: boolean } & Partial<TileFields>)[] }
+export type DashboardReport = { checked: number; error: string | null; title: string; groups: string[]; tiles: DashboardTile[]; config: DashboardConfig | null }
 /** What a function of Proxer needs (GET /api/needs). `missing`: in use and cannot work; `unused`: not set up, nothing waits for it. */
 export type Need = { text: string; state: 'ok' | 'missing' | 'unknown'; required: boolean; detail: string; href: string; action: string }
 export type Feature = {

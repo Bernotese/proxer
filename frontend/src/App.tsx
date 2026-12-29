@@ -85,7 +85,7 @@ export default function App() {
 const SHORTCUTS: [string[], string][] = [
   [[`${MOD} K`, '/'], 'Search and jump to a page, app, machine, host, image or module'],
   [['D'], 'Open the overview'],
-  [['1', '…', '7'], 'Open an area of the side bar, in its order'],
+  [['1', '…', '8'], 'Open an area of the side bar, in its order'],
   [[','], 'Open the settings'],
   [['T'], 'Switch between light and dark'],
   [['?'], 'Show this overview'],
@@ -127,13 +127,15 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     return () => { stop = true; window.clearTimeout(timer) }
   }, [])
   useEffect(() => { api.settings().then((s) => setNode(s.default_node ?? '')).catch(() => {}) }, [])
+  const kiosk = route[0] === 'dashboard' && route[1] === 'kiosk'  // the dashboard alone: nothing around it, and no key leads away
   const access = useMemo(() => ({ admin: !!me?.admin, limited: !!me?.machines }), [me])
   const nav = useMemo(() => navFor(access), [access])
   // keyboard: Ctrl/Cmd+K and "/" search, D the overview, digits jump to the areas, "," settings, T theme, ? the overview
-  const keys = useRef({ toggleTheme, nav })
-  useEffect(() => { keys.current = { toggleTheme, nav } })
+  const keys = useRef({ toggleTheme, nav, kiosk })
+  useEffect(() => { keys.current = { toggleTheme, nav, kiosk } })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (keys.current.kiosk) return
       // a dialog on top (the search itself included) keeps the keyboard: no search and no shortcut behind it
       const search = searchKey(e)
       if (search) {
@@ -181,6 +183,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       else page = route[2] === 'edit' ? <P.AppForm key={`edit-${route[1]}`} id={route[1]} version={route[3]} /> : <P.AppPage key={route[1]} id={route[1]} />
       break
     case 'map': page = route[1] === 'list' ? <P.WhatRuns /> : <P.LabMap />; break
+    case 'dashboard': page = <P.ServiceDashboard />; break
     case 'documentation': page = <P.Documentation at={route.slice(1).join('/')} />; break
     case 'requirements': page = <P.Requirements />; break
     case 'code': page = <P.CodeBrowser initial={route.slice(1).join('/')} />; break
@@ -223,6 +226,14 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
     default: page = <P.Dashboard />
   }
 
+  const login = expired && <SessionExpired user={me?.kind === 'user' ? me.name : null}
+    onResumed={() => { onResumed(); api.me().then(setMe).catch(() => {}) }} />
+  if (kiosk) return (
+    <MeContext.Provider value={me}>
+      <main className="kiosk" id="main" inert={expired}><Suspense fallback={<PageSkeleton />}><P.Kiosk /></Suspense></main>
+      {login}
+    </MeContext.Provider>
+  )
   return (
     <MeContext.Provider value={me}>
     <div className="shell" inert={expired}>
@@ -285,8 +296,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
         </Modal>
       )}
     </div>
-    {expired && <SessionExpired user={me?.kind === 'user' ? me.name : null}
-      onResumed={() => { onResumed(); api.me().then(setMe).catch(() => {}) }} />}
+    {login}
     </MeContext.Provider>
   )
 }

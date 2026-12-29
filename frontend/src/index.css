@@ -1803,3 +1803,27 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
 .segmented a { display: inline-flex; align-items: center; text-decoration: none; white-space: nowrap; }
 .runs-on { margin: -6px 0 14px; }
 .wait-line { margin-bottom: 14px; }
+
+/* --- dashboard of the services (pages/ServiceDashboard.tsx) --- */
+.sd-board { display: grid; gap: 28px; }
+.sd-group { margin: 0 0 12px; font-size: var(--fs-lg); }
+.sd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 12px; }
+.sd-tile { display: flex; align-items: flex-start; gap: 14px; min-width: 0; min-height: 92px; padding: 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r-3); color: var(--text); transition: transform .14s ease-out; }
+a.sd-tile:hover { border-color: var(--field-edge); transform: translateY(-2px); }
+.sd-text { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.sd-text strong { font-size: var(--fs-lg); font-weight: 600; overflow-wrap: anywhere; }
+.sd-sub { color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-edit { cursor: grab; }
+.sd-hidden { border-style: dashed; background: none; }
+.sd-over { border-color: var(--accent); }
+.sd-group-edit { display: flex; gap: 4px; margin-bottom: 12px; }
+.sd-group-edit input { max-width: 300px; font-weight: 600; }
+.sd-title { max-width: 420px; margin-bottom: 24px; }
+.kiosk { min-height: 100vh; padding: 36px clamp(18px, 4vw, 64px) 48px; outline: none; }
+.sd-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px 32px; flex-wrap: wrap; }
+.sd-top h1 { margin: 0 0 8px; font-size: 34px; }
+.sd-clock { display: grid; justify-items: end; }
+.sd-time { font-size: 44px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin-bottom: 6px; }
+.kiosk .sd-grid { grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 16px; }
+@media (max-width: 720px) { .sd-clock { justify-items: start; } }
+@media (prefers-reduced-motion: reduce) { a.sd-tile:hover { transform: none; } }

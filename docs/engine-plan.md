@@ -77,6 +77,7 @@ modules/<id>/            modules: installed from the hub or your own
 jobs/<id>.yaml           job definitions (pipelines, cron and API triggers)
 AGENTS.md                generated guide for AIs: formats, commands, rules
 baseline.yaml            modules every machine gets before its own
+dashboard.yaml           what is arranged on the dashboard of the services
 .proxer/                 git-ignored runtime: jobs/, drift.json, vault.enc (secret store), ssh/known_hosts, …
 ```
 
@@ -346,16 +347,10 @@ machines, users apart from Proxer's own login, a page per machine, a result and 
 by the rollout, an app with a new machine in one save, the other machines of Proxmox to look at and to link, fewer pages,
 scheduled checks in the background.
 
-Planned next (nothing of it is built yet):
-
-- **A dashboard for the services.** Wanted:
-  - An entry of its own in the side bar.
-  - A good-looking start page for all services of the homelab, in the style of Homarr and Dashy.
-  - A kiosk mode: the dashboard alone, without the rest of the web UI, opened in a new browser tab.
-
-  To decide before building: where the tiles come from (Proxer already knows the addresses of apps, proxy hosts, external
-  services and the results of service checks) and how services Proxer does not manage get on it, how it is arranged and
-  where that is saved, how it differs from the page Overview, and how a kiosk screen stays logged in.
+Done after 0.26: the dashboard of the services (`dashboard.py`, `dashboard.yaml`) in the side bar, in the style of Homarr and
+Dashy. The tiles come from apps, external services, proxy hosts and Proxmox, with links of one's own beside them. The kiosk
+mode shows it alone in a new tab. It uses the normal login, which ends after 12 hours: a link for a screen on the wall that stays
+signed in and shows only the dashboard is not built.
 
 Open:
 

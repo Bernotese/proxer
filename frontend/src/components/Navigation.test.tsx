@@ -20,7 +20,7 @@ describe('navigation', () => {
   it('has one place for every page', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
-    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'dns', 'documentation', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines', 'map',
+    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'dashboard', 'dns', 'documentation', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines', 'map',
       'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
   })
 
@@ -121,7 +121,7 @@ describe('navigation', () => {
     await show(['settings'], { admin: false, limited: false })
     expect(tabs()).toEqual(['Settings', 'Notifications', 'Your account', 'Proxer update'])
     await show(['modules'], { admin: false, limited: true })
-    expect(side().map((a) => a.textContent)).toEqual(['Overview', 'Apps', 'Machines', 'Storage and backups', 'Activity', 'Building blocks', 'Settings'])
+    expect(side().map((a) => a.textContent)).toEqual(['Overview', 'Dashboard', 'Apps', 'Machines', 'Storage and backups', 'Activity', 'Building blocks', 'Settings'])
     expect(tabs()).toEqual(['Modules', 'Secrets'])
     // of the settings only the own account is left
     expect(side().at(-1)?.getAttribute('href')).toBe('#/account')
