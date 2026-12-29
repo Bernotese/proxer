@@ -295,12 +295,13 @@ shellcheck install/*.sh backend/proxer/engine/*.sh .github/scripts/*.sh   # inst
 vulnerabilities in the lock files; nothing waits for them) · `install:test` (a fresh install in a Debian 13 container with systemd,
 HTTPS on port 443) · `update:test` (an update from the web UI there, and one that is rolled back) · `modules:lint` (every module of the test fixtures loads without errors) · `package`
 (UI build, then the wheel incl. UI and the hub snapshot, and the release manifest `SHA256SUMS`) · `release:upload` on
-tags `vX.Y.Z` (signs the manifest with the secret `RELEASE_SIGNING_KEY`, GitHub release; fails without a key).
-The workflow runs for pull requests, for pushes to `main`, for tags, and weekly on `main`. Run the local equivalents
+a branch `release/X.Y.Z` (signs the manifest and the tag with the secret `RELEASE_SIGNING_KEY`, GitHub release; fails without a key).
+The workflow runs for pull requests, for pushes to `main`, for release branches, and weekly on `main`. Run the local equivalents
 above before pushing.
 
 Release: bump `__version__` in `backend/proxer/__init__.py` **and** `version` in
-`backend/pyproject.toml`, merge, then tag `vX.Y.Z` on `main`. The tag is what installs and
+`backend/pyproject.toml`, merge, then push that commit as the branch `release/X.Y.Z`; CI creates
+the signed tag `vX.Y.Z` (never push one by hand). The tag is what installs and
 `proxer-update` fetch (newest tag by default, `PROXER_VERSION` pins one), with the Python
 dependencies from `backend/requirements.lock` (hashes) and the UI's from `package-lock.json`.
 

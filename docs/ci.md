@@ -17,16 +17,21 @@ The checks are a GitHub Actions workflow, `.github/workflows/ci.yml`, on GitHub'
 | test | `update:test` | The update from the web UI in such a container (`.github/scripts/update-test.sh`), with signed test releases on a stand-in for github.com: refused requests, a power loss in the middle, an update that works, one that fails and is rolled back |
 | test | `modules:lint` | Loads every module of the test fixtures (`backend/tests/hub012/`) and fails on any error (unknown step type, missing parameter, missing template, unknown handler) |
 | build | `package` | Builds the UI into `backend/proxer/static` (step `frontend:build`), then the Python wheel with the UI and the hub snapshot inside it, and adds the other release files and the manifest `SHA256SUMS` with `.github/scripts/release-manifest.sh` (artifact `dist`) |
-| release | `release:upload` | On tags `vX.Y.Z`: checks the files against the manifest, signs the manifest with the release key (`SHA256SUMS.sig`), checks the signature against `install/release-signers`, and creates the GitHub release of the tag with all of it. Without the key it fails: there is no unsigned release |
+| release | `release:upload` | On a branch `release/X.Y.Z`: checks the files against the manifest, signs the manifest with the release key (`SHA256SUMS.sig`), checks the signature against `install/release-signers`, creates the tag `vX.Y.Z` signed with the same key (`.github/scripts/release-tag.sh`), publishes the GitHub release with all of it and removes the branch. Without the key it fails: there is no unsigned release |
 
-The workflow runs for pull requests, for pushes to `main`, for tags `vX.Y.Z`, and once a week on
+The workflow runs for pull requests, for pushes to `main`, for branches `release/X.Y.Z`, and once a week on
 `main` (for the dependency audits).
 
 ## Workflow
 
 - `main` stays green. Work goes on a branch, then a pull request, and is merged once the checks pass.
 - To release, bump `__version__` in `backend/proxer/__init__.py` (and `pyproject.toml`), merge,
-  then tag `vX.Y.Z` on `main`. The workflow publishes the wheel as a GitHub release.
+  then push that commit of `main` as the branch `release/X.Y.Z`:
+  `git push origin origin/main:refs/heads/release/X.Y.Z`. The workflow runs every check once more, creates the signed
+  tag, publishes the GitHub release and removes the branch.
+- **Never push a tag `vX.Y.Z` by hand.** It would be unsigned and without release files, and installs that look for the
+  newest tag would find it and refuse it. When the release job stops halfway, run the job again: a signed tag of the same
+  commit is kept, any other tag is refused.
 - The tag **is** the release: the installer and `proxer-update` install the newest tag `vX.Y.Z`
   (or the one named with `PROXER_VERSION`), build the UI with `npm ci` and install the Python
   dependencies from that tag's `backend/requirements.lock`. Never move a tag once it is pushed.
@@ -125,6 +130,10 @@ signature (from the release after 0.12.0 on; `PROXER_VERIFY` in the
   namespace is a refusal in every mode but `PROXER_VERIFY=no`; so is a missing signature from the
   first signed version on, so that leaving the signature away does not pass for an old release.
 
+The git tag is signed too, from 0.28.0 on, with the same key in git's own namespace (`git`). It is for people who work
+with a clone ([how to check it](reference.md#verified-installation)). The installers do not ask for it: the signed manifest
+names the version and every file of the tag, which says more than the tag's signature.
+
 ## Signing key
 
 `install/release-signers` lists the public keys that sign releases, in the `allowed_signers`
@@ -146,7 +155,7 @@ ssh-keygen -lf proxer-release-key.pub                                 # the fing
    `RELEASE_SIGNING_KEY` (Settings, Secrets and variables, Actions), keep a copy offline, and
    delete the file. It has no passphrase, because CI cannot type one.
 2. In `install/release-signers` add the line
-   `release@proxer namespaces="proxer-release" ssh-ed25519 AAAA...` (the first two fields of
+   `release@proxer namespaces="proxer-release,git" ssh-ed25519 AAAA...` (the first two fields of
    `proxer-release-key.pub`) and set `# signed-since:` to the version of the next release.
 3. Run `.github/scripts/release-signers.sh sync`, put the same line and the fingerprint into
    [the reference](reference.md#verified-installation) and the README, and merge that before the tag.

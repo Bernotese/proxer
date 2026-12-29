@@ -299,17 +299,19 @@ release_signers() {
 #
 # A release's manifest, SHA256SUMS, is signed with `ssh-keygen -Y sign -n proxer-release`; the
 # signature is SHA256SUMS.sig. Both installers carry a copy of this file and accept a release
-# only when one of these keys signed its manifest. After a change here run
+# only when one of these keys signed its manifest. The git tag of a release is signed with the same
+# key (namespace "git", from 0.28.0 on), for people who check a clone with `git verify-tag`; the
+# installers go by the manifest, which covers every file of the tag. After a change here run
 #   .github/scripts/release-signers.sh sync
 # which writes the copies into install/proxer.sh and install/proxer-install.sh.
 #
 # One line per key, always with this principal and namespace:
-#   release@proxer namespaces="proxer-release" ssh-ed25519 AAAA...
+#   release@proxer namespaces="proxer-release,git" ssh-ed25519 AAAA...
 #
 # The first signed release. From this version on a release without a valid signature is refused;
 # older ones pass with a warning (PROXER_VERIFY=auto).
 # signed-since: 0.13.0
-release@proxer namespaces="proxer-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEYqL1EUdnfzHC5UXr8YeAGdt3vD1tZ4CK3F0u0iGEJ3
+release@proxer namespaces="proxer-release,git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEYqL1EUdnfzHC5UXr8YeAGdt3vD1tZ4CK3F0u0iGEJ3
 SIGNERS
 }
 # <<< release-signers
