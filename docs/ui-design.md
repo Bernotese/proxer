@@ -174,7 +174,8 @@ everything.
 - A choice between things that exist is a `.choices` list: radio buttons, the suggestion first, what speaks against one
   under it. More than five are shortened.
 - The **dashboard** of the services (`ServiceDashboard.tsx`, the rules in `src/serviceDashboard.ts`) is a grid of tiles that are links. Its kiosk
-  mode (`#/dashboard/kiosk`) is drawn by the shell without side bar, tabs, bars and keys. A tile has the hue of what it is until somebody
+  mode (`#/dashboard/kiosk`) is drawn by the shell without side bar, tabs, bars and keys. Its lasting link (`#/kiosk/<key>`) is drawn before the
+  login and the shell, and nothing on it leads into Proxer. A tile has the hue of what it is until somebody
   picks another one of the `--cat-*` hues; its state is a lamp and a word like everywhere.
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
   (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.

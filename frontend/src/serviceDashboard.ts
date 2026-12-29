@@ -1,7 +1,18 @@
 /** The dashboard of the services without its looks: what is shown, in which order, and what a change writes to dashboard.yaml. */
-import type { DashboardConfig, DashboardReport, DashboardTile, MapState } from './types'
+import type { DashboardConfig, DashboardReport, DashboardTile, MapState, SharedDashboard } from './types'
 
 export const KIOSK = '#/dashboard/kiosk'
+
+const SHARED = '#/kiosk/'
+/** The address of the lasting link. Its key stands behind the `#`: a browser sends that part to no server. */
+export const sharedUrl = (key: string) => `${window.location.origin}${window.location.pathname}${SHARED}${key}`
+/** The key when `hash` is a lasting link; null for every other page. What cannot be a key is an empty one. */
+export const sharedKey = (hash: string) => (hash.startsWith(SHARED) ? /^[\w-]+$/.exec(hash.slice(SHARED.length))?.[0] ?? '' : null)
+/** What the link shows, in the form the kiosk draws. */
+export const reportOf = (s: SharedDashboard): DashboardReport => ({
+  checked: s.checked, title: s.title, groups: s.groups, error: null, config: null,
+  tiles: s.tiles.map((t) => ({ ...t, hidden: false, own_hidden: false, own: { name: t.name, url: t.url, description: '', icon: '', color: '', group: t.group } })),
+})
 
 /** What somebody edits: every tile there is, the hidden ones too. */
 export type Draft = { title: string; groups: string[]; tiles: DashboardTile[] }

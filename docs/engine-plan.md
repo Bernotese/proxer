@@ -349,8 +349,9 @@ scheduled checks in the background.
 
 Done in 0.27: the dashboard of the services (`dashboard.py`, `dashboard.yaml`) in the side bar, in the style of Homarr and
 Dashy. The tiles come from apps, external services, proxy hosts and Proxmox, with links of one's own beside them. The kiosk
-mode shows it alone in a new tab. It uses the normal login, which ends after 12 hours: a link for a screen on the wall that stays
-signed in and shows only the dashboard is not built.
+mode shows it alone in a new tab, with the normal login.
+
+Done after 0.27: a lasting link to the dashboard (`kiosk.py`), which needs no login and opens nothing else.
 
 Open:
 

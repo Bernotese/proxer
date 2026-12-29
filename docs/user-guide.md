@@ -387,8 +387,12 @@ What has no web page, such as a watched port, is hidden until you show it. A nam
   after the tiles that have a place.
 - **Open in a new tab** is the kiosk mode (`#/dashboard/kiosk`): the dashboard alone with a clock, a button for full screen and
   one for light or dark. It asks again every 15 seconds and says so when Proxer does not answer.
-  It needs a login like every page, and that ends after 12 hours. For a screen that others can reach, sign in with an account
-  that has the role viewer.
+  It needs a login like every page, and that ends after 12 hours.
+- **Lasting link** (admins) makes an address that always shows the kiosk, without a login and without an end, for example for a
+  screen on the wall. It opens nothing else of Proxer: no other page, nothing that changes something, no hidden tile and no details
+  of a failure. Whoever has the address sees the names, addresses and states of your services, so treat it like a key.
+  It is shown once, when it is made. There is one link at a time: **Make a new link** ends the old one, **Switch off** ends it
+  without a new one, and every screen that shows it stops at its next question.
 
 An account limited to some machines sees the apps on them and nothing else. The same answer is `GET /api/dashboard`.
 

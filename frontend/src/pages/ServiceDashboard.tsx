@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { onWrite, seen } from '../answers'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import { categoryLook, Icon, ICON_NAMES } from '../components/icons'
 import { connectionLook, IconTile, ModIcon, type Look } from '../components/looks'
+import { ask } from '../components/Confirm'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { Badge, Empty, ErrorBox, Field, Led, Modal, PageSkeleton } from '../components/ui'
 import { appHref } from '../apps'
 import { stateText } from '../labmap'
+import { copyText } from '../copy'
 import { useRole } from '../me'
-import { useDirtyGuard } from '../router'
-import { configOf, draftOf, KIOSK, linkId, place, put, renameGroup, sections, shortUrl, step, stepGroup, summary, urlProblem, type Draft } from '../serviceDashboard'
+import { reloadApp, useDirtyGuard } from '../router'
+import { configOf, draftOf, KIOSK, linkId, place, put, renameGroup, reportOf, sections, sharedUrl, shortUrl, step, stepGroup, summary, urlProblem, type Draft } from '../serviceDashboard'
 import { useTheme } from '../theme'
-import { DASHBOARD_COLORS, type DashboardReport, type DashboardTile } from '../types'
+import { DASHBOARD_COLORS, type DashboardLink, type DashboardReport, type DashboardTile } from '../types'
 
 const URL = '/api/dashboard'
 const POLL_MS = 15_000
@@ -52,6 +54,9 @@ function Face({ t, checked }: { t: DashboardTile; checked: number }) {
   )
 }
 
+/** Drawn for the lasting link: whoever looks has no login, so nothing leads into Proxer. */
+const Shared = createContext(false)
+
 /** Where Proxer itself has the thing; for a tile without an address, and in the menu of the editor. */
 const inProxer = (t: DashboardTile) => {
   const id = t.id.slice(t.id.indexOf(':') + 1)
@@ -59,7 +64,7 @@ const inProxer = (t: DashboardTile) => {
 }
 
 function Tile({ t, checked }: { t: DashboardTile; checked: number }) {
-  const own = inProxer(t)
+  const shared = useContext(Shared), own = shared ? null : inProxer(t)
   if (t.url) return <a className="sd-tile" href={t.url} target="_blank" rel="noreferrer" title={t.url}><Face t={t} checked={checked} /></a>
   return own ? <a className="sd-tile" href={own} target="_blank" rel="noreferrer"><Face t={t} checked={checked} /></a> : <div className="sd-tile"><Face t={t} checked={checked} /></div>
 }
@@ -101,8 +106,9 @@ function Facts({ tiles }: { tiles: DashboardTile[] }) {
 
 export default function ServiceDashboard() {
   const { data, error, setData } = useDashboard()
-  const { canWrite } = useRole()
+  const { canWrite, admin } = useRole()
   const [q, setQ] = useState('')
+  const [linking, setLinking] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const shown = useMemo(() => data && draftOf(data), [data])
   if (!data || !shown) return error ? <ErrorBox error={error} /> : <PageSkeleton title="Dashboard" />
@@ -118,13 +124,57 @@ export default function ServiceDashboard() {
         <div className="row gap wrap">
           {/* limited accounts get no config: they cannot save it either */}
           {canWrite && data.config && <button onClick={() => setDraft(shown)}><Icon name="edit" />Edit</button>}
+          {admin && <button onClick={() => setLinking(true)}><Icon name="link" />Lasting link</button>}
           <a className="btn-link" href={KIOSK} target="_blank" rel="noreferrer"><Icon name="external" />Open in a new tab</a>
         </div>
       </div>
       <ErrorBox error={error ?? data.error} />
       {empty ? <Empty title="Nothing to open yet">Apps with a web address, external services and proxy hosts show up here by themselves.</Empty>
         : <><div className="toolbar"><Find q={q} setQ={setQ} d={shown} /></div><Board d={shown} checked={data.checked} q={q} /></>}
+      {linking && <LinkDialog onClose={() => setLinking(false)} />}
     </>
+  )
+}
+
+// --- the lasting link ---------------------------------------------------------------------------------------
+function LinkDialog({ onClose }: { onClose: () => void }) {
+  const [link, setLink] = useState<DashboardLink | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => { api.dashboardLink().then(setLink, (e) => setError((e as Error).message)) }, [])
+  const act = async (what: () => Promise<DashboardLink>) => {
+    setBusy(true); setError(null); setCopied(false)
+    try { setLink(await what()) } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  const make = async () => {
+    if (link?.active && !await ask('Make a new link? The one there is stops working at once.', { action: 'Make a new link', danger: true })) return
+    await act(api.makeDashboardLink)
+  }
+  const end = async () => {
+    if (!await ask('Switch the link off? Every screen that shows it stops at once.', { action: 'Switch off', danger: true })) return
+    await act(async () => { await api.endDashboardLink(); return { active: false, created: null, by: null } })
+  }
+  const url = link?.key && sharedUrl(link.key)
+  return (
+    <Modal className="narrow" title="Lasting link" onClose={onClose}>
+      <div className="stack">
+        <p>An address that always shows this dashboard, without a login and without an end. It opens nothing else of Proxer, but whoever has it sees the names, addresses and states of your services.</p>
+        <ErrorBox error={error} />
+        {url ? (
+          <Field label="Address" hint="Save it now: it is shown only this once.">
+            <input className="mono" readOnly value={url} onFocus={(e) => e.target.select()} />
+          </Field>
+        ) : link?.active && <p role="status">There is a link{link.created ? `, made on ${new Date(link.created * 1000).toLocaleDateString()}` : ''}{link.by ? ` by ${link.by}` : ''}. If you no longer have its address, make a new one.</p>}
+        <div className="row gap wrap modal-foot">
+          {link?.active && <button className="danger" disabled={busy} onClick={end}>Switch off</button>}
+          <span className="grow" />
+          <button onClick={onClose}>Close</button>
+          {url ? <button className="primary" onClick={() => { copyText(url).then(() => setCopied(true), (e) => setError((e as Error).message)) }}><Icon name={copied ? 'check' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button>
+            : <button className={link?.active ? '' : 'primary'} disabled={busy || !link} onClick={make}>{link?.active ? 'Make a new link' : 'Make the link'}</button>}
+        </div>
+      </div>
+    </Modal>
   )
 }
 
@@ -269,6 +319,36 @@ function Clock() {
 /** The dashboard alone, for a tab or a screen of its own: the shell leaves out everything around it. */
 export function Kiosk() {
   const { data, error } = useDashboard()
+  return <Screen data={data} error={error} />
+}
+
+/** The same behind the lasting link. A new version of Proxer comes with a restart: the page then loads itself again. */
+export function SharedKiosk({ link }: { link: string }) {
+  const [data, setData] = useState<DashboardReport | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let stop = false, instance: string | undefined
+    const load = () => api.sharedDashboard(link).then((r) => {
+      if (stop) return
+      if (instance && instance !== r.instance) { reloadApp(); return }
+      instance = r.instance
+      setData(reportOf(r)); setError(null)
+    }, (e) => {
+      if (stop) return
+      if (e instanceof ApiError && e.status === 401) setData(null)  // switched off: nothing stays on the screen
+      setError((e as Error).message)
+    })
+    void load()
+    const look = () => { if (!document.hidden) void load() }
+    const timer = window.setInterval(look, POLL_MS)
+    document.addEventListener('visibilitychange', look)
+    return () => { stop = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', look) }
+  }, [link])
+  return <Shared.Provider value><Screen data={data} error={error} /></Shared.Provider>
+}
+
+function Screen({ data, error }: { data: DashboardReport | null; error: string | null }) {
+  const shared = useContext(Shared)
   const [q, setQ] = useState('')
   const [theme, toggle] = useTheme()
   const [full, setFull] = useState(false)
@@ -293,7 +373,7 @@ export function Kiosk() {
         <button className="icon-btn" onClick={toggle} title={label} aria-label={label}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18} /></button>
         {document.fullscreenEnabled && <button className="icon-btn" title={fullLabel} aria-label={fullLabel}
           onClick={() => { void (full ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}) }}><Icon name="screen" size={18} /></button>}
-        <a className="icon-btn" href="#/dashboard" title="Open Proxer" aria-label="Open Proxer"><Icon name="settings" size={18} /></a>
+        {!shared && <a className="icon-btn" href="#/dashboard" title="Open Proxer" aria-label="Open Proxer"><Icon name="settings" size={18} /></a>}
       </div>
       <Board d={d} checked={data.checked} q={q} />
     </>
