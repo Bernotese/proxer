@@ -57,6 +57,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "PUT /api/settings": ("settings", "Saved the settings"),
     "POST /api/update/start": ("settings", "Started an update of Proxer"),
     "PUT /api/baseline": ("settings", "Saved the baseline"),
+    "PUT /api/dashboard": ("settings", "Saved the dashboard"),
     "POST /api/git-remote/sync": ("settings", "Pushed the workspace to the git remote"),
     "POST /api/git-remote/key": ("settings", "Replaced the key of the git remote"),
     "PUT /api/documentation/folder": ("settings", "Set the folder of the documentation"),

@@ -42,7 +42,8 @@ How every change works
 
 First calls in a new session: whoami (what your token may do), proxer_info, doctor (is the installation
 healthy), list_vms and status; get_what_runs: what is on which machine and which job brings it; get_map: what depends
-on what, with the state of each part; get_documentation: the same as readable pages
+on what, with the state of each part; get_dashboard: the services with their web addresses, as people open them
+(save_dashboard arranges it); get_documentation: the same as readable pages
 (get_documentation_folder: where they are kept up to date); get_needs: what each function needs, and what is not set
 up yet.
 With an admin token get_logs reads Proxer's own log when something fails outside a run, and get_audit_log says

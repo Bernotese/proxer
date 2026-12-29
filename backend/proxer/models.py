@@ -4,6 +4,7 @@
     hosts/<name>.yaml    Host (a physical or otherwise existing Linux machine, reached over SSH only)
     images/<id>.yaml     Image
     baseline.yaml        Baseline
+    dashboard.yaml       Dashboard (what somebody arranged on the dashboard of the services)
     jobs/<id>.yaml       JobDef (pipelines: stages, steps, triggers, notifications)
     integrations/<id>.yaml  Integration (a connection to an external application, e.g. a DNS server)
     certificates/<id>.yaml  Certificate (Let's Encrypt over DNS-01, stored in the secret store)
@@ -943,6 +944,98 @@ class Baseline(BaseModel):
         default_factory=lambda: [ModuleSelection(id=i) for i in BASELINE_MODULES])
     exclude: list[str] = Field(default_factory=list)  # VM names that do not get the baseline
     users: Users = None  # accounts on every machine that gets the baseline
+
+
+TILE_SOURCES = ("app", "service", "host", "proxmox", "link")
+TILE_COLORS = ("blue", "teal", "amber", "purple", "green", "red", "gray", "pink", "coral")
+
+
+class DashboardTile(BaseModel):
+    """One tile of the dashboard. Proxer makes those of what it knows itself (``app:<id>``, ``service:<connection>``,
+    ``host:<domain of a proxy host>``, ``proxmox``): an entry only changes how such a tile looks, an empty field keeps
+    what Proxer says. ``link:<id>`` is a tile of one's own and needs ``name`` and ``url``."""
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(max_length=300)
+    name: str = Field("", max_length=80)
+    url: str = Field("", max_length=2000)
+    description: str = Field("", max_length=200)
+    icon: str = Field("", max_length=40)  # one of the UI's icon names; empty = by what it is
+    color: str = ""  # one of TILE_COLORS; empty = by what it is
+    group: str = Field("", max_length=60)
+    hidden: bool = False
+
+    @field_validator("name", "url", "description", "icon", "group")
+    @classmethod
+    def _text(cls, v: str) -> str:
+        return v.strip()
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        kind, sep, ident = v.partition(":")
+        if kind not in TILE_SOURCES or (kind == "proxmox") == bool(sep) or (sep and not ident) or \
+                any(c.isspace() for c in v):
+            raise ValueError("app:<id>, service:<connection>, host:<domain>, proxmox or link:<id>")
+        if kind == "link" and not ID_RE.match(ident):
+            raise ValueError("link:<id>, the id with lowercase letters, digits, dots and dashes")
+        return v
+
+    @field_validator("color")
+    @classmethod
+    def _color(cls, v: str) -> str:
+        if v and v not in TILE_COLORS:
+            raise ValueError(f"one of {', '.join(TILE_COLORS)}, or empty")
+        return v
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        """It becomes a link people click, so nothing but a web address: no javascript:, no password in it."""
+        from urllib.parse import urlsplit
+
+        if not v:
+            return v
+        try:
+            u = urlsplit(v)
+            _ = u.port
+        except ValueError as e:
+            raise ValueError("not a valid URL") from e
+        if u.scheme.lower() not in ("http", "https") or not u.hostname or any(c.isspace() for c in v):
+            raise ValueError("must be an http:// or https:// URL like https://photos.lab.example")
+        if u.username is not None or u.password is not None:
+            raise ValueError("no user name or password in the URL: everybody who sees the dashboard could read it")
+        return v
+
+    @model_validator(mode="after")
+    def _own(self) -> DashboardTile:
+        if self.id.startswith("link:") and not (self.name and self.url):
+            raise ValueError(f"{self.id}: a tile of your own needs a name and a url")
+        return self
+
+
+class Dashboard(BaseModel):
+    """The dashboard of the services (dashboard.yaml): its title, the order of the groups and of the tiles, and what is
+    different from what Proxer shows by itself. A tile that is not listed stands after the listed ones of its group."""
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field("", max_length=80)
+    groups: list[str] = Field(default_factory=list, max_length=100)
+    tiles: list[DashboardTile] = Field(default_factory=list, max_length=500)
+
+    @field_validator("groups")
+    @classmethod
+    def _groups(cls, v: list[str]) -> list[str]:
+        v = [g.strip() for g in v]
+        if any(not g or len(g) > 60 for g in v) or len(v) != len(set(v)):
+            raise ValueError("each group once, with a name of up to 60 characters")
+        return v
+
+    @field_validator("tiles")
+    @classmethod
+    def _tiles(cls, v: list[DashboardTile]) -> list[DashboardTile]:
+        ids = [t.id for t in v]
+        if twice := sorted({i for i in ids if ids.count(i) > 1}):
+            raise ValueError(f"{twice[0]} is there twice")
+        return v
 
 
 class Template(BaseModel):

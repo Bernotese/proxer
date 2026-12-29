@@ -268,7 +268,8 @@ TOOLS: list[Tool] = [
     Tool("get_schema", "JSON Schema of a workspace file type, to build valid input for save_vm and others.",
          "GET", lambda a: f"/api/schema/{_q(a['kind'])}",
          {"kind": {"type": "string", "enum": ["vm", "host", "image", "module", "settings", "baseline", "job",
-                                              "certificate", "integration", "subnet", "app", "app-set"]}},
+                                              "certificate", "integration", "subnet", "app", "app-set",
+                                              "dashboard"]}},
          ["kind"], sample="/api/schema/vm"),
     Tool("history", "The last commits of the workspace (every spec change is one). path keeps it to the commits "
                     "that changed one file (e.g. vms/web01.yaml).", "GET",
@@ -612,6 +613,16 @@ TOOLS: list[Tool] = [
                     "what was found last; no check is started. Use it to say what a failure affects, or what to look "
                     "at first when an app does not answer: follow its connections to the part with a problem.",
          "GET", lambda a: "/api/map", sample="/api/map"),
+    Tool("get_dashboard", "The dashboard people open their services from: groups and tiles (apps, external services, "
+                          "proxy hosts, Proxmox and links of the user) with url and state. own = what a tile is "
+                          "without the changes in dashboard.yaml, config = that file.",
+         "GET", lambda a: "/api/dashboard", sample="/api/dashboard"),
+    Tool("save_dashboard", "Replace dashboard.yaml (one commit): {title, groups: [names in order], tiles: [{id, name, "
+                           "url, description, icon, color, group, hidden}]}. It replaces the whole file: change the "
+                           "config of get_dashboard. Tiles of apps and services come by themselves; list one only to "
+                           "change or hide it. A link of the user has the id link:<id>, a name and a url.",
+         "PUT", lambda a: "/api/dashboard", {"dashboard": _obj("the whole file, see get_schema('dashboard')")},
+         ["dashboard"], body=lambda a: a["dashboard"], sample="/api/dashboard", read_only=False, destructive=True),
     Tool("get_documentation", "The homelab as notes for Obsidian (Markdown), made from the workspace: the list of the "
                               "pages (machines, apps, external services, networks, jobs, an overview), and with page "
                               "(a path of the list) the text of one. It is what is wanted, not whether it runs. "

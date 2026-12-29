@@ -100,6 +100,7 @@ ACCOUNTS = {
 # They create, change, start or stop something. What they overwrite is in the git history.
 KEEPS = {
     "POST /api/auth/login", "POST /api/auth/logout", "PUT /api/settings", "PUT /api/baseline",
+    "PUT /api/dashboard",
     "POST /api/git-remote/sync", "POST /api/git-remote/key",
     # what is replaced or gone on the machine is moved to an archive folder there
     "PUT /api/documentation/folder", "POST /api/documentation/folder/write", "POST /api/documentation/folder/choice",

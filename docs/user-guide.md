@@ -356,6 +356,42 @@ does not know about is not there, such as an app you set up by hand. On a phone 
 what they need in words. An account limited to some machines sees those, without the external services. The same
 answer is `GET /api/map`.
 
+### The dashboard
+
+**Dashboard** in the side bar (`#/dashboard`) is the start page for your services: a tile for each, with a link and its
+state. The [overview](#the-overview) says what needs you in Proxer, the dashboard is for opening what runs on it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/services-dark.png">
+  <img src="screenshots/services-light.png" alt="The dashboard in its own tab: a title, a clock, and tiles for the services in two groups with their state">
+</picture>
+
+The tiles make themselves:
+
+| Tile | Opens | State |
+|------|-------|-------|
+| An app | Its address | Its last [service check](#service-checks-does-it-really-answer) |
+| An external service | Its web page | The last check of the connection |
+| A proxy host that belongs to no app | Its first domain | none, Proxer does not ask it |
+| Proxmox | Its web interface | Whether it answers |
+| A link of your own | What you entered | none |
+
+What has no web page, such as a watched port, is hidden until you show it. A name with a wildcard gets no tile.
+
+- **Find a service** filters while you type, `Enter` opens the first tile that is left.
+- **Edit** (operators and admins) changes the title, the groups and their order. Drag a tile to where it belongs, or use its menu
+  to move, change or hide it. **Add a link** makes a tile for anything Proxer does not know. To see whether such an address
+  answers, add it under [External services](#17-external-services-dns-records-for-your-machines) as *Web address or port* instead: it then has a tile
+  with a state.
+- Only what you change is saved, in `dashboard.yaml` in the workspace, for all accounts. A new app still shows up by itself,
+  after the tiles that have a place.
+- **Open in a new tab** is the kiosk mode (`#/dashboard/kiosk`): the dashboard alone with a clock, a button for full screen and
+  one for light or dark. It asks again every 15 seconds and says so when Proxer does not answer.
+  It needs a login like every page, and that ends after 12 hours. For a screen that others can reach, sign in with an account
+  that has the role viewer.
+
+An account limited to some machines sees the apps on them and nothing else. The same answer is `GET /api/dashboard`.
+
 ### The search
 
 **Search** at the top of the side bar (`Ctrl K`, on a Mac `⌘ K`, or `/`) jumps to a page, to a place inside one
@@ -3364,7 +3400,7 @@ route of the API that is not on the short list below.
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `get_what_runs`, `get_map`, `get_documentation`, `get_documentation_folder`, `test_documentation_folder`, `set_documentation_folder`, `write_documentation`, `choose_documentation_version`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `get_login_script`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `get_what_runs`, `get_map`, `get_dashboard`, `save_dashboard`, `get_documentation`, `get_documentation_folder`, `test_documentation_folder`, `set_documentation_folder`, `write_documentation`, `choose_documentation_version`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `get_login_script`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm`, `list_foreign_guests`, `link_appliance` |

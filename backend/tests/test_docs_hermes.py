@@ -26,7 +26,7 @@ FREE = set("""
     move_dns_to_job move_proxy_to_job move_nas_to_job
     start_job run_job_def cancel_job run_own_backup check_host analyze_host make_survey list_running_apps draft_app_set
     scan_subnet validate_module test_integration test_discord_webhook add_restore_note finish_restore_test
-    restore_file
+    restore_file save_dashboard
 """.split())
 FREE_ACTIONS = {"plan", "apply", "configure", "check", "deploy", "drift", "image-build", "power", "updates", "upgrade",
                 "dns-check", "proxy-check", "nas-check", "pbs-check", "service-check", "space-check", "vm-backup",

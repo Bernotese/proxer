@@ -146,7 +146,7 @@ the key is changed, and what happens when it leaks, is in [CI/CD](ci.md#signing-
 | `/usr/local/lib/proxer-self-update.py` | root's program that checks this request and runs `proxer-update`, started by `proxer-self-update.path` |
 | `/var/lib/proxer-update` | how the last update from the web UI went: `status.json` and `update.log`, written by root, readable for the service |
 | `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `users.json`, `machine-groups.json` (who is limited to which machines), `oidc.json` (login provider with its client secret), `api-tokens.json`, `cli.token` (the CLI's own token), `session.key`, `sessions-revoked.json`, `tls/` (the web UI's certificate and key), `pve-ca.pem`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase), `git-sync/` (key pair and known hosts of the workspace's git remote) |
-| `/var/lib/proxer/workspace` | the git repo: `vms/`, `hosts/`, `images/`, `modules/`, `jobs/`, `integrations/`, `certificates/`, `subnets/`, `apps/`, `sets/`, `baseline.yaml`, `proxer.yaml`, `hub.lock.yaml`; runtime data in `.proxer/` (not in git) |
+| `/var/lib/proxer/workspace` | the git repo: `vms/`, `hosts/`, `images/`, `modules/`, `jobs/`, `integrations/`, `certificates/`, `subnets/`, `apps/`, `sets/`, `baseline.yaml`, `dashboard.yaml`, `proxer.yaml`, `hub.lock.yaml`; runtime data in `.proxer/` (not in git) |
 | `/var/lib/proxer/backups` | archives of `proxer backup` |
 | `/var/lib/proxer/acme` | Certbot's account keys and copies of certificates |
 | `/mnt/proxer-storage` | the host's `proxer` storage (snippets, image imports, container templates) |

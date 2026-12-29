@@ -16,6 +16,7 @@ export function editorOf(path: string): { href: string; label: string } | null {
   if ((id = one('subnets'))) return { href: `#/subnets/${enc(id)}`, label: `subnet ${id}` }
   if ((id = /^modules\/([^/]+)\//.exec(path)?.[1])) return { href: `#/modules/${enc(id)}`, label: `module ${id}` }
   if (path === 'baseline.yaml') return { href: '#/modules/~baseline', label: 'the baseline' }
+  if (path === 'dashboard.yaml') return { href: '#/dashboard', label: 'the dashboard' }
   if (path === 'proxer.yaml') return { href: '#/settings', label: 'the settings' }
   return null
 }
