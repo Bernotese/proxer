@@ -120,8 +120,9 @@ def arrange(conf: Dashboard, tiles: list[dict[str, Any]], limited: bool) -> dict
 
 def register(app: FastAPI, *, store: Store, look: Callable[[Request], tuple[dict[str, Any], dict[str, str]]],
              limited: Callable[[Request], bool],
-             commit: Callable[[Request, str], AbstractContextManager[Change]]) -> None:
-    """``look``: the map for this request, and the address of every app in it."""
+             commit: Callable[[Request, str], AbstractContextManager[Change]]) -> Callable[[Request], dict[str, Any]]:
+    """``look``: the map for this request, and the address of every app in it. Returns the answer of GET, for the
+    lasting link (kiosk.py)."""
 
     @app.get("/api/dashboard")
     def get_dashboard(request: Request) -> dict[str, Any]:
@@ -155,3 +156,5 @@ def register(app: FastAPI, *, store: Store, look: Callable[[Request], tuple[dict
             except OSError as e:
                 raise HTTPException(500, f"dashboard.yaml could not be written: {e.strerror}") from None
         return get_dashboard(request)
+
+    return get_dashboard

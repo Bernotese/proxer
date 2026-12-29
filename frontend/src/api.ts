@@ -6,7 +6,7 @@ import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApprova
 import { noteSave } from './saveState'
 import { runTitle } from './runWords'
 import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateRun, UpdateStatus,
-  ApiToken, AuthStatus, Connection, DashboardConfig, DashboardReport, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
+  ApiToken, AuthStatus, Connection, DashboardConfig, DashboardLink, DashboardReport, SharedDashboard, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ForeignGuests, ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, CheckRow, ScheduleRow, ServiceReport, SpaceReport, NeedsReport, MapReport, WhatRuns, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMDraft, VMOut, RenameResult,
   SecretAudit, SecretIn, SecretKind, SecretMeta, SecretValue,
@@ -438,6 +438,15 @@ export const api = {
   map: () => req<MapReport>('GET', '/api/map'),
   dashboard: () => req<DashboardReport>('GET', '/api/dashboard'),
   saveDashboard: (d: DashboardConfig) => req<DashboardReport>('PUT', '/api/dashboard', d),
+  dashboardLink: () => req<DashboardLink>('GET', '/api/dashboard/link'),
+  makeDashboardLink: () => req<DashboardLink>('POST', '/api/dashboard/link'),
+  endDashboardLink: () => req<{ ok: boolean }>('DELETE', '/api/dashboard/link'),
+  /** The dashboard behind its lasting link: no session, so no login dialog when it is refused. */
+  sharedDashboard: async (key: string): Promise<SharedDashboard> => {
+    const res = await fetch('/api/kiosk', { headers: { 'X-Proxer-Kiosk': key }, credentials: 'omit', cache: 'no-store' })
+    if (!res.ok) throw new ApiError(res.status === 401 ? 'This link does not work any more.' : `${res.status} ${res.statusText}`, res.status)
+    return res.json()
+  },
   whatRuns: (machine?: string) => req<WhatRuns>('GET', `/api/what-runs${machine ? `?machine=${encodeURIComponent(machine)}` : ''}`),
   needs: (fresh = false) => req<NeedsReport>('GET', `/api/needs${fresh ? '?fresh=true' : ''}`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),

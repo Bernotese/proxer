@@ -116,6 +116,8 @@ from .integrations import IntegrationError
 from .ipam import Ipam, IpamError
 from .ipam_api import register as register_ipam
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
+from .kiosk import Link as KioskLink
+from .kiosk import register as register_kiosk
 from .machines_api import register as register_machines
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
@@ -405,7 +407,7 @@ app = FastAPI(title="Proxer", version=__version__, lifespan=lifespan,
 
 MAX_BODY = 8 * 2**20  # the largest real request is a module with its files
 PUBLIC_API = {"/api/auth/login", "/api/auth/status", "/api/health", "/api/auth/oidc/login",
-              "/api/auth/oidc/callback"}
+              "/api/auth/oidc/callback", "/api/kiosk"}  # the last one checks the key of the lasting link itself
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
 READ_ONLY_POSTS = {"/api/preview", "/api/plan/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
@@ -428,7 +430,8 @@ def _admin_only(method: str, path: str) -> bool:
     # .../manage puts a VM that Proxer did not build under its control (the `proxer` tag): from then on
     # it can be changed, stopped and destroyed through Proxer.
     return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/audit", "/api/notifications",
-                            "/api/machine-groups", "/api/oidc", "/api/own-config", "/api/update/")) or \
+                            "/api/machine-groups", "/api/oidc", "/api/own-config", "/api/update/",
+                            "/api/dashboard/link")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith(("/api/git-remote", "/api/documentation/folder")) and method not in SAFE_METHODS) or \
@@ -1908,7 +1911,8 @@ def _map_with_urls(request: Request) -> tuple[dict, dict[str, str]]:
     return _map(request, describe), urls
 
 
-register_dashboard(app, store=store, look=_map_with_urls, limited=lambda r: _machines(r) is not None, commit=_commit)
+register_kiosk(app, link=KioskLink(WORKSPACE / ".proxer" / "kiosk.json"), instance=INSTANCE, report=register_dashboard(
+    app, store=store, look=_map_with_urls, limited=lambda r: _machines(r) is not None, commit=_commit))
 
 
 @app.get("/api/needs")

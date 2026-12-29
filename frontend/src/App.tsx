@@ -1,9 +1,10 @@
-import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, ApiError, sessionRestored, UNAUTHORIZED } from './api'
 import { areaPath, navFor, searchPages } from './nav'
 import { go, useRouting } from './router'
 import { dialogOpen, isTyping, MOD, searchKey } from './shortcuts'
 import { usePageFade } from './motion'
+import { sharedKey } from './serviceDashboard'
 import { useTheme } from './theme'
 import type { AuthStatus, Info, Me, StatusReport } from './types'
 import { MeContext } from './me'
@@ -50,7 +51,16 @@ function useSystemStatus() {
   return { conn, away, runs: useActiveRuns() }
 }
 
+const onHash = (changed: () => void) => { window.addEventListener('hashchange', changed); return () => window.removeEventListener('hashchange', changed) }
+
+/** The lasting link to the dashboard stands before everything else: it needs no login, and nothing of the app is asked for. */
 export default function App() {
+  const key = useSyncExternalStore(onHash, () => sharedKey(window.location.hash))
+  if (key === null) return <SignedIn />
+  return <main className="kiosk" id="main"><Suspense fallback={<PageSkeleton />}><P.SharedKiosk key={key} link={key} /></Suspense></main>
+}
+
+function SignedIn() {
   const [auth, setAuth] = useState<AuthStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   // The session ended while the app was in use: the login dialog goes on top, the page stays (see SessionExpired).

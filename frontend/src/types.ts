@@ -649,6 +649,10 @@ export type DashboardTile = TileFields & {
 }
 /** dashboard.yaml; of a tile only what differs. */
 export type DashboardConfig = { title: string; groups: string[]; tiles: ({ id: string; hidden: boolean } & Partial<TileFields>)[] }
+/** The dashboard as its lasting link shows it (GET /api/kiosk): only what is not hidden. `instance` is another one after a restart. */
+export type SharedDashboard = { checked: number; title: string; groups: string[]; instance: string; tiles: Omit<DashboardTile, 'own' | 'own_hidden' | 'hidden'>[] }
+/** The lasting link itself; `key` only in the answer that made it. */
+export type DashboardLink = { active: boolean; created: number | null; by: string | null; key?: string }
 export type DashboardReport = { checked: number; error: string | null; title: string; groups: string[]; tiles: DashboardTile[]; config: DashboardConfig | null }
 /** What a function of Proxer needs (GET /api/needs). `missing`: in use and cannot work; `unused`: not set up, nothing waits for it. */
 export type Need = { text: string; state: 'ok' | 'missing' | 'unknown'; required: boolean; detail: string; href: string; action: string }

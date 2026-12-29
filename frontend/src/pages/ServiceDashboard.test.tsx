@@ -2,11 +2,11 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { forget } from '../answers'
-import { api } from '../api'
+import { api, ApiError } from '../api'
 import { MeContext } from '../me'
-import { configOf, draftOf, linkId, place, renameGroup, sections, step, stepGroup, summary, urlProblem } from '../serviceDashboard'
-import type { DashboardReport, DashboardTile, Me } from '../types'
-import ServiceDashboard, { Kiosk } from './ServiceDashboard'
+import { configOf, draftOf, linkId, place, renameGroup, sections, sharedKey, sharedUrl, step, stepGroup, summary, urlProblem } from '../serviceDashboard'
+import type { DashboardReport, DashboardTile, Me, SharedDashboard } from '../types'
+import ServiceDashboard, { Kiosk, SharedKiosk } from './ServiceDashboard'
 
 const tile = (id: string, name: string, group: string, over: Partial<DashboardTile> = {}): DashboardTile => {
   const own = { name, url: `https://${name.toLowerCase()}.lab.example`, description: '', icon: '', color: '', group }
@@ -124,4 +124,38 @@ it('the kiosk has the clock and no editor, and says when Proxer is away', async 
     expect(box.textContent).toContain('Proxer does not answer. What you see is from')
     expect(names()).toHaveLength(3)
   } finally { vi.useRealTimers() }
+})
+
+describe('the lasting link', () => {
+  it('is an address behind the #, and no other page is taken for one', () => {
+    expect(sharedKey(new URL(sharedUrl('a_b-1')).hash)).toBe('a_b-1')
+    expect([sharedKey('#/dashboard/kiosk'), sharedKey(''), sharedKey('#/kiosk/'), sharedKey('#/kiosk/ä b')]).toEqual([null, null, '', ''])
+  })
+  it('is made by an admin and shown once', async () => {
+    vi.spyOn(api, 'dashboardLink').mockResolvedValue({ active: false, created: null, by: null })
+    vi.spyOn(api, 'makeDashboardLink').mockResolvedValue({ active: true, created: 1000, by: 'admin', key: 'k3y' })
+    await show()
+    await press('Lasting link'); await press('Make the link')
+    expect(document.querySelector<HTMLInputElement>('.modal input')!.value).toMatch(/#\/kiosk\/k3y$/)
+  })
+  it('is not offered to an operator', async () => {
+    await show(undefined, { ...admin, role: 'operator', scope: 'write', admin: false })
+    expect([...box.querySelectorAll('button')].some((b) => b.textContent === 'Lasting link')).toBe(false)
+  })
+  it('shows the tiles, leads nowhere into Proxer, and goes dark once it is switched off', async () => {
+    vi.useFakeTimers()
+    try {
+      const { own: _o, own_hidden: _h, hidden: _s, ...port } = tile('app:port', 'Port', 'Media', { url: '' })
+      const answer: SharedDashboard = { checked: 1000, title: 'Home', groups: ['Media'], instance: 'a', tiles: [port] }
+      const asked = vi.spyOn(api, 'sharedDashboard').mockResolvedValue(answer)
+      await show(<SharedKiosk link="k3y" />)
+      expect(asked).toHaveBeenCalledWith('k3y')
+      expect(names()).toEqual(['Port'])
+      expect(box.querySelectorAll('a')).toHaveLength(0)
+      asked.mockRejectedValue(new ApiError('This link does not work any more.', 401))
+      await act(async () => { await vi.advanceTimersByTimeAsync(16_000) })
+      expect(names()).toEqual([])
+      expect(box.textContent).toContain('This link does not work any more.')
+    } finally { vi.useRealTimers() }
+  })
 })

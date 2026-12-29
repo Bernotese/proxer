@@ -1324,7 +1324,8 @@ NOT_TOOLS: dict[str, str] = {
         "DELETE /api/oidc", "GET /api/secret-envs/subjects", "GET /api/secret-envs/{env_id}/uses",
         "POST /api/secret-envs",
         "PUT /api/secret-envs/{env_id}", "DELETE /api/secret-envs/{env_id}",
-        "POST /api/job-defs/{job_id}/token", "DELETE /api/job-defs/{job_id}/token")},
+        "POST /api/job-defs/{job_id}/token", "DELETE /api/job-defs/{job_id}/token",
+        "GET /api/dashboard/link", "POST /api/dashboard/link", "DELETE /api/dashboard/link")},
     **{r: _SESSION for r in (
         "GET /api/auth/status", "POST /api/auth/login", "POST /api/auth/logout", "POST /api/auth/password",
         "GET /api/auth/oidc/login", "GET /api/auth/oidc/callback")},
@@ -1340,6 +1341,7 @@ NOT_TOOLS: dict[str, str] = {
     **{r: "What a person's form holds before it is saved; an agent keeps its own draft and uses save_vm or save_app"
        for r in ("GET /api/drafts", "GET /api/drafts/{draft_id}", "PUT /api/drafts/{draft_id}",
                  "DELETE /api/drafts/{draft_id}")},
+    "GET /api/kiosk": "The dashboard for whoever has its lasting link; get_dashboard says more",
     "GET /api/health": "The liveness probe; proxer_info and doctor say more",
     "GET /api/jobs/{job_id}/stream": "A live stream; get_job with wait follows a run",
     "POST /api/hooks/jobs/{job_id}": "Called by other systems with a job's trigger token; run_job_def starts a job",
