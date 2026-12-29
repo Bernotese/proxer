@@ -2124,6 +2124,27 @@ def git_remote_host(url: str) -> str | None:
     return f"[{host}]:{int(port)}" if port and int(port) != 22 else host
 
 
+def git_url(v: str | None) -> str | None:
+    v = (v or "").strip()
+    if not v:
+        return None
+    m = GIT_SSH_URL_RE.match(v) or GIT_SCP_URL_RE.match(v)
+    if not m or ".." in m["path"] or "//" in m["path"]:
+        raise ValueError("must be an SSH address like git@github.com:owner/repo.git or "
+                         "ssh://git@git.example:2222/owner/repo.git (HTTPS and local paths are not supported)")
+    port = m.groupdict().get("port")
+    if port and not 0 < int(port) < 65536:
+        raise ValueError("the port must be between 1 and 65535")
+    return v
+
+
+def git_branch(v: str) -> str:
+    v = (v or "").strip() or "main"
+    if not GIT_BRANCH_RE.match(v) or ".." in v or "//" in v or v.endswith(("/", ".", ".lock")) or "/." in v:
+        raise ValueError("not a valid branch name")
+    return v
+
+
 class GitRemote(BaseModel):
     """proxer.yaml ``git_remote``: a private git repository that mirrors the workspace. Proxer pushes
     every commit there over SSH with its own key (see gitsync.py); it never pulls and never forces."""
@@ -2135,25 +2156,12 @@ class GitRemote(BaseModel):
     @field_validator("url")
     @classmethod
     def _url(cls, v: str | None) -> str | None:
-        v = (v or "").strip()
-        if not v:
-            return None
-        m = GIT_SSH_URL_RE.match(v) or GIT_SCP_URL_RE.match(v)
-        if not m or ".." in m["path"] or "//" in m["path"]:
-            raise ValueError("must be an SSH address like git@github.com:owner/repo.git or "
-                             "ssh://git@git.example:2222/owner/repo.git (HTTPS and local paths are not supported)")
-        port = m.groupdict().get("port")
-        if port and not 0 < int(port) < 65536:
-            raise ValueError("the port must be between 1 and 65535")
-        return v
+        return git_url(v)
 
     @field_validator("branch")
     @classmethod
     def _branch(cls, v: str) -> str:
-        v = (v or "").strip() or "main"
-        if not GIT_BRANCH_RE.match(v) or ".." in v or "//" in v or v.endswith(("/", ".", ".lock")) or "/." in v:
-            raise ValueError("not a valid branch name")
-        return v
+        return git_branch(v)
 
 
 class Alerts(BaseModel):
@@ -2406,13 +2414,16 @@ class OwnBackup(BaseModel):
 
 
 class NotesFolder(BaseModel):
-    """proxer.yaml ``documentation``: the folder of an Obsidian vault on a machine. Proxer keeps the documentation
-    of the homelab in ``Homelab/`` below it (notesfolder.py)."""
+    """proxer.yaml ``documentation``: the vault of Obsidian Proxer keeps the documentation of the homelab in, in
+    ``Homelab/``: a folder on a machine (notesfolder.py), or a private git repository (notesgit.py)."""
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
     machine: str | None = None  # a VM, a container or a physical host
-    path: str = Field("", max_length=1000)  # the vault folder; it has to exist
+    # The vault folder; it has to exist. With `url`: the folder in the repository, empty when that is the vault itself
+    path: str = Field("", max_length=1000)
+    url: str | None = None  # instead of a machine: git@host:owner/vault.git
+    branch: str = "main"
 
     @field_validator("machine")
     @classmethod
@@ -2421,19 +2432,42 @@ class NotesFolder(BaseModel):
             raise ValueError("the name of a machine")
         return v or None
 
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str | None) -> str | None:
+        return git_url(v)
+
+    @field_validator("branch")
+    @classmethod
+    def _branch(cls, v: str) -> str:
+        return git_branch(v)
+
     @field_validator("path")
     @classmethod
     def _path(cls, v: str) -> str:
         v = v.rstrip("/") if v.strip("/") else v
-        if v and (not v.startswith("/") or not v.isprintable() or any(p in ("", ".", "..") for p in v[1:].split("/"))):
+        if v and (not v.isprintable() or any(p in ("", ".", "..") for p in v.removeprefix("/").split("/"))):
             raise ValueError("the full path of a folder, like /srv/notes/vault")
         return v
 
     @model_validator(mode="after")
     def _complete(self) -> NotesFolder:
-        if self.enabled and not (self.machine and self.path):
-            raise ValueError("a machine and a path are needed")
+        if self.machine and self.url:
+            raise ValueError("a machine or a git repository, not both")
+        if self.url:
+            if self.path.startswith("/") or ".git" in self.path.lower().split("/"):
+                raise ValueError("path: a folder in the repository, like notes/vault, or nothing")
+        elif self.path and not self.path.startswith("/"):
+            raise ValueError("path: the full path of a folder, like /srv/notes/vault")
+        elif self.enabled and not (self.machine and self.path):
+            raise ValueError("a machine and a path are needed, or the address of a git repository")
         return self
+
+    @property
+    def place(self) -> tuple[str, str]:
+        """Which vault this is, as notesfolder.py keeps it: another place starts afresh. No address of a repository
+        is the name of a machine."""
+        return (self.url, f"{self.branch}:{self.path}") if self.url else (self.machine or "", self.path)
 
 
 class Settings(BaseModel):

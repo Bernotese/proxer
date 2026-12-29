@@ -443,7 +443,7 @@ you rely on them. When something you use lacks a part that is set up on another 
 | [Service checks](#service-checks-does-it-really-answer) | A check every few minutes (on by default). Optional: software that brings checks, a notification channel | Services are asked only during runs, so a failure in between goes unnoticed. |
 | [Watching external services](#external-services-do-they-answer) | A check every few minutes (on by default), a connection. Optional: a notification channel | An external service that is down is noticed when the next run fails. |
 | [Mirror of the workspace](#mirror-the-workspace-in-a-private-git-repository) | A private repository that knows Proxer's SSH key | The history of the workspace is only on this machine and in Proxer's own backups. |
-| [Documentation in a folder](#keep-the-notes-in-a-vault-on-a-machine) | A machine with the folder of the vault. Optional: a notification channel | You download the notes as a ZIP and unpack them yourself. |
+| [Documentation in a vault](#keep-the-notes-in-a-vault-on-a-machine) | A machine with the folder of the vault, or a private git repository. Optional: a notification channel | You download the notes as a ZIP and unpack them yourself. |
 
 - **Two backup servers:** a backup in front of an update names no storage. With more than one connected backup server it cannot
   choose and the update stops. Switch off all connections but one. A job can name the storage in its backup step.
@@ -468,8 +468,9 @@ and any other program that reads Markdown can open them too.
    **Open folder as vault** in Obsidian.
 3. Open `Homelab/Overview`. The links lead to the other pages, and Obsidian draws the diagram.
 
-For a newer version delete the folder `Homelab` in your vault and put the new one in its place. Or let Proxer
-[keep the pages up to date](#keep-the-notes-in-a-vault-on-a-machine) by itself.
+For a newer version delete the folder `Homelab` in your vault and put the new one in its place. Or let Proxer keep the
+pages up to date by itself: [in a folder on a machine](#keep-the-notes-in-a-vault-on-a-machine) or [in a git
+repository](#keep-the-notes-in-a-git-repository).
 
 **Your own notes** belong outside of `Homelab`, because Proxer writes the pages in it. Each page links to a note of yours,
 such as `Homelab notes/Machines/git`. Proxer never writes it: Obsidian creates it when you click the link, and it stays
@@ -499,7 +500,7 @@ every change. Something else brings the folder to your own devices: Syncthing, a
 
 1. Make the folder of the vault on the machine, owned by the account that works with it, for example
    `sudo install -d -o sam -g sam /srv/notes/vault`. Proxer does not create it.
-2. **Overview > Documentation > Choose a folder**: pick the machine and enter the full path. **Test** looks at the folder and writes
+2. **Overview > Documentation > Choose a vault > Folder on a machine**: pick the machine and enter the full path. **Test** looks at the folder and writes
    nothing. **Switch on** tests it as well and then writes the pages. Only an admin can do this.
 
 The machine needs `python3`; most images of Debian and Ubuntu have it.
@@ -551,7 +552,29 @@ ob sync                             # once; `ob sync --continuous` keeps running
 Make a backup of the vault first, and do not use the Sync of the desktop app on the same machine. To keep it running, start
 `ob sync --continuous` from a systemd service of that account.
 
-Over the API: `GET` and `PUT /api/documentation/folder`, and `POST` to `.../test`, `.../write` and `.../choice`. The setting is `documentation` in `proxer.yaml`.
+#### Keep the notes in a git repository
+
+Without a machine for the vault: Proxer commits the pages to a private git repository, and your devices get them with git, for example
+with the Obsidian plugin [Git](https://github.com/Vinzent03/obsidian-git). It is one or the other, a folder on a machine or a repository.
+
+1. Make a private repository, on GitHub, GitLab, Forgejo or any server with SSH. It can be empty, or be the vault you already keep in git.
+   Do not take the [mirror of the workspace](#mirror-the-workspace-in-a-private-git-repository): Proxer refuses it.
+2. **Overview > Documentation > Choose a vault > Git repository** shows a public key. Add it to the repository as a deploy key **with
+   write access**. It is a key of its own and not the one of the mirror.
+3. Enter the SSH address, such as `git@github.com:sam/vault.git`, and the branch. When the vault is a folder inside the repository, enter
+   that too. **Test** fetches the repository and tries whether the key may push, without changing anything. **Switch on** then writes the pages.
+4. On your devices clone the repository and open it as a vault in Obsidian. Pull before you write, or let the plugin do it.
+
+What is said [above](#keep-the-notes-in-a-vault-on-a-machine) about pages you changed, deleted or keep holds here as well. Also:
+
+- Every update is one commit by `Proxer` that changes only files in `Homelab`. The rest of the repository stays as it is.
+- Proxer never overwrites commits. When you pushed in between, it starts again from yours.
+- A branch that does not exist is created only in an empty repository.
+- **Git keeps old versions.** When a page held a secret once, deleting the page is not enough: change the secret.
+- The first contact stores the host key of the git server. Compare the fingerprint shown in the dialog with the one the server publishes.
+- Proxer keeps a copy of the newest commit in `/var/lib/proxer/documentation-git`, so it needs about as much space there as the vault.
+
+Over the API: `GET` and `PUT /api/documentation/folder`, `POST` to `.../test`, `.../write`, `.../choice` and `.../key`, and `DELETE .../host-keys`. The setting is `documentation` in `proxer.yaml`.
 
 ### Users and roles
 
@@ -3404,7 +3427,7 @@ route of the API that is not on the short list below.
 | Area | Tools |
 |---|---|
 | Orientation | `guide`, `whoami`, `proxer_info`, `doctor`, `proxmox_check`, `get_proxmox_connection`, `proxer_update_check`, `get_schema`, `list_actions` |
-| Machines | `get_what_runs`, `get_map`, `get_dashboard`, `save_dashboard`, `get_documentation`, `get_documentation_folder`, `test_documentation_folder`, `set_documentation_folder`, `write_documentation`, `choose_documentation_version`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `get_login_script`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
+| Machines | `get_what_runs`, `get_map`, `get_dashboard`, `save_dashboard`, `get_documentation`, `get_documentation_folder`, `test_documentation_folder`, `set_documentation_folder`, `write_documentation`, `choose_documentation_version`, `new_documentation_key`, `forget_documentation_host_keys`, `get_needs`, `list_vms`, `get_vm`, `status`, `get_vm_status`, `save_vm`, `preview_vm`, `plan_vm`, `get_login_script`, `copy_vm`, `rename_machine`, `tag_machines`, `delete_vm`, `open_changes`, `rollout_preview`, `plan`, `get_drift`, `adopt_drift`, `list_nodes`, `list_container_templates` |
 | Physical hosts | `list_hosts`, `get_host`, `save_host`, `preview_host`, `delete_host`, `get_host_bootstrap`, `check_host`, `forget_host_key`, `get_host_analysis`, `analyze_host`, `import_host_apps` |
 | Subnets and addresses | `list_subnets`, `get_subnet`, `save_subnet`, `delete_subnet`, `next_free_address`, `reserve_address`, `release_address`, `scan_subnet` |
 | Import of Proxmox VMs | `import_candidates`, `import_preview`, `import_vms`, `manage_imported_vm`, `list_foreign_guests`, `link_appliance` |

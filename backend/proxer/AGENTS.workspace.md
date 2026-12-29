@@ -662,7 +662,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET /api/schema/{vm,host,image,module,settings,baseline,job,integration,certificate,subnet,app,app-set}` | JSON Schema of each file type |
 | `GET/PUT /api/settings` | settings |
 | `GET /api/git-remote`, `POST /api/git-remote/{test,sync,key}`, `DELETE /api/git-remote/host-keys` | the workspace's git remote: status (public key, last push, pending commits, last error), connection test, push now, new key pair, forget host keys (all but the GET: admin) |
-| `GET/PUT /api/documentation/folder`, `POST /api/documentation/folder/{test,write,choice}` | a vault on a machine that gets the documentation (all but the GET: admin) |
+| `GET/PUT /api/documentation/folder`, `POST /api/documentation/folder/{test,write,choice,key}` | a vault that gets the documentation: a folder on a machine, or a git repository (all but the GET: admin) |
 | `GET /api/modules`, `GET /api/modules/{id}` | modules, inputs, lint errors, YAML, usage |
 | `PUT/DELETE /api/modules/{id}`, `POST /api/modules/validate`, `GET /api/step-types` | write and lint workspace modules |
 | `GET/PUT /api/baseline` | modules every VM gets |

@@ -85,6 +85,9 @@ DELETES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "DELETE /api/secret-envs/{env_id}": ("Delete the secret environment {0}", "Its access rules go.", ()),
     "DELETE /api/git-remote/host-keys": (
         "Forget the host keys of the git remote", "The next contact accepts whatever key it is shown.", ()),
+    "DELETE /api/documentation/folder/host-keys": (
+        "Forget the host keys of the documentation's repository", "The next contact accepts whatever key it is shown.",
+        ()),
     "POST /api/hosts/{name}/forget-key": (
         "Forget the SSH host key of {0}", "The next contact accepts whatever key it is shown.", ()),
     "POST /api/secret-approvals/revoke": (
@@ -105,6 +108,7 @@ KEEPS = {
     "POST /api/git-remote/sync", "POST /api/git-remote/key",
     # what is replaced or gone on the machine is moved to an archive folder there
     "PUT /api/documentation/folder", "POST /api/documentation/folder/write", "POST /api/documentation/folder/choice",
+    "POST /api/documentation/folder/key",
     "POST /api/vms", "PUT /api/vms/{name}", "POST /api/vms/{name}/manage", "POST /api/import/vms",
     "POST /api/guests/{vmid}/appliance",
     "POST /api/machines/{name}/rename", "POST /api/machines/tags",

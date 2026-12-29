@@ -65,7 +65,7 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       attempt, result, error, expiry, pending deploy job), subnet-scans.json
                       (addresses that answered the last scan), hub/ (cached indexes), restore-tests/ (reports),
                       apps.json (published addresses), apps-running.json, survey.json, analysis.json, git-sync.json, notify.json,
-                      documentation.json (hashes of the pages in the folder on a machine, and what waits there),
+                      documentation.json (hashes of the pages in the vault, and what waits there),
                       own-backup.json (how the last copy on the NAS went), deletions.json (deletions that wait
                       for a person, and the last 100 decided ones; the stored request is encrypted),
                       pending-commits.json (saved, but not committed yet), releases.json and self-update.json
@@ -687,6 +687,13 @@ it holds:
 - None of the pages that were there before exists: it stops (`gone`).
 - The answer has only paths and one word for each. Text from the machine is not logged and not shown.
 
+**The git repository** (`notesgit.py`, `documentation.url`). `NotesRepo.open()` fetches the newest commit of the branch into a bare repository
+(`<data>/documentation-git`, depth 1), reads it into the index and puts `Homelab/` out of it into a temporary folder. There the same program compares
+and writes as on a machine. `send()` adds `Homelab/`, makes one commit from the index and pushes it without force. So the rest of the vault is
+never on the disk as files and cannot change. Hashes count only after the push; a push that is refused because of a newer commit starts again, three times.
+Key pair and known hosts are in `/etc/proxer/documentation-git` (`gitsync.GitSsh`, shared with the mirror). `info/attributes` switches off the filters and
+line endings of the repository's own `.gitattributes`, so a page has the same bytes on both sides.
+
 ### Watching the connections
 
 `ConnectionMonitor` (`connectionchecks.py`, its own thread, not a run) asks every enabled connection each
@@ -863,11 +870,13 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/kiosk` | The dashboard without a login, for the key of the lasting link in the header `X-Proxer-Kiosk`: `title`, `groups`, the shown `tiles` with the fields the page draws, `instance`. It is the only route the key opens |
 | GET | `/api/documentation` | The homelab as notes for Obsidian (`documentation.py`): `pages` (`path`, `kind`, `id`, `title`; with `?text=true` the `text` too, `?page=` = one page with its text), `folder`, `own_folder`, `held` (pages that are not given out: `path`, `kind`, `id`, `leak`, and the names of the `secrets` if the caller may see them), `unread`. From the workspace alone, not for accounts limited to machines |
 | GET | `/api/documentation/zip` | The same pages as a ZIP. The same workspace and noted DHCP addresses give the same bytes |
-| GET | `/api/documentation/folder` | The folder on a machine the pages are written to: `enabled`, `machine`, `path`, `last` (`at`, `ok`, `kind`, `message`, `written`, `archived`, `errors`), `next` attempt, `writing`, `pending`, `waiting` (`path`, `why`: changed, there, deleted, gone), `mine`, `left` (older versions of held pages), `machines` (admins only) |
-| PUT | `/api/documentation/folder` | Set `enabled`, `machine`, `path`; 422 for a machine Proxer leaves alone (admin) |
-| POST | `/api/documentation/folder/test` | Look at `machine` and `path`, write nothing: `ok`, `message`, `owner`, `obsidian`, `empty`, `homelab` (admin) |
+| GET | `/api/documentation/folder` | The vault the pages are written to: `enabled`, `machine` and `path`, or `url`, `branch` and `path` of a git repository, `public_key` and `host_keys` for it (admin), `last` (`at`, `ok`, `kind`, `message`, `written`, `archived`, `errors`), `next` attempt, `writing`, `pending`, `waiting` (`path`, `why`: changed, there, deleted, gone), `mine`, `left` (older versions of held pages), `machines` (admins only) |
+| PUT | `/api/documentation/folder` | Set `enabled`, and `machine` and `path` or `url`, `branch` and `path`; 422 for a machine Proxer leaves alone and for the mirror of the workspace (admin) |
+| POST | `/api/documentation/folder/test` | Look at `machine` and `path` or at `url`, `branch` and `path`, write nothing: `ok`, `message`, `owner`, `obsidian`, `empty`, `homelab` (admin) |
 | POST | `/api/documentation/folder/write` | Compare and write now; `again`: also what is gone. 502 with the reason, 409 while a run works there (admin) |
 | POST | `/api/documentation/folder/choice` | `paths` and `keep`: leave the user's version, or write Proxer's and archive the other (admin) |
+| POST | `/api/documentation/folder/key` | A new key pair for the git repository (admin) |
+| DELETE | `/api/documentation/folder/host-keys` | Forget the stored host key of the git server (admin) |
 | GET | `/api/needs` | What each function needs (`needs.py`): `state` (ready, partly, missing, unused, unknown), `needs` with their state and where to set them up, `without`, `notes`, `doc`. From the workspace and one look at Proxmox, kept for 15 seconds (`?fresh=true` asks again); other applications are not asked |
 | GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |
 | GET | `/api/machine-groups` | Machine groups and the accounts and tokens they limit (admin) |

@@ -502,8 +502,9 @@ class Notifier:
             "settings", "bad", data={"reason": kind}))
 
     def documentation_failed(self, machine: str, reason: str) -> None:
-        """The first time the documentation cannot be written to its folder (NotesFolderWriter.on_failure)."""
-        self.emit("documentation_failed", Message(f"Documentation: not written on {machine}", [
+        """The first time the documentation cannot be written to its folder (NotesFolderWriter.on_failure).
+        ``machine``: or the address of the git repository."""
+        self.emit("documentation_failed", Message(f"Documentation: not written to {machine}", [
             f"Reason: {reason}", "Proxer tries again by itself."],
             "documentation", "bad", data={"machine": machine, "reason": reason}))
 

@@ -606,8 +606,9 @@ export type DocPage = { path: string; kind: 'overview' | 'machine' | 'host' | 'a
 /** A page that is not given out. `leak`: a text on it holds a value of the secret store, `secrets`: of these entries, as far as this account may list them. */
 export type DocHeld = { path: string; kind: DocPage['kind']; id: string; leak: boolean; secrets: string[] }
 export type Documentation = { folder: string; own_folder: string; pages: DocPage[]; held: DocHeld[]; unread: string[] }
-/** proxer.yaml `documentation`: the vault folder on a machine the pages are written to, in `Homelab/` below it */
-export type NotesFolder = { enabled: boolean; machine: string | null; path: string }
+/** proxer.yaml `documentation`: the vault the pages are written to, in `Homelab/` in it: a folder on a machine, or a git repository (`url`; `path` is then a folder in it, or empty) */
+export type NotesPlace = { machine: string | null; path: string; url: string | null; branch: string }
+export type NotesFolder = NotesPlace & { enabled: boolean }
 /** GET /api/documentation/folder. `waiting`: pages that are left alone until somebody decides, `mine`: pages the user keeps,
  * `left`: older versions of held pages, `machines`: those that can be chosen (admins only) */
 export type NotesFolderStatus = NotesFolder & {
@@ -616,8 +617,9 @@ export type NotesFolderStatus = NotesFolder & {
   waiting: { path: string; why: 'changed' | 'there' | 'deleted' | 'gone'; since: number }[]
   mine: string[]; left: string[]
   machines: { name: string; kind: 'vm' | 'container' | 'host' }[]
+  public_key: string | null; host_keys: GitRemoteStatus['host_keys']  // for the repository, admins only
 }
-export type NotesFolderTest = { ok: boolean; message: string; owner?: string; obsidian?: boolean; empty?: boolean; homelab?: boolean }
+export type NotesFolderTest = { ok: boolean; message: string; owner?: string | null; obsidian?: boolean; empty?: boolean; homelab?: boolean }
 /** GET /api/map: what is deployed, what depends on what, and how each part is. */
 export type MapPart = {
   id: string; kind: 'node' | 'machine' | 'app' | 'database' | 'service'; name: string
