@@ -10,12 +10,12 @@ import ServiceDashboard, { Kiosk } from './ServiceDashboard'
 
 const tile = (id: string, name: string, group: string, over: Partial<DashboardTile> = {}): DashboardTile => {
   const own = { name, url: `https://${name.toLowerCase()}.lab.example`, description: '', icon: '', color: '', group }
-  return { id, kind: id.split(':')[0] as DashboardTile['kind'], ...own, hidden: false, own, state: null, ...over }
+  return { id, kind: id.split(':')[0] as DashboardTile['kind'], ...own, hidden: false, own_hidden: false, own, state: null, ...over }
 }
 const report = (over: Partial<DashboardReport> = {}): DashboardReport => ({
   checked: 1000, error: null, title: '', groups: ['Media', 'Infrastructure'],
   tiles: [tile('app:photos', 'Photos', 'Media', { state: { state: 'ok', text: 'answers', ms: 12 } }), tile('app:music', 'Music', 'Media', { state: { state: 'bad', text: 'does not answer' } }),
-    tile('service:nas', 'NAS', 'Infrastructure'), tile('service:port', 'Port', 'Infrastructure', { url: '', hidden: true })],
+    tile('service:nas', 'NAS', 'Infrastructure'), tile('service:port', 'Port', 'Infrastructure', { url: '', hidden: true, own_hidden: true })],
   config: { title: '', groups: [], tiles: [{ id: 'app:gone', hidden: false, name: 'Gone' }] }, ...over,
 })
 
@@ -24,7 +24,7 @@ describe('what a change writes', () => {
   it('names only what differs, and keeps the entries of what is not there now', () => {
     expect(configOf(renameGroup(d, 'Media', 'Family'), report().config)).toEqual({
       title: '', groups: ['Family', 'Infrastructure'],
-      tiles: [{ id: 'app:photos', hidden: false, group: 'Family' }, { id: 'app:music', hidden: false, group: 'Family' }, { id: 'service:nas', hidden: false }, { id: 'service:port', hidden: true }, { id: 'app:gone', hidden: false, name: 'Gone' }],
+      tiles: [{ id: 'app:photos', hidden: false, group: 'Family' }, { id: 'app:music', hidden: false, group: 'Family' }, { id: 'service:nas', hidden: false }, { id: 'app:gone', hidden: false, name: 'Gone' }],
     })
   })
   it('moves tiles and groups', () => {

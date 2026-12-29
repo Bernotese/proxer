@@ -641,6 +641,8 @@ export const DASHBOARD_COLORS = ['blue', 'teal', 'amber', 'purple', 'green', 're
 type TileFields = { name: string; url: string; description: string; icon: string; color: string; group: string }
 export type DashboardTile = TileFields & {
   id: string; kind: 'app' | 'service' | 'host' | 'proxmox' | 'link'; hidden: boolean; own: TileFields
+  /** hidden as long as nobody lists it: it has no web page, or is switched off */
+  own_hidden: boolean
   /** null: Proxer does not watch it */
   state: MapState | null
   set?: string; category?: string; set_icon?: string; capabilities?: string[]

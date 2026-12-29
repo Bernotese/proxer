@@ -95,10 +95,11 @@ def _tile(base: dict[str, Any] | None, entry: DashboardTile | None) -> dict[str,
     own = {"name": base.get("name", ""), "url": base.get("url", ""), "description": "", "icon": "", "color": "",
            "group": base["group"]}
     # what has no page to open is not on the dashboard until somebody puts it there
-    out = {**own, "hidden": base["kind"] != "link" and (not own["url"] or bool(base.get("off")))}
+    away = base["kind"] != "link" and (not own["url"] or bool(base.get("off")))
+    out = {**own, "hidden": away}
     if entry:
         out |= {k: v for k in own if (v := getattr(entry, k))} | {"hidden": entry.hidden}
-    return {"id": base["id"], "kind": base["kind"], **out, "own": own, "state": base.get("state"),
+    return {"id": base["id"], "kind": base["kind"], **out, "own": own, "own_hidden": away, "state": base.get("state"),
             **{k: base[k] for k in ("set", "category", "set_icon", "capabilities") if k in base}}
 
 
@@ -127,7 +128,8 @@ def register(app: FastAPI, *, store: Store, look: Callable[[Request], tuple[dict
         """The dashboard of the services: ``title``, ``groups`` in their order and ``tiles`` in theirs. A tile has
         ``id``, ``kind`` (app, service, host = a proxy host, proxmox, link = one of your own), ``name``, ``url``,
         ``description``, ``icon``, ``color``, ``group``, ``hidden``, ``own`` (the same fields without what
-        dashboard.yaml changes) and ``state`` ({state: ok, busy, warn, bad, off or none, text, and what is known: since,
+        dashboard.yaml changes), ``own_hidden`` (no page or switched off: not shown unless it is listed)
+        and ``state`` ({state: ok, busy, warn, bad, off or none, text, and what is known: since,
         checked, ms, detail}; null = Proxer does not watch it). It starts no check. ``config``: dashboard.yaml as it is
         saved, ``error``: why it does not load; then the tiles are the ones nobody arranged. Limited accounts get the
         apps on their machines and no ``config``."""

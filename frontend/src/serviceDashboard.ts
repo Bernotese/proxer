@@ -20,7 +20,8 @@ export function configOf(d: Draft, before: DashboardConfig | null): DashboardCon
       ...d.tiles.map((t) => ({
         id: t.id, hidden: t.hidden,
         ...Object.fromEntries(FIELDS.filter((f) => t[f] && (t.kind === 'link' || t[f] !== t.own[f])).map((f) => [f, t[f]])),
-      })),
+      // hidden only because it has no page yet: not written, so that it shows up once it has one
+      })).filter((e, i) => !(e.hidden && d.tiles[i].own_hidden && Object.keys(e).length === 2)),
       ...(before?.tiles ?? []).filter((t) => !there.has(t.id)),
     ],
   }

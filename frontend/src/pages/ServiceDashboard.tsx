@@ -210,7 +210,7 @@ function GroupName({ name, onRename }: { name: string; onRename: (to: string) =>
 }
 
 const NEW: DashboardTile = {
-  id: '', kind: 'link', name: '', url: '', description: '', icon: '', color: '', group: 'Links', hidden: false, state: null,
+  id: '', kind: 'link', name: '', url: '', description: '', icon: '', color: '', group: 'Links', hidden: false, own_hidden: false, state: null,
   own: { name: '', url: '', description: '', icon: '', color: '', group: 'Links' },
 }
 

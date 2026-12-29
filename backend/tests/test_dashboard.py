@@ -43,6 +43,7 @@ def test_the_tiles_make_themselves(lab):  # noqa: F811
 def test_what_has_no_page_is_hidden_until_somebody_shows_it(lab):  # noqa: F811
     endpoint(lab, "nas", "tcp://192.0.2.1:2049")
     assert (tiles(get(lab))["service:nas"]["url"], tiles(get(lab))["service:nas"]["hidden"]) == ("", True)
+    assert tiles(get(lab))["service:nas"]["own_hidden"] and not tiles(get(lab))["service:dns"]["own_hidden"]
     got = put(lab, {"tiles": [{"id": "service:nas", "url": "https://nas.lab.example"}]})
     assert not tiles(got)["service:nas"]["hidden"]
     assert dashboard._page("cloudflare", "https://api.cloudflare.com/client/v4") == "https://dash.cloudflare.com/"
