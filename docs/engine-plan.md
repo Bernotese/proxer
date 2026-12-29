@@ -346,6 +346,17 @@ machines, users apart from Proxer's own login, a page per machine, a result and 
 by the rollout, an app with a new machine in one save, the other machines of Proxmox to look at and to link, fewer pages,
 scheduled checks in the background.
 
+Planned next (nothing of it is built yet):
+
+- **A dashboard for the services.** Wanted:
+  - An entry of its own in the side bar.
+  - A good-looking start page for all services of the homelab, in the style of Homarr and Dashy.
+  - A kiosk mode: the dashboard alone, without the rest of the web UI, opened in a new browser tab.
+
+  To decide before building: where the tiles come from (Proxer already knows the addresses of apps, proxy hosts, external
+  services and the results of service checks) and how services Proxer does not manage get on it, how it is arranged and
+  where that is saved, how it differs from the page Overview, and how a kiosk screen stays logged in.
+
 Open:
 
 - Signed release tags.
