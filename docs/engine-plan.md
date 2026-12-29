@@ -351,11 +351,10 @@ Done in 0.27: the dashboard of the services (`dashboard.py`, `dashboard.yaml`) i
 Dashy. The tiles come from apps, external services, proxy hosts and Proxmox, with links of one's own beside them. The kiosk
 mode shows it alone in a new tab, with the normal login.
 
-Done after 0.27: a lasting link to the dashboard (`kiosk.py`), which needs no login and opens nothing else.
+Done after 0.27: a lasting link to the dashboard (`kiosk.py`), which needs no login and opens nothing else. Signed
+release tags: CI creates them after all checks, from a branch `release/X.Y.Z`.
 
-Open:
-
-- Signed release tags.
+Open: nothing planned.
 
 Decided against for now (2026-12):
 

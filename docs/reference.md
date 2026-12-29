@@ -130,6 +130,16 @@ fingerprint of the key that signed, which must be this one:
 SHA256:SZahR/rTR5M2j36AI/OT0wnCl7is821kuNDbO4wqw0g
 ```
 
+In a clone of the repository, git checks the tag of a release (signed from 0.28.0 on) with the same key:
+
+```bash
+echo 'release@proxer namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEYqL1EUdnfzHC5UXr8YeAGdt3vD1tZ4CK3F0u0iGEJ3' > proxer-tag-signers
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$PWD/proxer-tag-signers" tag -v v0.28.0
+```
+
+It prints the tag, which must name the version you asked for, and a line `Good "git" signature` with the fingerprint above.
+GitHub itself shows the tag as "Unverified", because the key belongs to no GitHub account.
+
 The first signed release is 0.13.0; older ones have no signature, and the commands above have
 nothing to verify there. The fingerprint is in the README too. The key is independent of the
 download when you take it from another place than the release itself: this page in a checkout or

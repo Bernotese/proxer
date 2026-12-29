@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests of the release manifest, its signature and their check in the installers, without a
+# Tests of the release manifest, its signature, the signed tag and their check in the installers, without a
 # network: a small git repository stands in for Proxer, .github/scripts/release-manifest.sh
 # writes the release files of its tag into a directory, release-sign.sh signs them with a key
 # made for this run, and the installers (copies that carry that key) read them from there (file://).
@@ -52,7 +52,7 @@ signers() { # signers SINCE KEYFILE...: an install/release-signers
   shift
   echo "# test keys"
   echo "# signed-since: $since"
-  for k in "$@"; do echo "release@proxer namespaces=\"proxer-release\" $(cut -d ' ' -f 1,2 "$k")"; done
+  for k in "$@"; do echo "release@proxer namespaces=\"proxer-release,git\" $(cut -d ' ' -f 1,2 "$k")"; done
 }
 
 echo "The signing keys of the installers"
@@ -121,6 +121,42 @@ check "the release key signs" 0 "$RC"
 has "and the signature is checked" "SHA256SUMS.sig verifies against install/release-signers" "$OUT"
 if grep -qF -- "$(sed -n 2p "$WORK/key")" <<<"$OUT"; then fail "the private key is printed"; else ok "the private key is not printed"; fi
 check "the signature is an SSH signature" "-----BEGIN SSH SIGNATURE-----" "$(head -n 1 "$REL/v9.9.9/SHA256SUMS.sig")"
+
+echo "The signed tag"
+TAG_SH="$ROOT/.github/scripts/release-tag.sh"
+tag_sh() { (cd "$REPO" && "$TAG_SH" "$@"); }
+tag_verifies() { # tag_verifies TAG SIGNERS-FILE: the check docs/reference.md describes
+  g -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$2" verify-tag "$1" >/dev/null 2>&1 && echo yes || echo no
+}
+KEY="$(cat "$WORK/key")"
+OTHER="$(cat "$WORK/other")"
+run PROXER_ROOT="$KEYED" RELEASE_SIGNING_KEY="$KEY" -- tag_sh 9.9.9 HEAD
+check "a commit that is not on main gets no tag" 1 "$RC"
+g update-ref refs/remotes/origin/main "$GOOD"
+run PROXER_ROOT="$KEYED" -- tag_sh 9.9.9 HEAD
+check "without the secret there is no tag" 1 "$RC"
+run PROXER_ROOT="$KEYED" RELEASE_SIGNING_KEY="$KEY" -- tag_sh 9.9 HEAD
+check "nor for something that is no version" 1 "$RC"
+run PROXER_ROOT="$KEYED" RELEASE_SIGNING_KEY="$OTHER" -- tag_sh 9.9.9 HEAD
+check "a key the installers do not know is refused" 1 "$RC"
+has "says why" "does not verify against install/release-signers" "$OUT"
+check "and leaves no tag" "" "$(g tag)"
+run PROXER_ROOT="$KEYED" RELEASE_SIGNING_KEY="$KEY" -- tag_sh 9.9.9 HEAD
+check "the release key signs the tag" 0 "$RC"
+if grep -qF -- "$(sed -n 2p "$WORK/key")" <<<"$OUT"; then fail "the private key is printed"; else ok "the private key is not printed"; fi
+check "on the commit" "$GOOD" "$(g rev-parse 'v9.9.9^{commit}')"
+grep '^release@proxer' "$KEYED/install/release-signers" >"$WORK/tag-signers"
+check "git verify-tag accepts it" yes "$(tag_verifies v9.9.9 "$WORK/tag-signers")"
+run PROXER_ROOT="$KEYED" -- tag_sh 9.9.9 HEAD
+check "a second run finds it and needs no key" 0 "$RC"
+g update-ref refs/tags/v9.9.8 refs/tags/v9.9.9
+run PROXER_ROOT="$KEYED" RELEASE_SIGNING_KEY="$KEY" -- tag_sh 9.9.8 HEAD
+check "the signed tag of another version is refused" 1 "$RC"
+g tag -f v9.9.8 HEAD >/dev/null
+run PROXER_ROOT="$KEYED" RELEASE_SIGNING_KEY="$KEY" -- tag_sh 9.9.8 HEAD
+check "an unsigned tag is refused, not replaced" 1 "$RC"
+check "and stays as it was" commit "$(g cat-file -t v9.9.8)"
+g tag -d v9.9.8 >/dev/null
 
 echo "The manifest of a release"
 check "five files are listed" 5 "$(wc -l <"$REL/v9.9.9/SHA256SUMS")"
@@ -210,8 +246,7 @@ container_tests() {
   SRC_DIR="$WORK/src"
   PROXER_REPO="file://$REPO"
   SRC_REF=refs/tags/v9.9.9
-  g tag v9.9.9 "$GOOD"
-  run -- fetch_source
+  run -- fetch_source # the signed tag from above
   check "a release that matches is fetched" 0 "$RC"
   check "and checked out" "$GOOD" "$(git -C "$SRC_DIR" rev-parse HEAD)"
   has "after the check" "v9.9.9 is the source its release manifest names" "$OUT"

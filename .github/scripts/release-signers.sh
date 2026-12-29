@@ -50,9 +50,9 @@ check() {
     echo "install/release-signers must not hold a line 'SIGNERS'" >&2
     return 1
   fi
-  # Every key line: the one principal, the one namespace, a public key (never a private one).
-  if keys | grep -vE '^release@proxer namespaces="proxer-release" (ssh-ed25519|sk-ssh-ed25519@openssh\.com) [A-Za-z0-9+/=]+( .*)?$' >&2; then
-    echo "install/release-signers: the line(s) above are not 'release@proxer namespaces=\"proxer-release\" ssh-ed25519 <key>'" >&2
+  # Every key line: the one principal, the namespaces of manifest and tag, a public key (never a private one).
+  if keys | grep -vE '^release@proxer namespaces="proxer-release,git" (ssh-ed25519|sk-ssh-ed25519@openssh\.com) [A-Za-z0-9+/=]+( .*)?$' >&2; then
+    echo "install/release-signers: the line(s) above are not 'release@proxer namespaces=\"proxer-release,git\" ssh-ed25519 <key>'" >&2
     return 1
   fi
   tmp="$(mktemp)"

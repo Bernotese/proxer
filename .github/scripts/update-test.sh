@@ -37,7 +37,7 @@ mkdir -p "$REPO" "$FILES"
 ssh-keygen -q -t ed25519 -N '' -C test-release -f "$WORK/key"
 {
   echo "# signed-since: 0.0.1"
-  echo "release@proxer namespaces=\"proxer-release\" $(cut -d ' ' -f 1,2 "$WORK/key.pub")"
+  echo "release@proxer namespaces=\"proxer-release,git\" $(cut -d ' ' -f 1,2 "$WORK/key.pub")"
 } >"$REPO/install/release-signers"
 PROXER_ROOT="$REPO" "$ROOT/.github/scripts/release-signers.sh" sync
 g() { git -C "$REPO" -c user.name=test -c user.email=test@example.org "$@"; }
@@ -53,7 +53,8 @@ release() { # release VERSION: commit, tag, manifest and signature
   sed -i "0,/^version = .*/s//version = \"$v\"/" "$REPO/backend/pyproject.toml"
   g add -A
   g commit -qm "Release $v" --allow-empty
-  g tag "v$v"
+  g update-ref refs/remotes/origin/main HEAD
+  (cd "$REPO" && PROXER_ROOT="$REPO" RELEASE_SIGNING_KEY="$(cat "$WORK/key")" "$ROOT/.github/scripts/release-tag.sh" "$v" HEAD >/dev/null)
   mkdir -p "$dist"
   echo wheel >"$dist/proxer-$v-py3-none-any.whl"
   (cd "$REPO" && "$ROOT/.github/scripts/release-manifest.sh" "$dist" >/dev/null)
