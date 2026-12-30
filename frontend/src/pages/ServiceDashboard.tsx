@@ -4,6 +4,7 @@ import { api, ApiError } from '../api'
 import { categoryLook, Icon, ICON_NAMES } from '../components/icons'
 import { connectionLook, IconTile, ModIcon, type Look } from '../components/looks'
 import { ask } from '../components/Confirm'
+import DocsLink from '../components/DocsLink'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { Badge, Empty, ErrorBox, Field, Led, Modal, PageSkeleton } from '../components/ui'
 import { appHref } from '../apps'
@@ -125,7 +126,7 @@ export default function ServiceDashboard() {
       <div className="page-head">
         <div>
           <div className="title-row"><h1>{data.title || 'Dashboard'}</h1><Facts tiles={data.tiles} /></div>
-          <p>Your services, one click away.</p>
+          <p>Your services, one click away. <DocsLink to="dashboard" /></p>
         </div>
         <div className="row gap wrap">
           {/* limited accounts get no config: they cannot save it either */}

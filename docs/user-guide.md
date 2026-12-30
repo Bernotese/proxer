@@ -363,7 +363,7 @@ state. The [overview](#the-overview) says what needs you in Proxer, the dashboar
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/services-dark.png">
-  <img src="screenshots/services-light.png" alt="The dashboard in its own tab: a title, a clock, and tiles for the services in two groups with their state">
+  <img src="screenshots/services-light.png" alt="The dashboard in its own tab: a title, a clock, and tiles for the services in groups with their state">
 </picture>
 
 The tiles make themselves:
