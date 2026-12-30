@@ -1,10 +1,10 @@
 {
   "app_sets": {
     "ai-host": {
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "versions": [
         {
-          "archive": "app-sets/ai-host/ai-host-1.1.0.tar.gz",
+          "archive": "app-sets/ai-host/ai-host-1.2.0.tar.gz",
           "category": "AI",
           "database": null,
           "description": "One machine for AI coding projects - each with its own sandbox (Claude Code and Codex in it) and its own Hermes agent, all in one web app.",
@@ -23,9 +23,9 @@
             "ai-projects"
           ],
           "name": "AI host",
-          "sha256": "e37284122080730b45de4e54434b62e0db446e2c0ec513f35bbc9f342de1b164",
-          "size": 3574,
-          "version": "1.1.0"
+          "sha256": "4b046550f3dcd9e6a9a933dedacc01ec24ff5be7712d4512ced413b14093c695",
+          "size": 3889,
+          "version": "1.2.0"
         }
       ]
     },
@@ -386,10 +386,10 @@
       ]
     },
     "ai-projects": {
-      "latest": "1.2.0",
+      "latest": "1.4.0",
       "versions": [
         {
-          "archive": "modules/ai-projects/ai-projects-1.2.0.tar.gz",
+          "archive": "modules/ai-projects/ai-projects-1.4.0.tar.gz",
           "category": "AI",
           "conflicts": [],
           "description": "A list of projects, each with a sandbox of its own that keeps running, Claude Code and Codex in it, and a Hermes agent tied to it. The default agent manages them.",
@@ -404,9 +404,9 @@
             "docker-sandboxes",
             "hermes-agent"
           ],
-          "sha256": "955fb8711e01e32bea2d609eb64fb2152cef02750a4e67c8a370a343a6aba308",
-          "size": 21318,
-          "version": "1.2.0"
+          "sha256": "4ab027a95c4f265f59adcc53b16c99e56922f7eb7a3e1fa79b7aa931c1dc3381",
+          "size": 24267,
+          "version": "1.4.0"
         }
       ]
     },
@@ -1187,6 +1187,29 @@
         }
       ]
     },
+    "ollama": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/ollama/ollama-1.0.0.tar.gz",
+          "category": "AI",
+          "conflicts": [],
+          "description": "Runs language models on this machine, for the AI host and other programs in your network.",
+          "homepage": "https://ollama.com",
+          "icon": "box",
+          "min_proxer": "0.13.0",
+          "name": "Ollama",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "f38b4e16e7c5e55501102a4bcfa82323b62420f0505bbc23712dda6fe77a3fdb",
+          "size": 5547,
+          "version": "1.0.0"
+        }
+      ]
+    },
     "port-forward": {
       "latest": "1.2.0",
       "versions": [
@@ -1532,6 +1555,29 @@
           "requires": [],
           "sha256": "bb21aefd09ff85ad2e258a4d52956259207d9321675148abb684c11236d50bca",
           "size": 1912,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "syncthing": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/syncthing/syncthing-1.0.0.tar.gz",
+          "category": "Storage",
+          "conflicts": [],
+          "description": "Keeps folders in step between this machine and your other devices, without a cloud.",
+          "homepage": "https://syncthing.net",
+          "icon": "folder",
+          "min_proxer": "0.13.0",
+          "name": "Syncthing",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [],
+          "sha256": "7c4d4b3f76d234b03dbe7d82ae01715fdd473eca5d5975932a626e3eab7152dc",
+          "size": 7369,
           "version": "1.0.0"
         }
       ]
