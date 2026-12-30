@@ -6,6 +6,7 @@ import { forget, keep, age } from '../answers'
 import type { Job } from '../types'
 import { attention } from './dashboardUtils'
 import Updates, { NasUpdatesCard } from './Updates'
+import { stampOf } from '../time'
 
 // Every call of the page and of the components inside it. One that a test did not set never answers.
 const calls = vi.hoisted(() => ({}) as Record<string, (...args: unknown[]) => Promise<unknown>>)
@@ -91,7 +92,7 @@ describe('whether anything looks for updates by itself', () => {
     expect(saved).toEqual({ updates_interval_hours: 6, parallel_runs: 3 })
     expect(started).toBe(1)
     expect(link()).not.toBeNull()
-    expect(box.textContent).toContain(`Checked every 6 hours, next ${new Date(1_800_000_000_000).toLocaleString()}`)
+    expect(box.textContent).toContain(`Checked every 6 hours, next ${stampOf(1_800_000_000)}`)
     expect(button('Check every')).toBeUndefined()
   })
 

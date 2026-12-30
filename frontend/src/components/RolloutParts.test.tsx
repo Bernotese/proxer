@@ -15,6 +15,7 @@ vi.mock('../api', () => ({
 }))
 vi.mock('../me', () => ({ useRole: () => ({ can: () => true, writes: true }) }))
 const { default: RolloutParts, RollOutBaseline } = await import('./RolloutParts')
+const { api } = await import('../api')
 
 let root: Root
 let host: HTMLElement
@@ -56,4 +57,16 @@ it('has the baseline as one button where it is edited', async () => {
   await click(button('Roll out to 1 machine'))
   expect(startJob).toHaveBeenCalledWith('configure', null, { part: 'baseline', machines: ['web01'] })
   expect(window.location.hash).toBe('#/jobs/r1')
+})
+
+it('says what differs on Proxmox when nothing of the spec is open', async () => {
+  const was = { ...open }
+  Object.assign(open, { count: 0, machines: [], baseline: { machines: [], outdated: [] } })
+  vi.spyOn(api, 'apps').mockResolvedValue({ apps: [], broken: {} } as never)
+  try {
+    const change = (vm: string, kind: string) => ({ vm, kind, field: 'memory' }) as never
+    await act(async () => root.render(<RolloutParts changes={[change('web01', 'update'), change('old', 'unmanaged'), change('db', 'replace')]} />))
+    expect(host.textContent).toContain('Everything saved is rolled out.')
+    expect(host.textContent).toContain('On Proxmox web01 differs from what is saved. A rollout sets it back.')
+  } finally { Object.assign(open, was); vi.restoreAllMocks() }
 })

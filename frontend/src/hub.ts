@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { seen } from './answers'
 import { api } from './api'
 import type { HubCatalog, HubSource, HubState, Module, ModuleHub } from './types'
+import { stampOf } from './time'
 
 /** The three states of a module or image in the workspace (docs/hub.md, section 4), as the UI words them. */
 export const HUB_STATES: Record<HubState, { label: string; tone: 'neutral' | 'drift' | 'off'; title: string }> = {
@@ -52,7 +53,7 @@ export function moduleUse(entry: string): ModuleUse {
 export const diffLineClass = (l: string) =>
   l.startsWith('+++') || l.startsWith('---') ? 'diff-file' : l.startsWith('@@') ? 'diff-hunk' : l.startsWith('+') ? 'diff-add' : l.startsWith('-') ? 'diff-del' : undefined
 
-export const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString() : 'never')
+export const when = (t?: number | null) => stampOf(t, 'never')
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** Loads the hub catalog; `refresh` asks every source again. */

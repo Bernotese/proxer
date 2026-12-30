@@ -7,6 +7,7 @@ import { Icon } from '../components/icons'
 import { Badge, Card, Empty, ErrorBox, PageSkeleton, type Tone } from '../components/ui'
 import { RolloutViews } from '../components/Views'
 import type { Deletion } from '../types'
+import { stampOf } from '../time'
 
 const POLL_MS = 10000
 const STATE: Record<Deletion['status'], { text: string; tone: Tone }> = {
@@ -18,7 +19,7 @@ const STATE: Record<Deletion['status'], { text: string; tone: Tone }> = {
   expired: { text: 'expired', tone: 'off' },
   changed: { text: 'dropped', tone: 'warn' },
 }
-const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const when = (t: number) => stampOf(t)
 const who = (actor: string | null) => (actor ?? '').replace(/^user:/, '')
 
 /** What tokens want to delete: a person approves or rejects it, and what was decided stays to be read. */

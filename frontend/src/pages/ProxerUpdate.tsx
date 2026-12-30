@@ -9,6 +9,7 @@ import { noteRelease } from '../proxerUpdate'
 import { isAway, keepAsking } from '../reconnect'
 import { reloadApp } from '../router'
 import type { UpdateBreaking, UpdateRelease, UpdateRun, UpdateStatus } from '../types'
+import { stamp, stampOf } from '../time'
 
 const TONE = { ok: 'ok', warn: 'warn-item', bad: 'bad', none: '' } as const
 const MARK = { ok: 'ok', warn: 'attention', bad: 'problem', none: 'no status' } as const
@@ -52,7 +53,7 @@ export default function ProxerUpdate() {
           <div className="title-row"><h1>Proxer update</h1>
             <div className="page-facts">
               <span className="fact">installed <strong>{st.installed.version}</strong></span>
-              {st.remote.at && <span className="fact">checked {new Date(st.remote.at).toLocaleString()}</span>}
+              {st.remote.at && <span className="fact">checked {stamp(new Date(st.remote.at))}</span>}
             </div>
           </div>
         </div>
@@ -263,7 +264,7 @@ const DAY = 24 * 3600
 function LastUpdate({ run }: { run: UpdateRun }) {
   const [now] = useState(() => Date.now() / 1000)
   const at = run.finished ?? run.started
-  const when = at ? new Date(at * 1000).toLocaleString() : ''
+  const when = stampOf(at, '')
   const good = run.state === 'succeeded'
   if (run.state === 'idle' || goes(run) || (good && (run.installed !== run.to || now - (at ?? 0) > DAY))) return null
   // another version is there since: it was updated in a terminal

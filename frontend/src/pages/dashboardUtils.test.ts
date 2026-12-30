@@ -200,3 +200,33 @@ describe('attention: the state of machines', () => {
     expect(items(own({ busy: { run: 'r2', action: 'deploy' } })).map((i) => i.key)).toEqual(['run-r1'])
   })
 })
+
+describe('attention: one cause is told once', () => {
+  const answer = (name: string, status: string, module = 'nginx') => ({ name, status, module, source: '', reason: 'refused' }) as unknown as ServiceMachine['checks'][number]
+  const asked = (checks: ServiceMachine['checks'], over: Partial<ServiceMachine> = {}): ServiceMachine => ({ name: 'web', checked: NOW - 10, error: null, waiting: [], checks, ...over })
+  const failed = job('c', 'failed', { action: 'service-check', target: null })
+  const keys = (over: Partial<DashboardData>) => attention(data({ jobs: [failed], ...over }), NOW).map((i) => i.key)
+  it('names the service that is down, not the check that found it too', () => {
+    expect(keys({ services: [asked([answer('Page', 'failed')])] })).toEqual(['services-web'])
+    expect(keys({ services: [asked([answer('Page', 'ok')])] })).toEqual([])  // it answers again
+  })
+  it('keeps the failed check when the services do not say why', () => {
+    expect(keys({})).toEqual(['run-c'])
+    expect(keys({ services: [asked([answer('Page', 'ok')], { checked: NOW - 5000 })] })).toEqual(['run-c'])
+    expect(keys({ services: [asked([answer('Page', 'unknown')])] })).toEqual(['run-c'])
+    expect(attention(data({ jobs: [{ ...failed, target: 'db' }], services: [asked([answer('Page', 'ok')])] }), NOW).map((i) => i.key)).toEqual(['run-c'])
+  })
+  it('does not say of a machine that is stopped that its services could not be asked', () => {
+    const services = [asked([answer('Page', 'unknown')], { error: 'not reachable' })]
+    expect(attention(data({ vms: [vm('web')], live: live({ web: st('stopped') }), services }), NOW).map((i) => i.key)).toEqual(['vm-web'])
+    expect(attention(data({ vms: [vm('web')], live: live({ web: st('running') }), services }), NOW).map((i) => i.key)).toEqual(['services-web'])
+  })
+  it('puts the apps only a proxy keeps away below that proxy', () => {
+    const app = (id: string, down: string[]) => ({ app: { id, machine: 'web', version: '1', address: { proxy: 'npm' } }, name: id, running: '1', problem: '', status: 'failed', last_run: null, modules: [id],
+      checks: ['Page', 'Address'].map((n) => ({ ...answer(n, down.includes(n) ? 'failed' : 'ok', id), machine: 'web', since: null })) }) as unknown as NonNullable<DashboardData['apps']>[number]
+    const npm = (state: 'ok' | 'down') => service({ id: 'npm', name: 'NPM', capabilities: ['proxy'], health: { ...service().health!, state, kind: 'connect', message: 'refused' } })
+    const items = attention(data({ apps: [app('docs', ['Address']), app('wiki', ['Page', 'Address'])], connections: [npm('down')] }), NOW)
+    expect(items.map((i) => [i.key, i.detail])).toEqual([['app-wiki', 'Page: refused; Address: refused'], ['conn-npm', 'refused; not reached through it: docs']])
+    expect(attention(data({ apps: [app('docs', ['Address'])], connections: [npm('ok')] }), NOW).map((i) => i.key)).toEqual(['app-docs'])
+  })
+})

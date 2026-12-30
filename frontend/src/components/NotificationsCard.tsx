@@ -6,6 +6,7 @@ import { SecretRefButton } from './SecretRef'
 import { Card, Empty, Field, FormArea, Led, ListInput } from './ui'
 import { WebhookPicker } from './WebhookPicker'
 import type { ChannelStatus, ChannelTLS, JobDef, NotifyChannel, NotifyEventInfo } from '../types'
+import { stampOf } from '../time'
 
 const TYPE_LABEL: Record<NotifyChannel['type'], string> = { discord: 'Discord', ntfy: 'ntfy', smtp: 'E-mail', webhook: 'Webhook' }
 const TLS: ChannelTLS = { verify: true, ca: null }
@@ -61,7 +62,7 @@ export function NotificationsCard({ channels, hooks, jobs, publicUrl, admin, onC
           <div key={i}>
             <div className="list-row channel-row">
               <span className="row gap center wrap">
-                {last && <span title={`Last message ${new Date(last.at * 1000).toLocaleString()}${last.error ? `: ${last.error}` : ''}`}><Led tone={last.ok ? 'ok' : 'bad'} label={last.ok ? 'last message sent' : 'last message failed'} /></span>}
+                {last && <span title={`Last message ${stampOf(last.at)}${last.error ? `: ${last.error}` : ''}`}><Led tone={last.ok ? 'ok' : 'bad'} label={last.ok ? 'last message sent' : 'last message failed'} /></span>}
                 <IconTile look={CHANNEL_LOOK[c.type]} size={14} /><strong>{c.name || '(no name)'}</strong><span className="chip tag">{TYPE_LABEL[c.type]}</span>
                 <span className="muted small break">{where(c)}</span>
                 <span className="muted small">{c.events.length === events.length ? 'all events' : c.events.length === 0 ? (by?.length ? 'nothing but' : 'no events') : `${c.events.length} event${c.events.length === 1 ? '' : 's'}`}{by && by.length > 0 && ` ${c.events.length === 0 ? '' : '+ '}the job${by.length === 1 ? '' : 's'} ${by.join(', ')}`}</span>

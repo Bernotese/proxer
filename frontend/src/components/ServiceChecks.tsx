@@ -4,6 +4,7 @@ import { useRole } from '../me'
 import { ago } from '../pages/jobUtils'
 import type { ServiceCheck, ServiceMachine } from '../types'
 import { Card, ErrorBox, Led, type Tone } from './ui'
+import { stampOf } from '../time'
 
 const POLL_MS = 30000
 const TONE: Record<ServiceCheck['status'], Tone | 'none'> = { ok: 'ok', failed: 'bad', unknown: 'none' }
@@ -57,7 +58,7 @@ export default function ServiceChecks({ name, only, title = 'Services' }: { name
                   <td><strong>{c.name}</strong><div className="muted small">{c.module}{c.source ? ` · ${c.source}` : ''} · <span className="mono" title={c.target}>{c.target.includes('\n') ? 'a script' : c.target}</span></div></td>
                   <td><span className="row gap center"><Led tone={TONE[c.status]} />{WORD[c.status]}</span>
                     {c.status !== 'ok' && c.reason && !row.error && <div className="muted small">{c.reason}</div>}
-                    {c.since && <div className="muted small nowrap">since {new Date(c.since * 1000).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</div>}</td>
+                    {c.since && <div className="muted small nowrap">since {stampOf(c.since)}</div>}</td>
                   <td>{c.status === 'ok' && c.ms != null ? `${c.ms} ms` : '–'}</td>
                   <td className="svc-day"><History rows={c.history ?? []} /></td>
                 </tr>

@@ -82,7 +82,7 @@ export function NasOverviewPanel({ id, said }: { id: string; said?: string }) {
         <span className="muted">{data.version}{sys?.uptime != null && ` · up ${fmtUptime(sys.uptime)}`}</span>
         {update?.available && <Badge tone="warn" title="Updates are installed in the TrueNAS web interface.">update {update.available}</Badge>}
         {update?.available && update.url && <a href={update.url} target="_blank" rel="noreferrer">Release notes</a>}
-        <span className="muted small nas-read">read {new Date(data.read * 1000).toLocaleTimeString()}</span>
+        <span className="muted small nas-read">read {new Date(data.read * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
         <button className="small" disabled={loading} onClick={refresh}>{loading ? 'Reading…' : 'Refresh'}</button>
       </div>
       {data.notes.length > 0 && <div className="warn" role="status">Not everything could be read: {data.notes.join('; ')}</div>}

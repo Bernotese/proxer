@@ -11,6 +11,7 @@ import { Icon } from '../components/icons'
 import { machineHref } from '../machines'
 import { useMe } from '../me'
 import type { EnvGrant, EnvLevel, EnvSubjects, SecretAudit, SecretEnv, SecretIn, SecretKind, SecretMeta, SecretUse } from '../types'
+import { stampOf } from '../time'
 
 const KINDS: SecretKind[] = ['password', 'token', 'certificate', 'ssh-key', 'text', 'url']
 const KIND_LABEL: Record<SecretKind, string> = {
@@ -19,7 +20,7 @@ const KIND_LABEL: Record<SecretKind, string> = {
 const FIELD_LABEL: Record<string, string> = { private_key: 'Private key', chain: 'Chain', public_key: 'Public key' }
 const REVEAL_SECONDS = 30
 const NAME_RE = /^[a-z0-9][a-z0-9._/-]{0,127}$/
-const when = (t?: number) => (t ? new Date(t * 1000).toLocaleString() : '—')
+const when = (t?: number) => stampOf(t)
 
 const ENV_COLORS = ['blue', 'teal', 'green', 'amber', 'coral', 'red', 'pink', 'purple', 'gray'] as const
 const LEVEL_TEXT: Record<EnvLevel, string> = { none: 'no access', list: 'sees names', read: 'reads values', write: 'reads and writes' }

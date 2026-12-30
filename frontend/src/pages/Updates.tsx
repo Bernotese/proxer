@@ -17,8 +17,9 @@ import type { CheckRow, ContainerStatus, HubUpdates, MachineRef, NasUpdate, Upda
 import { HubModuleDialog } from './Hub'
 import { ImageUpdateDialog } from './Images'
 import Vulnerabilities from './Vulns'
+import { stampOf } from '../time'
 
-const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString() : '—')
+const when = (t?: number | null) => stampOf(t)
 const STATUS_LABEL: Record<ContainerStatus, string> = {
   current: 'up to date', outdated: 'update available', recreate: 'newer image pulled', pinned: 'pinned',
   local: 'local build', unknown: 'unknown',

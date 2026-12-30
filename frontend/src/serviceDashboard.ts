@@ -112,8 +112,8 @@ export function urlProblem(url: string): string | null {
 export const shortUrl = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
 
 const LOOK = new Set(['bad', 'warn'])
-/** How many of the shown tiles that are watched are fine, and which are not. */
+/** How many of the shown tiles that are watched are fine, which are not, and how many nobody asks. */
 export function summary(tiles: DashboardTile[]) {
   const seen = tiles.filter((t): t is DashboardTile & { state: MapState } => !t.hidden && !!t.state && t.state.state !== 'none' && t.state.state !== 'off')
-  return { ok: seen.filter((t) => t.state.state === 'ok').length, watched: seen.length, look: seen.filter((t) => LOOK.has(t.state.state)) }
+  return { ok: seen.filter((t) => t.state.state === 'ok').length, watched: seen.length, unwatched: tiles.filter((t) => !t.hidden && !t.state).length, look: seen.filter((t) => LOOK.has(t.state.state)) }
 }

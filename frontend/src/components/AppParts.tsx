@@ -48,13 +48,14 @@ export function AppTable({ apps, offered = {}, sets, services, backups, tests }:
   )
 }
 
-/** The state of an app and, once it is installed, whether it answers. */
+/** How an app is, in one line: whether it answers. What is still to be done about it stands above that, when there is something. */
 export function AppNow({ s, own, reason }: { s: ReturnType<typeof appLook>; own?: AppState; reason?: boolean }) {
-  // the lamp of the state is its own: an app that does not answer is told on the line below
+  // "Ready" says nothing beside whether it answers, and it would contradict an app that does not
   const tone = s.sub && own ? stateLook(own).tone : s.tone
+  const quiet = !!s.sub && own?.state === 'ready' && !own.busy && (s.sub.tone === 'bad' || s.sub.tone === 'ok')
   return (
     <>
-      <span className={`mrow-state ${tone}`} title={s.detail}><Led tone={tone} /><span>{s.text}</span></span>
+      {!quiet && <span className={`mrow-state ${tone}`} title={s.detail}><Led tone={tone} /><span>{s.text}</span></span>}
       {reason && s.detail && own && !own.busy && <span className="sub-line state-why" title={s.detail}>{s.detail}{own.run && <> <a className="text-link" href={`#/jobs/${own.run}`}>see the run</a></>}</span>}
       {s.sub && <span className={`mrow-state ${s.sub.tone}`} title={s.sub.detail}><Led tone={s.sub.tone} /><span>{s.sub.text}</span></span>}
     </>

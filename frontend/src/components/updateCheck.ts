@@ -1,5 +1,6 @@
 import type { UpdateStatus } from '../types'
 import { fmtBytes } from './LiveStatus'
+import { stamp } from '../time'
 
 /** One line of the update check: a lamp, what it is about, what is known, and a remark. */
 export type UpdateRow = { id: string; label: string; tone: 'ok' | 'warn' | 'bad' | 'none'; value: string; hint?: string }
@@ -8,7 +9,7 @@ const NOT_AVAILABLE = 'not available'
 
 const day = (iso: string | null) => {
   const d = iso ? new Date(iso) : null
-  return d && !Number.isNaN(d.getTime()) ? d.toLocaleString() : (iso ?? '')
+  return d && !Number.isNaN(d.getTime()) ? stamp(d) : (iso ?? '')
 }
 
 export function followsText(s: UpdateStatus): string {

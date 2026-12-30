@@ -21,6 +21,7 @@ import {
   attention, headline, mergedHistory, nextSchedules, nodeUsage, pendingUpdates, startOfDay, todaysRuns, until,
   type AttentionItem, type DashboardData,
 } from './dashboardUtils'
+import { stampOf } from '../time'
 
 const POLL_MS = 30000
 const NEEDS_SHOWN = 6
@@ -306,12 +307,12 @@ function Today({ jobs, schedules, now }: { jobs: Job[] | null; schedules: Schedu
             <li key={r.id}><a className="dash-row over-line" href="#/checks/schedules">
               <Icon name="clock" size={15} className="dash-row-icon" />
               <span className="dash-row-main">{r.name || r.target || r.id}</span>
-              <span className="over-when" title={new Date(r.next! * 1000).toLocaleString()}>{clock(r.next!)}, {until(r.next!, now)}</span>
+              <span className="over-when" title={stampOf(r.next)}>{clock(r.next!)}, {until(r.next!, now)}</span>
             </a></li>
           ))}
           {later && <li><a className="dash-row over-line" href="#/checks/schedules">
             <Icon name="clock" size={15} className="dash-row-icon" /><span className="dash-row-main muted">Nothing more today. Next: {later.name || later.target || later.id}</span>
-            <span className="over-when" title={new Date(later.next! * 1000).toLocaleString()}>{until(later.next!, now)}</span>
+            <span className="over-when" title={stampOf(later.next)}>{until(later.next!, now)}</span>
           </a></li>}
         </ul>
       </>}

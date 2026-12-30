@@ -2,11 +2,12 @@ import type { Tone } from './components/ui'
 import { stateLook } from './states'
 import type { AddressItem, AppAddress, AppOffers, AppOut, AppPreview, AppState as OwnState, BackupMachine, BackupOverview, ServiceMachine, StatusReport } from './types'
 import { backupText } from './pages/machineItems'
+import { stampOf } from './time'
 
 export const appHref = (id: string) => `#/apps/${encodeURIComponent(id)}`
 /** The name of the check that goes through the proxy (engine/publish.py). */
-const ADDRESS_CHECK = 'Address'
-const clock = (t: number) => new Date(t * 1000).toLocaleString([], Date.now() / 1000 - t < 72000 ? { hour: '2-digit', minute: '2-digit' } : { dateStyle: 'short', timeStyle: 'short' })
+export const ADDRESS_CHECK = 'Address'
+const clock = (t: number) => (Date.now() / 1000 - t < 72000 ? new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : stampOf(t))
 
 export type AppState = { tone: Tone | 'none'; text: string; detail?: string }
 /** How an app is, in the words of the UI. What is happening right now comes first, then what keeps it from working. */

@@ -1,7 +1,7 @@
 import { askedText } from '../deletions'
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
-import { appHref, appState, waitingVersion } from '../apps'
+import { ADDRESS_CHECK, appHref, appState, waitingVersion } from '../apps'
 import type { AppOut, BackupOverview, CertificateOut, Deletion, Drift, HostOut, IntegrationOut, Job, NasUpdate, ScheduleRow, ServiceMachine, SpaceReport, States, StatusReport, UpdateReport, VMOut } from '../types'
 import { problemWord } from './connections'
 import { runTitle } from './jobUtils'
@@ -108,6 +108,12 @@ const BAD_ALERTS = new Set(['error', 'critical', 'alert', 'emergency'])
 const CONNECTION_CHECKS = new Set(['dns-check', 'proxy-check', 'nas-check', 'pbs-check'])
 const ORDER: Record<AttentionTone, number> = { bad: 0, warn: 1, drift: 2 }
 
+/** Whether the services say by now what a failed service check found: they were all asked since it began, and each has an answer. */
+function toldByServices(j: Job, services: ServiceMachine[]): boolean {
+  const about = services.filter((m) => m.checks.length && (j.machines ? j.machines.includes(m.name) : !j.target || j.target === m.name))
+  return about.length > 0 && about.every((m) => (m.checked ?? 0) >= (j.started ?? j.created) && (m.error || m.checks.every((c) => c.status === 'ok' || c.status === 'failed')))
+}
+
 /** Everything that needs a person, worst first. Each item links to the page where it is dealt with. */
 export function attention(d: DashboardData, now: number): AttentionItem[] {
   const items: AttentionItem[] = []
@@ -134,6 +140,7 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
   for (const j of failedRuns(d.jobs, now)) {
     if (stuck.some((m) => m.run === j.id)) continue  // told by the machine it left behind
     if (j.action === 'space-check' && full.length && !unread) continue  // told with the disks
+    if (j.action === 'service-check' && toldByServices(j, d.services)) continue
     if (CONNECTION_CHECKS.has(j.action) && d.connections?.some((c) => c.id === j.target && c.enabled && c.health?.state === 'down' && j.created > (c.health.last_ok ?? 0))) continue  // it failed after the last answer: told by the service
     if (j.action.startsWith('app-') && d.apps?.some((a) => a.last_run?.id === j.id && appState(a).tone === 'bad')) continue  // told by the app
     items.push({ key: `run-${j.id}`, tone: 'bad', text: `Run failed: ${runTitle(j)}`, href: `#/jobs/${j.id}`, action: 'See the run' })
@@ -152,8 +159,14 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
   }
   // an app that is down is told as the app; its checks are then not told again as those of its machine
   const told = new Set<string>()
+  const behind = new Map<string, string[]>()  // proxy that is down -> the apps only it keeps from answering
   for (const a of d.apps ?? []) {
-    const s = appState(a)
+    const s = appState(a), down = a.checks.filter((c) => c.status === 'failed'), way = a.app.address?.proxy
+    if (way && a.running && !a.problem && down.length > 0 && down.every((c) => c.name === ADDRESS_CHECK) && d.connections?.some((c) => c.id === way && c.enabled && c.health?.state === 'down')) {
+      behind.set(way, [...(behind.get(way) ?? []), a.name])
+      for (const c of down) told.add(`${c.machine}|${c.module}`)
+      continue
+    }
     if (s.tone === 'bad' || s.tone === 'warn') items.push({ key: `app-${a.app.id}`, tone: s.tone, text: `${a.name}${s.text.startsWith('does') ? '' : ':'} ${s.text}`, detail: s.detail ?? (a.running ? undefined : `on ${a.app.machine}`), href: appHref(a.app.id), action: 'Open the app' })
     else if (waitingVersion(a)) items.push({ key: `app-${a.app.id}`, tone: 'warn', text: `${a.name}: version ${waitingVersion(a)} is not installed`, detail: `${a.running} runs`, href: appHref(a.app.id), action: 'Open the app' })
     if (s.tone === 'bad') for (const c of a.checks) told.add(`${c.machine}|${c.module}`)
@@ -162,11 +175,11 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     const kind = d.hosts.some((h) => h.host.name === m.name) ? 'host' : undefined
     const down = m.checks.filter((c) => c.status === 'failed' && (c.source || !told.has(`${m.name}|${c.module}`)))
     if (down.length) items.push({ key: `services-${m.name}`, tone: 'bad', text: `${m.name}: ${down.length === 1 ? `${down[0].name} does not answer` : `${down.length} services do not answer`}`, detail: down.length === 1 ? down[0].reason : names(down.map((c) => c.name)), href: machineHref(m.name, kind), action: 'Look into it' })
-    else if (m.error) items.push({ key: `services-${m.name}`, tone: 'warn', text: `${m.name}: the services could not be checked`, detail: m.error, href: machineHref(m.name, kind), action: 'Look into it' })
+    else if (m.error && !items.some((i) => [`state-${m.name}`, `vm-${m.name}`, `host-${m.name}`].includes(i.key))) items.push({ key: `services-${m.name}`, tone: 'warn', text: `${m.name}: the services could not be checked`, detail: m.error, href: machineHref(m.name, kind), action: 'Look into it' })
   }
   for (const c of (d.connections ?? []).filter((x) => x.enabled)) {
     const name = c.name || c.id
-    if (c.health?.state === 'down') items.push({ key: `conn-${c.id}`, tone: 'bad', text: `${name} ${problemWord(c.health.kind)}`, detail: c.health.message, href: `#/integrations/${encodeURIComponent(c.id)}`, action: 'See the service' })
+    if (c.health?.state === 'down') items.push({ key: `conn-${c.id}`, tone: 'bad', text: `${name} ${problemWord(c.health.kind)}`, detail: [c.health.message, behind.has(c.id) && `not reached through it: ${names(behind.get(c.id)!)}`].filter(Boolean).join('; '), href: `#/integrations/${encodeURIComponent(c.id)}`, action: 'See the service' })
     const counts: Partial<Record<string, number>> = (c.capabilities.includes('dns') ? c.dns_counts : c.capabilities.includes('proxy') ? c.proxy_counts : c.capabilities.includes('nas') ? c.nas_counts : c.pbs_counts) ?? {}
     const page = c.capabilities.includes('backup') ? '#/backups' : `#/${c.capabilities.includes('dns') ? 'dns' : c.capabilities.includes('proxy') ? 'proxy' : 'storage'}/${encodeURIComponent(c.id)}`
     if (counts.conflict) items.push({ key: `conn-conflict-${c.id}`, tone: 'warn', text: `${plural(counts.conflict, 'conflict')} on ${name}`, detail: 'Something that is not Proxer’s is there with other values', href: page, action: 'Settle it' })

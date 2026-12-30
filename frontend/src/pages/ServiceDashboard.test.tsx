@@ -159,3 +159,15 @@ describe('the lasting link', () => {
     } finally { vi.useRealTimers() }
   })
 })
+
+it('marks what is down, and does not claim that a proxy host nobody asks answers', async () => {
+  const fine = tile('app:photos', 'Photos', 'Media', { state: { state: 'ok', text: 'answers' } }), host = tile('host:www', 'Www', 'Media')
+  vi.spyOn(api, 'dashboard').mockResolvedValue(report({ tiles: [fine, host] }))
+  await show()
+  expect(box.querySelector('.page-facts')?.textContent).toBe('The watched service answers')
+  expect(box.textContent).toContain('not watched')
+  expect(box.querySelectorAll('.sd-tile.down')).toHaveLength(0)
+  vi.spyOn(api, 'dashboard').mockResolvedValue(report())
+  await show(<ServiceDashboard key="2" />)
+  expect(box.querySelector('.sd-tile.down strong')?.textContent).toBe('Music')
+})
