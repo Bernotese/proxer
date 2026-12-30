@@ -22,12 +22,12 @@ from . import Provider
 
 GIB = 1024 ** 3
 # pool/path: what ZFS and TrueNAS both accept, without spaces (they make every mount line a trap)
-DATASET_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]*(/[A-Za-z0-9_][A-Za-z0-9_.:-]*)+$")
-PATH_RE = re.compile(r"^/mnt/[^/\x00-\x1f\x7f]+(/[^/\x00-\x1f\x7f]+)*$")
-SMB_NAME_RE = re.compile(r'^[^\\/\[\]:|<>+=;,*?"\x00-\x1f\x7f]{1,80}$')
+DATASET_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]*(/[A-Za-z0-9_][A-Za-z0-9_.:-]*)+\Z")
+PATH_RE = re.compile(r"^/mnt/[^/\x00-\x1f\x7f]+(/[^/\x00-\x1f\x7f]+)*\Z")
+SMB_NAME_RE = re.compile(r'^[^\\/\[\]:|<>+=;,*?"\x00-\x1f\x7f]{1,80}\Z')
 SMB_RESERVED = {"global", "printers", "homes"}
-ACCOUNT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@\\-]{0,63}\$?$")
-CLIENT_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+ACCOUNT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@\\-]{0,63}\$?\Z")
+CLIENT_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
 COMPRESSION = ("inherit", "off", "lz4", "zstd")
 Protocol = Literal["nfs", "smb"]
 

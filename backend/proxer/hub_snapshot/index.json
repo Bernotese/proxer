@@ -1,10 +1,10 @@
 {
   "app_sets": {
     "ai-host": {
-      "latest": "1.2.0",
+      "latest": "2.0.0",
       "versions": [
         {
-          "archive": "app-sets/ai-host/ai-host-1.2.0.tar.gz",
+          "archive": "app-sets/ai-host/ai-host-2.0.0.tar.gz",
           "category": "AI",
           "database": null,
           "description": "One machine for AI coding projects - each with its own sandbox (Claude Code and Codex in it) and its own Hermes agent, all in one web app.",
@@ -23,9 +23,9 @@
             "ai-projects"
           ],
           "name": "AI host",
-          "sha256": "4b046550f3dcd9e6a9a933dedacc01ec24ff5be7712d4512ced413b14093c695",
-          "size": 3889,
-          "version": "1.2.0"
+          "sha256": "7c778b5a924f295bedf0825736f4883f0f1469276186954432040840fc17c955",
+          "size": 3734,
+          "version": "2.0.0"
         }
       ]
     },
@@ -159,10 +159,10 @@
       ]
     },
     "paperless-ngx": {
-      "latest": "1.0.0",
+      "latest": "1.0.1",
       "versions": [
         {
-          "archive": "app-sets/paperless-ngx/paperless-ngx-1.0.0.tar.gz",
+          "archive": "app-sets/paperless-ngx/paperless-ngx-1.0.1.tar.gz",
           "category": "Documents",
           "database": {
             "default": "bundled",
@@ -183,8 +183,8 @@
           "icon": "file",
           "images": [
             "ghcr.io/paperless-ngx/paperless-ngx:3.6.3",
-            "docker.io/valkey/valkey:9.1-alpine",
-            "docker.io/library/postgres:18.4"
+            "docker.io/valkey/valkey:9.2-alpine",
+            "docker.io/library/postgres:18.7"
           ],
           "machine": {
             "cores": 2,
@@ -197,9 +197,9 @@
             "compose-app"
           ],
           "name": "Paperless-ngx",
-          "sha256": "657dd0851618988509134170ed1e8305808ccca793c8398243752b3916316297",
+          "sha256": "0cf25f7848624677cb280c761dc98cb167a6e3ce70c86b26d119817c215b0690",
           "size": 2430,
-          "version": "1.0.0"
+          "version": "1.0.1"
         }
       ]
     },
@@ -386,13 +386,13 @@
       ]
     },
     "ai-projects": {
-      "latest": "1.4.0",
+      "latest": "2.0.1",
       "versions": [
         {
-          "archive": "modules/ai-projects/ai-projects-1.4.0.tar.gz",
+          "archive": "modules/ai-projects/ai-projects-2.0.1.tar.gz",
           "category": "AI",
           "conflicts": [],
-          "description": "A list of projects, each with a sandbox of its own that keeps running, Claude Code and Codex in it, and a Hermes agent tied to it. The default agent manages them.",
+          "description": "A list of projects, each with a sandbox of its own that keeps running, Claude Code and Codex in it, and a Hermes agent tied to it.",
           "homepage": "https://docs.docker.com/ai/sandboxes/",
           "icon": "layers",
           "min_proxer": "0.16.0",
@@ -404,9 +404,9 @@
             "docker-sandboxes",
             "hermes-agent"
           ],
-          "sha256": "4ab027a95c4f265f59adcc53b16c99e56922f7eb7a3e1fa79b7aa931c1dc3381",
-          "size": 24267,
-          "version": "1.4.0"
+          "sha256": "d2c7aa09183316f9d661d90a0beab3ba6c785c90956460b064eca52546755e04",
+          "size": 21113,
+          "version": "2.0.1"
         }
       ]
     },
@@ -508,10 +508,10 @@
       ]
     },
     "cadvisor": {
-      "latest": "1.1.0",
+      "latest": "1.1.1",
       "versions": [
         {
-          "archive": "modules/cadvisor/cadvisor-1.1.0.tar.gz",
+          "archive": "modules/cadvisor/cadvisor-1.1.1.tar.gz",
           "category": "Monitoring",
           "conflicts": [],
           "description": "Prometheus metrics of every Docker container (CPU, memory, network, disk) on port 9338. Needs the docker module.",
@@ -526,9 +526,9 @@
           "requires": [
             "docker"
           ],
-          "sha256": "3650c33294e0325391ba2fcad13b39712957753285f76f77d3b9d45aa3fe66a3",
-          "size": 1904,
-          "version": "1.1.0"
+          "sha256": "1cd04836de5aca8347a8dbbcb20f2470aa84584beabab7f961a7b074695e0f66",
+          "size": 1905,
+          "version": "1.1.1"
         }
       ]
     },
@@ -812,10 +812,10 @@
       ]
     },
     "gitlab-agents": {
-      "latest": "1.0.0",
+      "latest": "1.0.1",
       "versions": [
         {
-          "archive": "modules/gitlab-agents/gitlab-agents-1.0.0.tar.gz",
+          "archive": "modules/gitlab-agents/gitlab-agents-1.0.1.tar.gz",
           "category": "AI",
           "conflicts": [],
           "description": "A private group with an access token for AI agents, and permission for webhooks to reach them.",
@@ -830,9 +830,9 @@
           "requires": [
             "gitlab-ce"
           ],
-          "sha256": "c7ec37d67fe88c3500b8c74ea7d70c0321a2eaf85befd68a7158556889132c55",
-          "size": 2395,
-          "version": "1.0.0"
+          "sha256": "8027c58c9d2db6b4e80e04cc607bfba8ec673fdc3f9aa4c36f6e35660f18eada",
+          "size": 2390,
+          "version": "1.0.1"
         }
       ]
     },

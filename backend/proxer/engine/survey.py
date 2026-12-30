@@ -82,7 +82,7 @@ fi
 true
 '''.replace("__PG__", _PG).replace("__MY__", _MY)
 _SKIP_FS = {"tmpfs", "devtmpfs", "overlay", "squashfs", "efivarfs", "vfat", "iso9660", "ramfs", "fuse.lxcfs"}
-_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 
 
 def survey(conn: Connection) -> dict[str, Any]:

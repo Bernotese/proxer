@@ -105,12 +105,12 @@ def _databases(there: WhatRuns) -> dict[str, tuple[str, str, str]]:
                 out[database_id(name, base_id(m["id"]))] = (name, base_id(m["id"]), "")
     # the ones that name their engine first: it is what the others on that machine use as well
     for app in sorted(there.apps.values(), key=lambda a: not (a.needs.database and a.needs.database.engine)):
-        if (at := _database_of(app, out, there)) and at[0] in there.rows:
+        if (at := _database_of(app, out)) and at[0] in there.rows:
             out.setdefault(database_id(*at), at)
     return out
 
 
-def _database_of(app: App, known: dict[str, Any], there: WhatRuns) -> tuple[str, str, str] | None:
+def _database_of(app: App, known: dict[str, Any]) -> tuple[str, str, str] | None:
     """The server an app keeps its data on: (machine, engine, container). None for one that comes with the app."""
     db = app.needs.database
     if db is None or db.use == "bundled":
@@ -151,7 +151,7 @@ def connections(store: Store, there: WhatRuns | None = None) -> list[dict[str, s
     for ident, app in there.apps.items():
         if app.machine in there.rows:
             add("runs-on", app_id(ident), machine_id(app.machine))
-        if (at := _database_of(app, databases, there)) and at[0] in there.rows:
+        if (at := _database_of(app, databases)) and at[0] in there.rows:
             add("database", app_id(ident), database_id(*at))
         for kind, conn in (("proxy", app.address.proxy), ("dns", app.address.dns)):
             if app.address.name and conn in services:

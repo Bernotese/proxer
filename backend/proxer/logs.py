@@ -37,6 +37,8 @@ DEFAULT_LEVEL = "info"
 BUFFER_SIZE = 2000
 ROOT = "proxer"
 
+# Every line passes these, also one with a path or a name somebody sent without a login: each has to take time in
+# proportion to the length of the text. So nothing that can match anywhere starts with a repetition.
 _REDACTIONS: list[tuple[re.Pattern[str], str]] = [
     # Proxmox API token header value: PVEAPIToken=user@realm!name=uuid
     (re.compile(r"(PVEAPIToken=[^=\s]+=)[0-9a-fA-F-]{8,}"), r"\1***"),
@@ -44,12 +46,13 @@ _REDACTIONS: list[tuple[re.Pattern[str], str]] = [
     # Proxer's own tokens (API tokens and job trigger tokens)
     (re.compile(r"\b(px[rj]_)[A-Za-z0-9_-]{8,}"), r"\1***"),
     (re.compile(r"(?i)(https://[a-z.]*discord(?:app)?\.com/api/webhooks/)\S+"), r"\1***"),
-    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@]+):[^@\s/]+@"), r"\1:***@"),
+    (re.compile(r"(://[^/\s:@]+):[^@\s/]+@"), r"\1:***@"),
     # key=value and "key": "value" pairs, and `password: value`. Plain prose such as "API token: set
-    # it in ..." and a bare `token:name` (an actor) stay readable.
-    (re.compile(r"(?i)([\w-]*(?:password|passwd|secret|token|api[_-]?key|authorization)[\w-]*"
+    # it in ..." and a bare `token:name` (an actor) stay readable. The word is looked at once, from its start.
+    (re.compile(r"(?i)((?<![\w-])(?=[\w-]*?(?:password|passwd|secret|token|api[_-]?key|authorization))[\w-]++"
                 r"(?:[\"']?\s*=\s*|[\"']\s*:\s*))(\"[^\"]*\"|'[^']*'|[^\s,;&]+)"), r"\1***"),
-    (re.compile(r"(?i)([\w-]*(?:password|passwd|secret)[\w-]*:\s+)(\"[^\"]*\"|'[^']*'|[^\s,;&]+)"), r"\1***"),
+    (re.compile(r"(?i)((?<![\w-])(?=[\w-]*?(?:password|passwd|secret))[\w-]++:\s+)"
+                r"(\"[^\"]*\"|'[^']*'|[^\s,;&]+)"), r"\1***"),
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)", re.S),
      "***private key***"),
 ]

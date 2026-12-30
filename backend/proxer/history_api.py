@@ -34,10 +34,10 @@ log = logging.getLogger(__name__)
 
 # kind -> (the file, its model, the word for it)
 KINDS: dict[str, tuple[re.Pattern[str], type[BaseModel], str]] = {
-    "machine": (re.compile(r"^vms/([^/]+)\.yaml$"), VM, "machine"),
-    "host": (re.compile(r"^hosts/([^/]+)\.yaml$"), Host, "host"),
-    "job": (re.compile(r"^jobs/([^/]+)\.yaml$"), JobDef, "job"),
-    "baseline": (re.compile(r"^(baseline)\.yaml$"), Baseline, "baseline"),
+    "machine": (re.compile(r"^vms/([^/]+)\.yaml\Z"), VM, "machine"),
+    "host": (re.compile(r"^hosts/([^/]+)\.yaml\Z"), Host, "host"),
+    "job": (re.compile(r"^jobs/([^/]+)\.yaml\Z"), JobDef, "job"),
+    "baseline": (re.compile(r"^(baseline)\.yaml\Z"), Baseline, "baseline"),
 }
 NOT_OFFERED = ("Only the file of a machine, a host, a job or the baseline can be brought back this way. "
                "The page Code shows this version: copy from there what you need.")

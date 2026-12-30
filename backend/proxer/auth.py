@@ -121,7 +121,7 @@ OWNER = "admin"
 ROLES = ("admin", "operator", "viewer")
 # What a role may do with the API, in token scopes (see main._scope_allows).
 ROLE_SCOPE = {"admin": "admin", "operator": "write", "viewer": "read"}
-USER_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
+USER_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}\Z")
 
 
 class Auth:

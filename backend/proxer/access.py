@@ -34,8 +34,8 @@ from .models import NAME_RE, Host, JobDef, Machine
 log = logging.getLogger(__name__)
 
 RIGHTS = ("read", "run", "delete")
-GROUP_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
-SUBJECT_RE = re.compile(r"^(user:[a-z][a-z0-9_]{1,31}|token:[A-Za-z0-9._-]{1,64})$")
+GROUP_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}\Z")
+SUBJECT_RE = re.compile(r"^(user:[a-z][a-z0-9_]{1,31}|token:[A-Za-z0-9._-]{1,64})\Z")
 # name -> rights of one limited account; None: not limited
 Machines = dict[str, set[str]] | None
 
@@ -53,7 +53,7 @@ FREE_FIELDS = {"description", "cores", "memory_mb", "disk", "disks", "container"
 
 _NAME = r"[^/]+"
 # Requests that name a machine in their path: the right they need.
-_MACHINE_PATHS: list[tuple[str, re.Pattern[str], str]] = [(m, re.compile(f"^/api/{p}$"), right) for m, p, right in (
+_MACHINE_PATHS: list[tuple[str, re.Pattern[str], str]] = [(m, re.compile(rf"^/api/{p}\Z"), right) for m, p, right in (
     ("GET", f"vms/({_NAME})(/status|/updates|/login-script)?", "read"),
     ("PUT", f"vms/({_NAME})", "run"),
     ("DELETE", f"vms/({_NAME})", "delete"),
@@ -65,7 +65,7 @@ _MACHINE_PATHS: list[tuple[str, re.Pattern[str], str]] = [(m, re.compile(f"^/api
 )]
 # Requests that show or change nothing beyond the caller's machines, because their route filters by
 # ``Machines`` itself or because they are about no machine at all.
-_OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(f"^/api/{p}$")) for m, p in (
+_OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(rf"^/api/{p}\Z")) for m, p in (
     ("GET", r"(auth/(me|status)|health|info|docs|openapi\.json|step-types|schema/[^/]+)"),
     ("POST", "auth/(login|logout|password)"),
     ("GET", f"(modules(/{_NAME})?|images(/catalog)?|baseline|settings(/connection)?|nodes|proxmox/check)"),

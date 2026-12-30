@@ -97,6 +97,10 @@ def approvals(c) -> dict:
     return {(r["place"], r["module"], r["secret"]): r["state"] for r in c.get("/api/secret-approvals").json()}
 
 
+def test_rename_of_a_name_no_file_can_have(shop):
+    assert shop.post(f"/api/machines/{'x' * 300}/rename", json={"name": "shop01"}).status_code == 404
+
+
 def test_rename_takes_everything_along(shop):
     c = shop
     m = c.main

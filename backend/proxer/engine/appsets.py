@@ -47,10 +47,10 @@ from .servicechecks import check_label, lint_checks, normalize
 
 SET_FILE = "set.yaml"
 APP_SECRETS = "_app."  # scope of an app's secrets, and the place of its approvals: inputs/_app.<id>/<key>
-FILE_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$")
+FILE_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}\Z")
 MAX_FILE = 256 * 1024
 MAX_FILES = 50
-KEY_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+KEY_RE = re.compile(r"^[a-z_][a-z0-9_]*\Z")
 DB_PASSWORD = "database_password"  # the generated secret of an app with a database
 DB_PORTS = {"postgresql": 5432, "mariadb": 3306, "mysql": 3306}
 # The module that gives an app its own database and user on a server.
@@ -110,14 +110,14 @@ class DatabaseNeed(BaseModel):
     @field_validator("min_version", "max_version")
     @classmethod
     def _versions(cls, v: dict[str, str]) -> dict[str, str]:
-        if any(not re.match(r"^\d+(\.\d+){0,2}$", x) for x in v.values()):
+        if any(not re.match(r"^\d+(\.\d+){0,2}\Z", x) for x in v.values()):
             raise ValueError("a version like 14 or 10.5")
         return v
 
     @field_validator("extensions")
     @classmethod
     def _extensions(cls, v: list[str]) -> list[str]:
-        if any(not re.match(r"^[a-z][a-z0-9_-]{0,62}$", x) for x in v):
+        if any(not re.match(r"^[a-z][a-z0-9_-]{0,62}\Z", x) for x in v):
             raise ValueError("extensions: names like pg_trgm")
         return v
 
