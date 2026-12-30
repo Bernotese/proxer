@@ -75,7 +75,7 @@ describe('the page', () => {
     expect([photos.href, photos.target, photos.rel]).toEqual(['https://photos.lab.example/', '_blank', 'noreferrer'])
     expect(photos.textContent).toContain('answers in 12 ms')
     expect(box.querySelector('.page-facts')?.textContent).toBe('Music needs a look')
-    expect(box.querySelector<HTMLAnchorElement>('.page-head a')?.getAttribute('href')).toBe('#/dashboard/kiosk')
+    expect(box.querySelector<HTMLAnchorElement>('.page-head a.btn-link')?.getAttribute('href')).toBe('#/dashboard/kiosk')
   })
   it('filters while one types, and Enter opens the first', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
