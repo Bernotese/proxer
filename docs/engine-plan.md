@@ -356,6 +356,9 @@ release tags: CI creates them after all checks, from a branch `release/X.Y.Z`. T
 repository (`notesgit.py`) as well as in a folder on a machine. In the hub: `syncthing`, and models of one's own for the
 agents of the AI host (`ollama`, or any server with the interface of OpenAI).
 
+Done in 0.29: an app that is ready shows whether it answers, in place of a second state. The kiosk grows with the screen,
+the overview tells findings with one cause once, and the rollout page tells drift apart from saved changes.
+
 Open: nothing planned.
 
 Decided against for now (2026-12):
