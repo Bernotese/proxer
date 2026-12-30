@@ -159,9 +159,9 @@ FEATURES: dict[str, Feature] = {
          "Changes made in the repository do not come back."),
         "setup/git-remote/"),
     "documentation_folder": Feature(
-        "Documentation in a folder", "Activity", "Keeps the notes about your homelab up to date in an Obsidian vault.",
+        "Documentation in a vault", "Activity", "Keeps the notes about your homelab up to date in an Obsidian vault.",
         "#/documentation", "You download the notes as a ZIP and unpack them yourself.",
-        ("Something else brings the folder to your own devices, for example Syncthing.",),
+        ("Something else brings the notes to your own devices, for example Syncthing or the Obsidian plugin Git.",),
         "start/tour/#requirements"),
 }
 
@@ -462,9 +462,9 @@ class Checker:
 
     def needs_documentation_folder(self) -> tuple[list, bool]:
         conf = self.settings.documentation
-        known = conf.machine in {m.name for m in self.store.list_machines()}
-        return [need(conf.enabled and known, "A machine with the folder of the vault",
-                     "" if not conf.enabled else f"{conf.path} on {conf.machine}" if known else
+        known = bool(conf.url) or conf.machine in {m.name for m in self.store.list_machines()}
+        return [need(conf.enabled and known, "A machine with the folder of the vault, or a private git repository",
+                     "" if not conf.enabled else conf.url or f"{conf.path} on {conf.machine}" if known else
                      f"{conf.machine} is not in Proxer any more", "#/documentation", action="Choose it"),
                 self.told("documentation_failed", what="when it cannot be written")], conf.enabled
 

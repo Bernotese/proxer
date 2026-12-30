@@ -630,19 +630,24 @@ TOOLS: list[Tool] = [
                               "secret store. Tell the user which one, so that they take it out there.",
          "GET", lambda a: "/api/documentation", {"page": S}, query=_pick("page"), sample="/api/documentation"),
     Tool("get_documentation_folder", "Where Proxer writes these pages by itself: the machine and the folder (an "
-                                     "Obsidian vault), how the last time went, and what waits for the user: waiting = "
-                                     "pages changed, deleted or put there by somebody else, which are left alone; left "
+                                     "Obsidian vault), or the git repository (url, branch); how the last time went, "
+                                     "and what waits for the user: waiting = pages changed, deleted or put there by "
+                                     "somebody else, which are left alone; left "
                                      "= older versions of held pages, which may hold a secret.", "GET",
          lambda a: "/api/documentation/folder", sample="/api/documentation/folder"),
-    Tool("test_documentation_folder", "Look at a folder on a machine and write nothing: does it exist, who owns it, is "
-                                      "it a vault, is it empty. Admin token only.", "POST",
-         lambda a: "/api/documentation/folder/test", {"machine": S, "path": S}, ["machine", "path"],
-         body=_pick("machine", "path"), sample="/api/documentation/folder/test"),
-    Tool("set_documentation_folder", "Write the pages to a folder on a machine after every change, or stop that "
-                                     "(enabled=false). path is the vault and has to exist; Proxer writes only in "
-                                     "Homelab/ in it. Test it first. Admin token only.", "PUT",
-         lambda a: "/api/documentation/folder", {"enabled": B, "machine": S, "path": S}, ["enabled"],
-         body=_pick("enabled", "machine", "path"), sample="/api/documentation/folder", read_only=False),
+    Tool("test_documentation_folder", "Look at a folder on a machine (machine, path) or at a private git repository "
+                                      "(url, branch, maybe path) and write nothing: does it exist, may Proxer write "
+                                      "there, is it a vault, is it empty. Admin token only.", "POST",
+         lambda a: "/api/documentation/folder/test", {"machine": S, "path": S, "url": S, "branch": S},
+         body=_pick("machine", "path", "url", "branch"), sample="/api/documentation/folder/test"),
+    Tool("set_documentation_folder", "Write the pages to a vault after every change, or stop that (enabled=false): "
+                                     "machine and path, or url (SSH address of a private git repository), branch and "
+                                     "maybe path in it. The folder has to exist; Proxer writes only in Homelab/ in it. "
+                                     "The user adds public_key of get_documentation_folder to the repository first, "
+                                     "with write access. Test it first. Admin token only.", "PUT",
+         lambda a: "/api/documentation/folder", {"enabled": B, "machine": S, "path": S, "url": S, "branch": S},
+         ["enabled"], body=_pick("enabled", "machine", "path", "url", "branch"),
+         sample="/api/documentation/folder", read_only=False),
     Tool("write_documentation", "Write the pages to the folder now and wait for the result. again=true only when the "
                                 "user says that the pages were deleted on purpose and nothing is unmounted. Admin "
                                 "token only.", "POST",
@@ -653,6 +658,16 @@ TOOLS: list[Tool] = [
                                          "folder. Ask the user which. Admin token only.", "POST",
          lambda a: "/api/documentation/folder/choice", {"paths": {"type": "array", "items": S}, "keep": B},
          ["paths", "keep"], body=_pick("paths", "keep"), sample="/api/documentation/folder/choice", read_only=False),
+    Tool("new_documentation_key", "Replace Proxer's key pair for the git repository of the documentation. Nothing is "
+                                  "written there until the user adds the new public key. Admin token only; needs "
+                                  "confirm=true; ask the user first.", "POST",
+         lambda a: "/api/documentation/folder/key", {"confirm": B}, ["confirm"], body=lambda a: None,
+         sample="/api/documentation/folder/key", read_only=False, destructive=True),
+    Tool("forget_documentation_host_keys", "Forget the stored SSH host key of the git server of the documentation: "
+                                           "the next contact trusts the key it finds. Admin token only; needs "
+                                           "confirm=true; ask the user first.", "DELETE",
+         lambda a: "/api/documentation/folder/host-keys", {"confirm": B}, ["confirm"],
+         sample="/api/documentation/folder/host-keys", read_only=False, destructive=True),
     Tool("get_needs", "What each function of Proxer needs before it works (app updates, backups, DNS, certificates, "
                       "NAS, notifications ...) and what is missing: per function state (ready; partly = something "
                       "optional is missing; missing = in use and cannot work; unused = not set up; unknown), needs "

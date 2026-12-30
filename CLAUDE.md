@@ -86,6 +86,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/notesfolder.py  Those pages in a vault folder on a machine (`documentation` in proxer.yaml): the thread that writes, what is
                          known (.proxer/documentation.json), choices of the user; notesfolder_remote.py: the program that runs on
                          the machine as the owner of the folder (standard library, Python 3.8+)
+  proxer/notesgit.py     The same in a private git repository (`documentation.url`): a checkout of `Homelab/` for one attempt, one
+                         commit, never forced; key and known hosts through gitsync.GitSsh
   proxer/needs.py        What each function needs and what is missing (GET /api/needs, the page Requirements, "Good to know" on
                          the pages): texts in FEATURES, one `needs_<id>` per function; a new function that rests on another part =
                          an entry there and a row in the user guide (a test compares them)

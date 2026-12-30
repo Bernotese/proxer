@@ -1,6 +1,7 @@
 """Routes of the documentation of the homelab (/api/documentation): the pages with their text, all of them as a ZIP, and
-the folder on a machine they are written to (notesfolder.py; everything but its GET is for admins, see
-main._admin_only). Registered by main.py. ``/api/docs`` is something else: the reference of this API."""
+the vault they are written to, a folder on a machine or a git repository (notesfolder.py, notesgit.py; everything but
+its GET is for admins, see main._admin_only). Registered by main.py. ``/api/docs`` is something else: the reference of
+this API."""
 from __future__ import annotations
 
 import io
@@ -18,6 +19,7 @@ from . import auditlog
 from .documentation import OWN, TOP, Built, Documentation
 from .models import SERVICE_USER, NotesFolder
 from .notesfolder import Busy, FolderError, NotesFolderWriter
+from .notesgit import same_repository
 from .openchanges import OpenChanges
 from .pagesecrets import SecretCheck
 from .store import Change, Store
@@ -63,8 +65,10 @@ class Pages:
 
 class PlaceIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    machine: str
-    path: str
+    machine: str | None = None
+    path: str = ""
+    url: str | None = None
+    branch: str = "main"
 
 
 class WriteIn(BaseModel):
@@ -111,25 +115,34 @@ def register(app: FastAPI, *, store: Store, pages: Pages, folder: NotesFolderWri
                         headers={"Content-Disposition": f'attachment; filename="{ZIP_NAME}"',
                                  "Cache-Control": "no-store"})
 
-    # --- the folder on a machine ---------------------------------------------------------------------------
+    # --- the vault ----------------------------------------------------------------------------------------
     @app.get("/api/documentation/folder")
     def get_folder(request: Request) -> dict[str, Any]:
-        """The folder on a machine the pages are written to: ``enabled``, ``machine`` and ``path``; ``last``: how the
+        """The vault the pages are written to: ``enabled``, and ``machine`` and ``path``, or ``url`` and ``branch`` of a
+        private git repository, where ``path`` is a folder in it or empty; ``last``: how the
         last attempt went (``ok``, ``message``, ``written``, ``archived``), ``next``: when Proxer tries again by itself;
         ``writing`` and ``pending``: it is at it, or will be in a moment. ``waiting``: pages that are left alone until
         somebody decides, ``why``: changed (by hand), there (a file Proxer did not write), deleted (by hand), gone (not
         part of the documentation any more, but changed by hand). ``mine``: pages the user keeps. ``left``: older
         versions of pages that are held back now: they may hold the value of a secret. ``machines`` (admins only):
-        those that can be chosen."""
-        return {**folder.status(), "machines": folder.choices() if is_admin(request) else []}
+        those that can be chosen. ``public_key`` (admins only): Proxer's key for the repository, to add there as a
+        deploy key with write access; ``host_keys``: the stored host key of the git server."""
+        more = {"machines": folder.choices(), "public_key": folder.repo.public_key(),
+                "host_keys": folder.repo.host_keys()} if is_admin(request) else \
+            {"machines": [], "public_key": None, "host_keys": []}
+        return {**folder.status(), **more}
 
     def allowed(conf: NotesFolder) -> None:
         if why := folder.refused(conf):
             raise HTTPException(422, f"machine: {why}")
+        mirror = store.load_settings().git_remote
+        if same_repository(conf.url, mirror.url) and conf.branch == mirror.branch:
+            raise HTTPException(422, "url: this branch is the mirror of the workspace, which nothing else may write "
+                                     "to. Use a repository of its own for the notes")
 
     def checked(body: PlaceIn) -> NotesFolder:
         try:
-            conf = NotesFolder(enabled=True, machine=body.machine, path=body.path)
+            conf = NotesFolder(enabled=True, **body.model_dump())
         except ValidationError as e:
             err = e.errors()[0]
             raise HTTPException(422, f"{'.'.join(map(str, err['loc'])) or 'folder'}: "
@@ -139,15 +152,16 @@ def register(app: FastAPI, *, store: Store, pages: Pages, folder: NotesFolderWri
 
     @app.put("/api/documentation/folder")
     def put_folder(body: NotesFolder, request: Request) -> dict[str, Any]:
-        """Set where the pages are written, and switch it on or off. The folder has to exist: it is the vault, and
-        Proxer writes only in ``Homelab`` in it. Another machine or path starts afresh there; the files in the old
-        folder stay. Try it first with POST /api/documentation/folder/test."""
+        """Set where the pages are written, and switch it on or off: ``machine`` and ``path``, or ``url`` (an SSH
+        address), ``branch`` and maybe ``path``. The folder has to exist: it is the vault, and Proxer writes only in
+        ``Homelab`` in it. Another place starts afresh there; the files in the old one stay. Try
+        it first with POST /api/documentation/folder/test."""
         if body.enabled:
             allowed(body)
         else:  # switched off, what is left out stays
             body = store.load_settings().documentation.model_copy(update=body.model_dump(exclude_unset=True)
                                                                   | {"enabled": False})
-        auditlog.note(f"{body.machine}:{body.path}" if body.enabled else "off")
+        auditlog.note(":".join(x for x in body.place if x) if body.enabled else "off")
         with commit(request, "proxer: folder of the documentation"):
             settings = store.load_settings()
             settings.documentation = body
@@ -157,9 +171,10 @@ def register(app: FastAPI, *, store: Store, pages: Pages, folder: NotesFolderWri
 
     @app.post("/api/documentation/folder/test")
     def test_folder(body: PlaceIn) -> dict[str, Any]:
-        """Look at a folder on a machine and write nothing. ``ok`` with ``owner`` (the account the pages are written
-        as), ``obsidian`` (it is a vault Obsidian has opened), ``empty`` and ``homelab`` (there is a folder ``Homelab``
-        already); or ``ok`` false with a ``message``."""
+        """Look at a folder on a machine, or fetch a git repository and try whether Proxer may push to it; nothing is
+        written. ``ok`` with ``owner`` (the account the pages are written as, not for a repository), ``obsidian`` (it is
+        a vault Obsidian has opened), ``empty`` and ``homelab`` (there is a folder ``Homelab`` already); or ``ok`` false
+        with a ``message``."""
         try:
             return {"ok": True, "message": "", **folder.test(checked(body))}
         except FolderError as e:
@@ -190,4 +205,16 @@ def register(app: FastAPI, *, store: Store, pages: Pages, folder: NotesFolderWri
             folder.choose(body.paths, body.keep)
         except KeyError:
             raise HTTPException(404, "one of the pages is not waiting for a decision") from None
+        return get_folder(request)
+
+    @app.post("/api/documentation/folder/key")
+    def new_key(request: Request) -> dict[str, Any]:
+        """A new key pair for the git repository of the notes. The new public key has to be added there."""
+        folder.repo.new_key()
+        return get_folder(request)
+
+    @app.delete("/api/documentation/folder/host-keys")
+    def forget_host_keys(request: Request) -> dict[str, Any]:
+        """Forget the stored host key of the git server of the notes: the next contact stores the one it finds."""
+        folder.repo.forget_host_keys()
         return get_folder(request)

@@ -59,8 +59,8 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 
 class GitSyncError(Exception):
     def __init__(self, kind: str, detail: str = ""):
-        self.kind = kind
-        self.message = MESSAGES[kind] + (f" ({detail})" if detail else "")
+        self.kind, self.detail = kind, detail
+        self.message = MESSAGES.get(kind, MESSAGES["error"]) + (f" ({detail})" if detail else "")
         super().__init__(self.message)
 
 
@@ -85,28 +85,18 @@ def classify(output: str) -> str:
     return "error"
 
 
-class GitSync:
-    debounce = 2.0  # seconds without a new commit before the push starts
-    retry = 900.0  # a push that failed on the network is tried again after this long
-    push_timeout = 120
-    test_timeout = 40
+class GitSsh:
+    """git over SSH with a key pair of its own and its own known_hosts, both in ``home``. ``repo``: where git runs."""
     ssh = "ssh"  # tests put a stand-in here
+    comment = KEY_COMMENT
 
-    def __init__(self, repo: Path, home: Path, state_file: Path, remote: Callable[[], GitRemote]):
+    def __init__(self, repo: Path, home: Path):
         self.repo = repo
         self.home = home
         self.key = home / KEY_NAME
         self.known_hosts = home / "known_hosts"
-        self.state_file = state_file
-        self._remote = remote
         self._lock = threading.Lock()  # one git push / dry run at a time
         self._files = threading.Lock()  # key files and state file
-        self._wake = threading.Event()
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._retry = False
-        self._busy = False
-        self.on_failure: Callable[[str], None] = lambda kind: None  # the first failed push after one that worked
 
     # --- key and host keys ---------------------------------------------------
     def public_key(self) -> str:
@@ -128,7 +118,7 @@ class GitSync:
             return self._write_key()
 
     def _write_key(self) -> str:
-        private, public = generate_ssh_key(KEY_COMMENT)
+        private, public = generate_ssh_key(self.comment)
         self.home.mkdir(parents=True, exist_ok=True)
         os.chmod(self.home, 0o700)
         for path, text, mode in ((self.key, private, 0o600), (self.key.with_name(KEY_NAME + ".pub"), public + "\n",
@@ -163,6 +153,47 @@ class GitSync:
         with self._lock:
             self.known_hosts.unlink(missing_ok=True)
         log.info("git remote: stored host keys removed")
+
+    def _env(self) -> dict[str, str]:
+        ssh = [self.ssh, "-F", "/dev/null", "-i", str(self.key),
+               "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "BatchMode=yes",
+               "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
+               "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.known_hosts}",
+               "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no", "-o", "UpdateHostKeys=no",
+               "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=15",
+               "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR"]
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "SSH_"))}
+        env.update({
+            "GIT_SSH_COMMAND": " ".join(shlex.quote(a) for a in ssh), "GIT_SSH_VARIANT": "ssh",
+            "GIT_ALLOW_PROTOCOL": "ssh", "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
+            "LC_ALL": "C", "LANGUAGE": "C",
+        })
+        return env
+
+    def _clean(self, text: str) -> str:
+        """git's/ssh's own words for the UI: one line, no control characters, no local paths, cut."""
+        text = text.replace(str(self.home), "…").replace(str(self.repo), "…")
+        lines = [" ".join(_CONTROL.sub(" ", line).split()) for line in text.splitlines()]
+        lines = [line for line in lines if line and not line.startswith(_NOISE)]
+        return " · ".join(lines)[:300]
+
+
+class GitSync(GitSsh):
+    debounce = 2.0  # seconds without a new commit before the push starts
+    retry = 900.0  # a push that failed on the network is tried again after this long
+    push_timeout = 120
+    test_timeout = 40
+
+    def __init__(self, repo: Path, home: Path, state_file: Path, remote: Callable[[], GitRemote]):
+        super().__init__(repo, home)
+        self.state_file = state_file
+        self._remote = remote
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._retry = False
+        self._busy = False
+        self.on_failure: Callable[[str], None] = lambda kind: None  # the first failed push after one that worked
 
     # --- state -----------------------------------------------------------------
     def _state(self) -> dict:
@@ -312,29 +343,6 @@ class GitSync:
             kind = classify(output)
             # ssh's long warning about a changed host key adds nothing to Proxer's own sentence
             raise GitSyncError(kind, "" if kind == "host_key" else self._clean(res.stderr or res.stdout))
-
-    def _env(self) -> dict[str, str]:
-        ssh = [self.ssh, "-F", "/dev/null", "-i", str(self.key),
-               "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "BatchMode=yes",
-               "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
-               "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.known_hosts}",
-               "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HashKnownHosts=no", "-o", "UpdateHostKeys=no",
-               "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=15",
-               "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "LogLevel=ERROR"]
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "SSH_"))}
-        env.update({
-            "GIT_SSH_COMMAND": " ".join(shlex.quote(a) for a in ssh), "GIT_SSH_VARIANT": "ssh",
-            "GIT_ALLOW_PROTOCOL": "ssh", "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
-            "LC_ALL": "C", "LANGUAGE": "C",
-        })
-        return env
-
-    def _clean(self, text: str) -> str:
-        """git's/ssh's own words for the UI: one line, no control characters, no local paths, cut."""
-        text = text.replace(str(self.home), "…").replace(str(self.repo), "…")
-        lines = [" ".join(_CONTROL.sub(" ", line).split()) for line in text.splitlines()]
-        lines = [line for line in lines if line and not line.startswith(_NOISE)]
-        return " · ".join(lines)[:300]
 
     def _rev(self, rev: str) -> str | None:
         if not re.fullmatch(r"HEAD|[0-9a-f]{7,64}", rev):

@@ -63,6 +63,9 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/git-remote/sync": ("settings", "Pushed the workspace to the git remote"),
     "POST /api/git-remote/key": ("settings", "Replaced the key of the git remote"),
     "PUT /api/documentation/folder": ("settings", "Set the folder of the documentation"),
+    "POST /api/documentation/folder/key": ("settings", "Replaced the key for the repository of the documentation"),
+    "DELETE /api/documentation/folder/host-keys": (
+        "settings", "Forgot the host keys of the repository of the documentation"),
     "POST /api/documentation/folder/write": ("settings", "Wrote the documentation to its folder"),
     "POST /api/documentation/folder/choice": ("settings", "Chose the version of pages in the documentation's folder"),
     "DELETE /api/git-remote/host-keys": ("settings", "Forgot the host keys of the git remote"),

@@ -55,6 +55,8 @@ from .config import (
     CONFIG_DIR,
     GIT_SYNC_DIR,
     MACHINE_GROUPS_FILE,
+    NOTES_GIT_COPY,
+    NOTES_GIT_DIR,
     OIDC_FILE,
     PASSWORD_FILE,
     SECRETS_ENV,
@@ -152,6 +154,7 @@ from .models import (
 from .nas_api import register as register_nas
 from .needs import Needs
 from .notesfolder import NotesFolderWriter
+from .notesgit import NotesRepo
 from .notifications import Message, Notifier, channel_secrets
 from .notifications_api import check_channels, check_removed
 from .notifications_api import register as register_notifications
@@ -273,9 +276,11 @@ engine.on_new_findings = notifier.new_findings
 engine.on_services = notifier.services_changed
 monitor = ServiceMonitor(store, engine, runner)
 monitor.on_changes = notifier.services_changed
-# The documentation in a folder on a machine, written in the background after every commit and every run.
+# The documentation in a folder on a machine or in a git repository, written in the background after every commit
+# and every run.
 documentation_pages = Pages(store, engine.open, status.token)
-notes_folder = NotesFolderWriter(store, engine, documentation_pages.build, busy=monitor.worked_on)
+notes_folder = NotesFolderWriter(store, engine, documentation_pages.build, NotesRepo(NOTES_GIT_COPY, NOTES_GIT_DIR),
+                                 busy=monitor.worked_on)
 notes_folder.on_failure = notifier.documentation_failed
 vault.on_change = notes_folder.notify  # a page may hold the value of a new entry
 connection_monitor = ConnectionMonitor(store, engine, runner)

@@ -1,5 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
-import type { Draft, StepOutput, Documentation, NotesFolder, NotesFolderStatus, NotesFolderTest, RestorePreview, RestoreResult } from './types'
+import type { Draft, StepOutput, Documentation, NotesFolder, NotesFolderStatus, NotesPlace, NotesFolderTest, RestorePreview, RestoreResult } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
@@ -431,7 +431,9 @@ export const api = {
   documentation: () => req<Documentation>('GET', '/api/documentation?text=true'),
   notesFolder: () => req<NotesFolderStatus>('GET', '/api/documentation/folder'),
   saveNotesFolder: (f: NotesFolder) => req<NotesFolderStatus>('PUT', '/api/documentation/folder', f),
-  testNotesFolder: (machine: string, path: string) => req<NotesFolderTest>('POST', '/api/documentation/folder/test', { machine, path }),
+  testNotesFolder: (p: NotesPlace) => req<NotesFolderTest>('POST', '/api/documentation/folder/test', p),
+  newNotesKey: () => req<NotesFolderStatus>('POST', '/api/documentation/folder/key'),
+  forgetNotesHostKeys: () => req<NotesFolderStatus>('DELETE', '/api/documentation/folder/host-keys'),
   writeNotesFolder: (again = false) => req<NotesFolderStatus>('POST', '/api/documentation/folder/write', { again }),
   choosePages: (paths: string[], keep: boolean) => req<NotesFolderStatus>('POST', '/api/documentation/folder/choice', { paths, keep }),
   documentationZip: () => req<Blob>('GET', '/api/documentation/zip', undefined, true),

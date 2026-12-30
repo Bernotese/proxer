@@ -1,5 +1,6 @@
 """The documentation in a folder on a machine (proxer.yaml ``documentation``): the vault of Obsidian, or the folder
-Syncthing or Obsidian Headless keeps in step with it.
+Syncthing or Obsidian Headless keeps in step with it. With the address of a git repository (notesgit.py) the folder is
+a checkout of it for a moment, and nothing counts as written before it was pushed.
 
 One background thread writes after every commit and after every run; no request and no run waits for it. What it
 writes, and what it leaves alone:
@@ -28,8 +29,11 @@ from typing import Any
 
 from .documentation import Built
 from .engine.service import Engine
-from .engine.ssh import Connection
+from .engine.ssh import Connection, LocalConnection
+from .gitsync import MESSAGES as GIT
+from .gitsync import GitSyncError
 from .models import Host, NotesFolder
+from .notesgit import NotesRepo
 from .store import Store
 from .vault import VaultError
 
@@ -58,14 +62,24 @@ MESSAGES = {
     "pages": "Some pages could not be written.",
     "failed": "The pages could not be written.",
 }
+# With a git repository, before the ones above and those of gitsync.py
+GIT_MESSAGES = {
+    "gone": "None of the pages written before is in the repository. Nothing was written.",
+    "rejected": "The repository changed several times while Proxer was writing. Try again in a moment.",
+    "no_folder": "There is no such folder in the repository.",
+    "no_branch": "The repository has no such branch",
+    "local": "Git could not prepare the pages.",
+    "error": "Git could not reach the repository or push to it.",
+}
 WHY = {"link": "a link is in its place", "no_folder": "something else is in its place",
        "name": "a name that cannot be used", "shared_root": "other accounts can change the folder"}
 
 
 class FolderError(Exception):
-    def __init__(self, kind: str, detail: str = ""):
+    def __init__(self, kind: str, detail: str = "", git: bool = False):
         self.kind = kind
-        self.message = MESSAGES[kind] + (f" ({detail})" if detail else "")
+        said = (GIT_MESSAGES.get(kind) or GIT.get(kind)) if git else None
+        self.message = (said or MESSAGES[kind]) + (f" ({detail})" if detail else "")
         super().__init__(self.message)
 
 
@@ -94,11 +108,13 @@ class NotesFolderWriter:
     busy_pause = 20.0  # a run works on the machine
     pauses = (60.0, 300.0, 900.0, 3600.0)  # until the next attempt after a failure; the last one repeats
     timeout = 180
+    tries = 3  # when somebody else pushes to the repository in between
 
-    def __init__(self, store: Store, engine: Engine, pages: Callable[[], Built],
+    def __init__(self, store: Store, engine: Engine, pages: Callable[[], Built], repo: NotesRepo,
                  busy: Callable[[str], bool] = lambda name: False):
-        self.store, self.engine, self.pages, self.busy = store, engine, pages, busy
-        self.on_failure: Callable[[str, str], None] = lambda machine, reason: None  # the first one
+        self.store, self.engine, self.pages, self.repo, self.busy = store, engine, pages, repo, busy
+        # the first one: the machine or the repository, and why
+        self.on_failure: Callable[[str, str], None] = lambda place, reason: None
         self._lock = threading.Lock()  # one writer at a time
         self._file = threading.RLock()  # the state file
         self._wake, self._stop = threading.Event(), threading.Event()
@@ -125,7 +141,7 @@ class NotesFolderWriter:
     @staticmethod
     def _target(data: dict[str, Any], conf: NotesFolder) -> dict[str, Any]:
         """What is known about this folder on this machine; another machine or path starts afresh."""
-        t = data["targets"].setdefault(conf.machine, {}).setdefault(conf.path, {})
+        t = data["targets"].setdefault(conf.place[0], {}).setdefault(conf.place[1], {})
         for key in ("files", "waiting", "mine", "left"):
             t.setdefault(key, {})
         t.setdefault("take", [])
@@ -211,6 +227,12 @@ class NotesFolderWriter:
 
     def test(self, conf: NotesFolder) -> dict[str, Any]:
         """Look at a folder without writing: who owns it, is it a vault, is it empty, is ``Homelab/`` there."""
+        if conf.url:
+            try:
+                with self.repo.open(conf) as vault:
+                    return {"owner": None, **vault.test()}
+            except GitSyncError as e:
+                raise FolderError(e.kind, e.detail, git=True) from e
         answer = self._ask(self._reach(conf), {"path": conf.path, "test": True})
         if answer.get("stop"):
             raise FolderError(self._kind(answer), str(answer.get("detail") or ""))
@@ -262,10 +284,10 @@ class NotesFolderWriter:
         self._writing = True
         try:
             conf = self.conf()
-            if not conf.enabled or not conf.machine:
+            if not conf.enabled or not conf.place[0]:
                 self._next, self._due = None, False
                 return
-            if self.busy(conf.machine):
+            if conf.machine and self.busy(conf.machine):
                 raise Busy(f"a run is working on {conf.machine}")
             self._due = False
             try:
@@ -300,21 +322,41 @@ class NotesFolderWriter:
                     f["older"] = [*(x for x in f.get("older", []) if x != new), new][-OLDER:]
 
         self._hold(conf, built)
-        conn = self._reach(conf)
-        self._edit(trying)
-        answer = self._ask(conn, {**job, "path": conf.path, "test": False})
+        if conf.url:
+            answer = self._in_repository(conf, job, lambda: self._edit(trying))
+        else:
+            conn = self._reach(conf)
+            self._edit(trying)
+            answer = self._ask(conn, {**job, "path": conf.path, "test": False})
         done = self._result(conf, hashes, {g["path"] for g in job["gone"]}, answer.get("results") or {})
         if answer.get("stop"):
-            raise FolderError(self._kind(answer), str(answer.get("detail") or ""))
+            raise FolderError(self._kind(answer), str(answer.get("detail") or ""), git=bool(conf.url))
         if done["errors"]:
             raise FolderError("pages", "; ".join(f"{e['path']}: {e['reason']}" for e in done["errors"][:3]))
         self._failures, self._next = 0, None
         self._last(conf, ok=True, kind=None, message="", told=False, **done)
-        log.info("documentation folder on %s: %d written, %d archived", conf.machine, done["written"], done["archived"])
+        log.info("documentation folder on %s: %d written, %d archived", conf.place[0], done["written"],
+                 done["archived"])
+
+    def _in_repository(self, conf: NotesFolder, job: dict[str, Any], trying: Callable[[], None]) -> dict[str, Any]:
+        """The same program, on a checkout of the repository. What it did counts once it is pushed."""
+        for left in reversed(range(self.tries)):
+            try:
+                with self.repo.open(conf) as vault:
+                    trying()
+                    answer = self._ask(LocalConnection(), {**job, "path": str(vault.folder), "test": False})
+                    if answer.get("stop"):  # the paths in it are those of the checkout
+                        return {"stop": answer["stop"]}
+                    vault.send()
+                    return answer
+            except GitSyncError as e:
+                if e.kind != "rejected" or not left:
+                    raise FolderError(e.kind, e.detail, git=True) from e
+        raise AssertionError
 
     @staticmethod
     def _elsewhere(data: dict[str, Any], conf: NotesFolder) -> bool:
-        return (data["last"].get("machine"), data["last"].get("path")) != (conf.machine, conf.path)
+        return (data["last"].get("machine"), data["last"].get("path")) != conf.place
 
     def _job(self, t: dict[str, Any], built: Built, every: bool) -> dict[str, Any]:
         """``every``: also the pages that are as they were written, to see what became of them."""
@@ -406,13 +448,13 @@ class NotesFolderWriter:
         told = bool(data["last"].get("told")) and not self._elsewhere(data, conf)
         tell = background and not told and e.kind != "off"
         self._last(conf, ok=False, kind=e.kind, message=e.message, told=told or tell)
-        log.warning("documentation folder on %s: %s", conf.machine, e.kind)
+        log.warning("documentation folder on %s: %s", conf.place[0], e.kind)
         if tell:
-            self.on_failure(conf.machine or "", e.message)
+            self.on_failure(conf.place[0], e.message)
 
     def _last(self, conf: NotesFolder, **values: Any) -> None:
         def change(data: dict[str, Any]) -> None:
-            data["last"] = {"machine": conf.machine, "path": conf.path, "at": time.time(), **values}
+            data["last"] = {"machine": conf.place[0], "path": conf.place[1], "at": time.time(), **values}
 
         self._edit(change)
 
@@ -422,6 +464,8 @@ class NotesFolderWriter:
 
     def refused(self, conf: NotesFolder) -> str | None:
         """Why this machine cannot be chosen, None when it can."""
+        if conf.url:
+            return None
         machine = self.store.try_machine(conf.machine or "")
         if machine is None:
             return f"there is no machine {conf.machine}"
