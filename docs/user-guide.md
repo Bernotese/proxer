@@ -525,12 +525,18 @@ reached it tries again after 1, 5 and 15 minutes and then every hour, sooner aft
   empty the folder on purpose, **Write all pages again** starts over.
 - Another machine or another path starts afresh there. The old folder stays as it is.
 
-**With Syncthing.** Install it on the machine and on your devices as [its documentation](https://docs.syncthing.net/intro/getting-started.html)
-says, and run it on the machine as the account that owns the vault: `sudo systemctl enable --now syncthing@sam.service`. Its web page
-answers only on the machine itself; from a Linux or macOS computer open a tunnel, `ssh -N -L 9090:127.0.0.1:8384 sam@machine`, and go to
-`http://localhost:9090`. Share the folder `/srv/notes/vault` with your devices and open it there as a vault in Obsidian. The files
-Proxer writes for a moment begin with `.syncthing.`, which Syncthing never syncs. Leave the folder type at *Send & Receive* if you also want
-your own notes on the machine.
+**With Syncthing.** Add the module `syncthing` from the hub to the machine:
+
+1. *Account* is the owner of the vault (`sam`), *Folders* the vault itself (`/srv/notes/vault`). The module can also make the folder. Run Configure
+   before you switch the notes on.
+2. Install [Syncthing](https://syncthing.net/downloads) on your device, copy its device ID (*Actions > Show ID*) and enter it under *Devices*, as
+   `phone=ABCDEFG-…`. Run Configure again.
+3. Add the machine on your device. Its ID is in the output of the step *Folders, devices and settings*. The device then offers the folder:
+   accept it, and open it as a vault in Obsidian.
+
+The page of Syncthing itself answers only on the machine; the notes of the module say how to reach it. The files Proxer writes for a
+moment begin with `.syncthing.`, which Syncthing never syncs. A Syncthing you installed yourself works as well, as long as it runs as the
+account that owns the vault.
 
 **On a share of the NAS.** Mount the share on a machine, for example with the module `nfs`, and give Proxer the folder of the vault below the mount point. Use a
 folder inside the share and not the mount point itself: when the share is not mounted, that folder is missing and Proxer stops. On an NFS
@@ -2194,6 +2200,7 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `router-firewall` | Firewall of a router (nftables table `inet proxer_router_fw`): forwarding dropped except LAN to WAN, replies, port forwards and allowed networks; the router's own ports limited. Needs `router`. | `wan`, `lan`, `trust_lan`, `input_allow`, `allow_from_wan` |
 | `port-forward` | Port forwards from the WAN to machines in the LAN (nftables table `inet proxer_portfwd`). Needs `router`. | `wan`, `lan`, `forwards` (`8080/tcp=10.10.0.10:80`) |
 | `nfs` | Mounts NFS shares through /etc/fstab (optionally as systemd automounts); `remove` unmounts and deletes entries | `name`, `mounts` (one `server:/export /mnt/point [options]` per line), `options`, `version`, `automount`, `idle_timeout`, `remove` |
+| `syncthing` | Syncthing as the service of one account: folders in step with your other devices, for example the [notes for Obsidian](#keep-the-notes-in-a-vault-on-a-machine) | `user`, `folders`, `devices` (`name=device ID`), `internet`, `ignore`, `web_on_network`, `web_port`, `web_user`, `web_password` |
 | `ssl` | A TLS certificate from the secret store (certificate, chain, private key 0600) at paths you choose; reloads or restarts the services that use it when a file changed. See [Certificates](#certificates). | `certificate`, `private_key`, `chain` (secret references), `fullchain_path`, `key_path`, `cert_path`, `chain_path`, `owner`, `group`, `key_mode`, `cert_mode`, `reload`, `restart`, `command` |
 | `ssh` | OpenSSH server settings in a drop-in that wins over the others, checked with `sshd -t` before it is used; never locks Proxer out | `port` (+ `confirm_port`), `password_auth`, `pubkey_only`, `permit_root_login`, `allow_users`, `allow_groups`, forwarding toggles, `modern_crypto`, `banner`, `authorized_keys` |
 | `motd` | Removes the vendor login message and installs a fast, colourful status screen (system, storage, network, updates, reboot, Docker, last login, Proxer modules) | `banner`, `banner_text`, `colors`, `accent`, `compact`, `message`, `show_docker`, `disable_vendor` |
@@ -2203,13 +2210,14 @@ them into `modules/` once, unchanged. These are the modules of the official hub:
 | `codex` | OpenAI's Codex for every user of the machine, with daily updates; every user signs in once with `codex login --device-auth` | `version`, `auto_update`, `config` (TOML) |
 | `docker-sandboxes` | Docker Sandboxes (`sbx`): coding agents each in a microVM of its own. Ubuntu 24.04 or newer in a VM with the CPU type `host` (nested virtualization), not in a container. A sandbox stops when its last session ends; `sbx run -d` keeps it running. | `user`, `docker_id`, `docker_token`, `network` |
 | `hermes-agent` | Hermes Agent as a service, with its web app on port 9120 (local, or with a password on the network). Needs 4 GB of memory. | `webapp`, `port`, `webapp_user`, `webapp_password`, `public_url`, `trusted_proxies`, `auto_update` |
-| `ai-projects` | A list of projects for coding agents, each with a sandbox that keeps running (Claude Code and Codex in it) and a Hermes agent of its own. Ubuntu only. Needs `docker-sandboxes` and `hermes-agent`; all three are the app *AI host*. | `projects` (one per line), `cpus`, `memory_gb`, `provider`, `model`, `claude_token`, `claude_api_key`, `openai_api_key` (secrets) |
+| `ai-projects` | A list of projects for coding agents, each with a sandbox that keeps running (Claude Code and Codex in it) and a Hermes agent of its own. Ubuntu only. Needs `docker-sandboxes` and `hermes-agent`; all three are the app *AI host*. | `projects` (one per line), `cpus`, `memory_gb`, `provider`, `model`, `model_url` and `model_key` (your own model server), `claude_token`, `claude_api_key`, `openai_api_key` (secrets) |
+| `ollama` | Language models on this machine, for the agents of the *AI host* and other programs. Open to the network only on request, because Ollama has no login. See [Models of your own](#models-of-your-own-for-the-ai-host). | `models` (one per line), `network`, `port`, `context_length`, `keep_alive`, `version`, `sha256` |
 | `gitlab-ce` | GitLab Community Edition: git, issues, CI/CD, optionally a container registry. For a machine of its own with 4 GB of memory at least, better 8 GB. Updates stop at the versions GitLab must not skip. | `external_url` (empty = the machine's address), `http_port`, `trusted_proxies`, `certificate`, `certificate_key`, `root_password` (secret, first run only), `root_email`, `sign_up`, `ssh_port`, `registry_url`, `registry_port`, `memory`, `extra_config` |
 | `gitlab-runner` | Runs GitLab's CI/CD jobs in Docker containers or a shell. Next to `gitlab-ce` it registers itself (app *GitLab*), for another GitLab enter its address and a runner token. | `url`, `token` (secret), `name`, `tags`, `run_untagged`, `executor`, `image`, `concurrent`, `privileged`, `volumes`, `extra_hosts`, `ca_file` |
 
 Modules run in this order: `requires` first, then `order` (the base setup 0 to 2, ssh and sudo 3, firewall 5,
 docker and users 10, the router modules 20 to 24, nfs 30, databases, `ssl`, GitLab and the AI tools 40, modules that name
-no order, such as the web servers and `compose-app`, 50, the exporters for databases and containers 60,
+no order, such as the web servers and `compose-app`, 50, Syncthing and the exporters for databases and containers 60,
 database dumps and zsh 80, restic and motd 90), then the order on the VM. If a module needs
 another one that is not ticked, the machine editor shows "Needs the … module too" with a button to
 add it; conflicting modules are flagged.
@@ -2231,6 +2239,22 @@ switch it off and run Configure once to have its files removed, then take the mo
 
 Prometheus has no login: keep port 9090 inside your network (firewall module, or its *Listen
 address*). With the `firewall` module on a watched machine, allow `9100/tcp` there.
+
+### Models of your own for the AI host
+
+The Hermes agents of the app *AI host* can use a language model that runs in your network instead of a provider's.
+
+1. Decide where the model runs. A computer with a graphics card is what makes it usable: a gaming PC with
+   [Ollama](https://ollama.com) or LM Studio, or a machine with the module `ollama` and a card passed through to it. Without a card every step of an agent
+   takes minutes.
+2. Make it reachable and give it enough context. Module: switch on *Reachable from the network*; the context is 64000 already. Gaming PC:
+   allow the network in the settings of Ollama or LM Studio, and set the context length to 64000. Hermes refuses less.
+3. In the app *AI host*, enter *Address of your own model server*, for example `http://192.0.2.10:11434/v1`, and under *Model of the Hermes agents* the
+   name as the server knows it, for example `qwen3:8b`. Roll the app out.
+
+The model has to be able to use tools. When the computer is off, the agents have no model. Claude Code and Codex in the sandboxes keep
+their own models, because a sandbox does not reach your network. Ollama has no login: whoever is in your network can use it, so never forward its port
+from the internet.
 
 ### A router between an internal bridge and your network
 

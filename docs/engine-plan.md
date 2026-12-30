@@ -351,9 +351,10 @@ Done in 0.27: the dashboard of the services (`dashboard.py`, `dashboard.yaml`) i
 Dashy. The tiles come from apps, external services, proxy hosts and Proxmox, with links of one's own beside them. The kiosk
 mode shows it alone in a new tab, with the normal login.
 
-Done after 0.27: a lasting link to the dashboard (`kiosk.py`), which needs no login and opens nothing else. Signed
+Done in 0.28: a lasting link to the dashboard (`kiosk.py`), which needs no login and opens nothing else. Signed
 release tags: CI creates them after all checks, from a branch `release/X.Y.Z`. The notes for Obsidian in a git
-repository (`notesgit.py`) as well as in a folder on a machine.
+repository (`notesgit.py`) as well as in a folder on a machine. In the hub: `syncthing`, and models of one's own for the
+agents of the AI host (`ollama`, or any server with the interface of OpenAI).
 
 Open: nothing planned.
 
