@@ -20,7 +20,7 @@ from typing import Any
 
 log = logging.getLogger(__name__)
 
-ID_RE = re.compile(r"^[0-9a-f]{12}$")
+ID_RE = re.compile(r"^[0-9a-f]{12}\Z")
 KEEP = 20  # reports per machine
 TICK = 30.0
 RETRY = 300.0  # seconds until a copy that could not be removed is tried again

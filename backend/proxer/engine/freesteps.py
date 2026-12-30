@@ -254,7 +254,7 @@ def wait(engine: Engine, rep: Any, opts: dict[str, Any], filled: Filler) -> bool
     limit, pause = int(opts.get("timeout", 300)), int(opts.get("interval", 5))
     url = filled(opts["url"], _url) if opts.get("url") else None
     host, port = filled(str(opts.get("host") or "")), int(opts.get("port") or 0)
-    if url is None and not re.match(r"^[A-Za-z0-9._:-]{1,253}$", host):
+    if url is None and not re.match(r"^[A-Za-z0-9._:-]{1,253}\Z", host):
         raise EngineError(f"'{host}' is not a machine, a host name or an address")
     what = opts["url"] if url else f"{host}, port {port}"
     rep.log(f"waiting up to {limit} seconds for {what}")

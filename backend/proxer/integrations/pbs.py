@@ -30,10 +30,11 @@ from .http import Http
 
 log = logging.getLogger(__name__)
 
-STORE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{2,31}$")
-USERID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,60}@[A-Za-z][A-Za-z0-9.-]{1,31}(![A-Za-z0-9_][A-Za-z0-9._-]*)?$")
+STORE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{2,31}\Z")
+USERID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,60}@[A-Za-z][A-Za-z0-9.-]{1,31}"
+                       r"(![A-Za-z0-9_][A-Za-z0-9._-]*)?\Z")
 # The calendar events of Proxmox: "daily", "04:30", "sat 05:00", "mon..fri 02:00", "*-*-01 03:00", "*/6:00"
-SCHEDULE_RE = re.compile(r"^[A-Za-z0-9*/:.,\- ]{1,64}$")
+SCHEDULE_RE = re.compile(r"^[A-Za-z0-9*/:.,\- ]{1,64}\Z")
 KEEP = ("last", "daily", "weekly", "monthly", "yearly")
 
 

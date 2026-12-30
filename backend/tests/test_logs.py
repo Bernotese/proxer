@@ -1,6 +1,7 @@
 """The service log: levels, redaction, the in-memory buffer behind GET /api/logs, and what gets logged."""
 import json
 import logging
+import time
 
 from fastapi.testclient import TestClient
 from test_api import PW, env, run  # noqa: F401  (fixture)
@@ -30,6 +31,14 @@ def test_redact_masks_credentials():
     for plain in ("GET /api/vms -> 200 in 3 ms (user:admin)", "POST /api/jobs -> 200 in 9 ms (token:ci, 10.0.0.1)",
                   "no Proxmox API token: set PROXMOX_VE_API_TOKEN in /etc/proxer/secrets.env"):
         assert logs.redact(plain) == plain
+
+
+def test_redact_takes_time_in_proportion_to_the_text():
+    """A path of 60 kB from somebody without a login is logged too: it once held up the whole service for minutes."""
+    start = time.perf_counter()
+    for pump in ("a", "a.", "a-", "token", "token=", "password ", "://a", "a:", "-----BEGIN ", " "):
+        logs.redact("GET /" + pump * (60_000 // len(pump)))
+    assert time.perf_counter() - start < 5
 
 
 def test_levels_filter_and_one_line_per_record():

@@ -25,7 +25,7 @@ import httpx
 log = logging.getLogger(__name__)
 
 DOCKER_HUB = "registry-1.docker.io"
-TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\Z")
 VERSION = re.compile(r"^(v?)(\d+(?:\.\d+)*)(.*)$")
 NUMBER = re.compile(r"\d+")
 MAX_PAGES = 60
@@ -67,8 +67,8 @@ def parse_ref(image: str) -> Ref | None:
     repo, _, tag = path.partition(":")
     if registry == DOCKER_HUB and repo and "/" not in repo:
         repo = f"library/{repo}"
-    if not re.match(r"^[a-z0-9]+(?:[._/-]+[a-z0-9]+)*$", repo) or (tag and not TAG_RE.match(tag)) \
-            or not re.match(r"^[A-Za-z0-9.-]+(:\d{1,5})?$", registry):
+    if not re.match(r"^[a-z0-9]+(?:[._/-]+[a-z0-9]+)*\Z", repo) or (tag and not TAG_RE.match(tag)) \
+            or not re.match(r"^[A-Za-z0-9.-]+(:\d{1,5})?\Z", registry):
         return None
     return Ref(registry, repo, tag, digest)
 

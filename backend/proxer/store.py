@@ -87,13 +87,13 @@ BASELINE_SECRETS = "_baseline"  # scope of the baseline's secret inputs (VM name
 INPUTS_PREFIX = "inputs/"  # vault entries of secret module inputs: inputs/<vm or _baseline>/<module id>/<key>
 VAULT_REF = "vault:"  # a secret input with the value vault:<name> uses that vault entry
 JOB_SECRETS = "_job."  # + job id: scope of the secret inputs of a job's own module lists
-COMMIT_RE = re.compile(r"^[0-9a-f]{4,40}$")  # a commit hash, short or full: the only way to name a commit
+COMMIT_RE = re.compile(r"^[0-9a-f]{4,40}\Z")  # a commit hash, short or full: the only way to name a commit
 # Limits of Store.commit_detail(): files that get a diff, lines per file, characters of all diffs together.
 DIFF_MAX_FILES, DIFF_MAX_LINES, DIFF_MAX_BYTES = 50, 400, 256 * 1024
 PENDING_COMMITS = "pending-commits.json"  # in .proxer/: changes that are saved but not committed yet
 log = logging.getLogger(__name__)
 _BOOL = TypeAdapter(bool)
-FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 
 
 class _OldSchedule(BaseModel):
@@ -714,6 +714,8 @@ class Store:
 
     def name_taken(self, name: str) -> str | None:
         """'vm' or 'host' when a file with this machine name exists (also one that does not load)."""
+        if not NAME_RE.match(name):
+            return None
         if (self.vms_dir / f"{name}.yaml").exists():
             return "vm"
         return "host" if (self.hosts_dir / f"{name}.yaml").exists() else None
@@ -1919,7 +1921,7 @@ def visible_path(rel: str) -> bool:
     """May the UI and the API show this workspace path (file browser, history)? Not git's own files, not
     the runtime data in .proxer/ and no secrets.yml of an old workspace."""
     parts = Path(rel).parts
-    return bool(parts) and ".git" not in parts and ".proxer" not in parts and parts[-1] != "secrets.yml"
+    return bool(parts) and "\0" not in rel and not {".git", ".proxer"} & {*parts} and parts[-1] != "secrets.yml"
 
 
 def editable_file(f: Path) -> str | None:

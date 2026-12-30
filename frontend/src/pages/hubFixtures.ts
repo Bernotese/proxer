@@ -2,7 +2,7 @@
  * Example answers of the hub routes, in the shapes of docs/hub.md. For tests and for developing the UI without a
  * backend; the app itself never imports this file.
  */
-import type { HubCatalog, HubImageDetail, HubModule, HubPreview, HubUpdates, Module, StepInfo } from '../types'
+import type { HubCatalog, HubModule, HubPreview, HubUpdates, Module, StepInfo } from '../types'
 
 export const INDEX_URL = 'https://raw.githubusercontent.com/Bernotese/proxer-hub/gh-pages/index.json'
 
@@ -134,11 +134,6 @@ export const nginxPreview: HubPreview = {
   commands: [],
   files: [{ path: 'templates/site.conf.j2', status: 'changed', diff: '--- modules/nginx/templates/site.conf.j2\n+++ nginx 1.2.0/templates/site.conf.j2\n@@ -3,3 +3,3 @@\n   server_name {{ item.name }};\n-  client_max_body_size 64m;\n+  client_max_body_size {{ item.max_body | default("16m") }};\n   http2 on;\n' }],
   installed: { version: '1.1.0', state: 'modified' },
-}
-
-export const ubuntuImage: HubImageDetail = {
-  id: 'ubuntu-24.04', version: '1.1.0', image: catalog.images[0].image, installed: { version: '1.0.0', state: 'hub' }, update: '1.1.0',
-  diff: '--- images/ubuntu-24.04.yaml\n+++ ubuntu-24.04 1.1.0\n@@ -4,3 +4,4 @@\n url: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img\n-packages: [qemu-guest-agent]\n+packages: [qemu-guest-agent, cloud-guest-utils]\n+timezone: UTC\n',
 }
 
 /** A module of GET /api/modules with its `hub` field. */

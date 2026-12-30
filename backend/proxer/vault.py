@@ -50,8 +50,8 @@ from .auth import _write_private
 
 log = logging.getLogger(__name__)
 
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
-FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}\Z")
+FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}\Z")
 KINDS = ("password", "token", "certificate", "ssh-key", "text", "url")
 CHARSETS = {
     "alnum": string.ascii_letters + string.digits,
@@ -67,9 +67,9 @@ _SEALED = b"proxer-sealed"
 _FORMAT = "proxer-vault"
 
 
-ENV_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+ENV_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 LEVELS = ("none", "list", "read", "write")  # list: names and metadata; read: also values; write: also change
-SUBJECT_RE = re.compile(r"^(user:[a-z][a-z0-9_]{1,31}|role:(admin|operator|viewer)|token:[A-Za-z0-9._-]{1,64})$")
+SUBJECT_RE = re.compile(r"^(user:[a-z][a-z0-9_]{1,31}|role:(admin|operator|viewer)|token:[A-Za-z0-9._-]{1,64})\Z")
 DEFAULT_ENV = "default"
 MODULES_ENV = "modules"
 INPUTS_PREFIX = "inputs/"

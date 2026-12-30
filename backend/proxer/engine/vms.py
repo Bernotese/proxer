@@ -43,7 +43,7 @@ log = logging.getLogger(__name__)
 MANAGED_TAG = "proxer"
 IMAGE_TAG = "proxer-image"
 SOURCE_TAG = "proxer-from-"  # + image id: the image a VM was built from
-_TAG_OK = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*$")
+_TAG_OK = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*\Z")
 
 # Spec field shown to people for each compared Proxmox setting.
 SPEC_FIELD = {

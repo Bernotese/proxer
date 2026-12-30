@@ -32,23 +32,23 @@ from pydantic import (
     model_validator,
 )
 
-NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
-ID_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$")
+NAME_RE = re.compile(r"^[a-z]([a-z0-9-]{0,61}[a-z0-9])?\Z")
+ID_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?\Z")
 # names the UI uses as routes (#/vms/new, #/modules/new/...): a machine or module with one is unreachable
 RESERVED_NAMES = frozenset({"new", "edit"})
-MODULE_KEY_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?(@[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?)?$")
-INSTANCE_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$")
-TAG_RE = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*$")
+MODULE_KEY_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?(@[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?)?\Z")
+INSTANCE_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?\Z")
+TAG_RE = re.compile(r"^[a-z0-9_][a-z0-9_+.-]*\Z")
 # Proxmox identifiers that end up in API paths and in comma-separated config strings (net0, scsi0):
 # never let a value carry a "/", "," or "=" (security review #12).
-NODE_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,62})$")
-STORAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,99}$")
-BRIDGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$")
-USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
+NODE_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,62})\Z")
+STORAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,99}\Z")
+BRIDGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}\Z")
+USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}\Z")
+MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}\Z")
 MAX_NICS = 8
 # A host name: labels of letters, digits, - and _ (as in _acme-challenge), optionally a leading "*." label.
-DNS_NAME_RE = re.compile(r"^(\*\.)?([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$")
+DNS_NAME_RE = re.compile(r"^(\*\.)?([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*\Z")
 
 
 def _match(rx: re.Pattern, what: str, v: str | None) -> str | None:
@@ -110,9 +110,9 @@ MAX_PARTITIONS = 8
 # Proxmox slot of the first data disk. scsi0 is the boot disk and scsi1 (or ide2) the cloud-init drive; the
 # data disks Proxer manages start well above, so a disk somebody attached by hand is never taken for one.
 DATA_DISK_SLOT = 10
-MOUNT_RE = re.compile(r"^(/[A-Za-z0-9._+-]+)+$")
-MOUNT_OPT_RE = re.compile(r"^[A-Za-z0-9_.=:+-]+(,[A-Za-z0-9_.=:+-]+)*$")
-FS_LABEL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,12}$")
+MOUNT_RE = re.compile(r"^(/[A-Za-z0-9._+-]+)+\Z")
+MOUNT_OPT_RE = re.compile(r"^[A-Za-z0-9_.=:+-]+(,[A-Za-z0-9_.=:+-]+)*\Z")
+FS_LABEL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,12}\Z")
 # Where a data disk must not be mounted: the image's own file system holds these, and the machine needs
 # them before any further disk is there.
 SYSTEM_MOUNTS = ("/boot", "/dev", "/proc", "/sys", "/run", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/root")
@@ -522,7 +522,7 @@ class DatabaseChoice(BaseModel):
     @field_validator("container")
     @classmethod
     def _container(cls, v: str) -> str:
-        if v and not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", v):
+        if v and not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*\Z", v):
             raise ValueError("not a container name")
         return v
 
@@ -562,7 +562,7 @@ class AppAddress(BaseModel):
     @classmethod
     def _name(cls, v: str) -> str:
         v = v.strip().lower().rstrip(".")
-        if v and (not DNS_NAME_RE.match(v) or len(v) > 253) and not re.match(r"^[0-9a-f:]*:[0-9a-f:.]*$", v):
+        if v and (not DNS_NAME_RE.match(v) or len(v) > 253) and not re.match(r"^[0-9a-f:]*:[0-9a-f:.]*\Z", v):
             raise ValueError("a DNS name like docs.example.com")
         return v
 
@@ -582,7 +582,7 @@ class AppAddress(BaseModel):
     @model_validator(mode="after")
     def _check(self) -> AppAddress:
         if self.name and ("." not in self.name or self.name.startswith("*") or ":" in self.name
-                          or re.match(r"^[\d.]+$", self.name)):
+                          or re.match(r"^[\d.]+\Z", self.name)):
             raise ValueError("name: a full DNS name like docs.example.com")
         if not self.name and (self.dns or self.proxy):
             raise ValueError("name: a DNS record and a proxy host need the name of the app")
@@ -593,8 +593,8 @@ class AppAddress(BaseModel):
         return self
 
 
-IMAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*(:\d{1,5}(?=/))?(/[a-z0-9._-]+)*$")  # without a tag
-IMAGE_TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$")
+IMAGE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*(:\d{1,5}(?=/))?(/[a-z0-9._-]+)*\Z")  # without a tag
+IMAGE_TAG_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\Z")
 
 
 class App(BaseModel):
@@ -645,7 +645,7 @@ class App(BaseModel):
 
 SERVICE_USER = "proxer"  # the account Proxer works with on a machine; nobody else's
 SSH_KEY_RE = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|"
-                        r"sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?$")
+                        r"sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?\Z")
 
 
 class LoginUser(BaseModel):
@@ -1050,10 +1050,10 @@ class Template(BaseModel):
         return _match(NODE_RE, "node name", v) if v else None
 
 
-CPU_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}$")
-TZ_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+/-]{0,63}$")
-LOCALE_RE = re.compile(r"^[A-Za-z]{2,3}(_[A-Z]{2})?(\.[A-Za-z0-9-]+)?(@[a-z]+)?$")
-PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.:=~-]{0,127}$")
+CPU_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}\Z")
+TZ_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+/-]{0,63}\Z")
+LOCALE_RE = re.compile(r"^[A-Za-z]{2,3}(_[A-Z]{2})?(\.[A-Za-z0-9-]+)?(@[a-z]+)?\Z")
+PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.:=~-]{0,127}\Z")
 # cloud-config keys Proxer writes itself for a build; extra cloud_config cannot replace them.
 IMAGE_OWN_KEYS = {"power_state", "package_update", "package_upgrade"}
 
@@ -1090,8 +1090,8 @@ class ImageFile(BaseModel):
 
 # the same for one machine, which can also have a name of its own; no login, query or fragment
 MACHINE_WEB_RE = re.compile(r"^https?://(\{address\}|[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)(:[0-9]{1,5})?"
-                            r"(/[A-Za-z0-9._~/-]*)?$")
-WEB_RE = re.compile(r"^https?://\{address\}(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$")
+                            r"(/[A-Za-z0-9._~/-]*)?\Z")
+WEB_RE = re.compile(r"^https?://\{address\}(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?\Z")
 
 
 class ImageVMDefaults(BaseModel):
@@ -1353,7 +1353,7 @@ class UpdatesOpts(_Several):
     vulns: StrictBool = True  # also scan for known vulnerabilities (OSV.dev)
 
 
-APT_PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.:-]{0,127}$")
+APT_PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.:-]{0,127}\Z")
 
 
 class UpgradeOpts(_Opts):
@@ -1454,11 +1454,11 @@ class SpaceCheckOpts(_Opts):
 
 
 # --- free steps (engine/freesteps.py) ---
-STEP_ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-HEADER_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$")
+STEP_ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+HEADER_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}\Z")
 # Behind the host anything goes; the host itself is written out, so that no param decides where a secret is sent.
-STEP_URL_RE = re.compile(r"^https?://[^\s/?#@$\\]+([/?#][^\s]*)?$")
-SECRET_URL_RE = re.compile(r"^\$\{secret:[^}\s]+\}([/?#][^\s]*)?$")
+STEP_URL_RE = re.compile(r"^https?://[^\s/?#@$\\]+([/?#][^\s]*)?\Z")
+SECRET_URL_RE = re.compile(r"^\$\{secret:[^}\s]+\}([/?#][^\s]*)?\Z")
 StatusCode = StrictInt | Literal["1xx", "2xx", "3xx", "4xx", "5xx"]
 
 
@@ -1567,7 +1567,7 @@ class WaitOpts(_Opts):
             raise ValueError("port: it is part of the url")
         if self.url and ("${secret:" in self.url or not STEP_URL_RE.match(self.url)):
             raise ValueError("url: like https://example.com/path, without a login or a secret, the host written out")
-        if self.host and not re.match(r"^(\$\{[a-z_][a-z0-9_]*\}|[A-Za-z0-9._:-])+$", self.host):
+        if self.host and not re.match(r"^(\$\{[a-z_][a-z0-9_]*\}|[A-Za-z0-9._:-])+\Z", self.host):
             raise ValueError("host: a machine, a host name or an address")
         return self
 
@@ -1687,9 +1687,9 @@ DECLARING = ("dns-record", "dns-machines", "proxy-host", "nas-share", "pbs-apply
 # Steps for what no other action does. They fill in their params and secrets themselves (engine/freesteps.py).
 FREE = ("command", "http", "wait")
 # Names in the secret store (proxer/vault.py)
-VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
-PARAM_RE = re.compile(r"^[a-z_][a-z0-9_]{0,39}$")
-MENTION_RE = re.compile(r"^(@here|@everyone|<@!?\d{5,25}>|<@&\d{5,25}>)$")
+VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}\Z")
+PARAM_RE = re.compile(r"^[a-z_][a-z0-9_]{0,39}\Z")
+MENTION_RE = re.compile(r"^(@here|@everyone|<@!?\d{5,25}>|<@&\d{5,25}>)\Z")
 
 
 class HostScope(BaseModel):
@@ -1867,9 +1867,9 @@ class JobDef(BaseModel):
 
 # --- certificates ------------------------------------------------------------------------------
 # One DNS name of a certificate: lowercase labels, optionally a leading "*." (a wildcard needs DNS-01 anyway).
-DOMAIN_RE = re.compile(r"^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$")
-EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
-PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+DOMAIN_RE = re.compile(r"^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?\Z")
+EMAIL_RE = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+\Z")
+PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 
 
 class Certificate(BaseModel):
@@ -1946,7 +1946,7 @@ class Certificate(BaseModel):
     @classmethod
     def _env(cls, v: str) -> str:
         v = v.strip() or "default"
-        if not re.match(r"^[a-z0-9][a-z0-9-]{0,31}$", v) or v == "modules":
+        if not re.match(r"^[a-z0-9][a-z0-9-]{0,31}\Z", v) or v == "modules":
             raise ValueError("a secret environment id (not 'modules')")
         return v
 
@@ -2108,9 +2108,9 @@ _GIT_HOST = r"(?:[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:]{
 _GIT_USER = r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}"
 _GIT_PATH = r"[A-Za-z0-9._~][A-Za-z0-9._~/-]{0,254}"
 GIT_SSH_URL_RE = re.compile(rf"^ssh://(?:(?P<user>{_GIT_USER})@)?(?P<host>{_GIT_HOST})(?::(?P<port>[0-9]{{1,5}}))?"
-                            rf"/(?P<path>{_GIT_PATH})$")
-GIT_SCP_URL_RE = re.compile(rf"^(?P<user>{_GIT_USER})@(?P<host>{_GIT_HOST}):(?P<path>/?{_GIT_PATH})$")
-GIT_BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
+                            rf"/(?P<path>{_GIT_PATH})\Z")
+GIT_SCP_URL_RE = re.compile(rf"^(?P<user>{_GIT_USER})@(?P<host>{_GIT_HOST}):(?P<path>/?{_GIT_PATH})\Z")
+GIT_BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
 
 
 def git_remote_host(url: str) -> str | None:
@@ -2210,9 +2210,9 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "run_succeeded": EventInfo("Run succeeded", "Every job, and runs by hand that change something", False),
 }
 NotifyEvent = Literal[tuple(NOTIFY_EVENTS)]  # type: ignore[valid-type]
-NTFY_TOPIC_RE = re.compile(r"^[-_A-Za-z0-9]{1,64}$")
-MAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+$")
-MAIL_HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,253}$|^[0-9A-Fa-f:.]{2,45}$")
+NTFY_TOPIC_RE = re.compile(r"^[-_A-Za-z0-9]{1,64}\Z")
+MAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\Z")
+MAIL_HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,253}\Z|^[0-9A-Fa-f:.]{2,45}\Z")
 
 
 def _entry_name(v: str | None) -> str | None:
@@ -2393,7 +2393,7 @@ class HubSettings(BaseModel):
         return out
 
 
-NFS_SOURCE_RE = re.compile(r"^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):/[^\s\x00-\x1f\x7f]+$")
+NFS_SOURCE_RE = re.compile(r"^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?):/[^\s\x00-\x1f\x7f]+\Z")
 
 
 class OwnBackup(BaseModel):

@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 FILE = "drafts.json"
 MAX_DRAFTS = 50
 MAX_BYTES = 256 * 1024
-ID_RE = re.compile(r"^[a-z0-9]{8,32}$")
+ID_RE = re.compile(r"^[a-z0-9]{8,32}\Z")
 SECRET_NAME = re.compile(r"(^|_)(pass(word|phrase|wd)?|secret|token|(api|private|access|encryption)_?key)$", re.I)
 _LOCK = threading.Lock()
 

@@ -45,7 +45,7 @@ VOLUME_SLOT = re.compile(r"^mp(\d+)$")
 REBOOT_FIELDS = {"name", "nesting"}  # the rest Proxmox changes on a running container
 TEMPLATE_RE = re.compile(r"^(?P<id>(?P<os>[a-z]+)-(?P<os_version>[0-9.]+)-standard)_(?P<version>[0-9][0-9A-Za-z.+~-]*)"
                          r"_amd64\.tar\.(zst|gz|xz)$")
-TEMPLATE_ID_RE = re.compile(rf"^({'|'.join(SUPPORTED_OS)})-[0-9.]+-standard$")
+TEMPLATE_ID_RE = re.compile(rf"^({'|'.join(SUPPORTED_OS)})-[0-9.]+-standard\Z")
 # The parts of net<i> Proxer writes; everything else in it (rate, mtu, ip6, ...) stays.
 _NET_OWN = {"name", "bridge", "hwaddr", "ip", "gw", "tag", "firewall", "type"}
 

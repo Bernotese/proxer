@@ -35,7 +35,7 @@ SUPPORTED_OS: dict[str, dict[str, Any]] = {
 }
 SUPPORTED_ARCH: dict[str, str] = {"amd64": "64-bit PC (x86-64)", "arm64": "64-bit ARM", "armhf": "32-bit ARM"}
 SCRIPT = Path(__file__).with_name("bootstrap.sh")
-KEY_RE = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?$")
+KEY_RE = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)) [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?\Z")
 
 
 def support() -> dict:

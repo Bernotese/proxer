@@ -689,7 +689,7 @@ echo "@@container"; docker inspect __NAME__ | base64 -w0; echo
 echo "@@image"; docker image inspect "$(docker inspect --format '{{.Image}}' __NAME__)" | base64 -w0; echo
 '''
 _LABEL = "com.docker.compose."
-_CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 
 
 def _quote(v: str) -> str:

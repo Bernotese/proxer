@@ -37,9 +37,9 @@ COMMON = {"name", "when", "loop", "timeout", "wait", "isolated"}
 TIMEOUT, WAIT = 5, 60  # seconds: one attempt; how long a run keeps asking after it applied the module
 LIMITS = {"timeout": (1, 60), "wait": (0, 900)}
 MAX_REASON = 200
-UNIT_RE = re.compile(r"^[A-Za-z0-9@._:\\-]{1,200}$")
-HOST_RE = re.compile(r"^[A-Za-z0-9._:-]{1,253}$")
-CODE_RE = re.compile(r"^[1-5](xx|[0-9]{2})$")
+UNIT_RE = re.compile(r"^[A-Za-z0-9@._:\\-]{1,200}\Z")
+HOST_RE = re.compile(r"^[A-Za-z0-9._:-]{1,253}\Z")
+CODE_RE = re.compile(r"^[1-5](xx|[0-9]{2})\Z")
 MARK = "@@check"
 
 

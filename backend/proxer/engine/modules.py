@@ -54,7 +54,7 @@ log = logging.getLogger(__name__)
 COPY_SEP = "@"  # compose-app@paperless: the copy "paperless" of the module compose-app on a machine
 MIN_SECRET = 6  # shortest secret input value (shorter ones could not be masked in logs)
 VAULT_REF = "vault:"  # a secret input given as vault:<name> takes its value from that vault entry
-VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}$")
+VAULT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,127}\Z")
 MAX_PATTERN = 300
 # A quantified group whose body has an unbounded quantifier or an alternation: (a+)+, (a*)*, (a|aa)+, (.+){2,}
 NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*(?:[+*|]|\{\d*,\})(?:[^()\\]|\\.)*\)(?:[+*]|\{\d*,\})")
@@ -108,7 +108,7 @@ SECRET_REF = "${secret:"
 SECRET_REF_RE = re.compile(r"\$\{secret:([^}#|\s]*)(?:#([^}|\s]*))?(?:\|([^}]*))?\}")
 REF_OPTIONS = {"generate", "length", "charset", "kind", "env", "description"}
 
-SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+SEMVER_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")
 
 
 def version_tuple(v: Any) -> tuple[int, int, int]:
@@ -373,7 +373,7 @@ def lint(mod: Module, folder: Path) -> list[str]:
                 errors.append(f"{label}: notifies unknown handler '{h}'")
     errors.extend(lint_checks(mod.checks, {k for k, v in mod.inputs.items() if v.type == "secret"}))
     for key, spec in mod.inputs.items():
-        if not re.match(r"^[a-z_][a-z0-9_]*$", key):
+        if not re.match(r"^[a-z_][a-z0-9_]*\Z", key):
             errors.append(f"input '{key}': use lowercase letters, digits and _ (it is used as inputs.{key})")
         if spec.pattern:
             if len(spec.pattern) > MAX_PATTERN:
@@ -425,7 +425,7 @@ def check_secret_refs(value: Any) -> list[str]:
             name, field, opts = m.group(1), m.group(2), parse_ref_options(m.group(3))
             if not valid_name(name):
                 errors.append(f"'{m.group(0)}': '{name}' is not a valid secret name")
-            if field is not None and not re.match(r"^[a-z][a-z0-9_]{0,63}$", field):
+            if field is not None and not re.match(r"^[a-z][a-z0-9_]{0,63}\Z", field):
                 errors.append(f"'{m.group(0)}': '#{field}' is not a field name")
             for k, v in opts.items():
                 if k not in REF_OPTIONS:
@@ -888,7 +888,7 @@ class SecretAccess:
 
 
 # --- the VM and its network cards in the module context --------------------------------------
-IFNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
+IFNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,15}\Z")
 
 
 def _ids(keys: Iterable[str]) -> list[str]:

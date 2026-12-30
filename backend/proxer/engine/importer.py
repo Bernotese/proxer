@@ -195,7 +195,7 @@ def _cards(config: dict, notes: list[str], blocking: list[str], address: Callabl
     return networks
 
 
-def map_container(row: dict, config: dict, s: Settings, name: str) -> tuple[dict[str, Any], list[str], list[str]]:
+def map_container(row: dict, config: dict, name: str) -> tuple[dict[str, Any], list[str], list[str]]:
     """Like map_vm for an LXC container."""
     notes: list[str] = []
     blocking: list[str] = []
@@ -252,7 +252,7 @@ def map_container(row: dict, config: dict, s: Settings, name: str) -> tuple[dict
     }, notes, blocking
 
 
-def map_vm(row: dict, config: dict, s: Settings, name: str) -> tuple[dict[str, Any], list[str], list[str]]:
+def map_vm(row: dict, config: dict, name: str) -> tuple[dict[str, Any], list[str], list[str]]:
     """(spec data, notes on what cannot be mapped or is missing, reasons the VM cannot be imported)."""
     notes: list[str] = []
     blocking: list[str] = []
@@ -379,7 +379,7 @@ def preview(client: ProxmoxClient, s: Settings, vms: list[VM], known_vmids: dict
             conflicts.append(f"the config of VM {vmid} cannot be read: {e}")
             continue
         mapper = map_container if row.get("type") == "lxc" else map_vm
-        data, notes, blocking = mapper(row, config, s, name or entry["suggested_name"])
+        data, notes, blocking = mapper(row, config, name or entry["suggested_name"])
         entry["unmapped"] = notes
         conflicts.extend(blocking)
         try:

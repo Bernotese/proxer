@@ -27,7 +27,7 @@ MARKER = "managed by Proxer"
 CERT_PREFIX = "proxer:"
 # A proxy host's ``certificate`` that names one the proxy has itself: "npm:<id>" or "npm:<its name>".
 OWN_CERT_PREFIX = "npm:"
-FORWARD_HOST_RE = re.compile(r"^[a-z0-9_]([a-z0-9_.-]{0,251}[a-z0-9_])?$")
+FORWARD_HOST_RE = re.compile(r"^[a-z0-9_]([a-z0-9_.-]{0,251}[a-z0-9_])?\Z")
 # The switches of a proxy host, as the spec calls them (the order the UI and the docs use).
 FLAGS = ("ssl_forced", "http2", "hsts", "hsts_subdomains", "block_exploits", "websockets", "caching")
 

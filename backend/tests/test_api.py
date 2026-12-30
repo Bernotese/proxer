@@ -881,6 +881,12 @@ def test_a_draft_does_not_show_what_a_link_out_of_the_module_points_to(env, tmp_
     assert r.status_code == 200 and r.json()["module"]["step_info"] and "top-secret" not in r.text
 
 
+def test_a_name_ends_where_it_ends(env):
+    """`$` in a pattern also stands before a last line break: a file "web01<line break>.yaml" was saved."""
+    assert env.post("/api/vms", json={"name": "web01\n"}).status_code == 422
+    assert not list((env.ws / "vms").glob("web01*"))
+
+
 def test_history_of_one_file(env):
     c = env
     vm = {"name": "web01", "networks": [{"mode": "static", "address": "10.0.0.5/24", "gateway": "10.0.0.1"}]}
@@ -892,5 +898,5 @@ def test_history_of_one_file(env):
     assert subjects == ["proxer: update vm web01", "proxer: add vm web01"]
     assert len(c.get("/api/history").json()) > 2
     assert c.get("/api/history", params={"path": "vms/none.yaml"}).json() == []
-    for hidden in (".proxer/audit.jsonl", "../outside", "/etc/passwd", "--all"):
+    for hidden in (".proxer/audit.jsonl", "../outside", "/etc/passwd", "--all", "vms/a\0.yaml"):
         assert c.get("/api/history", params={"path": hidden}).status_code == 404

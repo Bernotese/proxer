@@ -38,7 +38,7 @@ MODULE_PACKAGES: dict[str, tuple[str, ...]] = {
 }
 # The module an imported Docker Compose stack is made from. It is not part of Proxer: it comes from the hub.
 STACK_MODULE = "compose-app"
-STACK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+STACK_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}\Z")
 SECRET_WORD_RE = re.compile(r"pass|secret|token|api_?key|private_?key|credential", re.I)
 # Enabled services every Debian or Ubuntu has: not worth listing.
 SYSTEM_SERVICES = re.compile(r"^(systemd-|dbus|getty|apt-|e2scrub|cron|ssh|sshd|rsyslog|networking|keyboard-setup|"
