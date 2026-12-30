@@ -108,7 +108,7 @@ function JobsHome() {
                       {o.running ? <Badge tone="busy">running</Badge> : o.waiting && <Badge tone="off">waiting</Badge>}
                     </div>
                     <div className="muted small">
-                      <code>{o.job.id}</code> · {o.job.stages.length} stage(s), {o.job.stages.reduce((n, s) => n + s.steps.length, 0)} step(s)
+                      <code>{o.job.id}</code> · {plural(o.job.stages.length, 'stage')}, {plural(o.job.stages.reduce((n, s) => n + s.steps.length, 0), 'step')}
                       {o.job.description && <> · {o.job.description}</>}
                     </div>
                   </a>

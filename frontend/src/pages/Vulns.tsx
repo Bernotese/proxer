@@ -6,6 +6,7 @@ import { Icon } from '../components/icons'
 import { go } from '../router'
 import { useRole } from '../me'
 import type { VulnFinding, VulnFix, VulnKernel, VulnReport, VulnSeverity } from '../types'
+import { stampOf } from '../time'
 
 const SEV: VulnSeverity[] = ['critical', 'high', 'medium', 'low', 'negligible', 'unknown']
 const SEV_TONE: Record<VulnSeverity, Tone> = { critical: 'bad', high: 'bad', medium: 'warn', low: 'neutral', negligible: 'off', unknown: 'off' }
@@ -96,7 +97,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
             <span className="upd-tile-value">{fixable}</span><span className="small">fixable by an update</span>
           </button>
         </div>
-        {list.filter((r) => r.error).map((r) => <div key={r.vm} className="warn small"><strong>{r.vm}</strong>: {r.error}{r.error_at ? ` (scan failed ${new Date(r.error_at * 1000).toLocaleString()}; the findings below are from the last good scan)` : ''}</div>)}
+        {list.filter((r) => r.error).map((r) => <div key={r.vm} className="warn small"><strong>{r.vm}</strong>: {r.error}{r.error_at ? ` (scan failed ${stampOf(r.error_at)}; the findings below are from the last good scan)` : ''}</div>)}
       </Card>
 
       <Card title="Proposed updates" actions={<span className="muted small">nothing is installed until you confirm</span>}>

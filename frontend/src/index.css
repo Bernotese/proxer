@@ -984,7 +984,7 @@ p.warn { margin: 0 0 14px; display: flex; align-items: center; gap: 6px; }
 @media (prefers-reduced-motion: reduce) { .run-dot.rt-busy { animation: none; } }
 
 .jobdef-list { display: flex; flex-direction: column; }
-.jobdef-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto auto; gap: 16px; align-items: center; padding: 12px 4px; border-bottom: 1px solid var(--rule); }
+.jobdef-row { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.1fr) auto; gap: 16px; align-items: center; padding: 12px 4px; border-bottom: 1px solid var(--rule); }
 .jobdef-row:last-child { border-bottom: none; }
 .jobdef-row.off { opacity: .65; }
 .jobdef-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -1152,6 +1152,8 @@ select.ro-pick { width: auto; max-width: 240px; }
 .ro-fields li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .ro-field { font-family: var(--mono); }
 .ro-diff { font-family: var(--mono); overflow-wrap: anywhere; }
+.rp-differs { display: flex; gap: 8px; align-items: baseline; }
+.ro-fold { margin-top: 6px; } .ro-fold > .ro-commits { margin-top: 6px; } .ro-fold summary { cursor: pointer; color: var(--muted); font-size: var(--fs-sm); }
 .ro-mods { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; counter-reset: mod; }
 .ro-mods li { counter-increment: mod; display: inline-flex; gap: 6px; align-items: baseline; padding: 2px 8px; border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--panel-2); font-size: var(--fs-sm); }
 .ro-mods li::before { content: counter(mod); font-weight: 700; color: var(--muted); font-size: var(--fs-xs); }
@@ -1824,6 +1826,31 @@ a.sd-tile:hover { border-color: var(--field-edge); transform: translateY(-2px); 
 .sd-top h1 { margin: 0 0 8px; font-size: 34px; }
 .sd-clock { display: grid; justify-items: end; }
 .sd-time { font-size: 44px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin-bottom: 6px; }
-.kiosk .sd-grid { grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 16px; }
+.sd-tile.down { border-color: var(--led-crit); }
+/* groups side by side: one grid of --cols columns, a group spans as many as it has tiles */
+.sd-fit { container-type: inline-size; }
+.sd-flow { --cols: 1; gap: 28px 12px; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+.sd-flow > section { min-width: 0; grid-column: span min(var(--n), var(--cols)); }
+.sd-flow .sd-grid { grid-template-columns: subgrid; }
+.sd-flow > section { display: grid; grid-template-columns: subgrid; align-content: start; } .sd-flow > section > * { grid-column: 1 / -1; }
+@container (min-width: 520px) { .sd-flow { --cols: 2; } }
+@container (min-width: 780px) { .sd-flow { --cols: 3; } }
+@container (min-width: 1060px) { .sd-flow { --cols: 4; } }
+@container (min-width: 1340px) { .sd-flow { --cols: 5; } }
+@container (min-width: 1600px) { .sd-flow { --cols: 6; } }
+/* the kiosk is read from afar: everything on it grows with the screen (--u is one pixel on a laptop) */
+.kiosk { --u: clamp(1px, 100vw / 1500, 3px); }
+.kiosk .sd-top h1 { font-size: calc(34 * var(--u)); } .kiosk .sd-time { font-size: calc(44 * var(--u)); }
+.kiosk .page-facts, .kiosk .sd-clock > .muted { font-size: calc(16 * var(--u)); }
+.kiosk .sd-group { font-size: calc(17 * var(--u)); }
+.kiosk .sd-tile { min-height: calc(100 * var(--u)); padding: calc(16 * var(--u)); gap: calc(14 * var(--u)); }
+.kiosk .sd-text strong { font-size: calc(17 * var(--u)); } .kiosk .sd-sub { font-size: calc(13 * var(--u)); } .kiosk .sd-tile .mrow-state { font-size: calc(15 * var(--u)); }
+.kiosk .sd-tile .mod-icon { width: calc(40 * var(--u)) !important; height: calc(40 * var(--u)) !important; } .kiosk .sd-tile .mod-icon svg { width: 60%; height: 60%; }
+.kiosk .led { width: calc(9 * var(--u)); height: calc(9 * var(--u)); } .kiosk .toolbar input { font-size: calc(14 * var(--u)); width: calc(210 * var(--u)); max-width: 100%; }
+@container (min-width: 1060px) { .kiosk .sd-flow { --cols: 4; } }
+@container (min-width: 1340px) { .kiosk .sd-flow:not(.few) { --cols: 5; } }
+@container (min-width: 1600px) { .kiosk .sd-flow:not(.few) { --cols: 6; } }
+.kiosk .sd-flow:not(.few) { --u: clamp(1px, 100vw / 1900, 3px); gap: 20px 12px; } .kiosk .sd-flow:not(.few) .sd-tile { min-height: calc(84 * var(--u)); padding-block: calc(12 * var(--u)); }
+@container (min-width: 1060px) { .kiosk .few { --u: clamp(1.2px, 100vw / 1200, 3.6px); } }
 @media (max-width: 720px) { .sd-clock { justify-items: start; } }
 @media (prefers-reduced-motion: reduce) { a.sd-tile:hover { transform: none; } }

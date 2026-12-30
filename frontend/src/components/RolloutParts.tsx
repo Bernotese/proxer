@@ -68,6 +68,8 @@ export default function RolloutParts({ changes }: { changes: Change[] }) {
   const b = parts.baseline
   const reach = b.machines.filter((n) => can(n))
   const nothing = !b.outdated.length && !parts.apps.length && !parts.machines.length
+  // nothing of the spec is open, so what the plan still wants to change was changed on Proxmox itself
+  const differs = [...new Set(changes.filter((c) => !['unmanaged', 'error', 'replace', 'destroy'].includes(c.kind)).map((c) => c.vm))]
   const mayAny = reach.length > 0 || parts.machines.some((m) => can(m.name)) || parts.apps.some((a) => can(a.machine))
 
   const launch = async (which: 'roll' | 'check') => {
@@ -81,6 +83,7 @@ export default function RolloutParts({ changes }: { changes: Change[] }) {
   return (
     <Card title="What to roll out" className="rp">
       {nothing && <p className="row gap center"><Led tone="ok" /> Everything saved is rolled out.</p>}
+      {nothing && differs.length > 0 && <p className="rp-differs"><Led tone="drift" /><span>On Proxmox {differs.length > 4 ? plural(differs.length, 'machine') : differs.join(', ')} {differs.length === 1 ? 'differs' : 'differ'} from what is saved. A rollout sets {differs.length === 1 ? 'it' : 'them'} back. <a className="text-link" href="#/rollout/~drift">Compare</a></span></p>}
 
       {b.machines.length > 0 && (
         <section className="rp-group" aria-labelledby="rp-baseline">

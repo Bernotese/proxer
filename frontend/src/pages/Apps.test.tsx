@@ -1,6 +1,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { AppNow } from '../components/AppParts'
 import { appLook, appState, chain, freeId, mountPath, suggestAddress, waitingVersion } from '../apps'
 import { MeContext } from '../me'
 import { emptyAddress, type AppOffers, type AppOut, type AppPreview, type AppSetDetail, type AppSpec, type BackupOverview, type Me, type ServiceCheck, type StatusReport, type VM } from '../types'
@@ -337,4 +339,13 @@ describe('the form', () => {
     expect(text()).toContain('Only an administrator can give it a DNS name')
     expect(button('Save and install')!.disabled).toBe(false)
   })
+})
+
+it('shows one state: that it does not answer, without a green "Ready" above it', () => {
+  const own = (state: string) => ({ id: 'x', machine: 'web', state, reason: '', next: null, busy: null, run: null }) as never
+  const text = (a: AppOut, state: string) => renderToStaticMarkup(<AppNow s={appLook(a, own(state))} own={own(state)} />).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+  expect(text(app({ status: 'failed', checks: [{ ...check('Page', 'failed'), since: null }] }), 'ready')).toBe('does not answer')
+  expect(text(app(), 'ready')).toBe('answers in 12 ms')
+  expect(text(app(), 'changes')).toBe('Changes open answers in 12 ms')
+  expect(text(app({ status: 'none', checks: [] }), 'ready')).toBe('Ready installed, nothing checks it')
 })

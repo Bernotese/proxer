@@ -372,11 +372,13 @@ The tiles make themselves:
 |------|-------|-------|
 | An app | Its address | Its last [service check](#service-checks-does-it-really-answer) |
 | An external service | Its web page | The last check of the connection |
-| A proxy host that belongs to no app | Its first domain | none, Proxer does not ask it |
+| A proxy host that belongs to no app | Its first domain | *not watched*: Proxer does not ask it |
 | Proxmox | Its web interface | Whether it answers |
 | A link of your own | What you entered | none |
 
 What has no web page, such as a watched port, is hidden until you show it. A name with a wildcard gets no tile.
+A tile that does not answer has a red edge. Next to the title stands *All services answer*, or *All 6 watched services answer*
+when there are tiles nobody asks. Small groups stand side by side.
 
 - **Find a service** filters while you type, `Enter` opens the first tile that is left.
 - **Edit** (operators and admins) changes the title, the groups and their order. Drag a tile to where it belongs, or use its menu
@@ -386,7 +388,8 @@ What has no web page, such as a watched port, is hidden until you show it. A nam
 - Only what you change is saved, in `dashboard.yaml` in the workspace, for all accounts. A new app still shows up by itself,
   after the tiles that have a place.
 - **Open in a new tab** is the kiosk mode (`#/dashboard/kiosk`): the dashboard alone with a clock, a button for full screen and
-  one for light or dark. It asks again every 15 seconds and says so when Proxer does not answer.
+  one for light or dark. Text and tiles grow with the screen, and are larger still with up to 12 tiles.
+  It asks again every 15 seconds and says so when Proxer does not answer.
   It needs a login like every page, and that ends after 12 hours.
 - **Lasting link** (admins) makes an address that always shows the kiosk, without a login and without an end, for example for a
   screen on the wall. It opens nothing else of Proxer: no other page, nothing that changes something, no hidden tile and no details
@@ -1128,7 +1131,7 @@ the filter is too narrow; an empty inventory shows "Create the first machine" in
 ### States of machines and apps
 
 Every machine and every app is in exactly one state, the same on every page. Whether a machine is switched on stands
-beside it.
+beside it. An app that is ready shows whether it answers in place of the word *Ready*.
 
 | State | What it means | Next step |
 |---|---|---|

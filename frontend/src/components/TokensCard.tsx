@@ -7,6 +7,7 @@ import { copyText } from '../copy'
 import type { ApiToken, TokenScope } from '../types'
 import { Icon } from './icons'
 import { Card, ErrorBox } from './ui'
+import { stampOf } from '../time'
 
 /** The API tokens of scripts, the CLI and AI agents (admins). `onChanged`: one was created or revoked. */
 export function TokensCard({ onChanged }: { onChanged: () => void }) {
@@ -49,7 +50,7 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
             {t.scope !== 'admin' && (t.envs?.length
               ? t.envs.map((g) => <span key={g.env} className="chip" title={`${g.level} in ${g.name}`}><Icon name="key" size={12} />{g.name}: {g.level}</span>)
               : <span className="muted small">no secrets · </span>)}
-            {' '}<span className="muted small">created {new Date(t.created * 1000).toLocaleDateString()} · {t.expires ? `expires ${new Date(t.expires * 1000).toLocaleDateString()}` : 'no expiry'} · {t.last_used ? `last used ${new Date(t.last_used * 1000).toLocaleString()}` : 'never used'}</span></span>
+            {' '}<span className="muted small">created {new Date(t.created * 1000).toLocaleDateString()} · {t.expires ? `expires ${new Date(t.expires * 1000).toLocaleDateString()}` : 'no expiry'} · {t.last_used ? `last used ${stampOf(t.last_used)}` : 'never used'}</span></span>
           <span className="row gap center">
             {t.scope !== 'read' && <label className="check small"><input type="checkbox" checked={t.approve_deletes} onChange={() => change(t)} aria-label={`Deletions of ${t.name} need approval`} />Deletions need approval</label>}
             <button onClick={() => revoke(t.name)}>Revoke</button>

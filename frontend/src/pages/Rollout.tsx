@@ -10,6 +10,7 @@ import { Badge, Card, ErrorBox, Led, ReadOnlyNote, type Tone } from '../componen
 import { DeletionsWait, RolloutViews } from '../components/Views'
 import { machineHref } from '../machines'
 import { go, takeFlash } from '../router'
+import { stamp } from '../time'
 import { plural } from '../hub'
 import { baseId, moduleLabel } from '../modules'
 import { useRole } from '../me'
@@ -72,13 +73,13 @@ function stageViews(r: Rollout): Record<RolloutStage, StageView> {
   return {
     spec: {
       tone: Object.keys(s.broken).length ? 'bad' : s.since_last_rollout.length ? 'busy' : 'ok',
-      headline: s.last_rollout ? plural(s.since_last_rollout.length, 'new commit') : 'never rolled out',
+      headline: s.last_rollout ? plural(s.since_last_rollout.length, 'new commit') : 'last rollout not known',
       detail: `${plural(s.vms, 'machine')}${s.head ? ` · ${s.head.hash}` : ''}`,
     },
     proxmox: {
       tone: p.error ? 'bad' : bad ? 'bad' : nChanges ? 'busy' : 'ok',
       headline: p.error ? 'Proxmox not reachable' : nChanges ? plural(nChanges, 'change') : 'up to date',
-      detail: p.error ? '' : Object.entries(p.summary).map(([k, n]) => `${n} ${kindOf(k).word}`).join(' · ') || 'nothing to create or change',
+      detail: p.error ? '' : [...new Set(p.changes.filter((c) => c.kind !== 'unmanaged').map((c) => c.vm))].join(', ') || 'nothing to create or change',
     },
     guests: {
       tone: runs.length ? 'busy' : 'none',
@@ -375,22 +376,31 @@ function StageCard({ id, n, title, on, actions, children }: { id: RolloutStage; 
   )
 }
 
+const COMMITS_SHOWN = 3
+const Commits = ({ list }: { list: Rollout['spec']['since_last_rollout'] }) => (
+  <ul className="ro-commits">
+    {list.map((c) => <li key={c.hash}><code>{c.hash}</code> <span>{c.subject}</span> <span className="muted small">{c.author} · {stamp(new Date(c.date))}</span></li>)}
+  </ul>
+)
+
 function SpecStage({ r, on }: { r: Rollout; on: boolean }) {
   const s = r.spec
+  // one alone behind a click would save nothing
+  const cut = s.since_last_rollout.length > COMMITS_SHOWN + 1 ? COMMITS_SHOWN : s.since_last_rollout.length
+  const few = s.since_last_rollout.slice(0, cut), more = s.since_last_rollout.slice(cut)
   return (
     <StageCard id="spec" n={1} title="Spec: what you changed" on={on} actions={<a href="#/history" className="small">full history</a>}>
       <p className="muted small">
         {s.last_rollout
           ? <>Last rollout: <a href={`#/jobs/${s.last_rollout.id}`}>{runWord(s.last_rollout.action)}</a> {ago(s.last_rollout.finished)} ({when(s.last_rollout.finished)}).</>
-          : <>No successful rollout is among the last 200 runs, so every commit counts as new.</>}
+          : <>No successful rollout is among the runs that are kept, so these are the last commits.</>}
       </p>
       {Object.entries(s.broken).map(([f, e]) => <div key={f} className="error small"><code>{f}</code>: {e}</div>)}
       {s.since_last_rollout.length === 0 ? <p className="muted">No new commits since the last rollout.</p> : (
-        <ul className="ro-commits">
-          {s.since_last_rollout.map((c) => (
-            <li key={c.hash}><code>{c.hash}</code> <span>{c.subject}</span> <span className="muted small">{c.author} · {new Date(c.date).toLocaleString()}</span></li>
-          ))}
-        </ul>
+        <>
+          <Commits list={few} />
+          {more.length > 0 && <details className="ro-fold"><summary>{plural(more.length, 'more commit')}</summary><Commits list={more} /></details>}
+        </>
       )}
     </StageCard>
   )
@@ -467,6 +477,8 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
               {v.runs && v.reason && <span className="muted small">{v.reason}</span>}
             </div>
             {v.modules.length > 0 && (
+              <details className="ro-fold" open={v.modules.some((mod) => mod.error) || undefined}>
+              <summary>{plural(v.modules.length, 'module')}</summary>
               <ol className="ro-mods">
                 {v.modules.map((mod) => (
                   <li key={mod.id} className={mod.error ? 'bad' : ''} title={mod.error ?? plural(mod.steps, 'step')}>
@@ -475,6 +487,7 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
                   </li>
                 ))}
               </ol>
+              </details>
             )}
             {v.warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
           </div>

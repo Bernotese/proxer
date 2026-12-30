@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { onWrite, seen } from '../answers'
 import { api, ApiError } from '../api'
 import { categoryLook, Icon, ICON_NAMES } from '../components/icons'
@@ -49,6 +49,7 @@ function Face({ t, checked }: { t: DashboardTile; checked: number }) {
         <strong>{t.name}</strong>
         <span className="sd-sub">{t.description || (t.url ? shortUrl(t.url) : 'no web address')}</span>
         {t.state && <span className={`mrow-state ${t.state.state}`} title={t.state.detail}><Led tone={t.state.state} /><span>{stateText(t.state, checked)}</span></span>}
+        {!t.state && t.kind === 'host' && <span className="mrow-state none" title="Proxer does not ask whether it answers. Add its address under External services to watch it."><Led tone="none" /><span>not watched</span></span>}
       </span>
     </>
   )
@@ -63,24 +64,29 @@ const inProxer = (t: DashboardTile) => {
   return t.kind === 'app' ? appHref(id) : t.kind === 'service' ? `#/integrations/${encodeURIComponent(id)}` : null
 }
 
+/** A tile that is down has an edge in red: on a wall the lamp alone is too small. */
+const face = (t: DashboardTile) => (t.state?.state === 'bad' ? 'sd-tile down' : 'sd-tile')
 function Tile({ t, checked }: { t: DashboardTile; checked: number }) {
   const shared = useContext(Shared), own = shared ? null : inProxer(t)
-  if (t.url) return <a className="sd-tile" href={t.url} target="_blank" rel="noreferrer" title={t.url}><Face t={t} checked={checked} /></a>
-  return own ? <a className="sd-tile" href={own} target="_blank" rel="noreferrer"><Face t={t} checked={checked} /></a> : <div className="sd-tile"><Face t={t} checked={checked} /></div>
+  if (t.url) return <a className={face(t)} href={t.url} target="_blank" rel="noreferrer" title={t.url}><Face t={t} checked={checked} /></a>
+  return own ? <a className={face(t)} href={own} target="_blank" rel="noreferrer"><Face t={t} checked={checked} /></a> : <div className={face(t)}><Face t={t} checked={checked} /></div>
 }
 
+/** Up to this many tiles are drawn larger on a wide kiosk. */
+const FEW = 12
+/** Groups with few tiles stand side by side: each is as many columns wide as it has tiles (`--n`, .sd-flow). */
 function Board({ d, checked, q }: { d: Draft; checked: number; q: string }) {
   const shown = sections(d, q)
   if (!shown.length) return q ? <p className="muted" role="status">Nothing here is called “{q}”.</p> : null
   return (
-    <div className="sd-board">
+    <div className="sd-fit"><div className={`sd-board sd-flow${shown.reduce((n, s) => n + s.tiles.length, 0) <= FEW ? ' few' : ''}`}>
       {shown.map((s) => (
-        <section key={s.name} aria-label={s.name}>
+        <section key={s.name} aria-label={s.name} style={{ '--n': s.tiles.length } as CSSProperties}>
           <h2 className="sd-group">{s.name}</h2>
           <div className="sd-grid">{s.tiles.map((t) => <Tile key={t.id} t={t} checked={checked} />)}</div>
         </section>
       ))}
-    </div>
+    </div></div>
   )
 }
 
@@ -95,11 +101,11 @@ function Find({ q, setQ, d }: { q: string; setQ: (q: string) => void; d: Draft }
 }
 
 function Facts({ tiles }: { tiles: DashboardTile[] }) {
-  const { ok, watched, look } = summary(tiles)
+  const { ok, watched, unwatched, look } = summary(tiles)
   if (!watched) return null
   return (
     <div className="page-facts" role="status">
-      <span className="fact"><Led tone={look.length ? look.some((t) => t.state.state === 'bad') ? 'bad' : 'warn' : 'ok'} />{look.length ? `${look.slice(0, 2).map((t) => t.name).join(', ')}${look.length > 2 ? ` and ${look.length - 2} more` : ''} ${look.length === 1 ? 'needs' : 'need'} a look` : ok === watched ? 'All services answer' : `${ok} of ${watched} services answer`}</span>
+      <span className="fact"><Led tone={look.length ? look.some((t) => t.state.state === 'bad') ? 'bad' : 'warn' : 'ok'} />{look.length ? `${look.slice(0, 2).map((t) => t.name).join(', ')}${look.length > 2 ? ` and ${look.length - 2} more` : ''} ${look.length === 1 ? 'needs' : 'need'} a look` : ok === watched ? unwatched ? watched === 1 ? 'The watched service answers' : `All ${watched} watched services answer` : 'All services answer' : `${ok} of ${watched} services answer`}</span>
     </div>
   )
 }

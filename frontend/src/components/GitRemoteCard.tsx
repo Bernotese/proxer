@@ -7,8 +7,9 @@ import { CopyCode } from './CopyCode'
 import DocsLink from './DocsLink'
 import { remoteState, remoteUnsaved, remoteUrlProblem } from './gitRemote'
 import { Card, ErrorBox, Field, FormArea, Led } from './ui'
+import { stampOf } from '../time'
 
-const when = (at: number) => new Date(at * 1000).toLocaleString()
+const when = (at: number) => stampOf(at)
 
 /**
  * Settings › Git remote: a private repository that receives every commit of the workspace. The address and the

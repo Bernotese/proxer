@@ -7,8 +7,9 @@ import { CopyCode } from './CopyCode'
 import { remoteUrlProblem } from './gitRemote'
 import { Icon } from './icons'
 import { Card, ErrorBox, Field, Led, Modal } from './ui'
+import { stampOf } from '../time'
 
-const time = (at: number) => new Date(at * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const time = (at: number) => stampOf(at)
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 const WHY: Record<Why, string> = {
   changed: 'changed by hand', there: 'a file that Proxer did not write', deleted: 'deleted by hand', gone: 'not part of the documentation any more, but changed by hand',

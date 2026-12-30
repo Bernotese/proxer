@@ -1,5 +1,6 @@
 import { moduleKey } from '../modules'
 import { partText, runTitle } from '../runWords'
+import { stampOf } from '../time'
 import type { DnsRecordOpts, HostScope, Job, JobDef, JobEvent, PipelineState, PipelineStep, NasFolder, PbsKeep, ProxyHostOpts } from '../types'
 
 // --- status helpers --------------------------------------------------------------------------------
@@ -8,7 +9,7 @@ export type RunTone = 'ok' | 'bad' | 'busy' | 'warn' | 'off' | 'none'
 export const tone = (s?: string): RunTone =>
   s === 'succeeded' || s === 'nothing to do' ? 'ok' : s === 'failed' ? 'bad' : s === 'running' || s === 'queued' ? 'busy'
     : s === 'skipped' || s === 'with notes' ? 'warn' : s === 'cancelled' || s === 'waiting' ? 'off' : 'none'
-export const when = (t?: number | null) => (t ? new Date(t * 1000).toLocaleString() : '—')
+export const when = (t?: number | null) => stampOf(t)
 /** The time of day of a line in a log. */
 export const clock = (t?: number | null) => (t ? new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : '')
 export const ago = (t?: number | null) => {

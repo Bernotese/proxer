@@ -8,8 +8,9 @@ import { ask } from './Confirm'
 import { KIND_LOOK, IconTile } from './looks'
 import RowMenu from './RowMenu'
 import { ErrorBox, Led } from './ui'
+import { stampOf } from '../time'
 
-const clock = (t: number) => new Date(t * 1000).toLocaleString([], Date.now() / 1000 - t < 72000 ? { hour: '2-digit', minute: '2-digit' } : { dateStyle: 'short', timeStyle: 'short' })
+const clock = (t: number) => (Date.now() / 1000 - t < 72000 ? new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : stampOf(t))
 
 /** Beside the title of a form that keeps itself: is it kept, and what has to be typed again. */
 export function DraftNote({ draft }: { draft: DraftState }) {
