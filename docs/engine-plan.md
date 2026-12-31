@@ -78,6 +78,7 @@ jobs/<id>.yaml           job definitions (pipelines, cron and API triggers)
 AGENTS.md                generated guide for AIs: formats, commands, rules
 baseline.yaml            modules every machine gets before its own
 dashboard.yaml           what is arranged on the dashboard of the services
+energy.yaml              the price of a kWh, and which smart plug measures what
 .proxer/                 git-ignored runtime: jobs/, drift.json, vault.enc (secret store), ssh/known_hosts, …
 ```
 
@@ -367,7 +368,10 @@ only makes backups (`engine/backupjobs.py`).
 
 Done after 0.31: deployz as an external service (`deployedapps.py`): its apps on the dashboard, read only.
 
-Open: nothing planned.
+Done after 0.31: the page Energy (`energy.py`, `energy.yaml`): what the devices behind smart plugs use and cost, read
+through a connection to Home Assistant (`integrations/homeassistant.py`). It only reads.
+
+Open: suggestions for saving energy on Proxmox and the NAS, made from what is measured.
 
 Decided against for now (2026-12):
 

@@ -44,7 +44,7 @@ KEY_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,80}\Z")
 
 # What a connection leads to, when the product has another name in the collection.
 PRODUCTS = {"pihole": "pi-hole", "adguard": "adguard-home", "npm": "nginx-proxy-manager",
-            "pbs": "proxmox-backup-server", "monitoring": "grafana"}
+            "pbs": "proxmox-backup-server", "homeassistant": "home-assistant", "monitoring": "grafana"}
 # Names that say what something is for and not which product it is: then its own page knows better.
 GENERIC = {"admin", "ai", "api", "app", "apps", "auth", "backup", "blog", "books", "chat", "cloud", "code", "dashboard",
            "db", "demo", "dev", "dns", "docs", "documents", "files", "git", "home", "intern", "intranet", "lab",

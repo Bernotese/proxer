@@ -4,6 +4,7 @@
     hosts/<name>.yaml    Host (a physical or otherwise existing Linux machine, reached over SSH only)
     images/<id>.yaml     Image
     baseline.yaml        Baseline
+    energy.yaml          EnergyConfig (the price of electricity, and which plug measures what)
     dashboard.yaml       Dashboard (what somebody arranged on the dashboard of the services)
     jobs/<id>.yaml       JobDef (pipelines: stages, steps, triggers, notifications)
     integrations/<id>.yaml  Integration (a connection to an external application, e.g. a DNS server)
@@ -952,7 +953,7 @@ TILE_COLORS = ("blue", "teal", "amber", "purple", "green", "red", "gray", "pink"
 DASHBOARD_THEMES = ("proxer", "aurora", "blocks", "rack", "blueprint", "terminal", "eink")
 # What stands on the dashboard next to the tiles. All but the first two show something of Proxer (widgets.py).
 WIDGET_KINDS = ("clock", "note", "attention", "runs", "drift", "changes", "updates", "backups", "certificates",
-                "services", "machines", "nodes", "space", "checks")
+                "services", "machines", "nodes", "space", "checks", "energy")
 BOARD_COLUMNS = 12  # of the dashboard on a wide screen; a narrower one arranges the same things anew
 LOGO_RE = re.compile(r"^logo:[a-z0-9][a-z0-9.-]{0,70}\Z")
 
@@ -1122,6 +1123,84 @@ class Dashboard(BaseModel):
         ids = [t.id for t in v]
         if twice := sorted({i for i in ids if ids.count(i) > 1}):
             raise ValueError(f"{twice[0]} is there twice")
+        return v
+
+
+ENTITY_RE = re.compile(r"^sensor\.[a-z0-9_]{1,200}\Z")
+
+
+class Measured(BaseModel):
+    """What stands behind a plug: a Proxmox ``node``, the device of a ``connection`` (a NAS), a ``machine`` of the
+    workspace (a physical host), or something ``other`` that only has a name."""
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["node", "connection", "machine", "other"]
+    id: str = Field("", max_length=63)
+
+    @model_validator(mode="after")
+    def _known(self) -> Measured:
+        rx = {"node": NODE_RE, "connection": ID_RE, "machine": NAME_RE}.get(self.kind)
+        if rx is None and self.id:
+            raise ValueError("id: only for a node, a connection or a machine; something else has a name")
+        if rx is not None and not rx.match(self.id):
+            raise ValueError(f"id: the {self.kind} this plug measures")
+        return self
+
+
+class EnergyMeter(BaseModel):
+    """One smart plug and the one device behind it. ``power``: its sensor for watts, for what is used now. ``energy``:
+    its counter for kWh; without one the energy is worked out from the hourly means of ``power``."""
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    name: str = Field("", max_length=80)  # empty = the name of what it measures
+    connection: str  # id of a connection that can read sensors (Home Assistant)
+    power: str | None = None
+    energy: str | None = None
+    measures: Measured
+
+    @field_validator("id", "connection")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        if not ID_RE.match(v):
+            raise ValueError("lowercase letters, digits, dots and dashes")
+        return v
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        return " ".join(v.split())
+
+    @field_validator("power", "energy")
+    @classmethod
+    def _entity(cls, v: str | None) -> str | None:
+        return _match(ENTITY_RE, "sensor (sensor.server_power)", v or None)
+
+    @model_validator(mode="after")
+    def _enough(self) -> EnergyMeter:
+        if not self.power and not self.energy:
+            raise ValueError("a sensor for the power or for the energy, or both")
+        if self.power == self.energy:
+            raise ValueError("power and energy are two different sensors")
+        if self.measures.kind == "other" and not self.name:
+            raise ValueError("name: what this plug measures")
+        return self
+
+
+class EnergyConfig(BaseModel):
+    """energy.yaml: what electricity costs and which plug measures what. What they measured is not kept here."""
+    model_config = ConfigDict(extra="forbid")
+    price: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)  # per kWh; empty = no costs are shown
+    currency: str = Field("EUR", pattern="^[A-Z]{3}$")  # ISO 4217
+    meters: list[EnergyMeter] = Field(default_factory=list, max_length=100)
+
+    @field_validator("meters")
+    @classmethod
+    def _once(cls, v: list[EnergyMeter]) -> list[EnergyMeter]:
+        ids = [m.id for m in v]
+        if twice := sorted({i for i in ids if ids.count(i) > 1}):
+            raise ValueError(f"{twice[0]} is there twice")
+        used = [(m.connection, e) for m in v for e in (m.power, m.energy) if e]
+        if double := sorted({e for e in used if used.count(e) > 1}):  # it would be counted twice
+            raise ValueError(f"{double[0][1]} belongs to two devices: every plug measures one")
         return v
 
 

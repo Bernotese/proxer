@@ -1,4 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
+import type { EnergyConfig, EnergyHistory, EnergyReport, EnergySensor, EnergySpan } from './types'
 import type { Draft, StepOutput, Documentation, NotesFolder, NotesFolderStatus, NotesPlace, NotesFolderTest, RestorePreview, RestoreResult } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
@@ -467,6 +468,11 @@ export const api = {
       r.readAsDataURL(blob)
     })
   },
+  energy: () => req<EnergyReport>('GET', '/api/energy'),
+  energyHistory: (period: EnergySpan) => req<EnergyHistory>('GET', `/api/energy/history?period=${period}`),
+  energyConfig: () => req<{ config: EnergyConfig; error: string | null }>('GET', '/api/energy/config'),
+  saveEnergyConfig: (c: EnergyConfig) => req<{ config: EnergyConfig; error: string | null }>('PUT', '/api/energy/config', c),
+  energySensors: (id: string) => req<{ id: string; sensors: EnergySensor[] }>('GET', `/api/integrations/${encodeURIComponent(id)}/energy/sensors`),
   whatRuns: (machine?: string) => req<WhatRuns>('GET', `/api/what-runs${machine ? `?machine=${encodeURIComponent(machine)}` : ''}`),
   needs: (fresh = false) => req<NeedsReport>('GET', `/api/needs${fresh ? '?fresh=true' : ''}`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),

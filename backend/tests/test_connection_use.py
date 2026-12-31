@@ -22,7 +22,7 @@ def test_records_hosts_folders_and_machines(team):  # noqa: F811
     lab(c)
     u, by_job = uses(c), [{"id": "names", "name": "Names"}]
     assert u["dns"] == {"dns": 5, "proxy": 0, "nas": 0, "machines": ["prod01", "test01", "test02"], "jobs": by_job,
-                        "apps": [], "certificates": [], "backups": False, "unread": None}
+                        "apps": [], "certificates": [], "meters": 0, "backups": False, "unread": None}
     assert (u["npm"]["proxy"], u["npm"]["machines"], u["npm"]["jobs"]) == (2, ["test01", "test02"], by_job)
     # the shared folder counts once, however many machines mount it and however it is shared
     assert (u["nas"]["nas"], u["nas"]["machines"]) == (2, ["test01", "test02"])

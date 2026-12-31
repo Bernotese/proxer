@@ -24,6 +24,7 @@ with everything kept as plain YAML in a git repository.
 - **Network.** Addresses, DNS records, reverse proxy hosts and Let's Encrypt certificates, on the systems you already
   run (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare, Nginx Proxy Manager).
 - **Storage and backups.** Backups to a Proxmox Backup Server with restore tests, and shares on TrueNAS.
+- **Energy.** What your servers use and cost, measured by smart plugs in Home Assistant.
 - **Staying healthy.** Service checks, drift, pending updates and known vulnerabilities per machine, jobs on a
   schedule or from a webhook, and a message when something fails.
 - **Infrastructure as code.** Every change in the UI is a commit of readable YAML in git. The same can be done through

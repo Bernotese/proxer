@@ -17,6 +17,9 @@ function Views({ label, views, at }: { label: string; views: View[]; at: string 
 /** The map, and the same as a list. */
 export const MapViews = ({ at }: { at: 'map' | 'map/list' }) => <Views label="Views of the map" at={at} views={[['map', 'Map'], ['map/list', 'What runs where']]} />
 
+/** What is used, and which plug measures what. */
+export const EnergyViews = ({ at }: { at: 'energy' | 'energy/devices' }) => <Views label="Energy" at={at} views={[['energy', 'Consumption'], ['energy/devices', 'Plugs and price']]} />
+
 /** What Proxer looks at by itself, and when anything starts by itself. */
 export const CheckViews = ({ at }: { at: 'checks' | 'checks/schedules' }) => <Views label="Checks and schedules" at={at} views={[['checks', 'Checks'], ['checks/schedules', 'Schedules']]} />
 

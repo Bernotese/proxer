@@ -269,7 +269,7 @@ TOOLS: list[Tool] = [
          "GET", lambda a: f"/api/schema/{_q(a['kind'])}",
          {"kind": {"type": "string", "enum": ["vm", "host", "image", "module", "settings", "baseline", "job",
                                               "certificate", "integration", "subnet", "app", "app-set",
-                                              "dashboard"]}},
+                                              "dashboard", "energy"]}},
          ["kind"], sample="/api/schema/vm"),
     Tool("history", "The last commits of the workspace (every spec change is one). path keeps it to the commits "
                     "that changed one file (e.g. vms/web01.yaml).", "GET",
@@ -619,6 +619,33 @@ TOOLS: list[Tool] = [
                           "without the changes in dashboard.yaml, config = that file. widgets = what stands beside "
                           "them, data = what they say per kind (failed runs, drift, updates, backups, ...).",
          "GET", lambda a: "/api/dashboard", sample="/api/dashboard"),
+    Tool("get_energy", "What the machines and devices behind smart plugs use, read through Home Assistant: per device "
+                       "and in total watts now, and kWh and cost today, this month and this year. null = not known "
+                       "(problem says why): never read it as zero. calculated = worked out from the mean power, "
+                       "missing = hours without a value, since = the plug came later than the period began, until = "
+                       "the end of the last hour in the sums. total.measured says how many of the devices a sum "
+                       "has. It is only what the plugs see, not the whole home. fresh=true asks again.",
+         "GET", lambda a: "/api/energy", {"fresh": {"type": "boolean"}},
+         query=lambda a: {"fresh": "true"} if a.get("fresh") else {}, sample="/api/energy"),
+    Tool("get_energy_history", "The kWh per device over time: period hour (the last 48), day (31, default) or month "
+                               "(12). bars: key (local time of the source), kwh per device id of get_energy (null = "
+                               "nothing measured), running = that day or month is not over.",
+         "GET", lambda a: "/api/energy/history",
+         {"period": {"type": "string", "enum": ["hour", "day", "month"]}}, query=_pick("period"),
+         sample="/api/energy/history"),
+    Tool("get_energy_config", "energy.yaml: the price per kWh, the currency, and which plug (connection, power and "
+                              "energy sensor) measures which device.",
+         "GET", lambda a: "/api/energy/config", sample="/api/energy/config"),
+    Tool("save_energy_config", "Replace energy.yaml (one commit): {price, currency, meters: [{id, name, connection, "
+                               "power, energy, measures: {kind: node, connection, machine or other, id}}]}. It "
+                               "replaces the whole file: change the config of get_energy_config. One plug measures "
+                               "one device. Sensors: list_energy_sensors. Nothing changes in Home Assistant.",
+         "PUT", lambda a: "/api/energy/config", {"energy": _obj("the whole file, see get_schema('energy')")},
+         ["energy"], body=lambda a: a["energy"], sample="/api/energy/config", read_only=False, destructive=True),
+    Tool("list_energy_sensors", "The power and energy sensors of a Home Assistant connection, read now. history = it "
+                                "keeps statistics for it, so there can be kWh of the past.",
+         "GET", lambda a: f"/api/integrations/{_q(a['id'])}/energy/sensors", {"id": S}, ["id"],
+         sample="/api/integrations/x/energy/sensors"),
     Tool("find_dashboard_logos", "Names of logos for a tile of the dashboard (icon: logo:<name>) that hold q. Most "
                                  "tiles find theirs by themselves.",
          "GET", lambda a: "/api/dashboard/logos", {"q": S}, ["q"], query=lambda a: {"q": a["q"]},
@@ -799,9 +826,8 @@ TOOLS: list[Tool] = [
          sample="/api/job-defs/x/run", read_only=False),
     # --- integrations ------------------------------------------------------------------------
     Tool("list_integrations", "Connections to external applications (DNS servers: Pi-hole, AdGuard Home, Technitium, "
-                              "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS; Proxmox Backup Server; deployz; web = "
-                              "any URL "
-                              "or port, only watched) with "
+                              "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS; Proxmox Backup Server; deployz; Home "
+                              "Assistant for energy; web = any URL or port, only watched) with "
                               "capabilities, health (does it answer, asked every few minutes: state ok, failing = "
                               "one failure, down; message, checked, stale), the alerts of a NAS, the apps of deployz "
                               "(deployed: "

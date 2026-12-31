@@ -20,7 +20,7 @@ describe('navigation', () => {
   it('has one place for every page', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
-    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'dashboard', 'dns', 'documentation', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines', 'map',
+    expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'dashboard', 'dns', 'documentation', 'energy', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines', 'map',
       'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
   })
 
@@ -45,7 +45,7 @@ describe('navigation', () => {
   it('has the map right after the start page, and What runs where as its second side', async () => {
     for (const [route, label] of [[['map'], 'Map'], [['map', 'list'], 'Map'], [[], 'Overview']] as const) {
       await show([...route])
-      expect(tabs().slice(0, 3)).toEqual(['Overview', 'Map', 'Requirements'])
+      expect(tabs().slice(0, 3)).toEqual(['Overview', 'Map', 'Energy'])
       expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe(label)
       expect(marked()?.textContent).toBe('Overview')
     }

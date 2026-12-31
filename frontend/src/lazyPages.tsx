@@ -17,6 +17,8 @@ const files = {
   AppForm: () => import('./pages/AppForm'),
   VmList: () => import('./pages/VmList'),
   LabMap: () => import('./pages/LabMap'),
+  Energy: () => import('./pages/Energy'),
+  EnergyDevices: () => import('./pages/EnergyDevices'),
   WhatRuns: () => import('./pages/WhatRuns'),
   VmEditor: () => import('./pages/VmEditor'),
   HostEditor: () => import('./pages/HostEditor'),
@@ -91,6 +93,8 @@ export const PickSet = page(files.AppForm, (m) => m.PickSet)
 export const VmList = page(files.VmList, (m) => m.default)
 export const LabMap = page(files.LabMap, (m) => m.default)
 export const WhatRuns = page(files.WhatRuns, (m) => m.default)
+export const Energy = page(files.Energy, (m) => m.default)
+export const EnergyDevices = page(files.EnergyDevices, (m) => m.default)
 export const VmEditor = page(files.VmEditor, (m) => m.default)
 export const HostEditor = page(files.HostEditor, (m) => m.default)
 export const CodeBrowser = page(files.CodeBrowser, (m) => m.default)

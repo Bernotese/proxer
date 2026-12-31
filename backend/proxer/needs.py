@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import connectionchecks, nasbackup
 from .config import DOCS_SITE
+from .energy_api import load as load_energy
 from .engine import EngineError
 from .engine.backups import backup_storages, connections, covering_jobs, pbs_config
 from .engine.modules import base_id
@@ -132,6 +133,13 @@ FEATURES: dict[str, Feature] = {
         "of Proxmox on a schedule.", "#/storage", "Nobody is warned when a disk runs full.",
         ("Network shares are not counted.",),
         "automation/checks/#the-space-check"),
+    "energy": Feature(
+        "Energy and costs", "Overview", "Shows what your servers use and cost, measured by smart plugs.", "#/energy",
+        "Nothing is measured.",
+        ("Only what is behind a plug is counted, and every plug should have one device behind it.",
+         "Proxer reads the plugs and never switches them. The token of Home Assistant could: lock the plugs of servers "
+         "if they can be locked."),
+        "setup/connections/"),
     "notifications": Feature(
         "Notifications", "Activity", "Tells you about failed runs, services that do not answer and more.",
         "#/notifications", "Failures are only visible in Proxer.",
@@ -457,6 +465,15 @@ class Checker:
         return [need(bool(jobs), "A job that checks on a schedule", ", ".join(j.name or j.id for j in jobs),
                      "#/checks", action="Switch it on"),
                 self.told("space_low", "run_failed", jobs=jobs, what="when a disk is almost full")], False
+
+    def needs_energy(self) -> tuple[list, bool]:
+        conf, error = load_energy(self.store)
+        return [self.connection("energy", "A connection to Home Assistant"),
+                need(bool(conf.meters), "A device with its plug", error or f"{len(conf.meters)} of them"
+                     if error or conf.meters else "", "#/energy/devices", action="Assign a plug"),
+                need(conf.price is not None, "The price of a kWh, for the costs", "" if conf.price is None else
+                     f"{conf.price} {conf.currency}", "#/energy/devices", optional=True, action="Enter it")
+                ], bool(conf.meters)
 
     def needs_notifications(self) -> tuple[list, bool]:
         rows = self.settings.notifications

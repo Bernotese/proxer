@@ -15,6 +15,8 @@ A *provider* is a class in this package that speaks one product's API. What a pr
             (provider pbs = Proxmox Backup Server, pbs.py)
     apps    list the applications another system deploys, with their state and version (class AppsProvider,
             apps.py; provider deployz). It only reads
+    energy  what smart plugs measure: power now, energy of the past (class EnergyProvider, energy.py; provider
+            homeassistant). It only reads
     watch   nothing but answer: a web address or a TCP port (provider web, web.py)
 
 The contract other parts of Proxer code against is in this file: ``Provider``, ``provider_types()``,
@@ -219,7 +221,7 @@ def describe_types() -> list[dict[str, Any]]:
             for c in sorted(_REGISTRY.values(), key=lambda c: c.label.lower())]
 
 
-from . import adguard, cloudflare, deployz, npm, pbs, pihole, technitium, truenas, unifi, web  # noqa: E402, F401
+from . import adguard, cloudflare, deployz, homeassistant, npm, pbs, pihole, technitium, truenas, unifi, web  # noqa: E402, F401
 from .dns import MARKER, DnsConfig, DnsProvider, Record, TxtProvider  # noqa: E402
 
 __all__ = ["MARKER", "DnsConfig", "DnsProvider", "IntegrationError", "Provider", "Record", "TxtProvider",

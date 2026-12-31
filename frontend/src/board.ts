@@ -16,7 +16,7 @@ export const TILE: Size = { w: 3, h: 2 }
 /** How large a widget is when it is added. */
 export const WIDGET: Record<WidgetKind, Size> = {
   clock: { w: 3, h: 2 }, note: { w: 3, h: 4 }, attention: { w: 6, h: 4 }, runs: { w: 6, h: 4 }, checks: { w: 6, h: 4 }, machines: { w: 6, h: 4 }, nodes: { w: 3, h: 4 },
-  services: { w: 3, h: 4 }, space: { w: 3, h: 4 }, drift: { w: 3, h: 2 }, changes: { w: 3, h: 2 }, updates: { w: 3, h: 2 }, backups: { w: 3, h: 2 }, certificates: { w: 3, h: 2 },
+  services: { w: 3, h: 4 }, space: { w: 3, h: 4 }, drift: { w: 3, h: 2 }, changes: { w: 3, h: 2 }, updates: { w: 3, h: 2 }, backups: { w: 3, h: 2 }, certificates: { w: 3, h: 2 }, energy: { w: 4, h: 2 },
 }
 /** How small a thing can be made. */
 export const smallest = (id: string): Size => (isHeading(id) ? { w: 2, h: 1 } : id.startsWith('widget:') ? { w: 2, h: 1 } : { w: 1, h: 1 })

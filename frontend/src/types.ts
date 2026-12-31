@@ -673,7 +673,7 @@ export type DashboardTile = TileFields & {
   /** of an app of another system, or of that system; not behind the lasting link */
   version?: string
 }
-export const WIDGET_KINDS = ['clock', 'note', 'attention', 'runs', 'drift', 'changes', 'updates', 'backups', 'certificates', 'services', 'machines', 'nodes', 'space', 'checks'] as const
+export const WIDGET_KINDS = ['clock', 'note', 'attention', 'runs', 'drift', 'changes', 'updates', 'backups', 'certificates', 'services', 'machines', 'nodes', 'space', 'checks', 'energy'] as const
 export type WidgetKind = (typeof WIDGET_KINDS)[number]
 export type DashboardWidget = { id: string; kind: WidgetKind; title: string; text: string; signed_in_only: boolean }
 export type WidgetItem = {
@@ -853,10 +853,35 @@ export type EnvSubjects = {
 export type SecretUse = { kind: 'vm' | 'host' | 'baseline' | 'job' | 'app' | 'module' | 'integration' | 'settings'; id: string; generate: boolean }
 export type UsageKind = 'machine' | 'module' | 'job'
 export type UsageRef = {
-  kind: 'vm' | 'host' | 'baseline' | 'module' | 'job' | 'app' | 'image' | 'certificate' | 'integration' | 'secret' | 'documentation'
+  kind: 'vm' | 'host' | 'baseline' | 'module' | 'job' | 'app' | 'image' | 'certificate' | 'integration' | 'secret' | 'documentation' | 'energy'
   id: string; how: string[]; missing: boolean
 }
 export type Usage = { used_by: UsageRef[]; uses: UsageRef[] }
+
+// --- energy (energy.py, energy_api.py) ---
+export type EnergyMeasured = { kind: 'node' | 'connection' | 'machine' | 'other'; id: string }
+/** A smart plug and the device behind it: energy.yaml */
+export type EnergyMeterSpec = { id: string; name: string; connection: string; power: string | null; energy: string | null; measures: EnergyMeasured }
+export type EnergyConfig = { price: number | null; currency: string; meters: EnergyMeterSpec[] }
+/** `null` = not known, never zero. `missing`: hours without a value */
+export type EnergySum = { kwh: number | null; cost: number | null; missing: number }
+export type EnergyPeriod = 'today' | 'month' | 'year'
+export type EnergyMeter = {
+  id: string; name: string; connection: string; measures: EnergyMeasured & { gone: boolean }
+  watts: number | null; at: number | null; problem: string | null
+  /** there is no energy counter: the kWh are the hourly means of the power */
+  calculated: boolean; history_problem: string | null; until: number | null
+} & Record<EnergyPeriod, EnergySum & { since: number | null }>
+export type EnergyReport = {
+  price: number | null; currency: string; error: string | null; checked: number; meters: EnergyMeter[]
+  total: { watts: number | null; measured: number } & Record<EnergyPeriod, EnergySum & { measured: number; calculated: boolean }>
+  connections: { id: string; name: string; error: string | null; history_error: string | null }[]
+}
+export type EnergySpan = 'hour' | 'day' | 'month'
+export type EnergyBar = { key: string; kwh: Record<string, number | null>; running: boolean }
+export type EnergyHistory = { error: string | null; period: EnergySpan; bars: EnergyBar[]; connections: { id: string; name: string; error: string | null }[] }
+export type EnergySensor = { entity: string; name: string; kind: 'power' | 'energy'; unit: string; value: number | null; history: boolean }
+
 export type SecretMeta = {
   name: string; kind: SecretKind; description: string; tags: string[]; fields: string[]; env: string
   created: number; updated: number; created_by: string; updated_by: string; version: number; info: SecretInfo
@@ -901,7 +926,7 @@ export type Variables = {
 }
 
 // --- integrations (connections to external applications) ---
-export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | 'backup' | 'apps' | 'watch' | string
+export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | 'backup' | 'apps' | 'watch' | 'energy' | string
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME'
 export type DnsRecordSpec = { name: string; type: DnsRecordType; value: string; ttl?: number | null }
 /** the options of the free job steps `command`, `http` and `wait` */
@@ -969,7 +994,7 @@ export type IntegrationOut = Integration & {
 }
 /** What depends on a connection: how many records, proxy hosts and folders are wanted there, and who names it. */
 export type IntegrationUses = {
-  dns: number; proxy: number; nas: number; machines: string[]; backups: boolean
+  dns: number; proxy: number; nas: number; meters: number; machines: string[]; backups: boolean
   /** why the numbers are not known */
   unread: string | null
   jobs: { id: string; name: string }[]; apps: { id: string; name: string }[]; certificates: { id: string; name: string }[]

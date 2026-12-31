@@ -27,7 +27,7 @@ The README is the short overview with screenshots; details belong in `docs/`.
 backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyproject.toml
   proxer/main.py         FastAPI app, all /api routes, serves the built UI from proxer/static/
   proxer/models.py       Pydantic models for every workspace file (VM, Host, Image, Baseline, JobDef, Integration,
-                         Certificate, Subnet, App, Settings)
+                         Certificate, Subnet, App, EnergyConfig, Settings)
                          and the strict option models per action (check_options)
   proxer/yamlcache.py    YAML reading for the workspace: a text that was read before is not parsed again (no secrets)
   proxer/store.py        Workspace git repo: read/write YAML, commit, migrations of old workspaces
@@ -83,6 +83,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          and Proxmox, arranged by dashboard.yaml, which holds only what differs
   proxer/widgets.py      What the widgets on it say about Proxer, from results that are there; `OPEN` = what of it the lasting link shows.
                          A new widget = a method `_w_<kind>`, models.WIDGET_KINDS, WIDGETS in serviceDashboard.ts and WIDGET in board.ts
+  proxer/energy.py       What the devices behind smart plugs use and cost (energy.yaml, GET /api/energy): sums and history from the hours
+                         Home Assistant keeps, in memory only; what is not known stays null, never a guess. energy_api.py: its routes
   proxer/logos.py        The logos of its tiles: fetched by a thread, kept in .proxer/logos/; none is part of the repository
   proxer/kiosk.py        The lasting link to that dashboard (GET /api/kiosk, no login, one key; GET, POST, DELETE /api/dashboard/link):
                          `shared` names every field it shows
@@ -106,8 +108,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          /run), and the daily look for a release. The page of the old version reads the answer of the new one: keep its names
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
                          (__init__.py, dns.py), ProxyProvider (proxy.py), NasProvider (nas.py), the shared HTTP client
-                         (http.py), the backup server (pbs.py), one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm,
-                         truenas, deployz = its apps, read only (contract in apps.py), web = any address or port, only watched); certificates set their TXT records through txt_provider()
+                         (http.py) and WebSocket (ws.py), EnergyProvider (energy.py), the backup server (pbs.py), one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm,
+                         truenas, homeassistant = only read, deployz = its apps, read only (contract in apps.py), web = any address or port, only watched); certificates set their TXT records through txt_provider()
   proxer/hub.py          Hub client (docs/hub.md): indexes and their cache, archive rules, hub.lock.yaml, states,
                          install / update / remove, images, sets, upload; hub_api.py: the /api/hub routes
   proxer/hub_snapshot/   Copy of the official hub inside the package (index.json + archives); `make hub-snapshot`
@@ -201,7 +203,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          hub012/ = the modules and images Proxer 0.12 carried, as fixtures: hub012.py installs
                          from it, conftest.py fills every workspace a test creates (`@pytest.mark.empty_workspace`: not);
                          fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager,
-                         fakepbs.py = Proxmox Backup Server, faketruenas.py = TrueNAS (a real WebSocket server), fakedeployz.py = deployz, fakenfs.py = an NFSv3 server;
+                         fakepbs.py = Proxmox Backup Server, faketruenas.py = TrueNAS (a real WebSocket server), fakedeployz.py = deployz, fakehass.py = Home Assistant, fakenfs.py = an NFSv3 server;
                          fakehub.py = a hub published from tests/hub/,
                          fakesmtp.py = a mail server; workspace012/ = a workspace as 0.12 left it (migration test)
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/
@@ -234,7 +236,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
-  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, Documentation, VmList (`#/machines`: VMs, containers and hosts), LabMap + WhatRuns (`#/map`, `#/map/list`), VmEditor, HostEditor (+ Host*), Rollout + Drift + Deletions, Checks + Schedules,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, Documentation, VmList (`#/machines`: VMs, containers and hosts), LabMap + WhatRuns (`#/map`, `#/map/list`), Energy + EnergyDevices (`#/energy`, helpers in src/energy.ts), VmEditor, HostEditor (+ Host*), Rollout + Drift + Deletions, Checks + Schedules,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= External services) + PickService + IntegrationEditor, Variables, CodeBrowser,
                          HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login

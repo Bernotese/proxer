@@ -59,6 +59,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/summary/send": ("settings", "Sent the daily summary"),
     "POST /api/messages": ("settings", "Sent a message to the notification channels"),
     "PUT /api/baseline": ("settings", "Saved the baseline"),
+    "PUT /api/energy/config": ("settings", "Saved the energy settings"),
     "PUT /api/dashboard": ("settings", "Saved the dashboard"),
     "POST /api/dashboard/link": ("account", "Made the lasting link to the dashboard"),
     "DELETE /api/dashboard/link": ("account", "Switched off the lasting link to the dashboard"),

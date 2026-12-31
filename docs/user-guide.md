@@ -31,6 +31,7 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 19. [Physical hosts](#19-physical-hosts)
 20. [External services: TrueNAS](#20-external-services-truenas)
 21. [Backups of the machines](#21-backups-of-the-machines)
+22. [Energy: what your servers use and cost](#22-energy-what-your-servers-use-and-cost)
 
 ---
 
@@ -85,7 +86,7 @@ The UI, the API and this guide use these words in one meaning each.
 | **Adopt** | Resolve infrastructure drift the other way: write Proxmox's value into the spec (a commit). |
 | **Fix** | Resolve guest drift: a configure run on that machine. |
 | **App** | A finished application on a machine, made of modules, `apps/<id>.yaml`. What it is made from comes from the hub or is your own, `sets/<id>/<version>/` ([app-sets.md](app-sets.md)). |
-| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server), `integrations/<id>.yaml`. Listed under External services; its records or proxy hosts are under Network, NAS shares and backups under Storage and backups. |
+| **Connection** | One external application Proxer manages over its API (a DNS server, Nginx Proxy Manager, TrueNAS, Proxmox Backup Server) or reads from (Home Assistant), `integrations/<id>.yaml`. Listed under External services; its records or proxy hosts are under Network, NAS shares and backups under Storage and backups. |
 | **Take over** | Make a DNS record, a proxy host or a dataset or share on a NAS that exists already, and that Proxer did not create, one of Proxer's, so an apply may change it. |
 | **Proxy host** | One entry of Nginx Proxy Manager: a set of domain names forwarded to a target. Proxer identifies it by its domain names. |
 
@@ -412,6 +413,7 @@ renewed is on the page [Checks](#checks).
 | Updates, Certificates, Backups | Pending updates; days until the next certificate expires; the last backup |
 | Service checks, Checks | How many services answer, with the last 24 hours; every check that repeats |
 | Machines, Proxmox load, Disk space | What runs; CPU, memory and storage; the fullest disks |
+| Energy | The watts your [smart plugs](#22-energy-what-your-servers-use-and-cost) measure now, and the cost of this month (kWh without a price) |
 | Clock, Note | The time; a text of your own |
 
 The larger a widget is, the more it shows.
@@ -482,6 +484,7 @@ you rely on them. When something you use lacks a part that is set up on another 
 | [Backups of Proxer itself](#13-backups-and-restore) | Nothing. Optional: a passphrase, a copy on another machine, a notification channel | Works, with less: see the optional parts. |
 | [Folders and shares on the NAS](#20-external-services-truenas) | A connection to TrueNAS 25.10 or newer. Optional: the module `nfs` to mount shares | Proxer creates no folders or shares. Machines can still mount shares you made yourself. |
 | [Warning before a disk is full](#space-check-warn-before-a-disk-is-full) | A job on a schedule (**Switch on** on the page [Checks](#10-checks-and-schedules)). Optional: a notification channel | Nobody is warned when a disk runs full. |
+| [Energy and costs](#22-energy-what-your-servers-use-and-cost) | A connection to Home Assistant, a device with its plug. Optional: the price of a kWh | Nothing is measured. |
 | [Notifications](#notifications) | A channel. Optional: the public URL, for links in the messages | Failures are only visible in Proxer. |
 | [Daily summary](#daily-summary) | A channel with the event Daily summary. Optional: the update check and the space check on a schedule | No summary is sent. |
 | [Drift checks](#8-drift-adopt-revert-fix) | A check on a schedule (on by default). Optional: a notification channel | Changes made by hand are found only when you start a check yourself. |
@@ -3255,7 +3258,7 @@ Scripts read it with `GET /api/checks`. Everything is stored where it always was
 
 ### External services: do they answer?
 
-Proxer looks at every connection that is switched on (DNS server, proxy, NAS, backup server) by itself, also when no run
+Proxer looks at every connection that is switched on (DNS server, proxy, NAS, backup server, Home Assistant) by itself, also when no run
 uses it. It only reads.
 
 - **Every 5 minutes: does it answer?** Proxer logs in and reads something small. deployz is asked every minute. The state and the time of this look are on
@@ -3323,6 +3326,8 @@ integrations/<id>.yaml  connections
 certificates/<id>.yaml  certificate definitions
 subnets/<id>.yaml  subnets
 baseline.yaml      modules every machine gets before its own
+dashboard.yaml     what is arranged on the dashboard
+energy.yaml        the price of a kWh, and which smart plug measures what
 jobs/<id>.yaml     job definitions (pipelines with their schedules and triggers)
 AGENTS.md          guide for people and AI agents (rewritten on every start)
 .proxer/           runtime data, not in git: runs, drift, updates, vulnerabilities, addresses,
@@ -3545,6 +3550,7 @@ route of the API that is not on the short list below.
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_checks`, `get_summary`, `send_message`, `list_schedules`, `cron_preview` |
 | Updates and services | `get_updates`, `get_vm_updates`, `preview_image_update`, `save_image_update`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `add_dns_record`, `add_dns_machines`, `move_dns_to_job`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `add_proxy_host`, `move_proxy_to_job`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
+| Energy | `get_energy`, `get_energy_history`, `get_energy_config`, `save_energy_config`, `list_energy_sensors` |
 | Backups of Proxer itself | `get_own_backup`, `run_own_backup`, `set_own_backup_target` |
 | Backups | `list_backups`, `get_backup_server`, `get_backup_setup`, `create_backup_setup`, `sync_backup_jobs` |
 | Restore tests | `list_restore_tests`, `get_restore_test`, `look_at_restore_copy`, `add_restore_note`, `finish_restore_test` |
@@ -4268,7 +4274,7 @@ the addresses `#/integrations` and `#/integrations/<id>` are the same as before.
 |---|---|
 | Service | Its name, whether it answers ([how Proxer asks](#external-services-do-they-answer)), the reason when it does not, and the alerts of a NAS |
 | Address | The product, and where Proxer reaches it |
-| What depends on it | How many DNS records, proxy hosts or folders Proxer wants there and for how many machines (the link opens the page where you work with them), the apps, certificates and jobs that use it, and whether Proxer's own backups are copied there |
+| What depends on it | How many DNS records, proxy hosts or folders Proxer wants there and for how many machines, or how many plugs it reads (the link opens the page where you work with them), the apps, certificates and jobs that use it, and whether Proxer's own backups are copied there |
 | As wanted | The result of the last comparison |
 | Asked | When Proxer looked last |
 
@@ -5232,3 +5238,93 @@ curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "vm-backup", "target": "web01
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "vm-restore", "target": "web01", "options": {"backup": "pbs:backup/vm/101/2026-12-20T01:00:00Z", "allow_overwrite": true}}'
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "pbs-apply", "target": "pbs"}'
 ```
+
+---
+
+## 22. Energy: what your servers use and cost
+
+**Overview > Energy** (`#/energy`) shows the power your servers, your NAS and other devices take now, the energy they used
+today, this month and this year, and what that costs. The values come from smart plugs in **Home Assistant**.
+
+Proxer only reads. It never switches a plug, calls no service of Home Assistant and writes nothing there.
+
+### What you need
+
+- Home Assistant, reachable from Proxer's container. Proxer was tried with version 2026.12.
+- A plug that measures, with **one** device behind it. What else hangs on the plug is counted as well. A device with two
+  power supplies on two plugs gets two entries.
+- For the plug, a sensor for the power (W or kW), a counter for the energy (Wh, kWh or MWh), or best both.
+
+### Connect Home Assistant
+
+1. In Home Assistant, add a user for Proxer under *Settings > People > Users*. It needs no administrator rights: such
+   a user can read the states and the history of the sensors.
+2. Log in as this user, open its profile, and create a **long-lived access token** under *Security*. It is shown once and is
+   valid for ten years.
+3. In Proxer, keep it as an entry of the [secret store](#secrets-the-secret-store), for example `homeassistant/token`.
+4. **External services > Connect a service > Home Assistant**: enter the address (`https://home.lab.example` or
+   `http://192.168.1.30:8123`) and the name of the secret. **Test connection** says what is wrong when it does not work.
+5. Proxer then opens the page where you assign the plugs.
+
+**The token can do more than Proxer does.** Home Assistant has no tokens that only read: whoever has this one can also switch
+the devices this user can reach. So keep it in the secret store only, use `https://` where you can, and protect the plugs of
+your servers. Many plugs can be locked against switching, in Home Assistant or in the app of their maker, and at their button.
+
+A token that is refused is tried again after 15 minutes only, because Home Assistant can block an address that keeps failing
+(`ip_ban_enabled`).
+
+### Assign the plugs, and set the price
+
+**Energy > Plugs and price** (`#/energy/devices`):
+
+- **Price per kWh** and the currency. There is one price, and it is used for the past as well. Without one the page shows
+  kWh only.
+- **Add a plug**: choose what is behind it (a node of Proxmox, a physical host, an external service such as the NAS, or something else
+  with a name of your own), then its sensors. When you choose the power sensor and Home Assistant has exactly one matching energy
+  counter, Proxer fills it in. Check it. A sensor belongs to one plug, so nothing is counted twice.
+
+Everything is saved in `energy.yaml` in the workspace. An account limited to some machines does not see the page.
+
+### Read the page
+
+| Part | What it says |
+|---|---|
+| Now | The power of the last reading, asked every 10 seconds while the page is open |
+| Today, this month, this year | Since midnight, the first of the month and January 1, in the time zone of Home Assistant. The hour that is going on is not in it yet |
+| The chart | The last 48 hours, 31 days or 12 months, for all devices or one. A lighter bar is a day or month that is not over. A dash means that nothing was measured. **As a table** has the same as numbers |
+| By device | The same per device, the one that used the most first |
+
+Proxer never fills a gap with a guess:
+
+- **not known, not measured:** there is no value. The reason stands below the name. It is not a zero, and it is in no sum: *4 of 5
+  devices* says how many a sum has.
+- **kWh calculated from the power:** the plug has no energy counter (or Home Assistant keeps no statistics of it), so Proxer takes the mean
+  power of every hour that Home Assistant kept. This is close, but not a meter reading.
+- **3 hours missing:** for these hours Home Assistant has no value, for example because the plug was offline. The real sum can
+  be higher; a counter often adds what it missed to the next hour. An hour in which the counter jumped (it fell, or rose by more than 25 kWh, which no plug delivers) counts as missing
+  as well. This happens when a plug is replaced or reset.
+- **since …:** the plug was added after the period began.
+
+The sum is what is behind your plugs, not the use of your whole home. The cost is energy times price: basic fees and prices that change
+over the day are not in it.
+
+When Home Assistant does not answer, the page says so. The watts are gone then, and the sums stay as they were read last.
+
+### Where the history is
+
+In Home Assistant. It keeps one value per hour for good (*long-term statistics*) for sensors with a `state_class`; the sensors
+of a plug normally have one. Proxer stores none of it and holds what it read in memory for ten minutes. When a sensor has no history, the
+form says so.
+
+### API
+
+```bash
+curl -s -H "$H" $P/api/energy                             # watts now, kWh and cost per device and in total
+curl -s -H "$H" "$P/api/energy/history?period=month"      # kWh per device: hour (48), day (31) or month (12)
+curl -s -H "$H" $P/api/integrations/homeassistant/energy/sensors   # the sensors to choose from
+curl -s -H "$H" -X PUT $P/api/energy/config -d '{"price": 0.32, "currency": "EUR", "meters": [
+  {"id": "pve", "connection": "homeassistant", "power": "sensor.server_plug_power", "energy": "sensor.server_plug_energy",
+   "measures": {"kind": "node", "id": "pve"}}]}'
+```
+
+`null` means *not known*. For agents there is the tool `get_energy`.
