@@ -152,12 +152,13 @@ class ProxmoxClient:
         rows = self.get("/cluster/resources", type="vm") or []
         return [r for r in rows if r.get("type") in ("qemu", "lxc") and not r.get("template")]
 
-    def cluster(self) -> tuple[list[dict], dict[str, str]]:
-        """(the same rows, {node: online, offline or unknown}), in one call too."""
+    def cluster(self) -> tuple[list[dict], dict[str, str], list[dict]]:
+        """(the same rows, {node: online, offline or unknown}, the rows of the nodes and storages), in one call too."""
         rows = self.get("/cluster/resources") or []
         return ([r for r in rows if r.get("type") in ("qemu", "lxc") and not r.get("template")],
                 {str(r["node"]): str(r.get("status") or "unknown") for r in rows
-                 if r.get("type") == "node" and r.get("node")})
+                 if r.get("type") == "node" and r.get("node")},
+                [r for r in rows if r.get("type") in ("node", "storage")])
 
     def guest_ipv4(self, node: str, vmid: int, primary_mac: str | None = None, api: str = "qemu") -> list[str]:
         """IPv4 addresses of a guest: reported by the QEMU guest agent of a VM (empty if it is not
@@ -262,6 +263,7 @@ class ClusterView:
     guests: list[dict] = field(default_factory=list)
     nodes: dict[str, str] = field(default_factory=dict)
     last: list[dict] = field(default_factory=list)
+    usage: list[dict] = field(default_factory=list)  # how full the nodes and the storages are
 
 
 def _to_status(row: dict, ips: list[str]) -> VMStatus:
@@ -463,10 +465,10 @@ class StatusService:
         try:
             c = self.client(settings)
             try:
-                guests, nodes = c.cluster()
+                guests, nodes, usage = c.cluster()
             finally:
                 c.close()
-            view = ClusterView(True, guests=guests, nodes=nodes, last=guests)
+            view = ClusterView(True, guests=guests, nodes=nodes, last=guests, usage=usage)
         except ProxmoxError as e:
             view = ClusterView(False, str(e), last=last)
         with self._lock:

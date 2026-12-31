@@ -14,6 +14,8 @@
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^6.0.0",
+    "@fontsource-variable/nunito": "^6.0.2",
+    "@fontsource/barlow-condensed": "^6.0.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

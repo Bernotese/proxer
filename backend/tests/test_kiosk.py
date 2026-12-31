@@ -40,7 +40,8 @@ def test_the_link_shows_the_dashboard_without_a_login(lab):  # noqa: F811
         for headers in ({"X-Proxer-Kiosk": key}, {"Authorization": f"Bearer {key}"}):
             for path in ("/api/dashboard", LINK, "/api/map", "/api/settings", "/api/vms"):
                 assert wall.get(path, headers=headers).status_code == 401
-    assert set(got) == {"title", "groups", "tiles", "checked", "instance"} and got["title"] == "Home"
+    assert set(got) == {"title", "theme", "accent", "groups", "tiles", "layout", "widgets", "data", "checked",
+                        "instance"} and got["title"] == "Home"
     assert "Private" not in got["groups"] and "service:pbs" not in r.text
     assert {"proxmox", "service:nas", "link:router"} <= {t["id"] for t in got["tiles"]}
     for t in got["tiles"]:

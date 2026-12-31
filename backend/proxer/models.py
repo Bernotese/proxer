@@ -948,6 +948,19 @@ class Baseline(BaseModel):
 
 TILE_SOURCES = ("app", "service", "host", "proxmox", "link")
 TILE_COLORS = ("blue", "teal", "amber", "purple", "green", "red", "gray", "pink", "coral")
+# How the whole dashboard looks (frontend/src/dashboard.css has one part per theme).
+DASHBOARD_THEMES = ("proxer", "aurora", "blocks", "rack", "blueprint", "terminal", "eink")
+# What stands on the dashboard next to the tiles. All but the first two show something of Proxer (widgets.py).
+WIDGET_KINDS = ("clock", "note", "attention", "runs", "drift", "changes", "updates", "backups", "certificates",
+                "services", "machines", "nodes", "space", "checks")
+BOARD_COLUMNS = 12  # of the dashboard on a wide screen; a narrower one arranges the same things anew
+LOGO_RE = re.compile(r"^logo:[a-z0-9][a-z0-9.-]{0,70}\Z")
+
+
+def _tile_color(v: str) -> str:
+    if v and v not in TILE_COLORS:
+        raise ValueError(f"one of {', '.join(TILE_COLORS)}, or empty")
+    return v
 
 
 class DashboardTile(BaseModel):
@@ -959,10 +972,11 @@ class DashboardTile(BaseModel):
     name: str = Field("", max_length=80)
     url: str = Field("", max_length=2000)
     description: str = Field("", max_length=200)
-    icon: str = Field("", max_length=40)  # one of the UI's icon names; empty = by what it is
+    icon: str = Field("", max_length=80)  # an icon of the UI or logo:<name>; empty = the logo found by itself
     color: str = ""  # one of TILE_COLORS; empty = by what it is
     group: str = Field("", max_length=60)
     hidden: bool = False
+    signed_in_only: bool = False  # not behind the lasting link
 
     @field_validator("name", "url", "description", "icon", "group")
     @classmethod
@@ -980,12 +994,17 @@ class DashboardTile(BaseModel):
             raise ValueError("link:<id>, the id with lowercase letters, digits, dots and dashes")
         return v
 
+    @field_validator("icon")
+    @classmethod
+    def _icon(cls, v: str) -> str:
+        if v.startswith("logo:") and not LOGO_RE.match(v):
+            raise ValueError("logo:<name>, the name as GET /api/dashboard/logos lists it")
+        return v
+
     @field_validator("color")
     @classmethod
     def _color(cls, v: str) -> str:
-        if v and v not in TILE_COLORS:
-            raise ValueError(f"one of {', '.join(TILE_COLORS)}, or empty")
-        return v
+        return _tile_color(v)
 
     @field_validator("url")
     @classmethod
@@ -1013,11 +1032,65 @@ class DashboardTile(BaseModel):
         return self
 
 
+class DashboardWidget(BaseModel):
+    """Something on the dashboard that is no service: the time, a note, or how Proxer itself is. ``title``: empty = what
+    the widget is called by itself. ``text``: only of a note."""
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(max_length=80)  # widget:<id>
+    kind: str
+    title: str = Field("", max_length=80)
+    text: str = Field("", max_length=2000)
+    signed_in_only: bool = False  # not behind the lasting link
+
+    @field_validator("id")
+    @classmethod
+    def _id(cls, v: str) -> str:
+        kind, _, ident = v.partition(":")
+        if kind != "widget" or not ID_RE.match(ident):
+            raise ValueError("widget:<id>, the id with lowercase letters, digits, dots and dashes")
+        return v
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in WIDGET_KINDS:
+            raise ValueError(f"one of {', '.join(WIDGET_KINDS)}")
+        return v
+
+    @field_validator("title", "text")
+    @classmethod
+    def _text(cls, v: str) -> str:
+        return v.strip()
+
+
+class DashboardPlace(BaseModel):
+    """Where something stands on the board: ``x`` and ``y`` count from 0 at the top left, in columns and rows."""
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(max_length=300)  # of a tile or a widget, or group:<name> for the heading of a group
+    x: int = Field(ge=0, lt=BOARD_COLUMNS)
+    y: int = Field(ge=0, le=2000)
+    w: int = Field(ge=1, le=BOARD_COLUMNS)
+    h: int = Field(ge=1, le=24)
+
+    @model_validator(mode="after")
+    def _inside(self) -> DashboardPlace:
+        if self.x + self.w > BOARD_COLUMNS:
+            raise ValueError(f"{self.id}: x + w is more than {BOARD_COLUMNS} columns")
+        return self
+
+
 class Dashboard(BaseModel):
-    """The dashboard of the services (dashboard.yaml): its title, the order of the groups and of the tiles, and what is
-    different from what Proxer shows by itself. A tile that is not listed stands after the listed ones of its group."""
+    """The dashboard of the services (dashboard.yaml): its title, its look, the order of the groups and of the tiles,
+    and what is different from what Proxer shows by itself. A tile that is not listed stands after the listed ones of
+    its group. ``layout``: where everything stands; empty = one group after the other. What it does not name finds a
+    place of its own."""
     model_config = ConfigDict(extra="forbid")
     title: str = Field("", max_length=80)
+    theme: str = "proxer"
+    accent: str = ""  # one of TILE_COLORS; empty = the colour of the theme
+    logos: bool = True  # find the logos of the services on the internet and on their own pages
+    widgets: list[DashboardWidget] = Field(default_factory=list, max_length=60)
+    layout: list[DashboardPlace] = Field(default_factory=list, max_length=700)
     groups: list[str] = Field(default_factory=list, max_length=100)
     tiles: list[DashboardTile] = Field(default_factory=list, max_length=500)
 
@@ -1029,9 +1102,21 @@ class Dashboard(BaseModel):
             raise ValueError("each group once, with a name of up to 60 characters")
         return v
 
-    @field_validator("tiles")
+    @field_validator("theme")
     @classmethod
-    def _tiles(cls, v: list[DashboardTile]) -> list[DashboardTile]:
+    def _theme(cls, v: str) -> str:
+        if v not in DASHBOARD_THEMES:
+            raise ValueError(f"one of {', '.join(DASHBOARD_THEMES)}")
+        return v
+
+    @field_validator("accent")
+    @classmethod
+    def _accent(cls, v: str) -> str:
+        return _tile_color(v)
+
+    @field_validator("tiles", "widgets", "layout")
+    @classmethod
+    def _once(cls, v: list[Any]) -> list[Any]:
         ids = [t.id for t in v]
         if twice := sorted({i for i in ids if ids.count(i) > 1}):
             raise ValueError(f"{twice[0]} is there twice")

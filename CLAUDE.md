@@ -77,6 +77,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          order; `States` = how each part is, from results that are there already. The two do not mix
   proxer/dashboard.py    The dashboard of the services (GET, PUT /api/dashboard): tiles made from the parts of the map, the proxy hosts
                          and Proxmox, arranged by dashboard.yaml, which holds only what differs
+  proxer/widgets.py      What the widgets on it say about Proxer, from results that are there; `OPEN` = what of it the lasting link shows.
+                         A new widget = a method `_w_<kind>`, models.WIDGET_KINDS, WIDGETS in serviceDashboard.ts and WIDGET in board.ts
+  proxer/logos.py        The logos of its tiles: fetched by a thread, kept in .proxer/logos/; none is part of the repository
   proxer/kiosk.py        The lasting link to that dashboard (GET /api/kiosk, no login, one key; GET, POST, DELETE /api/dashboard/link):
                          `shared` names every field it shows
   proxer/documentation.py  The homelab as notes for Obsidian (path -> text), from the workspace alone; each field on a page is
@@ -217,7 +220,9 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/pages/runSteps.ts  The steps and the line per machine of a run, from its events; components/RunResult.tsx, RunSteps.tsx
   src/runs.ts            useActiveRuns(): the runs in the side bar, from every answer of the list of runs whoever asked
   src/labmap.ts          The page Map without its looks: what stands where, needs and needed by, what to look at first, the lines
-  src/serviceDashboard.ts  The dashboard of the services without its looks: order, groups, what a change writes; pages/ServiceDashboard.tsx
+  src/board.ts           Where things stand on that dashboard: 12 columns, moving, resizing, making room, narrow screens. Pure functions
+  src/dashboard.css      Its looks, one block per theme; components/Board.tsx draws tiles and widgets, pages/DashboardEditor.tsx arranges them
+  src/serviceDashboard.ts  The dashboard of the services without its looks: groups, themes, widgets, what a change writes; pages/ServiceDashboard.tsx
                          (`#/dashboard`, `#/dashboard/kiosk` without the shell, `#/kiosk/<key>` = the lasting link, without a login). pages/Dashboard.tsx is the overview
   src/proxerUpdate.ts    The newer release of Proxer for the line in the side bar (admins)
   src/reconnect.ts       For what restarts Proxer while its page is open: keep asking, notice the new process

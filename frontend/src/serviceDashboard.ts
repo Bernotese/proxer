@@ -1,5 +1,6 @@
 /** The dashboard of the services without its looks: what is shown, in which order, and what a change writes to dashboard.yaml. */
-import type { DashboardConfig, DashboardReport, DashboardTile, MapState, SharedDashboard } from './types'
+import { add, headingOf, heading, isHeading, places, reading, TILE, WIDGET } from './board'
+import type { DashboardConfig, DashboardReport, DashboardTheme, DashboardTile, DashboardWidget, MapState, Place, SharedDashboard, WidgetKind } from './types'
 
 export const KIOSK = '#/dashboard/kiosk'
 
@@ -10,92 +11,104 @@ export const sharedUrl = (key: string) => `${window.location.origin}${window.loc
 export const sharedKey = (hash: string) => (hash.startsWith(SHARED) ? /^[\w-]+$/.exec(hash.slice(SHARED.length))?.[0] ?? '' : null)
 /** What the link shows, in the form the kiosk draws. */
 export const reportOf = (s: SharedDashboard): DashboardReport => ({
-  checked: s.checked, title: s.title, groups: s.groups, error: null, config: null,
-  tiles: s.tiles.map((t) => ({ ...t, hidden: false, own_hidden: false, own: { name: t.name, url: t.url, description: '', icon: '', color: '', group: t.group } })),
+  ...s, logos: true, error: null, config: null, widgets: s.widgets.map((w) => ({ ...w, signed_in_only: false })),
+  tiles: s.tiles.map((t) => ({ ...t, hidden: false, own_hidden: false, signed_in_only: false, own: { name: t.name, url: t.url, description: '', icon: '', color: '', group: t.group } })),
 })
 
-/** What somebody edits: every tile there is, the hidden ones too. */
-export type Draft = { title: string; groups: string[]; tiles: DashboardTile[] }
-export const draftOf = (r: DashboardReport): Draft => ({ title: r.title, groups: r.groups, tiles: r.tiles })
+/** What somebody edits: every tile there is, the hidden ones too. An empty `layout`: arranged by itself. */
+export type Draft = { title: string; theme: DashboardTheme; accent: string; logos: boolean; groups: string[]; tiles: DashboardTile[]; widgets: DashboardWidget[]; layout: Place[] }
+export const draftOf = (r: DashboardReport): Draft => ({ title: r.title, theme: r.theme, accent: r.accent, logos: r.logos, groups: r.groups, tiles: r.tiles, widgets: r.widgets, layout: r.layout })
 
 const FIELDS = ['name', 'url', 'description', 'icon', 'color', 'group'] as const
 
 /** dashboard.yaml for a draft: per tile only what differs from what Proxer says. Entries whose app or service is not there now stay. */
 export function configOf(d: Draft, before: DashboardConfig | null): DashboardConfig {
   const there = new Set(d.tiles.map((t) => t.id))
-  const used = new Set(d.tiles.map((t) => t.group))
+  const used = new Set([...d.tiles.map((t) => t.group), ...d.layout.filter((p) => isHeading(p.id)).map((p) => p.id.slice(headingOf('').length))])
   return {
-    title: d.title.trim(),
+    title: d.title.trim(), theme: d.theme, accent: d.accent, logos: d.logos,
     groups: d.groups.filter((g) => used.has(g)),
+    widgets: d.widgets,
+    // the place of an app that is away for now is kept as well
+    layout: d.layout.length ? [...d.layout, ...(before?.layout ?? []).filter((p) => !isHeading(p.id) && !p.id.startsWith('widget:') && !there.has(p.id))] : [],
     tiles: [
       ...d.tiles.map((t) => ({
-        id: t.id, hidden: t.hidden,
+        id: t.id, hidden: t.hidden, signed_in_only: t.signed_in_only,
         ...Object.fromEntries(FIELDS.filter((f) => t[f] && (t.kind === 'link' || t[f] !== t.own[f])).map((f) => [f, t[f]])),
       // hidden only because it has no page yet: not written, so that it shows up once it has one
-      })).filter((e, i) => !(e.hidden && d.tiles[i].own_hidden && Object.keys(e).length === 2)),
+      })).filter((e, i) => !(e.hidden && d.tiles[i].own_hidden && !e.signed_in_only && Object.keys(e).length === 3)),
       ...(before?.tiles ?? []).filter((t) => !there.has(t.id)),
     ],
   }
 }
 
-/** The groups that have something to show, with their tiles. `all`: also the hidden ones, for the editor. */
-export function sections({ groups, tiles }: Pick<Draft, 'groups' | 'tiles'>, q = '', all = false) {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-  const fits = (t: DashboardTile) => {
+/** The tiles that are shown and have all words of `q`, in the order they stand on the board. */
+export function find(d: Draft, q: string): DashboardTile[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean), by = new Map(d.tiles.map((t) => [t.id, t]))
+  return reading(places(d)).flatMap((p) => by.get(p.id) ?? []).filter((t) => {
     const text = `${t.name} ${t.description} ${t.group} ${t.url}`.toLowerCase()
     return words.every((w) => text.includes(w))
-  }
-  return groups.map((name) => ({ name, tiles: tiles.filter((t) => t.group === name && (all || !t.hidden) && fits(t)) })).filter((s) => s.tiles.length > 0)
+  })
 }
 
-/** Puts a tile in front of another one, in its group; without one at the end of `group`. */
-export function place(d: Draft, id: string, group: string, before?: string): Draft {
-  const tile = d.tiles.find((t) => t.id === id)
-  if (!tile || id === before) return d
-  const rest = d.tiles.filter((t) => t.id !== id)
-  const at = before ? rest.findIndex((t) => t.id === before) : -1
-  const moved = { ...tile, group }
-  return { ...d, groups: d.groups.includes(group) ? d.groups : [...d.groups, group], tiles: at < 0 ? [...rest, moved] : [...rest.slice(0, at), moved, ...rest.slice(at)] }
+/** Other places. A tile belongs to the group whose heading it stands under. */
+export function laid(d: Draft, layout: Place[]): Draft {
+  const at = new Map(layout.map((p) => [p.id, p]))
+  return { ...d, layout, tiles: d.tiles.map((t) => {
+    const p = at.get(t.id), h = p && heading(layout, p), group = h ? h.id.slice(headingOf('').length) : t.group
+    return group === t.group ? t : { ...t, group }
+  }) }
 }
-
-/** One place earlier (-1) or later (1) in its group; the same draft at its end. */
-export function step(d: Draft, id: string, by: -1 | 1): Draft {
-  const tile = d.tiles.find((t) => t.id === id)
-  if (!tile) return d
-  const row = d.tiles.filter((t) => t.group === tile.group), at = row.indexOf(tile)
-  if (at + by < 0 || at + by >= row.length) return d
-  return place(d, id, tile.group, by < 0 ? row[at - 1].id : row[at + 2]?.id)
-}
-
-/** A group one place up or down, counted among the ones that have tiles. */
-export function stepGroup(d: Draft, name: string, by: -1 | 1): Draft {
-  const used = d.groups.filter((g) => d.tiles.some((t) => t.group === g)), at = used.indexOf(name)
-  if (at < 0 || at + by < 0 || at + by >= used.length) return d
-  used.splice(at, 1); used.splice(at + by, 0, name)
-  return { ...d, groups: used }
-}
-
 /** Another name for a group; the name of another group puts them together. */
 export function renameGroup(d: Draft, from: string, to: string): Draft {
   const name = to.trim()
   if (!name || name === from) return d
-  return { ...d, groups: [...new Set(d.groups.map((g) => (g === from ? name : g)))], tiles: d.tiles.map((t) => (t.group === from ? { ...t, group: name } : t)) }
+  const there = d.layout.some((p) => p.id === headingOf(name))
+  return {
+    ...d, groups: [...new Set(d.groups.map((g) => (g === from ? name : g)))], tiles: d.tiles.map((t) => (t.group === from ? { ...t, group: name } : t)),
+    layout: d.layout.flatMap((p) => (p.id !== headingOf(from) ? [p] : there ? [] : [{ ...p, id: headingOf(name) }])),
+  }
 }
 
-/** A tile that was changed in the dialog, or a new one. */
+/** A tile that was changed in the dialog, a new one, or one that is shown or hidden. */
 export function put(d: Draft, tile: DashboardTile): Draft {
   const old = d.tiles.find((t) => t.id === tile.id)
   const groups = d.groups.includes(tile.group) ? d.groups : [...d.groups, tile.group]
-  return { ...d, groups, tiles: old ? d.tiles.map((t) => (t === old ? tile : t)) : [...d.tiles, tile] }
+  const stays = !tile.hidden && old && !old.hidden && old.group === tile.group
+  const rest = stays ? d.layout : d.layout.filter((p) => p.id !== tile.id)
+  return {
+    ...d, groups, tiles: old ? d.tiles.map((t) => (t === old ? tile : t)) : [...d.tiles, tile],
+    layout: stays || tile.hidden || !d.layout.length ? rest : add(rest, tile.id, TILE, tile.group),
+  }
 }
 
+/** A new widget: below everything, or on top as long as nothing has a place of its own. Returns the draft and its id. */
+export function addWidget(d: Draft, kind: WidgetKind): [Draft, string] {
+  const id = freeId('widget:', kind, d.widgets.map((w) => w.id))
+  return [{ ...d, widgets: [...d.widgets, { id, kind, title: '', text: '', signed_in_only: false }], layout: d.layout.length ? add(d.layout, id, WIDGET[kind]) : [] }, id]
+}
+/** A new heading, below everything. */
+export function addHeading(d: Draft): [Draft, string] {
+  let name = 'New group'
+  for (let n = 2; d.groups.includes(name); n++) name = `New group ${n}`
+  return [{ ...d, groups: [...d.groups, name], layout: add(places(d), headingOf(name), { w: 12, h: 1 }) }, headingOf(name)]
+}
+/** Takes something off the board: a tile is hidden, a link, a widget or a heading is gone. */
+export function takeOff(d: Draft, id: string): Draft {
+  const t = d.tiles.find((x) => x.id === id), layout = (isHeading(id) ? places(d) : d.layout).filter((p) => p.id !== id)
+  return { ...d, layout, widgets: d.widgets.filter((w) => w.id !== id), tiles: t?.kind === 'link' ? d.tiles.filter((x) => x !== t) : t ? d.tiles.map((x) => (x === t ? { ...t, hidden: true } : x)) : d.tiles }
+}
+
+function freeId(prefix: string, base: string, there: string[]): string {
+  for (let n = 1; ; n++) {
+    const id = `${prefix}${n > 1 ? `${base}-${n}` : base}`
+    if (!there.includes(id)) return id
+  }
+}
 /** An id for a link of one's own, from its name; never one that is there. */
 export function linkId(name: string, there: string[]): string {
   const base = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, '') || 'link'
-  for (let n = 1; ; n++) {
-    const id = `link:${n > 1 ? `${base}-${n}` : base}`
-    if (!there.includes(id)) return id
-  }
+  return freeId('link:', base, there)
 }
 
 /** Why an address cannot be a link; null when it can. The backend checks it again. */
@@ -110,6 +123,30 @@ export function urlProblem(url: string): string | null {
 
 /** The address as people read it. */
 export const shortUrl = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '')
+
+/** The themes: what they are called, and the ground they stand on when it is always the same (else the mode of the page). */
+export const THEMES: { id: DashboardTheme; name: string; ground?: 'light' | 'dark'; accent?: false }[] = [
+  { id: 'proxer', name: 'Proxer' }, { id: 'aurora', name: 'Aurora' }, { id: 'blocks', name: 'Blocks' }, { id: 'rack', name: 'Rack', ground: 'dark' },
+  { id: 'blueprint', name: 'Blueprint', ground: 'dark' }, { id: 'terminal', name: 'Terminal', ground: 'dark' }, { id: 'eink', name: 'E-ink', ground: 'light', accent: false },
+]
+
+/** The widgets to pick from: what they are called, and what they show. */
+export const WIDGETS: Record<WidgetKind, { name: string; icon: string; hue: string; text: string }> = {
+  attention: { name: 'Needs attention', icon: 'alert', hue: 'amber', text: 'Everything Proxer would like you to look at' },
+  runs: { name: 'Runs', icon: 'activity', hue: 'blue', text: 'Failed runs of the last day, and the latest ones' },
+  drift: { name: 'Drift', icon: 'eye', hue: 'purple', text: 'Differences between the workspace and reality' },
+  changes: { name: 'Open changes', icon: 'commit', hue: 'blue', text: 'What is saved but not rolled out' },
+  updates: { name: 'Updates', icon: 'updates', hue: 'teal', text: 'Pending updates of the machines' },
+  backups: { name: 'Backups', icon: 'disc', hue: 'coral', text: 'The last backup and restore test' },
+  certificates: { name: 'Certificates', icon: 'shield', hue: 'green', text: 'Days until the next one expires' },
+  services: { name: 'Service checks', icon: 'service', hue: 'green', text: 'How many answer, with the last 24 hours' },
+  machines: { name: 'Machines', icon: 'machines', hue: 'teal', text: 'How many run, and how they are' },
+  nodes: { name: 'Proxmox load', icon: 'server', hue: 'coral', text: 'CPU, memory and storage in use' },
+  space: { name: 'Disk space', icon: 'database', hue: 'coral', text: 'The fullest disks' },
+  checks: { name: 'Checks', icon: 'check', hue: 'purple', text: 'The result of every check that repeats' },
+  clock: { name: 'Clock', icon: 'clock', hue: 'gray', text: 'Time and date' },
+  note: { name: 'Note', icon: 'file', hue: 'amber', text: 'A text of your own' },
+}
 
 const LOOK = new Set(['bad', 'warn'])
 /** How many of the shown tiles that are watched are fine, which are not, and how many nobody asks. */
