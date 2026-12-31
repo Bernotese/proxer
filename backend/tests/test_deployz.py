@@ -10,7 +10,7 @@ from fakedeployz import TOKEN, UID, FakeDeployz, app
 from fastapi.testclient import TestClient
 from test_api import env  # noqa: F401 - pytest fixture
 
-from proxer import integrations
+from proxer import claims, integrations
 from proxer.connectionchecks import ConnectionMonitor
 from proxer.integrations import IntegrationError, check_integration, instantiate
 from proxer.models import Integration
@@ -213,3 +213,13 @@ def test_the_messages(lab):
     lab.main.notifier.connections_changed([{**page, "text": "a runs again"}, {**page, "text": "b runs again"}])
     assert [t for _, t, _ in said] == ["demo runs again", "2 apps on deployz run again"]
     assert {(e, p) for e, _, p in said} == {("connection", "integrations/deployz")}
+
+
+def test_no_run_waits_because_of_it(lab, monkeypatch):
+    store = lab.main.store
+    monkeypatch.setattr(claims, "_addresses", lambda *_: {"deployz.apps.example"})
+    machine = SimpleNamespace(name="apps")
+    assert claims._relied_on(store, [machine]) == set()
+    lab.put("/api/integrations/photos", json={"id": "photos", "type": "npm", "endpoint": CONN["endpoint"],
+                                              "credentials": {"secret": "deployz/token", "username": "a@b.example"}})
+    assert claims._relied_on(store, [machine]) == {"apps"}
