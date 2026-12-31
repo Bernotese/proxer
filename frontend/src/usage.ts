@@ -14,13 +14,14 @@ export function usageHref({ kind, id }: Pick<UsageRef, 'kind' | 'id'>): string {
     case 'image': return '#/images'
     case 'certificate': return '#/certificates'
     case 'integration': return `#/integrations/${name}`
+    case 'energy': return '#/energy/devices'
     case 'documentation': return '#/documentation'
     case 'secret': return `#/secrets/${id.split('/').map(encodeURIComponent).join('/')}`
   }
 }
 
 const LABEL: Record<UsageRef['kind'], string> = {
-  vm: 'machine', host: 'machine', baseline: '', module: 'module', job: 'job', app: 'app', image: 'image', certificate: 'certificate', integration: 'connection', secret: 'secret', documentation: '',
+  vm: 'machine', host: 'machine', baseline: '', module: 'module', job: 'job', app: 'app', image: 'image', certificate: 'certificate', integration: 'connection', secret: 'secret', documentation: '', energy: '',
 }
 export const usageLabel = ({ kind, id }: Pick<UsageRef, 'kind' | 'id'>) => `${LABEL[kind]} ${id}`.trim()
 

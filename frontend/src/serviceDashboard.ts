@@ -144,6 +144,7 @@ export const WIDGETS: Record<WidgetKind, { name: string; icon: string; hue: stri
   nodes: { name: 'Proxmox load', icon: 'server', hue: 'coral', text: 'CPU, memory and storage in use' },
   space: { name: 'Disk space', icon: 'database', hue: 'coral', text: 'The fullest disks' },
   checks: { name: 'Checks', icon: 'check', hue: 'purple', text: 'The result of every check that repeats' },
+  energy: { name: 'Energy', icon: 'bolt', hue: 'amber', text: 'Watts now, and the cost of this month' },
   clock: { name: 'Clock', icon: 'clock', hue: 'gray', text: 'Time and date' },
   note: { name: 'Note', icon: 'file', hue: 'amber', text: 'A text of your own' },
 }

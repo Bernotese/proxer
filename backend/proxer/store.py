@@ -5,6 +5,7 @@
     images/<id>.yaml   OS images that become templates
     modules/<id>/      modules: installed from the hub (docs/hub.md) or written here
     baseline.yaml      modules every machine gets
+    energy.yaml        the price of electricity and which plug measures what (no file: nothing)
     dashboard.yaml     what somebody arranged on the dashboard of the services (no file: nothing)
     jobs/<id>.yaml     job definitions: pipelines of stages and steps, with triggers and notifications
     integrations/<id>.yaml  connections to external applications (DNS servers, ...)
@@ -57,6 +58,7 @@ from .models import (
     Dashboard,
     Disk,
     DiskLayout,
+    EnergyConfig,
     Host,
     HostScope,
     Image,
@@ -425,6 +427,14 @@ class Store:
 
     def save_dashboard(self, d: Dashboard) -> None:
         _write_yaml(self.root / "dashboard.yaml", d.model_dump(mode="json", exclude_defaults=True))
+
+    # --- energy --------------------------------------------------------------
+    def load_energy(self) -> EnergyConfig:
+        p = self.root / "energy.yaml"
+        return EnergyConfig(**(yamlcache.load(p.read_text()) or {})) if p.exists() else EnergyConfig()
+
+    def save_energy(self, e: EnergyConfig) -> None:
+        _write_yaml(self.root / "energy.yaml", e.model_dump(mode="json", exclude_defaults=True))
 
     def _split_secrets(self, scope: str, selections: list, actor: str) -> None:
         """Take secret input values out of the selections and into the vault. An empty value keeps the

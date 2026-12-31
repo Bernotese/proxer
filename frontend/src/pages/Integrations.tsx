@@ -61,7 +61,7 @@ function Depends({ i }: { i: IntegrationOut }) {
   const n = (count: number | undefined, one: string) => i.enabled && u && !u.unread ? plural(count ?? 0, one) : `${one}s`
   const page: ReactNode = can('dns') ? <a href={`#/dns/${id}`}>{n(u?.dns, 'DNS record')}</a> : can('proxy') ? <a href={`#/proxy/${id}`}>{n(u?.proxy, 'proxy host')}</a>
     : can('nas') ? <a href={`#/storage/${id}`}>{n(u?.nas, 'folder')}</a> : can('backup') ? <a href="#/backups">Machine backups</a>
-    : can('apps') && i.deployed ? <a href={`#/integrations/${id}`}>{plural(i.deployed.items.length, 'app')} on it</a> : null
+    : can('apps') && i.deployed ? <a href={`#/integrations/${id}`}>{plural(i.deployed.items.length, 'app')} on it</a> : can('energy') ? <a href="#/energy">{n(u?.meters, 'plug')}</a> : null
   return (
     <ul className="depends small">
       {page && <li>{page}{!!u?.machines.length && !can('backup') && <span className="muted" title={u.machines.join(', ')}> for {plural(u.machines.length, 'machine')}</span>}</li>}
@@ -144,7 +144,7 @@ export default function Integrations() {
                     </td>
                     <td>{i.label}{i.deployed && ` ${i.deployed.version}`}<div className="mono small muted token">{i.endpoint.replace(/^(https?|tcp):\/\//, '')}</div></td>
                     <td><Depends i={i} /></td>
-                    <td title={compared(i) ? `compared ${when(compared(i))}` : undefined}>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : i.capabilities.includes('nas') ? <NasSummary counts={i.nas_counts} /> : i.capabilities.includes('backup') ? <BackupSummary counts={i.pbs_counts} /> : i.capabilities.includes('watch') || i.capabilities.includes('apps') ? <span className="muted small">only watched</span> : '—'}</td>
+                    <td title={compared(i) ? `compared ${when(compared(i))}` : undefined}>{i.capabilities.includes('dns') ? <DnsSummary counts={i.dns_counts} /> : i.capabilities.includes('proxy') ? <ProxySummary counts={i.proxy_counts} /> : i.capabilities.includes('nas') ? <NasSummary counts={i.nas_counts} /> : i.capabilities.includes('backup') ? <BackupSummary counts={i.pbs_counts} /> : i.capabilities.includes('watch') || i.capabilities.includes('apps') ? <span className="muted small">only watched</span> : i.capabilities.includes('energy') ? <span className="muted small">only read</span> : '—'}</td>
                     <td className="small nowrap">{i.health && <span title={when(i.health.checked)}><span className="fold-word muted">asked </span>{ago(i.health.checked)}</span>}</td>
                   </tr>
                 )

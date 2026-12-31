@@ -44,6 +44,7 @@ hosts/<name>.yaml     one physical host: address, login, modules
 modules/<id>/         modules: installed from the hub (docs/hub.md) or your own
 baseline.yaml         modules every machine gets before its own
 dashboard.yaml        what is arranged on the dashboard of the services (only what differs)
+energy.yaml           the price of a kWh, and which smart plug measures which device
 jobs/<id>.yaml        job definitions: stages of steps (action + host scope + modules), triggers, Discord
 integrations/<id>.yaml  connections to external applications: endpoint, secret reference, TLS, provider config
 certificates/<id>.yaml  Let's Encrypt certificates: domains, DNS connection, target secret, deploy job
@@ -574,6 +575,15 @@ on the one storage. The installer does not grant them; `host_command()` builds t
 it. Without a backup server, `vm-backup` takes the option `storage` (any storage with the content "backup"), and
 `grant_command()` is the same command without the backup server. `POST /api/backups/setup` only writes the workspace, through the same functions as the single routes.
 
+**Energy (`integrations/energy.py`, `integrations/homeassistant.py`, `energy.py`, `energy_api.py`).** `homeassistant` has the
+capability `energy`: which sensors are there (`GET /api/states`), what they say now (`GET /api/states/<entity>`), and the mean power or
+the energy of every hour (`recorder/statistics_during_period` over the WebSocket API; Home Assistant converts the units). It has no code that
+calls a service or writes a state, and a test looks for it. The token of a user without administrator rights is enough for all of
+this. `integrations/ws.py` is the WebSocket client it shares with TrueNAS. `Energy` keeps what was read in memory only: readings for
+8 seconds, hours for ten minutes. The whole year is read once a day, after that the last three days. A sum is made of measured hours and says how
+many are missing; an hour in which the counter fell or rose by more than 25 kWh is one of them. The widget of the dashboard never waits: `latest()` answers
+from the last report and lets a thread make the next. Faked in `tests/fakehass.py`.
+
 ### Rename
 
 ```
@@ -903,6 +913,10 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/documentation/folder/key` | A new key pair for the git repository (admin) |
 | DELETE | `/api/documentation/folder/host-keys` | Forget the stored host key of the git server (admin) |
 | GET | `/api/needs` | What each function needs (`needs.py`): `state` (ready, partly, missing, unused, unknown), `needs` with their state and where to set them up, `without`, `notes`, `doc`. From the workspace and one look at Proxmox, kept for 15 seconds (`?fresh=true` asks again); other applications are not asked |
+| GET | `/api/energy` | What the devices behind smart plugs use (`energy.py`): per meter `watts` (null with `problem`), and for `today`, `month`, `year` `kwh`, `cost`, `missing` hours and `since`; `calculated`, `until`, `total`, `connections` with their errors. `?fresh=true` asks the source again. Closed to limited accounts |
+| GET | `/api/energy/history?period=hour\|day\|month` | The kWh per meter of the last 48 hours, 31 days or 12 months (null = nothing measured, `running` = not over) |
+| GET, PUT | `/api/energy/config` | `energy.yaml`: `price`, `currency`, `meters` (`id`, `name`, `connection`, `power`, `energy`, `measures`) |
+| GET | `/api/integrations/{id}/energy/sensors` | The power and energy sensors of a connection, read now |
 | GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |
 | GET | `/api/machine-groups` | Machine groups and the accounts and tokens they limit (admin) |
 | PUT, DELETE | `/api/machine-groups/{id}` | Save a group `{name, machines, access: [{subject, rights}]}`, or delete it (admin) |

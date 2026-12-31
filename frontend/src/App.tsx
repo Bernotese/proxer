@@ -193,6 +193,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       else page = route[2] === 'edit' ? <P.AppForm key={`edit-${route[1]}`} id={route[1]} version={route[3]} /> : <P.AppPage key={route[1]} id={route[1]} />
       break
     case 'map': page = route[1] === 'list' ? <P.WhatRuns /> : <P.LabMap />; break
+    case 'energy': page = route[1] === 'devices' ? <P.EnergyDevices /> : <P.Energy />; break
     case 'dashboard': page = <P.ServiceDashboard />; break
     case 'documentation': page = <P.Documentation at={route.slice(1).join('/')} />; break
     case 'requirements': page = <P.Requirements />; break

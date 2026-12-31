@@ -25,26 +25,18 @@ is shown; the trace is dropped.
 """
 from __future__ import annotations
 
-import asyncio
 import html
 import itertools
-import json
 import logging
 import re
-import socket
-import ssl
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from typing import Any
-from urllib.parse import SplitResult, urlsplit
 
 import httpx
-from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus, WebSocketException
 
 from ..models import Integration
 from . import IntegrationError, register
-from .http import MAX_DETAIL, connect_error, origin, tls_verify
 from .nas import (
     COMPRESSION,
     GIB,
@@ -57,13 +49,12 @@ from .nas import (
     SmbShare,
     SmbShareSpec,
 )
+from .ws import Socket
 
 log = logging.getLogger(__name__)
-CONNECT_TIMEOUT = 10.0
 CALL_TIMEOUT = 60.0
 JOB_TIMEOUT = 90.0
 READ_TIMEOUT = 25.0  # one part of the overview
-MAX_MESSAGE = 32 * 1024 * 1024
 MIN_VERSION = (25, 10)
 LOAD_WINDOW = 60  # seconds the utilisation is averaged over
 MAX_DISKS = 200
@@ -99,98 +90,21 @@ def _plain(text: Any) -> str:
     return " ".join(html.unescape(_TAG.sub(" ", str(text or ""))).split())[:1000]
 
 
-class Rpc:
-    """One session: connects on creation, calls one method at a time. For one thread at a time, and not from
-    inside a running event loop."""
+class Rpc(Socket):
+    """One session: connects on creation, calls one method at a time."""
 
     def __init__(self, integration: Integration, redact: list[str | None]):
-        self.origin = origin(integration.endpoint)
-        self.redact = [s for s in redact if s and len(s) >= 4]
         self._ids = itertools.count(1)
-        u = urlsplit(self.origin)
-        verify = tls_verify(integration)
-        ctx = verify if isinstance(verify, ssl.SSLContext) else ssl.create_default_context()
-        if verify is False:
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-        # The asyncio client on a loop of its own, never the library's threaded one: that one reads and writes
-        # the same TLS socket from two threads, and a server's TLS 1.3 session ticket can then block both.
-        self._loop = asyncio.new_event_loop()
-        try:
-            self._ws = self._run(self._connect(u, ctx), CONNECT_TIMEOUT)
-        except InvalidStatus as e:
-            code = e.response.status_code
-            raise IntegrationError(f"{self.origin} has no TrueNAS API at /api/current (HTTP {code}): is it a TrueNAS "
-                                   f"{MIN_VERSION[0]}.{MIN_VERSION[1]} or newer?", kind="not_found",
-                                   status=code) from e
-        except TimeoutError as e:
-            raise IntegrationError(f"{self.origin} did not answer in time (timeout)", kind="timeout") from e
-        except (OSError, WebSocketException) as e:
-            if isinstance(e, InvalidHandshake) and not isinstance(e.__cause__, OSError):
-                raise IntegrationError(f"{self.origin} does not speak the TrueNAS API (no WebSocket)",
-                                       kind="api") from e
-            raise connect_error(self.origin, e) from e
-        except ValueError as e:
-            raise IntegrationError(f"{self.origin} answers with a redirect, which Proxer does not follow: enter the "
-                                   "address it leads to as the endpoint", kind="redirect") from e
-        finally:
-            if not hasattr(self, "_ws"):
-                self._loop.close()
-
-    async def _connect(self, u: SplitResult, ctx: ssl.SSLContext) -> ClientConnection:
-        # An own socket: the library then refuses to follow a redirect (ValueError)
-        sock = await asyncio.to_thread(socket.create_connection, (u.hostname or "", u.port or 443), CONNECT_TIMEOUT)
-        sock.setblocking(False)
-        try:
-            return await connect(f"wss://{self.origin.split('://', 1)[1]}/api/current", sock=sock, ssl=ctx,
-                                 server_hostname=u.hostname, open_timeout=CONNECT_TIMEOUT, close_timeout=2,
-                                 max_size=MAX_MESSAGE, proxy=None, ping_interval=None).__aenter__()
-        except BaseException:
-            sock.close()
-            raise
-
-    def _run(self, what: Coroutine[Any, Any, Any], timeout: float) -> Any:
-        return self._loop.run_until_complete(asyncio.wait_for(what, timeout))
-
-    def close(self) -> None:
-        if self._loop.is_closed():
-            return
-        try:
-            self._run(self._ws.close(), 5)
-        except (OSError, TimeoutError, WebSocketException) as e:
-            log.debug("TrueNAS %s: close failed: %s", self.origin, type(e).__name__)
-        finally:
-            self._loop.run_until_complete(self._loop.shutdown_default_executor())
-            self._loop.close()
-
-    def clean(self, text: str) -> str:
-        text = " ".join(str(text).split())
-        for s in self.redact:
-            text = text.replace(s, "***")
-        return text[:MAX_DETAIL]
+        super().__init__(integration, "/api/current", api="the TrueNAS API", redact=redact, missing=lambda code: (
+            f"has no TrueNAS API at /api/current (HTTP {code}): is it a TrueNAS {MIN_VERSION[0]}.{MIN_VERSION[1]} "
+            "or newer?"))
 
     def call(self, method: str, *params: Any, what: str = "", timeout: float = CALL_TIMEOUT) -> Any:
         """The result of one method. ``what`` names the operation in an error message."""
         call_id = next(self._ids)
         what = what or method
-        end = time.monotonic() + timeout
-        try:
-            self._run(self._ws.send(json.dumps({"jsonrpc": "2.0", "id": call_id, "method": method,
-                                                "params": list(params)})), timeout)
-            while True:
-                msg = json.loads(self._run(self._ws.recv(), max(0.0, end - time.monotonic())))
-                # anything else is a notification, or the late answer of a call that timed out
-                if isinstance(msg, dict) and msg.get("id") == call_id:
-                    break
-        except TimeoutError as e:
-            raise IntegrationError(f"{what}: {self.origin} did not answer in time (timeout)", kind="timeout") from e
-        except ConnectionClosed as e:
-            raise IntegrationError(f"{what}: {self.origin} closed the connection", kind="connect") from e
-        except ValueError as e:
-            raise IntegrationError(f"{what}: {self.origin} answered with something that is not JSON",
-                                   kind="api") from e
-        except OSError as e:
-            raise connect_error(self.origin, e) from e
+        msg = self.exchange({"jsonrpc": "2.0", "id": call_id, "method": method, "params": list(params)},
+                            lambda m: m.get("id") == call_id, what, timeout)
         if "error" in msg:
             raise self._error(msg["error"], what)
         return msg.get("result")

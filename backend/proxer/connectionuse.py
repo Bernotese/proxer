@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from . import nfs3
+from .energy_api import load as load_energy
 from .integrations import provider_types
 from .models import INTEGRATION_ACTIONS, Settings
 from .whatruns import KINDS, WhatRuns
@@ -42,6 +43,7 @@ def _own_backup(settings: Settings, endpoint: str) -> bool:
 def uses(store: Store) -> dict[str, dict[str, Any]]:
     """Per connection: how many ``dns`` records, ``proxy`` hosts and ``nas`` folders are wanted there (none for one
     that is switched off), the ``machines`` they lead to, ``jobs``, ``apps`` and ``certificates`` (id and name each),
+    ``meters``: how many plugs on the page Energy it reads,
     ``backups``: Proxer copies its own backups there, and ``unread``: why the numbers are not known (its settings do
     not load), else None."""
     connections = store.list_integrations()
@@ -49,7 +51,7 @@ def uses(store: Store) -> dict[str, dict[str, Any]]:
     types = provider_types()
     can = {i.id: types[i.type].capabilities if i.type in types else frozenset() for i in connections}
     out: dict[str, dict[str, Any]] = {
-        i.id: {**dict.fromkeys(KINDS, 0), "machines": [], "jobs": [], "apps": [], "certificates": [],
+        i.id: {**dict.fromkeys(KINDS, 0), "machines": [], "jobs": [], "apps": [], "certificates": [], "meters": 0,
                "backups": "nas" in can[i.id] and _own_backup(settings, i.endpoint), "unread": None}
         for i in connections}
     if not connections:
@@ -79,6 +81,9 @@ def uses(store: Store) -> dict[str, dict[str, Any]]:
     for app in store.list_apps():
         for conn in {app.address.dns, app.address.proxy} & out.keys():
             out[conn]["apps"].append({"id": app.id, "name": there.app_name(app.id)})
+    for meter in load_energy(store)[0].meters:
+        if meter.connection in out:
+            out[meter.connection]["meters"] += 1
     for cert in store.list_certificates():
         if cert.dns in out:
             out[cert.dns]["certificates"].append({"id": cert.id, "name": cert.domains[0]})

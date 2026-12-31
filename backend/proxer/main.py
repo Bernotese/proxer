@@ -78,6 +78,9 @@ from .doctor import run_checks
 from .documentation_api import Pages
 from .documentation_api import register as register_documentation
 from .drafts import register as register_drafts
+from .energy import Energy
+from .energy_api import register as register_energy
+from .energy_api import users_of as energy_users
 from .engine import EngineError, containers, restore
 from .engine import dns as dns_engine
 from .engine import nas as nas_engine
@@ -141,6 +144,7 @@ from .models import (
     Certificate,
     Dashboard,
     DiscordChannel,
+    EnergyConfig,
     Host,
     HostScope,
     Image,
@@ -1046,13 +1050,14 @@ def info() -> dict:
 SCHEMAS: dict[str, type[BaseModel]] = {"vm": VM, "image": Image, "module": Module, "settings": Settings,
                                        "baseline": Baseline, "job": JobDef, "integration": Integration,
                                        "certificate": Certificate, "host": Host, "subnet": Subnet,
-                                       "app": App, "app-set": AppSet, "dashboard": Dashboard}
+                                       "app": App, "app-set": AppSet, "dashboard": Dashboard,
+                                       "energy": EnergyConfig}
 
 
 @app.get("/api/schema/{kind}")
 def schema(kind: str) -> dict:
     """JSON Schema of a workspace file type: vm, host, image, module, settings, baseline, job, certificate, subnet,
-    app, app-set (sets/<id>/<version>/set.yaml), dashboard,
+    app, app-set (sets/<id>/<version>/set.yaml), dashboard, energy,
     integration (the provider-specific ``config`` of a connection: GET /api/integrations/types)."""
     model = SCHEMAS.get(kind)
     if not model:
@@ -1937,9 +1942,10 @@ def _widgets(request: Request, report: dict, kinds: set[str]) -> dict[str, dict]
     machines = [{**p, "state": report["states"][p["id"]]} for p in report["parts"] if p["kind"] == "machine"]
     return Widgets(store, engine, status.cluster(store.load_settings()), runs,
                    lambda: Checks(store, engine, scheduler.overview(), runner.all(), release_watch).report(),
-                   machines, lambda: _states(request).report()).report(kinds)
+                   machines, lambda: _states(request).report(), energy).report(kinds)
 
 
+energy = Energy(store)
 logos = Logos(WORKSPACE / ".proxer" / "logos")
 register_kiosk(app, link=KioskLink(WORKSPACE / ".proxer" / "kiosk.json"), instance=INSTANCE, logos=logos,
                report=register_dashboard(app, store=store, look=_map_with_urls, logos=logos, widgets=_widgets,
@@ -3544,6 +3550,9 @@ def delete_integration(integration_id: str, request: Request) -> dict:
     if apps:
         raise HTTPException(409, f"connection {integration_id} has the address of the app(s) {', '.join(apps)}; change "
                                  "those first")
+    if plugs := energy_users(store, integration_id):
+        raise HTTPException(409, f"connection {integration_id} is used on the page Energy by {', '.join(plugs)}; "
+                                 "change that first")
     with _commit(request, f"proxer: remove connection {integration_id}"):
         if not store.delete_integration(integration_id):
             raise HTTPException(404, "connection not found")
@@ -3595,6 +3604,8 @@ register_proxy(app, store=store, engine=engine, get_integration=_get_integration
                check_job_rights=_job_certificate_rights, put_jobdef=put_jobdef)
 register_nas(app, store=store, engine=engine, get_integration=_get_integration, commit=_commit, actor=_actor,
              error=_integration_error, put_integration=put_integration, put_jobdef=put_jobdef)
+register_energy(app, store=store, energy=energy, get_integration=_get_integration, commit=_commit,
+                error=_integration_error)
 register_own_backup(app, store=store, engine=engine, commit=_commit, actor=_actor, error=_integration_error,
                     put_integration=put_integration, put_jobdef=put_jobdef, notifier=notifier)
 

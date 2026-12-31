@@ -14,6 +14,7 @@ const page = (path: string, label: string, icon: string): NavPage => ({ path, la
 const HOME: NavArea = { id: 'overview', label: 'Overview', icon: 'dashboard', pages: [
   page('', 'Overview', 'dashboard'),
   page('map', 'Map', 'map'),
+  page('energy', 'Energy', 'bolt'),
   page('requirements', 'Requirements', 'list'),
   page('documentation', 'Documentation', 'file'),
 ] }
@@ -64,7 +65,7 @@ const SETTINGS: NavArea = { id: 'settings', label: 'Settings', icon: 'settings',
 /** Pages only admins can use. */
 const ADMIN_PAGES = new Set(['users', 'logs', 'service'])
 /** Pages about every machine at once: closed to somebody who is limited to some (access.py). */
-const WHOLE_PAGES = new Set(['documentation', 'variables', 'checks', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications', 'proxer-update'])
+const WHOLE_PAGES = new Set(['energy', 'documentation', 'variables', 'checks', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications', 'proxer-update'])
 
 /** What this account sees: pages it cannot use are left out, and an area without a page as well. */
 export function navFor({ admin, limited }: NavAccess): { home: NavArea; areas: NavArea[]; settings: NavArea } {
@@ -86,7 +87,7 @@ export const pageOf = (route: string[]) => PART_OF[route[0]] ?? route[0] ?? ''
 
 /** Other words a page is found by in the search: what people call it, and what is on it. */
 const ALSO: Record<string, string> = {
-  '': 'start home', dashboard: 'services links tiles start homepage homarr dashy kiosk bookmarks', map: 'topology diagram dependencies graph live status systems', requirements: 'needs missing setup', documentation: 'docs obsidian markdown notes wiki export zip', machines: 'vms containers lxc hosts hardware inventory',
+  '': 'start home', dashboard: 'services links tiles start homepage homarr dashy kiosk bookmarks', map: 'topology diagram dependencies graph live status systems', energy: 'power watts kwh electricity consumption cost price smart plug home assistant', requirements: 'needs missing setup', documentation: 'docs obsidian markdown notes wiki export zip', machines: 'vms containers lxc hosts hardware inventory',
   rollout: 'deploy apply plan roll out',
   updates: 'apt upgrade packages container images', images: 'templates cloud image build',
   subnets: 'subnet ipam ip address network range', dns: 'records names zone', proxy: 'nginx proxy manager hosts reverse',
@@ -95,13 +96,14 @@ const ALSO: Record<string, string> = {
   history: 'git commits changes',
   modules: 'baseline hub software', variables: 'inputs values', secrets: 'vault password token key environment',
   code: 'yaml files workspace git', settings: 'proxmox defaults log level public url hub', service: 'port certificate restart https',
-  integrations: 'integration connections pihole adguard technitium unifi cloudflare npm truenas pbs',
+  integrations: 'integration connections pihole adguard technitium unifi cloudflare npm truenas pbs home assistant',
   notifications: 'discord telegram ntfy mail smtp webhook channel daily summary', users: 'accounts roles groups api tokens oidc sso login',
   account: 'password', 'proxer-update': 'version release upgrade', logs: 'log journal debug',
 }
 /** Places inside a page that people look for by name, and the things one starts from the search. */
 const INSIDE: { label: string; hint: string; icon: string; path: string; page: string; also?: string; whole?: boolean }[] = [
   { label: 'What runs where', hint: 'Map', icon: 'machines', path: '/map/list', page: 'map', also: 'services ports where list' },
+  { label: 'Plugs and electricity price', hint: 'Energy', icon: 'bolt', path: '/energy/devices', page: 'energy', also: 'assign sensors devices kwh cost', whole: true },
   { label: 'Dashboard alone (kiosk)', hint: 'Dashboard', icon: 'external', path: '/dashboard/kiosk', page: 'dashboard', also: 'wall screen tablet full screen' },
   { label: 'Drift', hint: 'Rollout', icon: 'eye', path: '/rollout/~drift', page: 'rollout', also: 'differences adopt revert' },
   { label: 'Deletions', hint: 'Rollout', icon: 'trash', path: '/rollout/~deletions', page: 'rollout', also: 'approval approve tokens', whole: true },

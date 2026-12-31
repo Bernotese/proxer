@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
+from .energy_api import load as load_energy
 from .engine.modules import BUILTIN_IDS, base_id
 from .integrations.dns import DnsRecordOpts
 from .integrations.nas import NasShareOpts
@@ -23,7 +24,7 @@ from .pipelines import SCOPED, resolve_hosts
 if TYPE_CHECKING:
     from .store import Store
 
-# (kind, id); kind: vm, host, baseline, module, job, image, certificate, integration, secret, app, documentation
+# (kind, id); kind: vm, host, baseline, module, job, image, certificate, integration, secret, app, documentation, energy
 Node = tuple[str, str]
 SUBJECTS = {"machine": ("vm", "host"), "module": ("module",), "job": ("job",)}  # what GET /api/usage answers for
 
@@ -78,6 +79,9 @@ class Usage:
         if settings.documentation.machine:
             self._machine(("documentation", "documentation"), settings.documentation.machine,
                           "its folder" if settings.documentation.enabled else "its folder, switched off")
+        for meter in load_energy(store)[0].meters:
+            if meter.measures.kind == "machine":
+                self._machine(("energy", "energy"), meter.measures.id, "its plug")
         for mod in modules.values():
             for mid in mod.requires:
                 self._add(("module", mod.id), ("module", mid), "requires it")

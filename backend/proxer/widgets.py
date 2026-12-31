@@ -20,6 +20,8 @@ from collections.abc import Callable, Collection
 from typing import Any
 
 from .checks import CHECKS
+from .energy import Energy
+from .energy_api import load as load_energy
 from .engine import certs
 from .engine.service import Engine
 from .jobs import DONE, Job
@@ -70,9 +72,10 @@ class Widgets:
 
     def __init__(self, store: Store, engine: Engine, live: ClusterView, runs: list[Job],
                  checks: Callable[[], list[dict[str, Any]]], machines: list[dict[str, Any]],
-                 states: Callable[[], list[dict[str, Any]]]):
+                 states: Callable[[], list[dict[str, Any]]], energy: Energy):
         self.store, self.engine, self.live, self.runs = store, engine, live, runs
         self._checks, self._machines, self._states = checks, machines, states
+        self.energy = energy
         self._rows: dict[str, dict[str, Any]] | None = None
         self.names = {m.name for m in store.list_machines()}
         self.now = time.time()
@@ -289,3 +292,26 @@ class Widgets:
         items.sort(key=lambda i: ORDER[i["state"]])
         return {"state": items[0]["state"] if known else "none", "value": fine, "of": len(known), "items": items,
                 "label": f"{_s(len(known), 'check')} passed" if known else "No check has run yet", "href": "#/checks"}
+
+    def _w_energy(self) -> dict[str, Any]:
+        conf, error = load_energy(self.store)
+        if error or not conf.meters:
+            return {"state": "bad" if error else "none", "href": "#/energy",
+                    "label": "energy.yaml does not load" if error else "No plug is assigned yet"}
+        r = self.energy.latest(conf)
+        if r is None:
+            return {"state": "none", "label": "is being read", "href": "#/energy"}
+        total, month, n = r["total"], r["total"]["month"], len(r["meters"])
+        parts = [] if month["kwh"] is None else [
+            f"{month['kwh']:.1f} kWh" if month["cost"] is None else f"{month['cost']:.2f} {conf.currency}"]
+        some = 0 < total["measured"] < n
+        words = [f"{total['measured']} of {n} devices" if some else "now" if total["measured"] else
+                 "The power now is not known", *(f"{p} this month" for p in parts)]
+        away = any(c["error"] for c in r["connections"])
+        return {"state": "bad" if away else "warn" if total["measured"] < n and any(m["problem"] for m in r["meters"])
+                else "ok", "value": None if total["watts"] is None else round(total["watts"]),
+                "unit": None if total["watts"] is None else "W", "label": ", ".join(words), "checked": r["checked"],
+                "href": "#/energy", "items": sorted((
+                    {"text": m["name"], "state": "ok" if m["watts"] is not None else "none",
+                     "sub": f"{round(m['watts'])} W" if m["watts"] is not None else "not known", "href": "#/energy"}
+                    for m in r["meters"]), key=lambda i: i["text"].lower())}

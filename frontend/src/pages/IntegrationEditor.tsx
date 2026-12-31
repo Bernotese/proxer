@@ -81,6 +81,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
   const isNas = !!type?.capabilities.includes('nas')
   const isBackup = !!type?.capabilities.includes('backup')
   const isApps = !!type?.capabilities.includes('apps')
+  const isEnergy = !!type?.capabilities.includes('energy')
   const isWatched = !!type?.capabilities.includes('watch')
   // the job whose step says how many backups stay; it wins over the numbers here
   const rulesJob = jobs.find((o) => o.job.stages.some((s) => s.steps.some((x) => x.action === 'pbs-apply' && x.target === id && !!x.options.keep)))?.job.id
@@ -104,7 +105,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
         try { await api.addDnsMachines(saved.id, { hosts: ALL }) } catch (e) { setFlash(`The connection is saved, but the records for the machines were not added: ${(e as Error).message}`) }
       }
       take(saved)
-      if (!id) { leave(); go(isWatched ? '/integrations' : `/${isDns ? 'dns' : isProxy ? 'proxy' : isNas ? 'storage' : 'integrations'}/${saved.id}`) }
+      if (!id) { leave(); go(isWatched ? '/integrations' : isEnergy ? '/energy/devices' : `/${isDns ? 'dns' : isProxy ? 'proxy' : isNas ? 'storage' : 'integrations'}/${saved.id}`) }
     } catch (e) { setError((e as Error).message) } finally { setSaving(false) }
   }
   const remove = async () => {
@@ -112,7 +113,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
     // what still names the connection: a certificate keeps pointing at one that is gone, and its renewal fails
     const uses = await api.integrationUses().then((r) => r.integrations.find((i) => i.id === id)?.uses ?? null).catch(() => null)
     const usedBy = uses ? [...uses.certificates.map((c) => `certificate ${c.name || c.id}`), ...uses.apps.map((a) => `app ${a.name || a.id}`), ...uses.jobs.map((j) => `job ${j.name || j.id}`)] : []
-    if (!await ask(isWatched ? `Stop watching ${id}? Nothing changes on it.` : `Remove ${id} from Proxer? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : isBackup ? 'The backups and the settings of the backup server' : isApps ? 'Its apps leave the dashboard. They and everything on it' : 'Records Proxer created on the server'} stay there.`, { action: isWatched ? 'Stop watching' : 'Remove', danger: true, usedBy })) return
+    if (!await ask(isWatched ? `Stop watching ${id}? Nothing changes on it.` : `Remove ${id} from Proxer? ${isProxy ? 'Proxy hosts and certificates on the proxy' : isNas ? 'Datasets and shares on the NAS' : isBackup ? 'The backups and the settings of the backup server' : isApps ? 'Its apps leave the dashboard. They and everything on it' : isEnergy ? 'The sensors and their history in Home Assistant' : 'Records Proxer created on the server'} stay there.`, { action: isWatched ? 'Stop watching' : 'Remove', danger: true, usedBy })) return
     try { const r = await api.deleteIntegration(id); leave(); setFlash(r.note ?? null); go('/integrations') } catch (e) { setError((e as Error).message) }
   }
   const runTest = async () => {
@@ -142,6 +143,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
       {id && isBackup && <p className="status-line"><a className="text-link" href="#/backups">Backups of the machines and the state of this server, with check and apply</a></p>}
       {id && isNas && <p className="status-line"><a className="text-link" href={`#/storage/${id}`}>State, datasets and shares of this NAS, with check and apply</a></p>}
       {id && isApps && detail && <div className="deployed-apps"><DeployedApps d={detail} /></div>}
+      {id && isEnergy && <p className="status-line"><a className="text-link" href="#/energy">What the plugs of this connection measure, and what it costs</a></p>}
       <FormArea readOnly={!canWrite}>
         <div className="split">
           <div className="stack">
@@ -157,7 +159,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
                 {isWatched ? <WatchedAddress draft={draft} set={set} /> : <Field label="Endpoint" hint={`Its API or web interface, ${type?.https_only ? 'with https://' : 'http or https'}. Redirects are not followed.`}>
                   <input className="mono" value={draft.endpoint} placeholder={type?.default_endpoint || 'https://dns.lab.example'} onChange={(e) => set({ endpoint: e.target.value.trim() })} />
                 </Field>}
-                <label className="check"><input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled ({isWatched || isApps ? `Proxer asks it every ${isApps ? 'minute' : 'few minutes'}` : 'runs use this connection'})</label>
+                <label className="check"><input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Enabled ({isWatched || isApps ? `Proxer asks it every ${isApps ? 'minute' : 'few minutes'}` : isEnergy ? 'the page Energy reads from it' : 'runs use this connection'})</label>
               </div>
             </Card>
             <Card title={isWatched ? 'Does it answer?' : 'Credentials'}>
@@ -168,7 +170,7 @@ function Editor({ id, kind }: { id?: string; kind?: string }) {
                 )}
                 <Field label="Secret" hint={type?.credentials_help || 'The entry in the secret store with the token, key or password.'}>
                   <span className="row gap center">
-                    <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder={isProxy ? 'npm/password' : isNas ? 'truenas/api-key' : isBackup ? 'pbs/proxer' : isApps ? 'deployz/token' : 'dns/token'} onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
+                    <input className="mono grow" value={draft.credentials.secret ?? ''} placeholder={isProxy ? 'npm/password' : isNas ? 'truenas/api-key' : isBackup ? 'pbs/proxer' : isApps ? 'deployz/token' : isEnergy ? 'homeassistant/token' : 'dns/token'} onChange={(e) => set({ credentials: { ...draft.credentials, secret: e.target.value.trim() || null } })} />
                     <SecretRefButton plain onInsert={(name) => set({ credentials: { ...draft.credentials, secret: name } })} />
                   </span>
                 </Field>

@@ -102,6 +102,11 @@ def rewrite(rel: str, data: Any, old: str, new: str) -> Any:
         _set(data, "exclude", old, new)
     elif rel == "proxer.yaml":
         _set(data.get("documentation"), "machine", old, new)
+    elif rel == "energy.yaml":
+        for meter in _dicts(data.get("meters")):
+            measures = meter.get("measures")
+            if isinstance(measures, dict) and measures.get("kind") == "machine":
+                _set(measures, "id", old, new)
     elif folder == "apps":
         _set(data, "machine", old, new)
         needs = data.get("needs")
@@ -174,7 +179,7 @@ class Renamer:
         return data if good else None  # type: ignore[return-value]
 
     def _files(self) -> Iterator[tuple[str, Path]]:
-        for p in [self.store.root / "baseline.yaml", self.store.root / "proxer.yaml",
+        for p in [*(self.store.root / f"{f}.yaml" for f in ("baseline", "proxer", "energy")),
                   *(p for d in FOLDERS for p in sorted((self.store.root / d).glob("*.yaml")))]:
             if p.is_file():
                 yield p.relative_to(self.store.root).as_posix(), p
