@@ -10,9 +10,15 @@ export function freeName(folder: string, name: string, taken: string[]) {
   return out
 }
 
-/** Picks a webhook from the secret store, or takes a new URL and stores it there: the URL is a credential. */
+const NEW = {
+  discord: { folder: 'discord', what: 'webhook', label: 'Webhook URL', placeholder: 'https://discord.com/api/webhooks/…', hint: 'In Discord: channel settings → Integrations → Webhooks → New webhook → Copy webhook URL', note: 'The URL' },
+  webhook: { folder: 'webhook', what: 'webhook', label: 'Webhook URL', placeholder: 'https://…', hint: 'The address messages are posted to, e.g. from n8n or Home Assistant', note: 'The URL' },
+  telegram: { folder: 'telegram', what: 'token', label: 'Token of the bot', placeholder: '123456789:AA…', hint: 'In Telegram: write to @BotFather, send /newbot, copy the token', note: 'The token' },
+}
+
+/** Picks a webhook (or the token of a bot) from the secret store, or takes a new one and stores it there: it is a credential. */
 export function WebhookPicker({ kind, value, hooks, suggest, empty = '– pick –', label = 'Webhook', hint, startOpen = false, onChange, onStored }: {
-  kind: 'discord' | 'webhook'; value: string; hooks: string[]; suggest: string; empty?: string; label?: string; hint?: string
+  kind: 'discord' | 'webhook' | 'telegram'; value: string; hooks: string[]; suggest: string; empty?: string; label?: string; hint?: string
   startOpen?: boolean  // show the field for a new URL right away
   onChange: (name: string) => void; onStored: () => unknown
 }) {
@@ -22,12 +28,13 @@ export function WebhookPicker({ kind, value, hooks, suggest, empty = '– pick �
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
-  const target = name ?? freeName(kind === 'discord' ? 'discord' : 'webhook', suggest, hooks)
+  const { folder, what, ...text } = NEW[kind]
+  const target = name ?? freeName(folder, suggest, hooks)
   const store = async () => {
     setError(null); setBusy(true)
     try {
       if (kind === 'discord') await api.saveWebhook(target, url.trim())
-      else await api.createSecret({ name: target, kind: 'url', value: url.trim(), description: 'Notification webhook' })
+      else await api.createSecret({ name: target, kind: kind === 'telegram' ? 'token' : 'url', value: url.trim(), description: kind === 'telegram' ? 'Telegram bot' : 'Notification webhook' })
       setAdding(false); setUrl(''); setName(null)
       onChange(target)
       await onStored()
@@ -41,20 +48,20 @@ export function WebhookPicker({ kind, value, hooks, suggest, empty = '– pick �
             <option value="">{empty}</option>
             {[...new Set([...hooks, ...(value ? [value] : [])])].map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
-          <button type="button" className="small" aria-expanded={adding} aria-controls={id} onClick={() => setAdding(!adding)}>{adding ? 'Cancel' : '+ New webhook'}</button>
+          <button type="button" className="small" aria-expanded={adding} aria-controls={id} onClick={() => setAdding(!adding)}>{adding ? 'Cancel' : `+ New ${what}`}</button>
         </span>
       </Field>
       {adding && <div id={id} className="stack tight">
         <ErrorBox error={error} />
         <div className="row gap">
-          <Field label="Webhook URL" hint={kind === 'discord' ? 'In Discord: channel settings → Integrations → Webhooks → New webhook → Copy webhook URL' : 'The address messages are posted to, e.g. from n8n or Home Assistant'}>
-            <input type="password" autoComplete="off" autoFocus value={url} placeholder={kind === 'discord' ? 'https://discord.com/api/webhooks/…' : 'https://…'} onChange={(e) => setUrl(e.target.value)} />
+          <Field label={text.label} hint={text.hint}>
+            <input type="password" autoComplete="off" autoFocus value={url} placeholder={text.placeholder} onChange={(e) => setUrl(e.target.value)} />
           </Field>
           <Field label="Name in the secret store"><input className="mono" value={target} onChange={(e) => setName(e.target.value.trim())} /></Field>
         </div>
         <div className="row gap center wrap">
           <button type="button" className="primary small" disabled={busy || !url.trim() || !target} onClick={store}>{busy ? 'Storing…' : 'Store and use'}</button>
-          <span className="muted small">The URL is a credential: it goes to the secret store and never shows up in logs.</span>
+          <span className="muted small">{text.note} is a credential: it goes to the secret store and never shows up in logs.</span>
         </div>
       </div>}
     </div>

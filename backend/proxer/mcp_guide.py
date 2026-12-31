@@ -40,7 +40,8 @@ How every change works
    cancelled. list_actions tells you every action with its target and options.
 5. Verify: get_service_checks (do the services answer), status, get_drift, get_job results.
 
-First calls in a new session: whoami (what your token may do), proxer_info, doctor (is the installation
+First calls in a new session: whoami (what your token may do), get_summary (what needs somebody),
+proxer_info, doctor (is the installation
 healthy), list_vms and status; get_what_runs: what is on which machine and which job brings it; get_map: what depends
 on what, with the state of each part; get_dashboard: the services with their web addresses, as people open them
 (save_dashboard arranges it); get_documentation: the same as readable pages
@@ -284,6 +285,12 @@ UPDATES = """\
 4. A container with a fixed version (`newer` in get_updates) is not touched by an upgrade: preview_image_update
    says where the version is set, save_image_update writes it there, then start its `run`.
 5. start_job('updates') again to confirm.
+
+What is urgent? get_summary sorts by fixed rules: a critical vulnerability with a fix is bad, security updates and
+restarts are soon, the rest is info. It knows no release notes. Judging a new major version, breaking changes for this
+setup and the order (back up the database, then update) is your part: read the release notes, look at what runs there
+(get_what_runs) and say what you are not sure about. send_message(title, text) brings the result to the user's Discord
+or Telegram; it needs a channel with the event `message` and a write token.
 
 Proxer itself: proxer_update_check tells what an update would install and the commands root runs on the
 Proxmox host. The MCP server cannot start it: an admin does, on the page

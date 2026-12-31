@@ -38,7 +38,7 @@ notifications:              # empty = nothing is sent; only admins can change th
     events: [run_failed, image_failed, certificate_failed, backup_failed, restore_failed, schedule_missed, git_failed,
              documentation_failed, login_locked, service, connection, drift, vulns, deletion_waiting, space_low, proxer_release]
                                            # = the default; also: updates, machine_changed,
-                                           #   certificate_issued, run_succeeded; [] = only jobs that name it
+                                           #   certificate_issued, run_succeeded, summary, message; [] = only jobs that name it
   - type: smtp
     name: mail
     host: mail.lab.example
@@ -52,6 +52,10 @@ notifications:              # empty = nothing is sent; only admins can change th
     name: ops
     secret: discord/ops     # vault entry (kind url) with the webhook URL
     mention: null
+  - type: telegram
+    name: telegram
+    secret: telegram/bot    # vault entry (kind token) with the token of the bot
+    chat_id: "-1001234567890"   # the number of the chat, or @name of a public channel
   - type: webhook           # any address that takes a JSON POST (n8n, Home Assistant, a script)
     name: automation
     secret: webhook/n8n     # vault entry (kind url) with the URL
@@ -61,7 +65,9 @@ notifications:              # empty = nothing is sent; only admins can change th
 
 `secret`, `topic_secret` and `token_secret` are names of secret-store entries, never the values. ntfy, smtp and webhook also take
 `tls: {verify: true, ca: null}`. `drift` reports only drift the last check did not have; `vulns` uses
-`alerts.min_severity`. A channel with `events: []` hears only of the jobs that name it.
+`alerts.min_severity`. `summary` is the daily summary, switched on with `summary: {enabled: true, time: "07:30", language: en,
+only_problems: false}` in `proxer.yaml` (local time of the container; `language`: en or de), readable at any time with
+`GET /api/summary`. `message` is what an agent sends with `POST /api/messages`. A channel with `events: []` hears only of the jobs that name it.
 
 ## VM file (`vms/<name>.yaml`)
 

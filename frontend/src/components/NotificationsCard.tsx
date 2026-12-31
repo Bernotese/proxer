@@ -5,20 +5,21 @@ import { CHANNEL_LOOK, IconTile } from './looks'
 import { SecretRefButton } from './SecretRef'
 import { Card, Empty, Field, FormArea, Led, ListInput } from './ui'
 import { WebhookPicker } from './WebhookPicker'
-import type { ChannelStatus, ChannelTLS, JobDef, NotifyChannel, NotifyEventInfo } from '../types'
+import type { ChannelStatus, ChannelTLS, JobDef, NotifyChannel, NotifyEventInfo, TelegramChat } from '../types'
 import { stampOf } from '../time'
 
-const TYPE_LABEL: Record<NotifyChannel['type'], string> = { discord: 'Discord', ntfy: 'ntfy', smtp: 'E-mail', webhook: 'Webhook' }
+const TYPE_LABEL: Record<NotifyChannel['type'], string> = { discord: 'Discord', telegram: 'Telegram', ntfy: 'ntfy', smtp: 'E-mail', webhook: 'Webhook' }
 const TLS: ChannelTLS = { verify: true, ca: null }
 
 function fresh(type: NotifyChannel['type'], name: string, events: string[]): NotifyChannel {
   if (type === 'discord') return { type, name, events, secret: '', mention: null }
+  if (type === 'telegram') return { type, name, events, secret: '', chat_id: '' }
   if (type === 'webhook') return { type, name, events, secret: '', token_secret: null, token_header: 'Authorization', tls: TLS }
   if (type === 'ntfy') return { type, name, events, url: 'https://ntfy.sh', topic: '', topic_secret: null, secret: null, tls: TLS }
   return { type, name, events, host: '', port: 587, security: 'starttls', username: null, secret: null, sender: '', to: [], tls: TLS }
 }
 
-const where = (c: NotifyChannel) => c.type === 'discord' || c.type === 'webhook' ? c.secret : c.type === 'ntfy' ? `${c.url}/${c.topic || '•••'}` : c.host && `${c.to.join(', ')} via ${c.host}`
+const where = (c: NotifyChannel) => c.type === 'discord' || c.type === 'webhook' ? c.secret : c.type === 'telegram' ? c.chat_id && `chat ${c.chat_id}` : c.type === 'ntfy' ? `${c.url}/${c.topic || '•••'}` : c.host && `${c.to.join(', ')} via ${c.host}`
 
 /** Global notification channels: part of the settings, saved with the page's "Save & commit". */
 export function NotificationsCard({ channels, hooks, jobs, publicUrl, admin, onChange, onHook }: {
@@ -85,7 +86,7 @@ export function NotificationsCard({ channels, hooks, jobs, publicUrl, admin, onC
       ))}
       {admin && <div className="row gap center wrap" style={{ marginTop: 12 }}>
         <span className="muted small">Add a channel:</span>
-        {(['discord', 'ntfy', 'smtp', 'webhook'] as const).map((t) => <button key={t} disabled={events.length === 0} onClick={() => add(t)}>+ {TYPE_LABEL[t]}</button>)}
+        {(['discord', 'telegram', 'ntfy', 'smtp', 'webhook'] as const).map((t) => <button key={t} disabled={events.length === 0} onClick={() => add(t)}>+ {TYPE_LABEL[t]}</button>)}
       </div>}
     </Card>
   )
@@ -102,6 +103,7 @@ function ChannelForm({ channel: c, hooks, events, onHook, onChange }: { channel:
           <Field label="Mention (optional)" hint="@here, @everyone, <@user id> or <@&role id>"><input value={c.mention ?? ''} placeholder="nobody" onChange={(e) => onChange({ ...c, mention: e.target.value || null })} /></Field>
         </div>
       )}
+      {c.type === 'telegram' && <TelegramFields channel={c} onChange={onChange} />}
       {c.type === 'webhook' && <>
         <WebhookPicker kind="webhook" startOpen={!c.secret} value={c.secret} hooks={hooks} suggest={c.name} onStored={onHook} onChange={(secret) => onChange({ ...c, secret })} hint="Every message is posted there as JSON, e.g. to n8n, Home Assistant or your own script." />
         <div className="row gap">
@@ -149,6 +151,35 @@ function ChannelForm({ channel: c, hooks, events, onHook, onChange }: { channel:
           <label key={id} className="check"><input type="checkbox" checked={c.events.includes(id)} onChange={(x) => toggle(id, x.target.checked)} /><span>{label} <span className="muted small">{hint}</span></span></label>
         ))}
       </div>
+    </div>
+  )
+}
+
+function TelegramFields({ channel: c, onChange }: { channel: NotifyChannel & { type: 'telegram' }; onChange: (c: NotifyChannel) => void }) {
+  const [tokens, setTokens] = useState<string[]>([])
+  const [chats, setChats] = useState<TelegramChat[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const load = () => api.secrets().then((r) => setTokens(r.filter((s) => s.kind === 'token').map((s) => s.name))).catch(() => {})
+  useEffect(() => { load() }, [])
+  const find = async () => {
+    setBusy(true); setError(null); setChats(null)
+    try { setChats((await api.telegramChats(c.secret)).chats) } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <div className="stack tight">
+      <WebhookPicker kind="telegram" label="Bot" startOpen={!c.secret} value={c.secret} hooks={tokens} suggest={c.name} onStored={load} onChange={(secret) => { setChats(null); setError(null); onChange({ ...c, secret }) }} />
+      <Field label="Chat ID" hint="First write to the bot, or add it to the group and write something there: a bot cannot start a chat.">
+        <span className="row gap center">
+          <input className="mono grow" value={c.chat_id} placeholder="123456789" onChange={(e) => onChange({ ...c, chat_id: e.target.value.trim() })} />
+          <button type="button" className="small" disabled={busy || !c.secret} onClick={find}>{busy ? 'Looking…' : 'Find the chat'}</button>
+        </span>
+      </Field>
+      {error && <p role="alert" className="bad-text small">{error}</p>}
+      {chats?.length === 0 && <p role="status" className="muted small">Nobody has written to the bot in the last 24 hours.</p>}
+      {chats && chats.length > 0 && <div className="row gap center wrap" role="group" aria-label="Chats of the bot">
+        {chats.map((x) => <button key={x.id} type="button" className="small" aria-pressed={x.id === c.chat_id} onClick={() => onChange({ ...c, chat_id: x.id })}>{x.name || x.id} <span className="muted">{x.type}</span></button>)}
+      </div>}
     </div>
   )
 }

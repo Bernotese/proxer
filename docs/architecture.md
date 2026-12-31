@@ -52,7 +52,7 @@ apps/<id>.yaml        apps: finished applications on a machine, with the answers
 sets/<id>/<version>/  the templates apps are made from: set.yaml and its files
 hub.lock.yaml         what was installed from the hub: version, source, checksums (docs/hub.md)
 AGENTS.md             guide for people and AIs; rewritten on every start
-.proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, space.json, service-checks/,
+.proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, space.json, space-history.json, service-checks/,
                       outputs.json (addresses), rolled-out.json (what of the spec is rolled out),
                       drafts.json (new machines and apps not saved yet, without passwords),
                       restores/ (a restore that is under way), rename.json (a rename that is under way),
@@ -65,6 +65,7 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       attempt, result, error, expiry, pending deploy job), subnet-scans.json
                       (addresses that answered the last scan), hub/ (cached indexes), restore-tests/ (reports),
                       apps.json (published addresses), apps-running.json, survey.json, analysis.json, git-sync.json, notify.json,
+                      summary.json (when the daily summary was sent),
                       documentation.json (hashes of the pages in the vault, and what waits there),
                       own-backup.json (how the last copy on the NAS went), deletions.json (deletions that wait
                       for a person, and the last 100 decided ones; the stored request is encrypted),
@@ -331,7 +332,7 @@ host}`. It also holds the host-scope resolution, the per-job trigger tokens
 redirects, URL never logged).
 
 `notifications.py` holds the global channels (`notifications` in `proxer.yaml`: Discord, ntfy over
-its JSON API, SMTP, a webhook that takes JSON) and decides who hears about what. `JobRunner` calls it at the end of every run
+its JSON API, Telegram's Bot API, SMTP, a webhook that takes JSON) and decides who hears about what. `JobRunner` calls it at the end of every run
 (also for runs a restart cut short), `Engine.drift` after every check, `updates_check` with new
 findings. One worker thread sends with 10 s timeouts, so a run only queues its message; there is no
 retry, the result goes to the system log and to `GET /api/notifications/status`. Messages are built
@@ -350,6 +351,13 @@ do it through a callback that `main.py` sets, so they do not know the notifier. 
 is read from its events in `run_events` instead, so that one run stays one message. A job can name
 channels itself (`notify.channels`). The nightly `proxer backup` runs outside the service and sends
 its own failure.
+
+`summary.py` makes the daily summary. `Collector` turns what checks and runs left behind into facts by fixed rules: a level, a
+kind and one finished sentence, in English or German (`TEXTS`). It asks only Proxmox, and a part that breaks becomes "not
+checked". `DailySummaries.tick` hangs on the scheduler and sends the event `summary`, once a day and not as a run. `brief()`
+is the form for a language model ([reference](reference.md#facts-of-the-daily-summary)); `message(report, intro)` has the
+place for a sentence of one, which may only repeat numbers and names of the facts. Trends come from `space-history.json`
+(`engine/space.py`): the median growth of 14 days, and only when every third of that time shows it.
 
 `scheduler.py` starts due triggers: job schedules, image `schedule:` fields, the nightly certificate renewal, the drift interval
 (`@every <n>m` when it does not fit a cron) and the update check interval. Waiting triggers are kept in `.proxer/schedules.json`
@@ -803,6 +811,10 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/schema/{vm,host,image,module,settings,baseline,job,integration,certificate,subnet,app,app-set}` | JSON Schema of each file type |
 | GET/PUT | `/api/settings` | `proxer.yaml` (PUT: admin role or admin token; the endpoint stays the bound one; `default_image` must be an image or a static template, or empty; secrets of new or changed `notifications` channels must exist and fit) |
 | GET | `/api/notifications/events` | What a channel can subscribe to: `[{id, label, hint, default}]` (admin) |
+| POST | `/api/notifications/telegram/chats` `{secret}` | The chats a Telegram bot heard from in the last 24 hours, for the chat ID of a channel (admin) |
+| GET | `/api/summary` `?language=en\|de` | The facts of the daily summary now, with their levels; starts no check |
+| POST | `/api/summary/send` | Send it now to the channels with the event `summary` (admin) |
+| POST | `/api/messages` `{title, text, level}` | Send a text of an agent or a script to the channels with the event `message`; at most 20 in an hour, refused with a value of the secret store in it |
 | GET | `/api/notifications/status` | Last delivery per notification channel since the start: `{name: {at, ok, error}}` (admin) |
 | POST | `/api/notifications/test` `{channel}` | Send a test message to a channel, saved or not (admin); 502 with a general reason, never the other side's answer |
 | GET | `/api/settings/connection` | Endpoint the Proxmox token is bound to, TLS mode (`ca`, `system`, `off`) |

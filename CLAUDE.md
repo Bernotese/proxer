@@ -64,9 +64,12 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          whatruns.py, and the jobs, apps and certificates that name it
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift and update check intervals, certificate renewal)
   proxer/notify.py       Sending to a Discord webhook, and the summary of new findings
-  proxer/notifications.py  Global channels (Discord, ntfy, SMTP, webhook) and their events, sent by one worker thread; a new
+  proxer/notifications.py  Global channels (Discord, Telegram, ntfy, SMTP, webhook) and their events, sent by one worker thread; a new
                          event = an entry in models.NOTIFY_EVENTS + `notifier.emit(...)`;
                          notifications_api.py: status, test message, checks of the channels' secrets
+  proxer/summary.py      The daily summary (GET /api/summary, event `summary`): facts with a level by fixed rules, in English and German
+                         (`TEXTS`, a test compares them), when it is sent, and messages of agents (POST /api/messages). Its short
+                         form is a contract with a language model (docs/reference.md): fields are only added
   proxer/variables.py    Every input value per machine and its source (GET /api/variables)
   proxer/ipam.py         Subnets: who uses which address, the next free one (probed), `subnet` of a network card ->
                          address; ipam_api.py: its routes (/api/subnets)
@@ -187,7 +190,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     vulns.py             Vulnerability scan: package inventory matched against OSV.dev
     certs.py             Let's Encrypt: Certbot run (DNS-01 with hooks), renewal timing, vault entry, deploy job
     dnscheck.py          Minimal DNS client: is a TXT record on the zone's authoritative name servers
-    space.py             Space check: disks of the machines (df) and storages of Proxmox, the last result
+    space.py             Space check: disks of the machines (df) and storages of Proxmox, the last result, and trends from its history
     servicechecks.py     Service checks of a module (http, tcp, service, command): lint, script, asking
     bundle.py            The checks of a module in few SSH calls; a step's questions beyond the first: `Step.more()`
     parallel.py          Several machines at once (`each`), only for what reads; `Settings.parallel_machines`

@@ -270,6 +270,7 @@ export type Settings = {
   alerts: Alerts
   /** global notification channels; empty = nothing is sent */
   notifications: NotifyChannel[]
+  summary?: DailySummary
   /** image of a machine that names none (an image id or a static template key); '' = none */
   default_image: string
   /** layout of a machine that names none: boot disk size and data disks */
@@ -322,10 +323,20 @@ export type ChannelTLS = { verify: boolean; ca?: string | null }
 /** secret, topic_secret, token_secret: names of secret-store entries, never values */
 export type NotifyChannel = { name: string; events: NotifyEvent[] } & (
   | { type: 'discord'; secret: string; mention?: string | null }
+  | { type: 'telegram'; secret: string; chat_id: string }
   | { type: 'ntfy'; url: string; topic: string | null; topic_secret: string | null; secret: string | null; tls: ChannelTLS }
   | { type: 'smtp'; host: string; port: number; security: 'starttls' | 'tls' | 'none'; username: string | null; secret: string | null; sender: string; to: string[]; tls: ChannelTLS }
   | { type: 'webhook'; secret: string; token_secret: string | null; token_header: string; tls: ChannelTLS }
 )
+/** proxer.yaml `summary`: the message once a day, to the channels with the event `summary`. `time`: local time of the container */
+export type DailySummary = { enabled: boolean; time: string; language: 'en' | 'de'; only_problems: boolean }
+/** GET /api/summary: what it would say now. `machine` null: about none, or about several */
+export type SummaryFact = { level: 'bad' | 'soon' | 'info'; kind: string; machine: string | null; text: string; href: string }
+export type SummaryReport = {
+  title: string; quiet: boolean; facts: SummaryFact[]; counts: Record<SummaryFact['level'], number>
+  next: number | null; last: { at: number; channels: string[] } | null; channels: string[]
+}
+export type TelegramChat = { id: string; name: string; type: string }
 /** last delivery since Proxer started */
 export type ChannelStatus = { at: number; ok: boolean; error: string | null }
 

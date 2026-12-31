@@ -56,6 +56,8 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "DELETE /api/oidc": ("account", "Removed the login provider"),
     "PUT /api/settings": ("settings", "Saved the settings"),
     "POST /api/update/start": ("settings", "Started an update of Proxer"),
+    "POST /api/summary/send": ("settings", "Sent the daily summary"),
+    "POST /api/messages": ("settings", "Sent a message to the notification channels"),
     "PUT /api/baseline": ("settings", "Saved the baseline"),
     "PUT /api/dashboard": ("settings", "Saved the dashboard"),
     "POST /api/dashboard/link": ("account", "Made the lasting link to the dashboard"),
@@ -175,7 +177,8 @@ NOT_RECORDED: dict[str, str] = {
         "POST /api/subnets/{subnet_id}/scan", "POST /api/integrations/{integration_id}/test",
         "POST /api/git-remote/test", "POST /api/documentation/folder/test",
         "POST /api/oidc/test", "POST /api/discord/test",
-        "POST /api/notifications/test", "POST /api/restore-tests/{test_id}/look")},
+        "POST /api/notifications/test", "POST /api/notifications/telegram/chats",
+        "POST /api/restore-tests/{test_id}/look")},
     **{r: "What a form holds and nobody saved yet" for r in (
         "PUT /api/drafts/{draft_id}", "DELETE /api/drafts/{draft_id}")},
     "POST /api/mcp": "Each tool call is recorded as the REST request it makes",

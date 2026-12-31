@@ -137,6 +137,11 @@ FEATURES: dict[str, Feature] = {
         "#/notifications", "Failures are only visible in Proxer.",
         ("A message is sent once. When the channel is down it is not repeated.",),
         "setup/notifications/"),
+    "summary": Feature(
+        "Daily summary", "Activity", "Once a day a message with what is urgent, what comes up soon and what is news.",
+        "#/notifications", "No summary is sent.",
+        ("It tells what the last checks found and starts none. What nobody checks is named in it.",),
+        "setup/notifications/"),
     "drift": Feature(
         "Drift checks", "Machines", "Finds differences between the workspace and Proxmox.", "#/rollout/~drift",
         "Changes made by hand are found only when you start a check yourself.",
@@ -455,10 +460,21 @@ class Checker:
 
     def needs_notifications(self) -> tuple[list, bool]:
         rows = self.settings.notifications
-        return [need(bool(rows), "A channel: Discord, ntfy, e-mail or a webhook", ", ".join(c.name for c in rows),
+        return [need(bool(rows), "A channel: Discord, Telegram, ntfy, e-mail or a webhook",
+                     ", ".join(c.name for c in rows),
                      "#/notifications", action="Add a channel"),
                 need(bool(self.settings.public_url), "The public URL of Proxer, for links in the messages",
                      self.settings.public_url or "", "#/settings/proxer", optional=True, action="Set it")], False
+
+    def needs_summary(self) -> tuple[list, bool]:
+        conf, on = self.settings.summary, self.settings.updates_interval_hours or self.scheduled("updates")
+        rows = [c.name for c in self.settings.notifications if "summary" in c.events]
+        return [need(bool(rows), "A channel with the event Daily summary", ", ".join(rows), "#/notifications",
+                     action="Choose one"),
+                need(bool(on), "The update check, for updates and vulnerabilities", "", "#/checks", optional=True,
+                     action="Switch it on"),
+                need(bool(self.scheduled("space-check")), "The space check, for the disks of the machines", "",
+                     "#/checks", optional=True, action="Switch it on")], conf.enabled
 
     def needs_documentation_folder(self) -> tuple[list, bool]:
         conf = self.settings.documentation

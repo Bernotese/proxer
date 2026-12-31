@@ -247,6 +247,37 @@ Any 2xx status counts as delivered. Redirects are not followed, the timeout is 1
 no second try. With a token, the request has `Authorization: Bearer <token>`, or the token alone in
 the header you name.
 
+## Facts of the daily summary
+
+The [daily summary](user-guide.md#daily-summary) as data: `data` of the webhook event `summary`, and what a language model
+is given. It is made for a small model: finished sentences, nothing to calculate, at most ten facts (a webhook gets 25).
+
+```json
+{
+  "version": 1,
+  "language": "en",
+  "date": "2026-12-31",
+  "quiet": false,
+  "counts": {"bad": 1, "soon": 2, "info": 1},
+  "facts": [
+    {"level": "bad", "kind": "backup", "machine": "web01", "text": "The backup “Nightly” failed for web01."},
+    {"level": "soon", "kind": "disk", "machine": "db01", "text": "db01: disk / will be full in about 12 days, 81% now."},
+    {"level": "soon", "kind": "update", "machine": null, "text": "31 security updates on 8 machines: app01, db01, ..."},
+    {"level": "info", "kind": "unchecked", "machine": null, "text": "Not checked: restore tests."}
+  ],
+  "more": 0
+}
+```
+
+- `level`: `bad` (urgent), `soon` (can wait for days) or `info`. The facts are sorted by it, then by `kind`, in this order:
+  `proxmox`, `machine`, `service`, `connection`, `backup`, `disk`, `job`, `vulnerability`, `certificate`, `restore_test`,
+  `update`, `restart`, `drift`, `version`, `release`, `unchecked`.
+- `machine` is `null` when the fact is about none, or about several: more than three with the same share one sentence.
+- `text` is in `language` (`en` or `de`) and holds every number. `counts` counts all facts, `more` those left out.
+- `quiet`: nothing is `bad` or `soon`. There can still be `info`.
+
+`GET /api/summary` has all facts, each with `href` (its page in the web UI), and `title`, `at`, `next`, `last` and `channels`.
+
 ## Environment variables
 
 They are in `/etc/proxer/proxer.env`, which systemd reads at every start of the service. Admins change four of them in the

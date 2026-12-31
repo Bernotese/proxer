@@ -73,4 +73,4 @@ export const AUDIT_LOOK: Record<AuditArea, Look> = {
 export const connectionLook = (capabilities: string[]): Look =>
   TARGET[capabilities.includes('dns') ? 'dns' : capabilities.includes('proxy') ? 'proxy' : capabilities.includes('nas') ? 'nas' : capabilities.includes('backup') ? 'pbs' : capabilities.includes('watch') ? 'watch' : ''] ?? ['plug', 'gray']
 
-export const CHANNEL_LOOK: Record<'discord' | 'ntfy' | 'smtp' | 'webhook', Look> = { discord: ['users', 'purple'], ntfy: ['bell', 'teal'], smtp: ['mail', 'blue'], webhook: ['link', 'coral'] }
+export const CHANNEL_LOOK: Record<'discord' | 'telegram' | 'ntfy' | 'smtp' | 'webhook', Look> = { discord: ['users', 'purple'], telegram: ['mail', 'purple'], ntfy: ['bell', 'teal'], smtp: ['mail', 'blue'], webhook: ['link', 'coral'] }
