@@ -366,9 +366,10 @@ found by themselves (`logos.py`).
 Done in 0.31: machine backups are one task per node, and Proxer keeps a backup job in Proxmox for a job definition that
 only makes backups (`engine/backupjobs.py`).
 
-Done in 0.32: deployz as an external service (`deployedapps.py`): its apps on the dashboard, read only. The daily summary
-(`summary.py`), and Telegram as a channel for notifications. The page Energy (`energy.py`, `energy.yaml`): what the devices behind smart plugs use and cost, read
-through a connection to Home Assistant (`integrations/homeassistant.py`). It only reads.
+Done in 0.32: deployz as an external service (`deployedapps.py`): its apps on the dashboard, read only. The daily
+summary (`summary.py`), and Telegram as a channel for notifications. The page Energy (`energy.py`, `energy.yaml`): what
+the devices behind smart plugs use and cost, read through a connection to Home Assistant
+(`integrations/homeassistant.py`). It only reads.
 
 Open: suggestions for saving energy on Proxmox and the NAS, made from what is measured.
 
