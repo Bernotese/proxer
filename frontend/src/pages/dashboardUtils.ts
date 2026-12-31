@@ -181,13 +181,14 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     const name = c.name || c.id
     if (c.health?.state === 'down') items.push({ key: `conn-${c.id}`, tone: 'bad', text: `${name} ${problemWord(c.health.kind)}`, detail: [c.health.message, behind.has(c.id) && `not reached through it: ${names(behind.get(c.id)!)}`].filter(Boolean).join('; '), href: `#/integrations/${encodeURIComponent(c.id)}`, action: 'See the service' })
     const counts: Partial<Record<string, number>> = (c.capabilities.includes('dns') ? c.dns_counts : c.capabilities.includes('proxy') ? c.proxy_counts : c.capabilities.includes('nas') ? c.nas_counts : c.pbs_counts) ?? {}
-    const page = c.capabilities.includes('backup') ? '#/backups' : `#/${c.capabilities.includes('dns') ? 'dns' : c.capabilities.includes('proxy') ? 'proxy' : 'storage'}/${encodeURIComponent(c.id)}`
+    const nas = c.capabilities.includes('nas')
+    const page = c.capabilities.includes('apps') ? `#/integrations/${encodeURIComponent(c.id)}` : c.capabilities.includes('backup') ? '#/backups' : `#/${c.capabilities.includes('dns') ? 'dns' : c.capabilities.includes('proxy') ? 'proxy' : 'storage'}/${encodeURIComponent(c.id)}`
     if (counts.conflict) items.push({ key: `conn-conflict-${c.id}`, tone: 'warn', text: `${plural(counts.conflict, 'conflict')} on ${name}`, detail: 'Something that is not Proxer’s is there with other values', href: page, action: 'Settle it' })
     const open = ['create', 'update', 'delete', 'error'].reduce((n, k) => n + (counts[k] ?? 0), 0)
     if (open) items.push({ key: `conn-open-${c.id}`, tone: 'drift', text: `${name}: ${plural(open, 'thing')} not as wanted`, href: page, action: 'Compare' })
     const bad = c.alerts.some((a) => BAD_ALERTS.has(a.level))
-    if (c.alerts.length) items.push({ key: `conn-alert-${c.id}`, tone: bad ? 'bad' : 'warn', text: c.alerts.length === 1 ? `${name} has an alert` : `${name} has ${c.alerts.length} alerts`, detail: names(c.alerts.map((a) => a.text), 2), href: page, action: 'See the NAS' })
-    if (c.alerts_error) items.push({ key: `conn-unread-${c.id}`, tone: 'warn', text: `The alerts of ${name} could not be read`, detail: c.alerts_error, href: page, action: 'See the NAS' })
+    if (c.alerts.length) items.push({ key: `conn-alert-${c.id}`, tone: bad ? 'bad' : 'warn', text: c.alerts.length === 1 ? `${name} has an alert` : `${name} has ${c.alerts.length} alerts`, detail: names(c.alerts.map((a) => a.text), 2), href: page, action: nas ? 'See the NAS' : 'See the service' })
+    if (c.alerts_error) items.push({ key: `conn-unread-${c.id}`, tone: 'warn', text: `The alerts of ${name} could not be read`, detail: c.alerts_error, href: page, action: nas ? 'See the NAS' : 'See the service' })
   }
   for (const c of d.certificates) {
     const s = c.status

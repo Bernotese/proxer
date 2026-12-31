@@ -946,7 +946,7 @@ class Baseline(BaseModel):
     users: Users = None  # accounts on every machine that gets the baseline
 
 
-TILE_SOURCES = ("app", "service", "host", "proxmox", "link")
+TILE_SOURCES = ("app", "service", "deployed", "host", "proxmox", "link")
 TILE_COLORS = ("blue", "teal", "amber", "purple", "green", "red", "gray", "pink", "coral")
 # How the whole dashboard looks (frontend/src/dashboard.css has one part per theme).
 DASHBOARD_THEMES = ("proxer", "aurora", "blocks", "rack", "blueprint", "terminal", "eink")
@@ -965,8 +965,9 @@ def _tile_color(v: str) -> str:
 
 class DashboardTile(BaseModel):
     """One tile of the dashboard. Proxer makes those of what it knows itself (``app:<id>``, ``service:<connection>``,
-    ``host:<domain of a proxy host>``, ``proxmox``): an entry only changes how such a tile looks, an empty field keeps
-    what Proxer says. ``link:<id>`` is a tile of one's own and needs ``name`` and ``url``."""
+    ``deployed:<connection>:<id>`` = an app of another system, ``host:<domain of a proxy host>``, ``proxmox``): an entry
+    only changes how such a tile looks, an empty field keeps what Proxer says. ``link:<id>`` is a tile
+    of one's own and needs ``name`` and ``url``."""
     model_config = ConfigDict(extra="forbid")
     id: str = Field(max_length=300)
     name: str = Field("", max_length=80)
@@ -989,7 +990,8 @@ class DashboardTile(BaseModel):
         kind, sep, ident = v.partition(":")
         if kind not in TILE_SOURCES or (kind == "proxmox") == bool(sep) or (sep and not ident) or \
                 any(c.isspace() for c in v):
-            raise ValueError("app:<id>, service:<connection>, host:<domain>, proxmox or link:<id>")
+            raise ValueError("app:<id>, service:<connection>, deployed:<connection>:<id>, host:<domain>, proxmox or "
+                             "link:<id>")
         if kind == "link" and not ID_RE.match(ident):
             raise ValueError("link:<id>, the id with lowercase letters, digits, dots and dashes")
         return v
@@ -2282,7 +2284,8 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
                          "reachable, and when it answers again"),
     "connection": EventInfo("External service: outage, conflict or alert", "A connection (DNS server, proxy, NAS, "
                             "backup server) does not answer twice in a row, and when it answers again; a new conflict "
-                            "on it; a new alert of the NAS. Each is told once"),
+                            "on it; a new alert of the NAS; an app of deployz that does not run, and when it "
+                            "runs again. Each is told once"),
     "space_low": EventInfo("Disk almost full", "A space check found a machine or a storage of Proxmox over the limit "
                            "of its job. Told once, until there is space again"),
     "drift": EventInfo("New drift", "Only what the last drift check did not have"),

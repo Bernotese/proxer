@@ -3,7 +3,8 @@
 Two looks, both read only and neither a run:
 
 * **Does it answer?** Every ``connection_check_interval_min`` minutes, the provider's own ``test()``: log in, read
-  something cheap. From a NAS the alerts come along.
+  something cheap. From a NAS the alerts come along, from a system that deploys apps the apps: it is asked every
+  minute, because people look at them on the dashboard.
 * **Is it as wanted?** Once an hour, the same comparison a dns-, proxy-, nas- or pbs-check makes, so that a conflict is
   seen without somebody asking for it.
 
@@ -12,6 +13,7 @@ What was found is in ``.proxer/integrations.json``, next to what the runs keep t
     "health": {"state": "ok" | "failing" | "down" | "unknown", "kind": null, "message": "...", "checked": ...,
                "since": ..., "failures": 0, "failed_since": null, "last_ok": ..., "target": "..."}
     "nas_alerts": {"checked": ..., "items": [{"id", "level", "text", "since"}], "error": null, "target": "..."}
+    "deployed": the apps behind the connection, see deployedapps.py
     "told": {"down": false, "conflicts": ["..."], "alerts": ["..."]}
 
 ``failing`` is one failure. It becomes ``down`` when the next one, at least CONFIRM seconds later, fails as well: one
@@ -32,7 +34,9 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
+from . import deployedapps
 from .integrations import IntegrationError, open_provider, provider_class
+from .integrations.apps import AppsProvider
 from .integrations.nas import NasProvider
 from .models import INTEGRATION_ACTIONS, Integration
 from .vault import VaultError
@@ -53,6 +57,7 @@ LIMITED_WAIT = 15 * 60.0  # the service limits requests: that is an answer, but 
 CONTACT = {"connect", "timeout", "tls", "auth", "redirect", "rate"}
 # The capability, the key of its report in the state, and the page that shows it.
 REPORTS = {"dns": ("dns", "dns"), "proxy": ("proxy", "proxy"), "nas": ("nas", "storage"), "backup": ("pbs", "backups")}
+APPS_MIN = 1  # minutes between two looks at a system that deploys apps
 QUIET_LEVELS = {"info", "notice"}  # alerts of a NAS that need nobody
 BAD_LEVELS = {"error", "critical", "alert", "emergency"}
 
@@ -69,10 +74,12 @@ def target_of(store: Store, integ: Integration) -> str:
 
 
 def heard(store: Store, integ: Integration, error: IntegrationError | None, message: str = "",
-          alerts: dict[str, Any] | None = None, now: float | None = None, target: str | None = None) -> None:
+          alerts: dict[str, Any] | None = None, now: float | None = None, target: str | None = None,
+          apps: dict[str, Any] | None = None) -> None:
     """Somebody talked to the service: ``error`` is why it failed, None when it answered. ``alerts``: ``items`` of a
-    NAS, or the ``error`` that kept them from being read: then the last ones stay. ``target``: target_of() before the
-    service was asked. Thrown away when the connection or its secret was changed meanwhile, or somebody looked later."""
+    NAS, or the ``error`` that kept them from being read: then the last ones stay. ``apps``: what AppsProvider.look()
+    said. ``target``: target_of() before the service was asked. Thrown away when the connection or its secret was
+    changed meanwhile, or somebody looked later."""
     now = now or time.time()
     with store.lock:
         try:
@@ -107,6 +114,9 @@ def heard(store: Store, integ: Integration, error: IntegrationError | None, mess
         elif old.get("state") != "ok":
             new["message"] = message or "answers"  # not the old reason
         values: dict[str, Any] = {"health": new}
+        if apps is not None:
+            values["deployed"] = deployedapps.looked(integ, state, apps, now)
+            alerts = {"items": deployedapps.alerts(values["deployed"], CONFIRM)}
         if alerts is not None:
             was = state.get("nas_alerts") or {}
             values["nas_alerts"] = {"checked": now, "error": None, "target": target,
@@ -130,12 +140,18 @@ def wait(health: dict[str, Any], minutes: int) -> float:
     return min(every, RETRY) if health.get("state") == "failing" else every
 
 
+def _pace(integ: Integration, minutes: int) -> int:
+    """Minutes between two looks at this connection; 0 = never."""
+    return min(minutes, APPS_MIN) if "apps" in _abilities(integ) else minutes
+
+
 def view(store: Store, integ: Integration, state: dict[str, Any], minutes: int) -> dict[str, Any] | None:
     """The health as the API shows it, None while nothing is known about the connection as it is now. ``stale``:
     older than it should be, so it says nothing about the service now. ``next``: when it is asked again."""
     h = state.get("health")
     if not h or h.get("target") != target_of(store, integ):
         return None
+    minutes = _pace(integ, minutes)
     due = h["checked"] + wait(h, minutes) if minutes else None
     late = due + 2 * minutes * 60 + 600 if due else h["checked"] + 3600
     return {k: h.get(k) for k in ("state", "kind", "message", "checked", "since", "last_ok")} | {
@@ -144,10 +160,14 @@ def view(store: Store, integ: Integration, state: dict[str, Any], minutes: int) 
 
 def capability(integ: Integration) -> str | None:
     """What Proxer compares on this connection."""
+    return next((c for c in REPORTS if c in _abilities(integ)), None)
+
+
+def _abilities(integ: Integration) -> frozenset[str]:
     try:
-        return next((c for c in REPORTS if c in provider_class(integ).capabilities), None)
+        return provider_class(integ).capabilities
     except IntegrationError:
-        return None
+        return frozenset()
 
 
 def report_of(integ: Integration, state: dict[str, Any]) -> dict[str, Any]:
@@ -167,10 +187,10 @@ def _conflicts(report: dict[str, Any]) -> dict[str, str]:
 
 
 def nas_alerts(store: Store, integ: Integration, state: dict[str, Any]) -> dict[str, Any]:
-    """The alerts of the NAS as it is connected now: ``items`` a person should see, and why they could not be read last
-    time (``error``; the items are then from before)."""
+    """The alerts of the NAS, or about the apps of a connection, as it is connected now: ``items`` a
+    person should see, and why they could not be read last time (``error``; the items are then from before)."""
     kept = state.get("nas_alerts") or {}
-    if not kept or capability(integ) != "nas" or kept.get("target") != target_of(store, integ):
+    if not kept or not {"nas", "apps"} & _abilities(integ) or kept.get("target") != target_of(store, integ):
         return {"items": [], "error": None}
     return {"items": [a for a in kept.get("items") or [] if a.get("level") not in QUIET_LEVELS],
             "error": kept.get("error")}
@@ -267,10 +287,12 @@ class ConnectionMonitor:
         last = h["checked"]
         if h["state"] == "ok" and capability(integ) == "nas":  # a run says that it answers, not what it warns about
             last = min(last, (state.get("nas_alerts") or {}).get("checked") or 0)
-        return now - last >= wait(h, minutes) - self.tick / 2
+        if h["state"] == "ok" and "apps" in _abilities(integ):  # a connection test does not note the apps
+            last = min(last, (state.get("deployed") or {}).get("checked") or 0)
+        return now - last >= wait(h, _pace(integ, minutes)) - self.tick / 2
 
     def _ask(self, integ: Integration, behind: set[str], now: float) -> None:
-        error, message, alerts, provider = None, "", None, None
+        error, message, alerts, apps, provider = None, "", None, None, None
         target, begun = target_of(self.store, integ), time.time()
         # One line in the secret store's trail says that the monitor uses it; 288 a day would bury the others.
         actor = "connection check" if self._read.get(integ.id) != target else None
@@ -278,6 +300,8 @@ class ConnectionMonitor:
             provider = open_provider(self.store, self.store.vault, integ.id, actor)
             self._read[integ.id] = target
             message = provider.test()
+            if isinstance(provider, AppsProvider):
+                apps = provider.seen
             if isinstance(provider, NasProvider):
                 try:
                     alerts = {"items": provider.alerts()}
@@ -297,7 +321,7 @@ class ConnectionMonitor:
                     log.debug("connection %s: close failed: %s", integ.id, type(e).__name__)
         # A run that worked there meanwhile may have restarted the service: such an answer says nothing.
         if not self.worked_on(integ, behind, begun):
-            heard(self.store, integ, error, message, alerts, now, target)
+            heard(self.store, integ, error, message, alerts, now, target, apps)
 
     # --- as wanted? ---
     def _compare_due(self, integ: Integration, state: dict, now: float) -> bool:
@@ -344,7 +368,8 @@ class ConnectionMonitor:
 
     # --- news ---
     def _news(self, integs: list[Integration]) -> list[dict]:
-        """What nobody was told yet: [{id, name, what, text, page, level}], ``what`` = down, up, conflict or alert."""
+        """What nobody was told yet: [{id, name, what, text, page, level}], ``what`` = down, up, conflict, alert or
+        again (an app that had an alert runs again)."""
         out = []
         for integ in integs:
             with self.store.lock:
@@ -373,8 +398,13 @@ class ConnectionMonitor:
                 nas = nas_alerts(self.store, integ, state)
                 alerts = {str(a.get("id") or a["text"]): a for a in nas["items"]}
                 if not nas["error"]:  # else they were not read
-                    new["alerts"] = sorted(alerts)
-                out += [{**row, "what": "alert", "text": a["text"], "page": f"storage/{integ.id}",
+                    gone = {*old["alerts"]} - alerts.keys()
+                    new["alerts"] = sorted({*alerts} | deployedapps.unsettled(integ, state, gone))
+                    out += [{**row, "what": "again", "text": f"{name} runs again", "level": "info",
+                             "page": f"integrations/{integ.id}"}
+                            for name in deployedapps.runs_again(integ, state, gone)]
+                page = f"{'storage' if kind == 'nas' else 'integrations'}/{integ.id}"
+                out += [{**row, "what": "alert", "text": a["text"], "page": page,
                          "level": "bad" if a["level"] in BAD_LEVELS else "warn"}
                         for key, a in alerts.items() if key not in old["alerts"]]
                 if new != old:

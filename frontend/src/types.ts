@@ -649,7 +649,7 @@ type TileFields = { name: string; url: string; description: string; icon: string
  *  that goes with it, empty when it has none. */
 export type TileLogo = { light: string; dark: string; hue: string; plate: ('light' | 'dark')[] }
 export type DashboardTile = TileFields & {
-  id: string; kind: 'app' | 'service' | 'host' | 'proxmox' | 'link'; hidden: boolean; own: TileFields
+  id: string; kind: 'app' | 'service' | 'deployed' | 'host' | 'proxmox' | 'link'; hidden: boolean; own: TileFields
   /** hidden as long as nobody lists it: it has no web page, or is switched off */
   own_hidden: boolean
   /** not behind the lasting link */
@@ -659,6 +659,8 @@ export type DashboardTile = TileFields & {
   /** null: none found (yet), then it has the icon of its kind */
   logo: TileLogo | null
   set?: string; category?: string; set_icon?: string; capabilities?: string[]
+  /** of an app of another system, or of that system; not behind the lasting link */
+  version?: string
 }
 export const WIDGET_KINDS = ['clock', 'note', 'attention', 'runs', 'drift', 'changes', 'updates', 'backups', 'certificates', 'services', 'machines', 'nodes', 'space', 'checks'] as const
 export type WidgetKind = (typeof WIDGET_KINDS)[number]
@@ -888,7 +890,7 @@ export type Variables = {
 }
 
 // --- integrations (connections to external applications) ---
-export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | 'backup' | 'watch' | string
+export type IntegrationCapability = 'dns' | 'txt' | 'proxy' | 'nas' | 'backup' | 'apps' | 'watch' | string
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME'
 export type DnsRecordSpec = { name: string; type: DnsRecordType; value: string; ttl?: number | null }
 /** the options of the free job steps `command`, `http` and `wait` */
@@ -920,6 +922,14 @@ export type IntegrationHealth = {
   checked: number; since: number; last_ok: number | null; stale: boolean; next: number | null
 }
 export type NasAlert = { id?: string | null; level: string; text: string; since: number | null }
+/** An app that another system deploys (deployz). `group`: prod or dev; `update`: the version that is ready, true for one without a name. */
+export type DeployedApp = {
+  id: string; name: string; group: string; description: string; icon: string; url: string; manage_url: string; status: string; message: string
+  version: string; update: string | true | null; host: string; state: MapState
+  deployment: { status: string; version: string; started: number | null; finished: number | null } | null
+}
+/** What such a system said last. `version` and `message` are about itself. */
+export type Deployed = { checked: number; version: string; message: string | null; items: DeployedApp[] }
 export type DnsStatus = 'ok' | 'create' | 'update' | 'conflict' | 'delete' | 'foreign'
 export type DnsCounts = Record<DnsStatus, number>
 export type DnsItem = {
@@ -937,6 +947,8 @@ export type IntegrationOut = Integration & {
   health: IntegrationHealth | null; alerts: NasAlert[]
   /** why the alerts could not be read last time; `alerts` are then from before */
   alerts_error?: string | null
+  /** the apps behind a connection with the capability `apps`; null before the first look and for every other one */
+  deployed?: Deployed | null
   dns_counts: DnsCounts | null; dns_checked: number | null
   proxy_counts: ProxyCounts | null; proxy_checked: number | null
   nas_counts: NasCounts | null; nas_checked: number | null

@@ -28,20 +28,20 @@ export function connectionState(i: Pick<IntegrationOut, 'enabled' | 'health'>): 
 
 /** The connection as its file has it, without what the API adds to it. Saving needs exactly this. */
 export function connOf(d: IntegrationDetail): Integration {
-  const { label: _l, capabilities: _c, status: _s, health: _h, alerts: _a, alerts_error: _e, uses: _u, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, nas_counts: _nn, nas_checked: _nk, pbs_counts: _bn, pbs_checked: _bk, dns: _d, owned: _o, desired: _w, notes: _t, machines_job: _m, ...conn } = d
+  const { label: _l, capabilities: _c, status: _s, health: _h, alerts: _a, alerts_error: _e, uses: _u, deployed: _dp, dns_counts: _n, dns_checked: _k, proxy_counts: _pn, proxy_checked: _pk, nas_counts: _nn, nas_checked: _nk, pbs_counts: _bn, pbs_checked: _bk, dns: _d, owned: _o, desired: _w, notes: _t, machines_job: _m, ...conn } = d
   return conn
 }
 
 const POLL_MS = 30000
 /** The state of the connections again and again while a page is open. What else the page shows, and what is typed, stays. */
-export function useHealth(apply: (fresh: Map<string, Pick<IntegrationOut, 'health' | 'alerts' | 'alerts_error'>>) => void) {
+export function useHealth(apply: (fresh: Map<string, Pick<IntegrationOut, 'health' | 'alerts' | 'alerts_error' | 'deployed'>>) => void) {
   const now = useRef(apply)
   useEffect(() => { now.current = apply })
   useEffect(() => {
     const t = window.setInterval(() => {
       if (document.hidden) return
       // it failed: what is shown carries its time, and the next try is soon
-      api.integrations().then((r) => now.current(new Map(r.integrations.map(({ id, health, alerts, alerts_error }) => [id, { health, alerts, alerts_error }])))).catch(() => {})
+      api.integrations().then((r) => now.current(new Map(r.integrations.map(({ id, health, alerts, alerts_error, deployed }) => [id, { health, alerts, alerts_error, deployed }])))).catch(() => {})
     }, POLL_MS)
     return () => window.clearInterval(t)
   }, [])
