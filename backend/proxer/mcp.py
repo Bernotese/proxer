@@ -615,10 +615,18 @@ TOOLS: list[Tool] = [
          "GET", lambda a: "/api/map", sample="/api/map"),
     Tool("get_dashboard", "The dashboard people open their services from: groups and tiles (apps, external services, "
                           "proxy hosts, Proxmox and links of the user) with url and state. own = what a tile is "
-                          "without the changes in dashboard.yaml, config = that file.",
+                          "without the changes in dashboard.yaml, config = that file. widgets = what stands beside "
+                          "them, data = what they say per kind (failed runs, drift, updates, backups, ...).",
          "GET", lambda a: "/api/dashboard", sample="/api/dashboard"),
-    Tool("save_dashboard", "Replace dashboard.yaml (one commit): {title, groups: [names in order], tiles: [{id, name, "
-                           "url, description, icon, color, group, hidden}]}. It replaces the whole file: change the "
+    Tool("find_dashboard_logos", "Names of logos for a tile of the dashboard (icon: logo:<name>) that hold q. Most "
+                                 "tiles find theirs by themselves.",
+         "GET", lambda a: "/api/dashboard/logos", {"q": S}, ["q"], query=lambda a: {"q": a["q"]},
+         sample="/api/dashboard/logos"),
+    Tool("save_dashboard", "Replace dashboard.yaml (one commit): {title, theme (proxer, aurora, blocks, rack, "
+                           "blueprint, terminal, eink), accent (a colour name), logos, groups: [names in order], "
+                           "tiles: [{id, name, url, description, icon, color, group, hidden, signed_in_only}], "
+                           "widgets: [{id: widget:<id>, kind, title, text}], layout: [{id, x, y, w, h}] on 12 columns "
+                           "(empty = arranged by groups)}. It replaces the whole file: change the "
                            "config of get_dashboard. Tiles of apps and services come by themselves; list one only to "
                            "change or hide it. A link of the user has the id link:<id>, a name and a url.",
          "PUT", lambda a: "/api/dashboard", {"dashboard": _obj("the whole file, see get_schema('dashboard')")},
@@ -1357,6 +1365,8 @@ NOT_TOOLS: dict[str, str] = {
        for r in ("GET /api/drafts", "GET /api/drafts/{draft_id}", "PUT /api/drafts/{draft_id}",
                  "DELETE /api/drafts/{draft_id}")},
     "GET /api/kiosk": "The dashboard for whoever has its lasting link; get_dashboard says more",
+    **{r: "A picture; find_dashboard_logos has the names" for r in (
+        "GET /api/dashboard/logos/{name}", "GET /api/kiosk/logos/{name}")},
     "GET /api/health": "The liveness probe; proxer_info and doctor say more",
     "GET /api/jobs/{job_id}/stream": "A live stream; get_job with wait follows a run",
     "POST /api/hooks/jobs/{job_id}": "Called by other systems with a job's trigger token; run_job_def starts a job",

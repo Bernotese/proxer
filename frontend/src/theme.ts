@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 /** Colour mode. It follows the system until the user picks one; the choice is stored per browser. */
 export type Theme = 'light' | 'dark'
@@ -41,3 +41,12 @@ export function useTheme(): [Theme, () => void] {
   }
   return [theme, toggle]
 }
+
+const watch = (changed: () => void) => {
+  const mq = window.matchMedia?.(DARK), seen = new MutationObserver(changed)
+  mq?.addEventListener('change', changed)
+  seen.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  return () => { mq?.removeEventListener('change', changed); seen.disconnect() }
+}
+/** The mode the page is in, whoever switched it: for pictures, which cannot follow light-dark(). */
+export const useMode = (): Theme => useSyncExternalStore(watch, () => (document.documentElement.getAttribute('data-theme') as Theme | null) ?? system())

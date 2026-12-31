@@ -640,22 +640,49 @@ export type MapReport = {
 }
 /** The dashboard of the services (GET /api/dashboard). `own`: what Proxer says of a tile, without the changes in dashboard.yaml. */
 export const DASHBOARD_COLORS = ['blue', 'teal', 'amber', 'purple', 'green', 'red', 'gray', 'pink', 'coral']
+export const DASHBOARD_THEMES = ['proxer', 'aurora', 'blocks', 'rack', 'blueprint', 'terminal', 'eink'] as const
+export type DashboardTheme = (typeof DASHBOARD_THEMES)[number]
 type TileFields = { name: string; url: string; description: string; icon: string; color: string; group: string }
+/** The logo for a light and for a dark ground. `plate`: the grounds it cannot be seen on by itself; `hue`: the colour of a tile
+ *  that goes with it, empty when it has none. */
+export type TileLogo = { light: string; dark: string; hue: string; plate: ('light' | 'dark')[] }
 export type DashboardTile = TileFields & {
   id: string; kind: 'app' | 'service' | 'host' | 'proxmox' | 'link'; hidden: boolean; own: TileFields
   /** hidden as long as nobody lists it: it has no web page, or is switched off */
   own_hidden: boolean
+  /** not behind the lasting link */
+  signed_in_only: boolean
   /** null: Proxer does not watch it */
   state: MapState | null
+  /** null: none found (yet), then it has the icon of its kind */
+  logo: TileLogo | null
   set?: string; category?: string; set_icon?: string; capabilities?: string[]
 }
+export const WIDGET_KINDS = ['clock', 'note', 'attention', 'runs', 'drift', 'changes', 'updates', 'backups', 'certificates', 'services', 'machines', 'nodes', 'space', 'checks'] as const
+export type WidgetKind = (typeof WIDGET_KINDS)[number]
+export type DashboardWidget = { id: string; kind: WidgetKind; title: string; text: string; signed_in_only: boolean }
+export type WidgetItem = {
+  state: MapState['state']; text?: string; sub?: string | null; href?: string; count?: number; percent?: number | null; days?: number | null; at?: number | null
+  /** a run, named by runTitle() */
+  run?: { action: string; target: string | null; job_def: string | null; options: Record<string, unknown> }
+}
+/** What a widget about Proxer says. Behind the lasting link without `text`, `href` and `items`. */
+export type WidgetData = {
+  state: MapState['state']; label: string; value?: number; of?: number; unit?: string; checked?: number
+  bars?: { label: string; percent: number }[]; history?: [number, number, number, number][]
+  text?: string; href?: string; items?: WidgetItem[]
+}
+/** Where something stands on the board: columns and rows, from 0. `id`: of a tile or a widget, or `group:<name>` for a heading. */
+export type Place = { id: string; x: number; y: number; w: number; h: number }
+type DashboardLook = { title: string; theme: DashboardTheme; accent: string; groups: string[]; layout: Place[] }
 /** dashboard.yaml; of a tile only what differs. */
-export type DashboardConfig = { title: string; groups: string[]; tiles: ({ id: string; hidden: boolean } & Partial<TileFields>)[] }
+export type DashboardConfig = DashboardLook & { logos: boolean; widgets: DashboardWidget[]; tiles: ({ id: string; hidden: boolean; signed_in_only: boolean } & Partial<TileFields>)[] }
+type Shown = { checked: number; data: Partial<Record<WidgetKind, WidgetData>> }
 /** The dashboard as its lasting link shows it (GET /api/kiosk): only what is not hidden. `instance` is another one after a restart. */
-export type SharedDashboard = { checked: number; title: string; groups: string[]; instance: string; tiles: Omit<DashboardTile, 'own' | 'own_hidden' | 'hidden'>[] }
+export type SharedDashboard = DashboardLook & Shown & { instance: string; widgets: Omit<DashboardWidget, 'signed_in_only'>[]; tiles: Omit<DashboardTile, 'own' | 'own_hidden' | 'hidden' | 'signed_in_only'>[] }
 /** The lasting link itself; `key` only in the answer that made it. */
 export type DashboardLink = { active: boolean; created: number | null; by: string | null; key?: string }
-export type DashboardReport = { checked: number; error: string | null; title: string; groups: string[]; tiles: DashboardTile[]; config: DashboardConfig | null }
+export type DashboardReport = DashboardLook & Shown & { logos: boolean; error: string | null; tiles: DashboardTile[]; widgets: DashboardWidget[]; config: DashboardConfig | null }
 /** What a function of Proxer needs (GET /api/needs). `missing`: in use and cannot work; `unused`: not set up, nothing waits for it. */
 export type Need = { text: string; state: 'ok' | 'missing' | 'unknown'; required: boolean; detail: string; href: string; action: string }
 export type Feature = {

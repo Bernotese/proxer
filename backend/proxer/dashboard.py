@@ -2,7 +2,8 @@
 
 The tiles make themselves: Proxmox, the apps, the external services and the proxy hosts that belong to no app. How each
 of them is comes from the map (labmap.py), so nothing is asked for it. ``dashboard.yaml`` (models.Dashboard) holds only
-what somebody arranged: the title, the order, the groups, other names and links, hidden tiles, and tiles of one's own.
+what somebody arranged: the title, the look, where things stand, the groups, other names and links, hidden tiles, tiles
+of one's own and widgets. What the widgets say comes from widgets.py, the logos of the tiles from logos.py.
 """
 from __future__ import annotations
 
@@ -14,11 +15,13 @@ from urllib.parse import urlsplit
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
 
 from .engine import proxy
 from .integrations import IntegrationError, parse_config, provider_class
 from .integrations.proxy import ProxyConfig
-from .models import Dashboard, DashboardTile
+from .logos import HEADERS, TYPES, Logos
+from .models import WIDGET_KINDS, Dashboard, DashboardTile
 from .store import Change
 
 if TYPE_CHECKING:
@@ -66,6 +69,7 @@ def found(store: Store, report: dict[str, Any], urls: dict[str, str], limited: b
     if not limited:
         up = report["proxmox"]
         out.append({"id": "proxmox", "kind": "proxmox", "name": "Proxmox VE", "group": INFRASTRUCTURE,
+                    "products": ["proxmox"],
                     "url": store.load_settings().proxmox_endpoint,
                     "state": {"state": "ok", "text": "answers"} if up["ok"] else
                     {"state": "bad", "text": "does not answer"}})
@@ -75,12 +79,12 @@ def found(store: Store, report: dict[str, Any], urls: dict[str, str], limited: b
         if kind == "app":
             out.append({"id": p["id"], "kind": "app", "name": p["name"], "url": urls.get(ident, ""),
                         "group": str(p["category"] or APPS).capitalize(), "state": states[p["id"]],
-                        "set": p["set"], "category": p["category"], "set_icon": p["icon"]})
+                        "set": p["set"], "category": p["category"], "set_icon": p["icon"], "products": [p["set"]]})
         elif kind == "service" and ident in endpoints:
             integ = endpoints[ident]
             out.append({"id": p["id"], "kind": "service", "name": p["name"], "url": _page(integ.type, integ.endpoint),
                         "group": INFRASTRUCTURE, "state": states[p["id"]], "capabilities": p["capabilities"],
-                        "off": not integ.enabled})
+                        "off": not integ.enabled, "products": [] if integ.type == "web" else [integ.type]})
     if not limited:
         known = {(urlsplit(t["url"]).hostname or "").lower() for t in out if t["url"]}
         out += _proxy_hosts(store, known)
@@ -100,7 +104,23 @@ def _tile(base: dict[str, Any] | None, entry: DashboardTile | None) -> dict[str,
     if entry:
         out |= {k: v for k in own if (v := getattr(entry, k))} | {"hidden": entry.hidden}
     return {"id": base["id"], "kind": base["kind"], **out, "own": own, "own_hidden": away, "state": base.get("state"),
+            "signed_in_only": bool(entry and entry.signed_in_only), "logo": None,
             **{k: base[k] for k in ("set", "category", "set_icon", "capabilities") if k in base}}
+
+
+def _put_logos(logos: Logos, tiles: list[dict[str, Any]], found: list[dict[str, Any]], auto: bool) -> None:
+    """``logo`` of every tile that is shown. An icon of the UI that somebody picked stays."""
+    products = {t["id"]: t.get("products", []) for t in found}
+    for t in tiles:
+        chosen = t["icon"].removeprefix("logo:") if t["icon"].startswith("logo:") else ""
+        if not auto or t["hidden"] or (t["icon"] and not chosen):
+            continue
+        host = (urlsplit(t["url"]).hostname or "").lower()
+        names = [t["name"], t["own"]["name"]]
+        if host and not host.replace(".", "").isdigit() and ":" not in host and t["kind"] in ("host", "link"):
+            names.append(host.partition(".")[0])
+        t["logo"] = logos.of(chosen, products.get(t["id"], []), [n for n in dict.fromkeys(names) if n],
+                             t["url"] if t["kind"] != "proxmox" else "")
 
 
 def arrange(conf: Dashboard, tiles: list[dict[str, Any]], limited: bool) -> dict[str, Any]:
@@ -115,25 +135,34 @@ def arrange(conf: Dashboard, tiles: list[dict[str, Any]], limited: bool) -> dict
     groups = [g for g in conf.groups if g in used or not limited]
     # groups nobody ordered: by name, with the one of the infrastructure at the end
     rest = sorted((g for g in used if g not in groups), key=lambda g: (g == INFRASTRUCTURE, g.lower()))
-    return {"title": conf.title, "groups": groups + rest, "tiles": out}
+    # what a limited account cannot see is not named to it, not even by its place
+    known = {t["id"] for t in out} | {f"group:{g}" for g in used} if limited else None
+    return {"title": conf.title, "theme": conf.theme, "accent": conf.accent, "logos": conf.logos,
+            "groups": groups + rest, "tiles": out,
+            "layout": [p.model_dump() for p in conf.layout if known is None or p.id in known]}
 
 
 def register(app: FastAPI, *, store: Store, look: Callable[[Request], tuple[dict[str, Any], dict[str, str]]],
-             limited: Callable[[Request], bool],
-             commit: Callable[[Request, str], AbstractContextManager[Change]]) -> Callable[[Request], dict[str, Any]]:
-    """``look``: the map for this request, and the address of every app in it. Returns the answer of GET, for the
-    lasting link (kiosk.py)."""
+             limited: Callable[[Request], bool], logos: Logos,
+             widgets: Callable[[Request, dict[str, Any], set[str]], dict[str, dict[str, Any]]],
+             commit: Callable[[Request, str], AbstractContextManager[Change]]) -> Callable[..., dict[str, Any]]:
+    """``look``: the map for this request, and the address of every app in it. ``widgets``: what the widgets of these
+    kinds say. Returns the answer of GET, for the lasting link (kiosk.py)."""
 
     @app.get("/api/dashboard")
-    def get_dashboard(request: Request) -> dict[str, Any]:
+    def get_dashboard(request: Request, all_widgets: bool = False) -> dict[str, Any]:
         """The dashboard of the services: ``title``, ``groups`` in their order and ``tiles`` in theirs. A tile has
         ``id``, ``kind`` (app, service, host = a proxy host, proxmox, link = one of your own), ``name``, ``url``,
         ``description``, ``icon``, ``color``, ``group``, ``hidden``, ``own`` (the same fields without what
         dashboard.yaml changes), ``own_hidden`` (no page or switched off: not shown unless it is listed)
         and ``state`` ({state: ok, busy, warn, bad, off or none, text, and what is known: since,
-        checked, ms, detail}; null = Proxer does not watch it). It starts no check. ``config``: dashboard.yaml as it is
-        saved, ``error``: why it does not load; then the tiles are the ones nobody arranged. Limited accounts get the
-        apps on their machines and no ``config``."""
+        checked, ms, detail}; null = Proxer does not watch it). ``logo`` of a tile: the logos for a light and a dark
+        ground (GET /api/dashboard/logos/<name>), null while there is none. ``theme``, ``accent`` and ``layout`` ({id,
+        x, y, w, h} on 12 columns; empty = group after group) are how it looks. ``widgets`` as they are saved, and
+        ``data`` per kind of widget: state, label, value, of, unit, checked, bars, history, and for whoever is logged
+        in text, href and items. ``all_widgets``: also of the kinds that are not on the dashboard. It starts no check.
+        ``config``: dashboard.yaml as it is saved, ``error``: why it does not load; then the tiles are the ones nobody
+        arranged. Limited accounts get the apps on their machines, no widget but the clock and no ``config``."""
         few, conf, error = limited(request), Dashboard(), None
         try:
             conf = store.load_dashboard()
@@ -141,14 +170,25 @@ def register(app: FastAPI, *, store: Store, look: Callable[[Request], tuple[dict
             log.warning("dashboard.yaml does not load: %s", type(e).__name__)
             error = "dashboard.yaml does not load" if few else f"dashboard.yaml does not load: {str(e)[:500]}"
         report, urls = look(request)
-        return {"checked": report["checked"], "error": error,
-                **arrange(conf, found(store, report, urls, few), few),
+        tiles = found(store, report, urls, few)
+        out = arrange(conf, tiles, few)
+        _put_logos(logos, out["tiles"], tiles, conf.logos)
+        # what the widgets say is about every machine, and a note can name what a limited account may not know
+        shown = [w for w in conf.widgets if not few or w.kind == "clock"]
+        kinds = {*WIDGET_KINDS} if all_widgets else {w.kind for w in shown}
+        if few:
+            places = {w.id for w in shown}
+            out["layout"] += [p.model_dump() for p in conf.layout if p.id in places]
+        return {"checked": report["checked"], "error": error, **out,
+                "widgets": [w.model_dump() for w in shown],
+                "data": {} if few else widgets(request, report, kinds),
                 "config": None if few or error else conf.model_dump(mode="json")}
 
     @app.put("/api/dashboard")
     def put_dashboard(body: Dashboard, request: Request) -> dict[str, Any]:
-        """Replace dashboard.yaml: ``title``, ``groups`` (their order) and ``tiles`` (their order, and per tile only
-        what differs; ``link:<id>`` = a tile of your own with name and url). A tile Proxer makes cannot be deleted, only
+        """Replace dashboard.yaml: ``title``, ``theme``, ``accent``, ``logos``, ``groups`` (their order), ``tiles``
+        (their order, and per tile only what differs; ``link:<id>`` = a tile of your own with name and url),
+        ``widgets`` ({id: widget:<id>, kind, title, text}) and ``layout``. A tile Proxer makes cannot be deleted, only
         hidden. One commit; it changes no app, connection or machine."""
         with commit(request, "proxer: update dashboard"):
             try:
@@ -157,4 +197,27 @@ def register(app: FastAPI, *, store: Store, look: Callable[[Request], tuple[dict
                 raise HTTPException(500, f"dashboard.yaml could not be written: {e.strerror}") from None
         return get_dashboard(request)
 
+    @app.get("/api/dashboard/logos")
+    def find_logos(q: str = "") -> dict[str, Any]:
+        """Names of logos for ``icon: logo:<name>`` of a tile that hold ``q``, at most 60. ``ready`` false: the list is
+        being loaded, or the internet cannot be reached."""
+        return {"ready": bool(logos.names()[0]), "names": logos.search(q) if q.strip() else []}
+
+    @app.get("/api/dashboard/logos/{name}")
+    def get_logo(name: str) -> FileResponse:
+        """The picture of a logo: one the dashboard uses (``logo`` of a tile), or one that find_logos named."""
+        try:
+            if store.load_dashboard().logos:
+                logos.fetch(name)
+        except (yaml.YAMLError, TypeError, ValueError, OSError):
+            log.debug("dashboard.yaml does not load: only the logos that are there")
+        return logo_file(logos, name)
+
     return get_dashboard
+
+
+def logo_file(logos: Logos, name: str) -> FileResponse:
+    path = logos.file(name)
+    if path is None:
+        raise HTTPException(404, "no such logo")
+    return FileResponse(path, media_type=TYPES[path.suffix[1:]], headers=HEADERS)

@@ -120,6 +120,7 @@ from .ipam_api import register as register_ipam
 from .jobs import DONE, Action, Job, JobBusy, JobRunner
 from .kiosk import Link as KioskLink
 from .kiosk import register as register_kiosk
+from .logos import Logos
 from .machines_api import register as register_machines
 from .mcp import McpServer, asgi_call
 from .mcp import _error as mcp_error
@@ -212,6 +213,7 @@ from .vault import (
 )
 from .webcert import WebCert
 from .whatruns import WhatRuns
+from .widgets import Widgets
 
 log = logging.getLogger(__name__)
 INSTANCE = secrets.token_hex(8)  # of this process
@@ -384,6 +386,7 @@ async def lifespan(_: FastAPI):
     engine.restores.start()
     gitsync.start()
     notes_folder.start()
+    logos.start()
     for job in runner.interrupted:  # failed while nobody was there to say so
         if not (job.never_started and job.source in ("schedule", "certificate")):  # those start again
             notifier.run_ended(job, None, "failed")
@@ -399,6 +402,7 @@ async def lifespan(_: FastAPI):
     engine.restores.stop()
     gitsync.stop()
     notes_folder.stop()
+    logos.stop()
     notifier.flush(5)
     if in_use is not None:
         os.close(in_use)
@@ -420,6 +424,7 @@ READ_ONLY_POSTS = {"/api/preview", "/api/plan/preview", "/api/secrets/generate",
                    "/api/app-sets/check", "/api/image-updates/preview"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
+KIOSK_LOGOS = "/api/kiosk/logos/"  # they check the key of the lasting link, like /api/kiosk
 # The UI's own security headers. Swagger UI (/api/docs) loads its JS and CSS from a CDN, so it gets none.
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -739,7 +744,7 @@ async def _guard(request: Request, call_next):
             return _limit(request) or await _hold_deletion(request) or await call_next(request)
         if not _same_origin(request):
             return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
-        if not AUTH_DISABLED and path not in PUBLIC_API:
+        if not AUTH_DISABLED and path not in PUBLIC_API and not path.startswith(KIOSK_LOGOS):
             user = auth.session_user(request.cookies.get(COOKIE))
             role = auth.role(user)
             if not user or not role:
@@ -1916,8 +1921,18 @@ def _map_with_urls(request: Request) -> tuple[dict, dict[str, str]]:
     return _map(request, describe), urls
 
 
-register_kiosk(app, link=KioskLink(WORKSPACE / ".proxer" / "kiosk.json"), instance=INSTANCE, report=register_dashboard(
-    app, store=store, look=_map_with_urls, limited=lambda r: _machines(r) is not None, commit=_commit))
+def _widgets(request: Request, report: dict, kinds: set[str]) -> dict[str, dict]:
+    runs = [j for j in runner.all() if _shows_run(request, j)]
+    machines = [{**p, "state": report["states"][p["id"]]} for p in report["parts"] if p["kind"] == "machine"]
+    return Widgets(store, engine, status.cluster(store.load_settings()), runs,
+                   lambda: Checks(store, engine, scheduler.overview(), runner.all(), release_watch).report(),
+                   machines, lambda: _states(request).report()).report(kinds)
+
+
+logos = Logos(WORKSPACE / ".proxer" / "logos")
+register_kiosk(app, link=KioskLink(WORKSPACE / ".proxer" / "kiosk.json"), instance=INSTANCE, logos=logos,
+               report=register_dashboard(app, store=store, look=_map_with_urls, logos=logos, widgets=_widgets,
+                                         limited=lambda r: _machines(r) is not None, commit=_commit))
 
 
 @app.get("/api/needs")

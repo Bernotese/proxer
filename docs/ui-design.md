@@ -34,7 +34,8 @@ live at the top of `frontend/src/index.css`.
    hue. No emojis: an icon from `icons.tsx`, or a logo.
 8. **Logos only with permission.** A logo of another project is shown only when its licence or trademark policy allows
    it, unchanged, with its credit in `LOGOS` (shown under Settings > Logos) and in `NOTICE`. Everything else keeps
-   the icon of its category.
+   the icon of its category. Proxer carries none for the tiles of the dashboard: each installation fetches those of its own
+   services (`logos.py`), somebody can switch that off, and they are shown nowhere else.
 
 ## Status language
 
@@ -117,6 +118,7 @@ Type (self-hosted, the CSP allows only 'self'):
 - **Instrument Sans** (variable, `@fontsource-variable/instrument-sans`): everything, 14px base, 12.5px smallest
   (12px in the navigation of a phone). A page has one `h1`, its cards are `h2`, parts of a card `h3`. Headings are 600 with slightly tighter letters, the page title is 27px.
 - **Red Hat Mono** 400/600 (`src/assets/fonts`): code, logs, IPs, IDs.
+- **Barlow Condensed** and **Nunito** (`@fontsource`): only in the themes *Rack* and *Blocks* of the dashboard.
 - Scale: 12.5 / 13 / 14 / 16 / 18 / 27 px (`--fs-xs` … `--fs-2xl`).
 
 Shape: 14px for sheets (`--r-3`), 10px for boxes inside a sheet (`--r-box`), 8px for buttons and inputs
@@ -173,10 +175,18 @@ everything.
   and a broken line is red *and* dashed. Every line is there in words too: that is what a phone and a screen reader get.
 - A choice between things that exist is a `.choices` list: radio buttons, the suggestion first, what speaks against one
   under it. More than five are shortened.
-- The **dashboard** of the services (`ServiceDashboard.tsx`, the rules in `src/serviceDashboard.ts`) is a grid of tiles that are links. Its kiosk
+- The **dashboard** of the services (`ServiceDashboard.tsx`, the rules in `src/serviceDashboard.ts`) is a board of 12 columns
+  (`src/board.ts`) with tiles that are links, widgets and headings, each where somebody put it. On a narrow screen they follow in the
+  order they are read. Its looks are in `src/dashboard.css`: a **theme** is a set of tokens on `.sd-canvas[data-look]` and a few rules of
+  its own. It sets the tokens of the app anew, so lamps, lists and inks follow, and a theme that is always dark sets `color-scheme`.
+  Raw colours belong there and nowhere else. Every theme keeps 4.5:1 for text, and tells what is down without colour alone.
+  A new theme = an entry in `models.DASHBOARD_THEMES`, `types.ts`, `THEMES` and a block there. The editor
+  (`DashboardEditor.tsx`) works with a pointer, a finger and the keys alike; things that make room slide by `left` and `top`, the one exception
+  to "move with `transform`". Its kiosk
   mode (`#/dashboard/kiosk`) is drawn by the shell without side bar, tabs, bars and keys. Its lasting link (`#/kiosk/<key>`) is drawn before the
-  login and the shell, and nothing on it leads into Proxer. A tile has the hue of what it is until somebody
-  picks another one of the `--cat-*` hues; its state is a lamp and a word like everywhere.
+  login and the shell, and nothing on it leads into Proxer. A tile has the hue of its logo, else of what it is, until somebody
+  picks another one of the `--cat-*` hues. A tile that is fine says so with its lamp alone (the word is there for a screen reader and
+  under the pointer); one that is not has the word, too.
 - Content is centred, at most 1400px wide. Page header = title, a short line of facts beside it
   (`.title-row` + `.page-facts`), the actions on the right with the primary one outermost.
   A fact that filters the list below is a button `.fact.fact-switch` with `aria-pressed`; `.active` while it is set.

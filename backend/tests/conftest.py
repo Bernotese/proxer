@@ -40,6 +40,7 @@ def quiet_network(monkeypatch):
     import httpx
 
     from proxer import ipam
+    from proxer import logos as logos_
     from proxer.engine import imageversions
 
     def offline(request):
@@ -50,6 +51,9 @@ def quiet_network(monkeypatch):
                         lambda self, transport=None, addresses=None: init(
                             self, transport or httpx.MockTransport(offline), addresses))
 
+    logos_init = logos_.Logos.__init__
+    monkeypatch.setattr(logos_.Logos, "__init__", lambda self, path, transport=None: logos_init(
+        self, path, transport or httpx.MockTransport(offline)))
     alive: set = set()
     monkeypatch.setattr(ipam, "answering", lambda addresses: {ip for ip in addresses if ip in alive})
     return alive

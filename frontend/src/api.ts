@@ -439,6 +439,9 @@ export const api = {
   documentationZip: () => req<Blob>('GET', '/api/documentation/zip', undefined, true),
   map: () => req<MapReport>('GET', '/api/map'),
   dashboard: () => req<DashboardReport>('GET', '/api/dashboard'),
+  /** With what every kind of widget says, to pick from. */
+  dashboardToEdit: () => req<DashboardReport>('GET', '/api/dashboard?all_widgets=true'),
+  dashboardLogos: (q: string) => req<{ ready: boolean; names: string[] }>('GET', `/api/dashboard/logos?q=${encodeURIComponent(q)}`),
   saveDashboard: (d: DashboardConfig) => req<DashboardReport>('PUT', '/api/dashboard', d),
   dashboardLink: () => req<DashboardLink>('GET', '/api/dashboard/link'),
   makeDashboardLink: () => req<DashboardLink>('POST', '/api/dashboard/link'),
@@ -448,6 +451,17 @@ export const api = {
     const res = await fetch('/api/kiosk', { headers: { 'X-Proxer-Kiosk': key }, credentials: 'omit', cache: 'no-store' })
     if (!res.ok) throw new ApiError(res.status === 401 ? 'This link does not work any more.' : `${res.status} ${res.statusText}`, res.status)
     return res.json()
+  },
+  /** A logo behind the lasting link, as an address for an image: an `<img>` cannot send the key itself. */
+  sharedLogo: async (key: string, name: string): Promise<string> => {
+    const res = await fetch(`/api/kiosk/logos/${name}`, { headers: { 'X-Proxer-Kiosk': key }, credentials: 'omit' })
+    if (!res.ok) throw new ApiError(`${res.status} ${res.statusText}`, res.status)
+    const blob = await res.blob()
+    return new Promise((done, fail) => {
+      const r = new FileReader()
+      r.onload = () => done(String(r.result)); r.onerror = () => fail(r.error)
+      r.readAsDataURL(blob)
+    })
   },
   whatRuns: (machine?: string) => req<WhatRuns>('GET', `/api/what-runs${machine ? `?machine=${encodeURIComponent(machine)}` : ''}`),
   needs: (fresh = false) => req<NeedsReport>('GET', `/api/needs${fresh ? '?fresh=true' : ''}`),

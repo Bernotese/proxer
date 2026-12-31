@@ -11,8 +11,9 @@
 
 /* --- tokens: every colour is light-dark(light, dark); the mode follows the system unless
    <html data-theme> forces one (see theme.ts) ------------------------------------------------------- */
-:root {
-  color-scheme: light dark;
+:root { color-scheme: light dark; }
+/* .sd-canvas: a theme of the dashboard can be dark while the page is light, so the colours are worked out again there */
+:root, .sd-canvas {
   /* surfaces: the ground of the page, sheets on it, insets inside a sheet. All flat and opaque */
   --bg: light-dark(#e4eaec, #0f161b);
   --panel: light-dark(#fff, #182228);          /* sheets: cards, tables, the navigation, buttons, inputs */
@@ -48,7 +49,8 @@
   --cat-blue: light-dark(#1b50c8, #93b4ff); --cat-teal: light-dark(#0b6b6e, #5cd0cf); --cat-amber: light-dark(#7d4a00, #f2b24b);
   --cat-purple: light-dark(#6a35b0, #cba9fa); --cat-green: light-dark(#126647, #4fcb9c); --cat-red: light-dark(#b3211e, #ff9a93);
   --cat-gray: light-dark(#53626d, #9faeb7); --cat-pink: light-dark(#9c2470, #f39aca); --cat-coral: light-dark(#a03d18, #ffa37a);
-
+}
+:root {
   /* type */
   --sans: 'Instrument Sans Variable', 'Segoe UI', system-ui, sans-serif;
   --mono: 'Red Hat Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -1806,51 +1808,4 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
 .runs-on { margin: -6px 0 14px; }
 .wait-line { margin-bottom: 14px; }
 
-/* --- dashboard of the services (pages/ServiceDashboard.tsx) --- */
-.sd-board { display: grid; gap: 28px; }
-.sd-group { margin: 0 0 12px; font-size: var(--fs-lg); }
-.sd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 12px; }
-.sd-tile { display: flex; align-items: flex-start; gap: 14px; min-width: 0; min-height: 92px; padding: 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r-3); color: var(--text); transition: transform .14s ease-out; }
-a.sd-tile:hover { border-color: var(--field-edge); transform: translateY(-2px); }
-.sd-text { display: grid; gap: 3px; min-width: 0; flex: 1; }
-.sd-text strong { font-size: var(--fs-lg); font-weight: 600; overflow-wrap: anywhere; }
-.sd-sub { color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sd-edit { cursor: grab; }
-.sd-hidden { border-style: dashed; background: none; }
-.sd-over { border-color: var(--accent); }
-.sd-group-edit { display: flex; gap: 4px; margin-bottom: 12px; }
-.sd-group-edit input { max-width: 300px; font-weight: 600; }
-.sd-title { max-width: 420px; margin-bottom: 24px; }
-.kiosk { min-height: 100vh; padding: 36px clamp(18px, 4vw, 64px) 48px; outline: none; }
-.sd-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px 32px; flex-wrap: wrap; }
-.sd-top h1 { margin: 0 0 8px; font-size: 34px; }
-.sd-clock { display: grid; justify-items: end; }
-.sd-time { font-size: 44px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin-bottom: 6px; }
-.sd-tile.down { border-color: var(--led-crit); }
-/* groups side by side: one grid of --cols columns, a group spans as many as it has tiles */
-.sd-fit { container-type: inline-size; }
-.sd-flow { --cols: 1; gap: 28px 12px; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
-.sd-flow > section { min-width: 0; grid-column: span min(var(--n), var(--cols)); }
-.sd-flow .sd-grid { grid-template-columns: subgrid; }
-.sd-flow > section { display: grid; grid-template-columns: subgrid; align-content: start; } .sd-flow > section > * { grid-column: 1 / -1; }
-@container (min-width: 520px) { .sd-flow { --cols: 2; } }
-@container (min-width: 780px) { .sd-flow { --cols: 3; } }
-@container (min-width: 1060px) { .sd-flow { --cols: 4; } }
-@container (min-width: 1340px) { .sd-flow { --cols: 5; } }
-@container (min-width: 1600px) { .sd-flow { --cols: 6; } }
-/* the kiosk is read from afar: everything on it grows with the screen (--u is one pixel on a laptop) */
-.kiosk { --u: clamp(1px, 100vw / 1500, 3px); }
-.kiosk .sd-top h1 { font-size: calc(34 * var(--u)); } .kiosk .sd-time { font-size: calc(44 * var(--u)); }
-.kiosk .page-facts, .kiosk .sd-clock > .muted { font-size: calc(16 * var(--u)); }
-.kiosk .sd-group { font-size: calc(17 * var(--u)); }
-.kiosk .sd-tile { min-height: calc(100 * var(--u)); padding: calc(16 * var(--u)); gap: calc(14 * var(--u)); }
-.kiosk .sd-text strong { font-size: calc(17 * var(--u)); } .kiosk .sd-sub { font-size: calc(13 * var(--u)); } .kiosk .sd-tile .mrow-state { font-size: calc(15 * var(--u)); }
-.kiosk .sd-tile .mod-icon { width: calc(40 * var(--u)) !important; height: calc(40 * var(--u)) !important; } .kiosk .sd-tile .mod-icon svg { width: 60%; height: 60%; }
-.kiosk .led { width: calc(9 * var(--u)); height: calc(9 * var(--u)); } .kiosk .toolbar input { font-size: calc(14 * var(--u)); width: calc(210 * var(--u)); max-width: 100%; }
-@container (min-width: 1060px) { .kiosk .sd-flow { --cols: 4; } }
-@container (min-width: 1340px) { .kiosk .sd-flow:not(.few) { --cols: 5; } }
-@container (min-width: 1600px) { .kiosk .sd-flow:not(.few) { --cols: 6; } }
-.kiosk .sd-flow:not(.few) { --u: clamp(1px, 100vw / 1900, 3px); gap: 20px 12px; } .kiosk .sd-flow:not(.few) .sd-tile { min-height: calc(84 * var(--u)); padding-block: calc(12 * var(--u)); }
-@container (min-width: 1060px) { .kiosk .few { --u: clamp(1.2px, 100vw / 1200, 3.6px); } }
-@media (max-width: 720px) { .sd-clock { justify-items: start; } }
-@media (prefers-reduced-motion: reduce) { a.sd-tile:hover { transform: none; } }
+.kiosk { min-height: 100vh; display: grid; outline: none; }
