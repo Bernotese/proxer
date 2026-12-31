@@ -359,7 +359,7 @@ agents of the AI host (`ollama`, or any server with the interface of OpenAI).
 Done in 0.29: an app that is ready shows whether it answers, in place of a second state. The kiosk grows with the screen,
 the overview tells findings with one cause once, and the rollout page tells drift apart from saved changes.
 
-Done after 0.29: the dashboard is a free board with seven themes, widgets about Proxer (`widgets.py`) and logos that are
+Done in 0.30: the dashboard is a free board with seven themes, widgets about Proxer (`widgets.py`) and logos that are
 found by themselves (`logos.py`).
 
 Open: nothing planned.
