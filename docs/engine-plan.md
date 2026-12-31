@@ -362,6 +362,9 @@ the overview tells findings with one cause once, and the rollout page tells drif
 Done in 0.30: the dashboard is a free board with seven themes, widgets about Proxer (`widgets.py`) and logos that are
 found by themselves (`logos.py`).
 
+Done in 0.31: machine backups are one task per node, and Proxer keeps a backup job in Proxmox for a job definition that
+only makes backups (`engine/backupjobs.py`).
+
 Open: nothing planned.
 
 Decided against for now (2026-12):
