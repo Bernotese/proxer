@@ -927,8 +927,8 @@ Fixed rules decide what goes where. No language model is involved.
 
 | | What |
 |---|---|
-| 🔴 Urgent | Proxmox or a node does not answer, Proxer cannot log in to a machine, a machine is not completely set up, a service or an external service is down, an alert of the NAS with a high level, a failed run or backup of the last 24 hours that nothing has made good since, a backup that did not pass its verification, a disk over its limit (85% unless your job says otherwise) or full in about two days, a **critical** vulnerability with a fix, a certificate that could not be renewed, a failed restore test |
-| 🟡 Soon | Vulnerabilities of **high** severity with a fix, security updates, a restart after an update, a disk that is full within 30 days if it goes on like this, an overdue backup, drift, a conflict on a connection, other alerts of the NAS |
+| 🔴 Urgent | Proxmox or a node does not answer, Proxer cannot log in to a machine, a machine is not completely set up, a service or an external service is down, an alert of the NAS with a high level, an app of [deployz](#deployz-its-apps-on-your-dashboard) that does not run, a failed run or backup of the last 24 hours that nothing has made good since, a backup that did not pass its verification, a disk over its limit (85% unless your job says otherwise) or full in about two days, a **critical** vulnerability with a fix, a certificate that could not be renewed, a failed restore test |
+| 🟡 Soon | Vulnerabilities of **high** severity with a fix, security updates, a restart after an update, a disk that is full within 30 days if it goes on like this, an overdue backup, drift, a conflict on a connection, other alerts of the NAS, a problem deployz has with itself |
 | ⚪ Good to know | Other updates, new major versions of container images (read their release notes first), machines without a backup, a new release of Proxer, and what is **not checked** |
 
 - It tells what the last checks found and starts none. Switch the checks for updates and disk space on under

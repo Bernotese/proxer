@@ -74,6 +74,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "conflict_1": "{name}: 1 conflict with an entry that is not Proxer's.",
         "conflict": "{name}: {n} conflicts with entries that are not Proxer's.",
         "alert_1": "{name}: 1 alert of the NAS.", "alert": "{name}: {n} alerts of the NAS.",
+        "apps_1": "{name}: 1 app does not run as it should: {names}.",
+        "apps": "{name}: {n} apps do not run as they should: {names}.",
+        "system": "{name} reports a problem of its own.",
         "disk": "{m}: disk {disk} is {p}% full, {free} GB free.",
         "storage": "Proxmox storage {disk} is {p}% full, {free} GB free.",
         "disk_trend_1": "{m}: disk {disk} will be full in about 1 day, {p}% now.",
@@ -131,6 +134,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "conflict_1": "{name}: 1 Konflikt mit einem Eintrag, der nicht von Proxer ist.",
         "conflict": "{name}: {n} Konflikte mit Einträgen, die nicht von Proxer sind.",
         "alert_1": "{name}: 1 Warnung des NAS.", "alert": "{name}: {n} Warnungen des NAS.",
+        "apps_1": "{name}: 1 App läuft nicht richtig: {names}.",
+        "apps": "{name}: {n} Apps laufen nicht richtig: {names}.",
+        "system": "{name} meldet ein eigenes Problem.",
         "disk": "{m}: Disk {disk} ist zu {p} % voll, noch {free} GB frei.",
         "storage": "Proxmox-Speicher {disk} ist zu {p} % voll, noch {free} GB frei.",
         "disk_trend_1": "{m}: Disk {disk} ist in etwa 1 Tag voll, jetzt {p} %.",
@@ -294,7 +300,15 @@ class Collector:
                 self.add("bad", "connection", None, self.say("connection", name=name), href)
             if n := (connectionchecks.report_of(i, state).get("counts") or {}).get("conflict"):
                 self.add("soon", "connection", None, self.say("conflict", n, name=name), href)
-            if alerts := connectionchecks.nas_alerts(self.store, i, state)["items"]:
+            alerts = connectionchecks.nas_alerts(self.store, i, state)["items"]
+            if alerts and connectionchecks.capability(i) != "nas":  # they are about the apps behind it
+                named = {f"app:{a['id']}": a["name"] for a in (state.get("deployed") or {}).get("items") or []}
+                if away := sorted(named[a["id"]] for a in alerts if a["id"] in named):
+                    self.add("bad", "connection", None, self.say("apps", len(away), name=name,
+                                                                 names=self.names(away, 5)), href)
+                if any(a["id"] == "system" for a in alerts):
+                    self.add("soon", "connection", None, self.say("system", name=name), href)
+            elif alerts:
                 level = "bad" if any(a.get("level") in connectionchecks.BAD_LEVELS for a in alerts) else "soon"
                 self.add(level, "connection", None, self.say("alert", len(alerts), name=name), f"#/storage/{i.id}")
 
