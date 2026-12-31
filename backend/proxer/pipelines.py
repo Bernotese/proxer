@@ -303,6 +303,8 @@ def _run_step(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list
         if opts.get("storages") is False or cancelled(rep):
             return ok
         return engine.space_storages(rep, opts) and ok
+    if a == "vm-backup" and hosts:
+        return _vm_backup(rep, engine, step, hosts, opts)
     if a in PER_HOST or a == "deploy":
         if a in PER_HOST and not hosts:
             rep.log("No machine matches the host scope")
@@ -455,9 +457,6 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
                 status = freesteps.command(engine, rep, h, opts, filled)
             elif a == "power":
                 engine.power(rep, h, str(opts.get("action", "start")))
-            elif a == "vm-backup":
-                if not engine.vm_backup(rep, [h], opts, picked=h in picked):
-                    status = "failed"
             elif a == "restore-test":
                 if not engine.restore_test(rep, h, opts):
                     status = "failed"
@@ -475,6 +474,19 @@ def _per_host(rep: StepReporter, engine: Engine, a: str, hosts: list[str], opts:
         host_event(h, "cancelled")
     done.check()
     return not done.left and "failed" not in done.results
+
+
+def _vm_backup(rep: StepReporter, engine: Engine, step: PipelineStep, hosts: list[str], opts: dict) -> bool:
+    """One task of Proxmox for all machines of a node; each machine gets its box and its part of the log."""
+    from .engine.backupjobs import scheduled
+
+    def each(host: str, status: str, note: str) -> None:
+        rep.at(host if status == "running" else None)
+        rep.job.event("step_host", stage=rep.stage, step=rep.step, host=host, status=status,
+                      **({"note": note} if note else {}))
+
+    return engine.vm_backup(rep, hosts, opts, picked=step.hosts.names, scheduled=scheduled(engine.store, rep.job),
+                            on_host=each)
 
 
 def _staged_upgrade(rep: StepReporter, engine: Engine, hosts: list[str], opts: dict) -> bool:

@@ -503,7 +503,13 @@ no method that removes a backup or a datastore. Faked in `tests/fakepbs.py`.
    wanted = options of the job step pbs-apply, else config: keep, schedules      actual = /config/datastore, /config/prune, /config/verify
    diff   → ok | create | update | conflict (a foreign retention job) | foreign; own jobs: proxer-<datastore>
  vm-backup (machines):
-   per machine: tag proxer? → POST /nodes/<n>/vzdump (remove=0) → follow the task; cancel stops it
+   per machine: tag proxer? → per node one POST /nodes/<n>/vzdump (all VM IDs, remove=0) → follow the task, its log
+   says how each machine went; cancel stops it
+   started by a schedule that Proxmox keeps: find the task of root@pam with these VM IDs, follow it; what it does not hold,
+   or all when there is none within 3 minutes, as above
+ backup jobs in Proxmox (engine/backupjobs.py, after every commit and once an hour):
+   job definitions with one step vm-backup → /cluster/backup proxer-<job>: create, change (FIELDS only), delete own ones
+   no Sys.Modify on / or Datastore.Allocate on the storage: nothing is written, Proxer starts the backups
    left out: the machine the backup server runs on
  GET /api/backups: storages with content "backup" → backups by VM ID → state; jobs that cover the machine
 ```
@@ -936,6 +942,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/own-backup/run` | Back up now and copy. 502 when only the copy failed |
 | POST | `/api/own-backup/target` | Admin: `{nas, dataset}` or `{nfs}`, and `keep`. With a NAS, the answer's `apply` is the connection to run `nas-apply` for |
 | GET | `/api/backups[?fresh=true]` | Machines with `state` (ok, overdue, failed, missing, unknown, none), newest backups and covering jobs; backup storages and connections. At most ten seconds old. Limited accounts see their machines only |
+| POST | `/api/backups/proxmox-jobs` `{enabled?}` | Compare the backup jobs in Proxmox with the schedules now; `enabled` switches them on or off for good. Answer: `proxmox_jobs` of `GET /api/backups` (`state` ok, off, none, rights, error; `jobs`, `own`, `command`). Admins only |
 | GET | `/api/backups/servers/{id}` | A backup server, read now: `version`, `node`, `datastore` (space, `dedup`), `runs` (gc, prune, verify), last `report`, the `command` for the Proxmox host |
 | GET | `/api/restore-tests[?machine=]` | Restore tests, newest first; `network`: what is missing before one can run, with the `command` for the Proxmox host |
 | GET | `/api/restore-tests/{id}` | One report with steps, checks, notes and `markdown` |

@@ -2596,6 +2596,9 @@ class Settings(BaseModel):
     # read); "off": no check.
     replace_backup: Literal["off", "warn", "block"] = "warn"
     replace_backup_max_age_hours: int = Field(24, ge=1, le=8760)
+    # Keep a backup job in Proxmox for every job here that only backs up machines on a schedule, so that Proxmox starts
+    # it. Needs rights a new Proxer does not have (page Backups); without them Proxer starts the backups itself.
+    proxmox_backup_jobs: bool = True
     # Check every running machine for pending updates and known vulnerabilities every N hours. 0 = off.
     updates_interval_hours: int = Field(0, ge=0, le=720)
     # Ask the repository for a newer release of Proxer itself every N hours. 0 = only when somebody asks.

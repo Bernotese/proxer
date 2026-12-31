@@ -126,7 +126,8 @@ KEEPS = {
     "POST /api/integrations/{integration_id}/nas/to-job", "POST /api/integrations/{integration_id}/nas/share",
     "POST /api/secrets", "PUT /api/secrets/{name:path}", "POST /api/secrets/{name:path}/reveal",
     "POST /api/secret-approvals/approve", "POST /api/secret-envs", "PUT /api/secret-envs/{env_id}",
-    "POST /api/discord/webhooks", "POST /api/image-updates", "POST /api/backups/setup", "POST /api/own-backup/run",
+    "POST /api/discord/webhooks", "POST /api/image-updates", "POST /api/backups/setup",
+    "POST /api/backups/proxmox-jobs", "POST /api/own-backup/run",
     "POST /api/own-backup/target", "POST /api/restore-tests/{test_id}/notes",
     "POST /api/restore-tests/{test_id}/finish",
     "POST /api/history/{commit}/restore",  # an older version as a save of today: it removes no file

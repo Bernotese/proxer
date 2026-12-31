@@ -177,7 +177,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     proxy.py             Proxy hosts on Nginx Proxy Manager: diff with ownership, store certificates (upload,
                          renewal, cleanup), apply, take over, import of existing hosts
     nas.py               Datasets, volumes, NFS and SMB shares on a NAS (TrueNAS): diff with ownership, apply, take over
-    backups.py           Machine backups: a backup server's settings (check, apply), vzdump runs, overview per machine
+    backups.py           Machine backups: a backup server's settings (check, apply), vzdump runs (one task per node), overview per machine
+    backupjobs.py        The backup jobs in Proxmox (Datacenter > Backup) that Proxer keeps like the job definitions, when it may
     restore.py           Restore a machine in place from one of its backups, after a backup of its current state
     restoretest.py       Restore test: a backup as an isolated copy, checked and deleted; restore-net.sh: its network
                          (install/proxer.sh carries a copy, a test compares them)
@@ -339,6 +340,7 @@ the admin confirm it. Release notes written by hand need that section too ([docs
   key goes to the provider and nowhere else (no log, report, event or state). On a NAS connection only owned datasets
   and shares are changed, only shares are ever removed, a volume only grows: there is no code that deletes data there, except for the oldest copies of
   Proxer's own backups (`nasbackup.py`: files named exactly like its archives, in the folder set as `own_backup`).
+  Of the backup jobs in Proxmox only Proxer's own (`proxer-<job>`) are changed or deleted.
   A backup is never removed by Proxer: thinning out is the backup server's own job. A restore test deletes only its own
   copy (VM ID 99000-99099, the test's id in the description, not in the spec) and never starts one whose network cards
   are not all on `vmbrtest`. A restore (`vm-restore`) overwrites one named machine with one named backup, only with

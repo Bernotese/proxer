@@ -391,8 +391,13 @@ Look: list_backups gives every machine with its newest backups and a state: ok, 
 pass the verification), missing, unknown (a storage could not be read) or none (nothing to back up).
 get_backup_server(id) shows space, deduplication and the last retention, garbage collection and verification.
 
-Back up now: start_job('vm-backup', name), or without a target every machine, one after the other. A failed machine does
-not stop the others. Then get_job(id, wait=50); a first backup can take hours.
+Back up now: start_job('vm-backup', name), or without a target every machine: one task in Proxmox for all machines of a
+node. A failed machine does not stop the others. Then get_job(id, wait=50); a first backup can take hours.
+
+On a schedule: a job definition whose only step is vm-backup is carried out by a backup job in Proxmox that Proxer keeps
+like it (proxmox_jobs in list_backups). Change the job definition, never the job in Proxmox. state `rights`: Proxer
+may not write such jobs yet and starts the backups itself; give the user `command`, root has to run it on the Proxmox
+host, then sync_backup_jobs. A job with other steps as well is always started by Proxer.
 
 Set up a backup server
 1. get_backup_setup: what exists already, and the NAS connections (`nas`) that can hold the data.

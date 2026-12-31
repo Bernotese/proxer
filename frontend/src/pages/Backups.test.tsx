@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MeContext } from '../me'
-import type { BackupMachine, BackupOverview, BackupSetup, BackupStep, Me } from '../types'
+import type { BackupMachine, BackupOverview, BackupSetup, BackupStep, Me, ProxmoxJobs } from '../types'
 import Backups from './Backups'
 import { attention } from './dashboardUtils'
 
@@ -58,6 +58,40 @@ beforeEach(() => {
   root = createRoot(box)
 })
 afterEach(async () => { await act(async () => root.unmount()); box.remove(); vi.unstubAllGlobals() })
+
+describe('the backup job in Proxmox', () => {
+  const jobs = (over: Partial<ProxmoxJobs>): ProxmoxJobs => ({ enabled: true, state: 'ok', error: null, checked: NOW, command: 'pveum role add X', own: [],
+    jobs: [{ id: 'proxer-backup-machines', job: 'backup-machines', schedule: '02:00', storage: 'pbs', machines: ['web01'], enabled: true }], ...over })
+  const withJobs = (over: Partial<ProxmoxJobs>) => { calls.backups = async () => overview([machine({})], { proxmox_jobs: jobs(over) }) }
+  const admin = { role: 'admin', admin: true } as Partial<Me>
+
+  it('says who starts a schedule', async () => {
+    withJobs({})
+    await show(admin)
+    expect(text()).toContain('web01, started by Proxmox')
+    expect(text()).toContain('proxer-backup-machines')
+  })
+  it('shows the command while a right is missing, and checks again', async () => {
+    withJobs({ state: 'rights', jobs: [] })
+    const asked: unknown[] = []
+    calls.syncBackupJobs = async (...a) => { asked.push(a[0]); withJobs({}); return jobs({}) }
+    await show(admin)
+    expect(text()).toContain('pveum role add X')
+    await click('I ran it, check')
+    expect(asked).toEqual([undefined])
+    expect(text()).toContain('started by Proxmox')
+  })
+  it('gives the reason why Proxer starts one itself', async () => {
+    withJobs({ jobs: [], own: [{ job: 'backup-machines', why: 'it has other steps as well' }] })
+    await show(admin)
+    expect(text()).toContain('started by Proxer: it has other steps as well')
+  })
+  it('is not for operators to change', async () => {
+    withJobs({})
+    await show({ role: 'operator', admin: false } as Partial<Me>)
+    expect(button('Compare now')).toBeUndefined()
+  })
+})
 
 describe('restore', () => {
   it('offers the good backups and starts only after the name is typed', async () => {

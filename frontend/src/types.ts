@@ -261,6 +261,8 @@ export type Settings = {
   /** before a replace: look for the VM's newest backup. warn = say it, block = no replace without a current one */
   replace_backup: 'off' | 'warn' | 'block'
   replace_backup_max_age_hours: number
+  /** keep a backup job in Proxmox for every job that only backs up machines on a schedule */
+  proxmox_backup_jobs: boolean
   /** update and vulnerability check of every running machine every N hours; 0 = off */
   updates_interval_hours: number
   /** look for a new release of Proxer every N hours; 0 = off */
@@ -1118,6 +1120,15 @@ export type BackupStorage = { storage: string; node: string; type: string; enabl
 export type BackupOverview = {
   checked: number; error: string | null; warn_hours: number; machines: BackupMachine[]; storages: BackupStorage[]
   connections: { id: string; name: string; storage: string; datastore: string; machine: string | null; endpoint: string }[]
+  /** null for accounts that are limited to some machines */
+  proxmox_jobs?: ProxmoxJobs | null
+}
+/** The backup jobs Proxer keeps in Proxmox. own: schedules Proxer starts itself, and why. command: what root runs on the
+ *  Proxmox host so that Proxer may write such jobs. */
+export type ProxmoxJobs = {
+  enabled: boolean; state: 'ok' | 'off' | 'none' | 'rights' | 'error'; error: string | null; checked: number | null; command: string | null
+  jobs: { id: string; job: string; schedule: string; storage: string; machines: string[]; enabled: boolean }[]
+  own: { job: string; why: string }[]
 }
 /** GET /api/restore-tests (restore_api.py); result null: it still runs. */
 export type RestoreTestBrief = {

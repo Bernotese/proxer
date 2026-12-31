@@ -55,6 +55,8 @@ class FakePVE:
         self.forbid_restore = False
         self.hold_restores = False  # a restore task runs until it is stopped
         self.on_restore = lambda cfg: None  # a test changes what comes out of a backup here
+        self.backup_jobs: dict[str, dict] = {}  # /cluster/backup
+        self.time = {"timezone": "Etc/UTC", "time": 1000, "localtime": 1000}
         self.hold_backups = False  # a vzdump task runs until it is stopped
         self.backup_errors: dict[int, tuple[str, list[str]]] = {}  # VM ID -> (exit status, log lines)
 
@@ -161,23 +163,64 @@ class FakePVE:
                             "exitstatus": "ERROR: failed" if kind in self.fail_tasks else "OK"}
         return upid
 
-    def _vzdump(self, data: dict) -> str:
-        """A backup like Proxmox makes it: a refusal shows only in the task."""
-        vmid, storage = int(data["vmid"]), data["storage"]
+    def _vzdump(self, data: dict, user: str = "proxer@pve") -> str:
+        """A backup like Proxmox makes it, one task for all VM IDs: a refusal shows only in the task."""
+        vmids, storage = sorted(int(x) for x in data["vmid"].split(",")), data["storage"]
         if not any(s["storage"] == storage for s in self.storages):
             raise ValueError(f"storage '{storage}' does not exist")
-        upid = self._upid("vzdump", vmid)
+        upid = self._upid("vzdump", vmids[0] if len(vmids) == 1 else "")
         t = self.tasks[upid]
-        if vmid in self.backup_errors:
-            t["exitstatus"], t["log"] = self.backup_errors[vmid]
-        elif self.hold_backups:
-            t["status"], t["log"] = "running", ["INFO:   3% (1.0 GiB of 32.0 GiB) in 3s, read: 341.3 MiB/s"]
-        else:
-            t["log"] = ["INFO: starting new backup job", "INFO: 100% (3.5 GiB of 3.5 GiB) in 9s, read: 1 MiB/s",
-                        "INFO: backup was done incrementally, reused 3.40 GiB (97%)",
-                        f"INFO: Finished Backup of VM {vmid} (00:00:09)"]
-            self.add_backup(vmid, time.time(), storage, verification={"state": "ok"})
+        t["user"] = user
+        ids = " ".join(map(str, vmids))
+        head = [f"INFO: starting new backup job: vzdump {ids} --storage {storage} --mode snapshot"]
+        barred = next((self.backup_errors[v] for v in vmids if "Permission check" in self.backup_errors.get(v, ("",))[0]
+                       or self.backup_errors.get(v, ("",))[0] == "unexpected status"), None)
+        if barred:  # ends before the first backup
+            t["exitstatus"], t["log"] = barred
+            return upid
+        if self.hold_backups:
+            t["status"] = "running"
+            t["log"] = [*head, f"INFO: Starting Backup of VM {vmids[0]} (qemu)",
+                        "INFO:   3% (1.0 GiB of 32.0 GiB) in 3s, read: 341.3 MiB/s"]
+            return upid
+        for v in vmids:
+            head.append(f"INFO: Starting Backup of VM {v} (qemu)")
+            if v in self.backup_errors:
+                t["exitstatus"] = self.backup_errors[v][0]
+                head += self.backup_errors[v][1]
+                continue
+            head += ["INFO: 100% (3.5 GiB of 3.5 GiB) in 9s, read: 1 MiB/s",
+                     "INFO: backup was done incrementally, reused 3.40 GiB (97%)",
+                     f"INFO: Finished Backup of VM {v} (00:00:09)"]
+            self.add_backup(v, time.time(), storage, verification={"state": "ok"})
+        t["log"] = head
         return upid
+
+    def _backup_job(self, method: str, job_id: str | None, data: dict):
+        """/cluster/backup, with the rights Proxmox asks for."""
+        def may(path: str, priv: str) -> bool:
+            return priv in self.permissions.get(path, {})
+
+        storage = data.get("storage") or self.backup_jobs.get(job_id or "", {}).get("storage")
+        if not may("/", "Sys.Audit" if method == "GET" else "Sys.Modify") or (
+                method in ("POST", "PUT") and not may(f"/storage/{storage}", "Datastore.Allocate")):
+            return httpx.Response(403, json={"data": None, "message": "Permission check failed (/, Sys.Modify)"})
+        if method == "GET":
+            return [{"id": i, **j} for i, j in self.backup_jobs.items()]
+        if method == "POST":
+            data = dict(data)
+            if (job_id := data.pop("id")) in self.backup_jobs:
+                raise ValueError(f"Job '{job_id}' already exists")
+            self.backup_jobs[job_id] = data
+        elif method == "PUT":
+            self.backup_jobs[str(job_id)].update(data)
+        else:
+            del self.backup_jobs[str(job_id)]
+        return None
+
+    def run_backup_job(self, job_id: str) -> str:
+        """What Proxmox's own scheduler does when a job is due."""
+        return self._vzdump(self.backup_jobs[job_id], user="root@pam")
 
     def _row(self, vm: dict) -> dict:
         c = vm["config"]
@@ -242,9 +285,15 @@ class FakePVE:
             return self.permissions
         if method == "POST" and path == f"/nodes/{n}/vzdump":
             return self._vzdump(data)
+        if m := re.fullmatch(r"/cluster/backup(?:/(.+))?", path):
+            return self._backup_job(method, m[1], data)
+        if method == "GET" and path == f"/nodes/{n}/time":
+            return self.time
         if method == "GET" and path == f"/nodes/{n}/tasks":
-            return [{"upid": u, "starttime": t["starttime"]} for u, t in self.tasks.items()
-                    if t["type"] == params["typefilter"] and t["id"] == str(params["vmid"])
+            return [{"upid": u, "starttime": t["starttime"], "user": t.get("user", "proxer@pve"),
+                     **({} if t.get("status") == "running" else {"endtime": t["starttime"]})}
+                    for u, t in self.tasks.items()
+                    if t["type"] == params["typefilter"] and params.get("vmid") in (None, t["id"])
                     and t["starttime"] >= int(params["since"])]
         m = re.fullmatch(rf"/nodes/{n}/tasks/(UPID:[^/]+)", path)
         if m and method == "DELETE":

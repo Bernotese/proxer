@@ -148,6 +148,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/discord/webhooks": ("secret", "Stored Discord webhook"),
     "POST /api/image-updates": ("machine", "Took over a newer image version on"),
     "POST /api/backups/setup": ("backup", "Set up the backup server"),
+    "POST /api/backups/proxmox-jobs": ("backup", "Compared the backup jobs in Proxmox"),
     "POST /api/own-backup/run": ("backup", "Backed up Proxer itself"),
     "POST /api/own-backup/target": ("backup", "Set where the backups of Proxer itself are copied to"),
     "PUT /api/own-config": ("settings", "Changed the configuration of the Proxer service"),
