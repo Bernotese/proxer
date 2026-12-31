@@ -242,7 +242,7 @@ def test_alerts_of_a_nas(env, nas):  # noqa: F811
     assert m.run_due(now + 1000) == ["nas"] and row(c, "nas")["alerts"] and c.told == []
     assert row(c, "nas")["alerts_error"] is None
     check = next(x for x in c.get("/api/checks").json()["checks"] if x["id"] == "connections")
-    assert check["on"] and check["result"] == {"state": "warn", "text": "1 alert of the NAS"} and check["next"]
+    assert check["on"] and check["result"] == {"state": "warn", "text": "1 alert"} and check["next"]
     # another address: the alerts are about another NAS
     c.put("/api/integrations/nas", json={**nas_conn(nas, name="NAS"), "endpoint": "https://192.0.2.9"})
     assert row(c, "nas")["alerts"] == []

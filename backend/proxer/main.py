@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import ClientDisconnect
 
-from . import __version__, auditlog, connectionchecks, labmap, logs
+from . import __version__, auditlog, connectionchecks, deployedapps, labmap, logs
 from .access import Access, AccessDenied, Machines, changed_fields, check_request, check_run, need, run_machines
 from .access_api import register as register_access
 from .apps_api import AppIn
@@ -3348,13 +3348,14 @@ def _integration_out(integ: Integration, state: dict | None = None) -> dict:
     pbs = st.get("pbs") or {}
 
     alerts = connectionchecks.nas_alerts(store, integ, st)
+    health = connectionchecks.view(store, integ, st, store.load_settings().connection_check_interval_min)
 
     def compared(report: dict) -> dict | None:  # one that ended before anything was read counts nothing
         return None if report.get("error") and not report.get("items") else report.get("counts")
 
     return {**integ.model_dump(mode="json"), "label": cls.label if cls else integ.type,
             "capabilities": sorted(cls.capabilities) if cls else [], "status": st.get("status"),
-            "health": connectionchecks.view(store, integ, st, store.load_settings().connection_check_interval_min),
+            "health": health, "deployed": deployedapps.view(integ, st, health),
             "alerts": alerts["items"], "alerts_error": alerts["error"],
             "dns_counts": compared(dns), "dns_checked": dns.get("checked"),
             "proxy_counts": compared(proxy), "proxy_checked": proxy.get("checked"),
@@ -3382,8 +3383,10 @@ def _integration_error(e: IntegrationError) -> HTTPException:
 def list_integrations(uses: bool = False) -> dict:
     """Connections to external applications, each with its provider's label and capabilities, whether it answers
     (``health``: state ok | failing = one failure so far | down | unknown, kind, message, checked, since, last_ok,
-    ``stale`` = not asked for too long, next), the alerts of a NAS (``alerts``;
-    ``alerts_error``: why they could not be read last time), and the counts of the last comparison.
+    ``stale`` = not asked for too long, next), the alerts of a NAS or about
+    the apps of deployz (``alerts``; ``alerts_error``: why they could not be read last time), those apps (``deployed``:
+    checked, version = of deployz, items with id, name, group = prod or dev, url, version, update = the version that is
+    ready, deployment, state; null for other connections), and the counts of the last comparison.
     ``status``: how the last run or connection test ended. ``?uses=true`` adds what depends on each (``uses``: how many
     dns records, proxy hosts and nas folders Proxer wants there, machines, jobs, apps, certificates, backups;
     ``unread`` = why the numbers are not known; null when it could not be worked out)."""

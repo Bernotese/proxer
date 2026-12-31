@@ -60,6 +60,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again
   proxer/connectionchecks.py  Do the external services behind the connections answer, are they as wanted, has the NAS an alert: the
                          thread that asks, what is known (`health` in integrations.json) and what is news. Reads only
+  proxer/deployedapps.py  The apps another system deploys (deployz): the last look, their states and alerts; never in the workspace
   proxer/connectionuse.py  What depends on each connection (GET /api/integrations?uses=true, the page External services): counts from
                          whatruns.py, and the jobs, apps and certificates that name it
   proxer/scheduler.py    Starts due triggers (job schedules, image `schedule:`, drift and update check intervals, certificate renewal)
@@ -106,7 +107,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/integrations/   Connections to external applications: registry + Provider/DnsProvider/TxtProvider
                          (__init__.py, dns.py), ProxyProvider (proxy.py), NasProvider (nas.py), the shared HTTP client
                          (http.py), the backup server (pbs.py), one file per provider (pihole, adguard, technitium, unifi, cloudflare, npm,
-                         truenas, web = any address or port, only watched); certificates set their TXT records through txt_provider()
+                         truenas, deployz = its apps, read only (contract in apps.py), web = any address or port, only watched); certificates set their TXT records through txt_provider()
   proxer/hub.py          Hub client (docs/hub.md): indexes and their cache, archive rules, hub.lock.yaml, states,
                          install / update / remove, images, sets, upload; hub_api.py: the /api/hub routes
   proxer/hub_snapshot/   Copy of the official hub inside the package (index.json + archives); `make hub-snapshot`
@@ -200,7 +201,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          hub012/ = the modules and images Proxer 0.12 carried, as fixtures: hub012.py installs
                          from it, conftest.py fills every workspace a test creates (`@pytest.mark.empty_workspace`: not);
                          fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager,
-                         fakepbs.py = Proxmox Backup Server, faketruenas.py = TrueNAS (a real WebSocket server), fakenfs.py = an NFSv3 server;
+                         fakepbs.py = Proxmox Backup Server, faketruenas.py = TrueNAS (a real WebSocket server), fakedeployz.py = deployz, fakenfs.py = an NFSv3 server;
                          fakehub.py = a hub published from tests/hub/,
                          fakesmtp.py = a mail server; workspace012/ = a workspace as 0.12 left it (migration test)
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/

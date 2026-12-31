@@ -59,7 +59,7 @@ const RUN: Record<string, Look> = {
   pipeline: ['jobs', 'pink'], 'image-build': ['image', 'teal'], updates: ['updates', 'teal'], upgrade: ['updates', 'teal'], 'app-install': ['grid', 'pink'], certificate: ['shield', 'purple'],
   'vm-rename': ['edit', 'gray'], command: ['terminal', 'blue'], http: ['link', 'coral'], wait: ['clock', 'gray'],
 }
-const TARGET: Record<string, Look> = { dns: ['globe', 'purple'], proxy: ['router', 'purple'], nas: ['database', 'coral'], pbs: ['disc', 'coral'], watch: ['link', 'blue'] }
+const TARGET: Record<string, Look> = { dns: ['globe', 'purple'], proxy: ['router', 'purple'], nas: ['database', 'coral'], pbs: ['disc', 'coral'], apps: ['box', 'blue'], watch: ['link', 'blue'] }
 /** What a run did. */
 export const runLook = (action: string): Look => RUN[action] ?? TARGET[action.split('-')[0]] ?? ['activity', 'gray']
 
@@ -71,6 +71,6 @@ export const AUDIT_LOOK: Record<AuditArea, Look> = {
 
 /** What a connection is for. */
 export const connectionLook = (capabilities: string[]): Look =>
-  TARGET[capabilities.includes('dns') ? 'dns' : capabilities.includes('proxy') ? 'proxy' : capabilities.includes('nas') ? 'nas' : capabilities.includes('backup') ? 'pbs' : capabilities.includes('watch') ? 'watch' : ''] ?? ['plug', 'gray']
+  TARGET[capabilities.includes('dns') ? 'dns' : capabilities.includes('proxy') ? 'proxy' : capabilities.includes('nas') ? 'nas' : capabilities.includes('backup') ? 'pbs' : capabilities.includes('apps') ? 'apps' : capabilities.includes('watch') ? 'watch' : ''] ?? ['plug', 'gray']
 
 export const CHANNEL_LOOK: Record<'discord' | 'telegram' | 'ntfy' | 'smtp' | 'webhook', Look> = { discord: ['users', 'purple'], telegram: ['mail', 'purple'], ntfy: ['bell', 'teal'], smtp: ['mail', 'blue'], webhook: ['link', 'coral'] }

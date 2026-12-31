@@ -614,7 +614,8 @@ TOOLS: list[Tool] = [
                     "at first when an app does not answer: follow its connections to the part with a problem.",
          "GET", lambda a: "/api/map", sample="/api/map"),
     Tool("get_dashboard", "The dashboard people open their services from: groups and tiles (apps, external services, "
-                          "proxy hosts, Proxmox and links of the user) with url and state. own = what a tile is "
+                          "the apps of deployz, proxy hosts, Proxmox and links of the user) with url and state. own = "
+                          "what a tile is "
                           "without the changes in dashboard.yaml, config = that file. widgets = what stands beside "
                           "them, data = what they say per kind (failed runs, drift, updates, backups, ...).",
          "GET", lambda a: "/api/dashboard", sample="/api/dashboard"),
@@ -798,10 +799,13 @@ TOOLS: list[Tool] = [
          sample="/api/job-defs/x/run", read_only=False),
     # --- integrations ------------------------------------------------------------------------
     Tool("list_integrations", "Connections to external applications (DNS servers: Pi-hole, AdGuard Home, Technitium, "
-                              "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS; Proxmox Backup Server; web = any URL "
+                              "UniFi, Cloudflare; Nginx Proxy Manager; TrueNAS; Proxmox Backup Server; deployz; web = "
+                              "any URL "
                               "or port, only watched) with "
                               "capabilities, health (does it answer, asked every few minutes: state ok, failing = "
-                              "one failure, down; message, checked, stale), the alerts of a NAS and the counts of the "
+                              "one failure, down; message, checked, stale), the alerts of a NAS, the apps of deployz "
+                              "(deployed: "
+                              "state, version, a newer one that is ready) and the counts of the "
                               "last comparison (every hour, or by a check). uses: what depends on each (DNS records, "
                               "proxy hosts, folders, machines, jobs, apps, certificates).", "GET",
          lambda a: "/api/integrations?uses=true", sample="/api/integrations"),

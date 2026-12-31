@@ -27,7 +27,7 @@ Words
 - job: a job definition, a saved pipeline of stages and steps with schedules and triggers. A run of a job is
   still a run.
 - connection: a link to another application (DNS server, Nginx Proxy Manager, TrueNAS,
-  Proxmox Backup Server).
+  Proxmox Backup Server, deployz: its apps are read only, list_integrations has them).
 - secret store: encrypted entries in environments; specs hold only the names.
 
 How every change works

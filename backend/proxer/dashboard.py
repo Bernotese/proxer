@@ -1,7 +1,8 @@
 """The dashboard of the services (GET, PUT /api/dashboard): a tile with a link and a state for everything people open.
 
-The tiles make themselves: Proxmox, the apps, the external services and the proxy hosts that belong to no app. How each
-of them is comes from the map (labmap.py), so nothing is asked for it. ``dashboard.yaml`` (models.Dashboard) holds only
+The tiles make themselves: Proxmox, the apps, the external services, the apps these deploy (deployedapps.py) and the
+proxy hosts that belong to no app. How each of them is comes from results that are there, most of them from the map
+(labmap.py), so nothing is asked for it. ``dashboard.yaml`` (models.Dashboard) holds only
 what somebody arranged: the title, the look, where things stand, the groups, other names and links, hidden tiles, tiles
 of one's own and widgets. What the widgets say comes from widgets.py, the logos of the tiles from logos.py.
 """
@@ -17,11 +18,12 @@ import yaml
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 
+from . import connectionchecks, deployedapps
 from .engine import proxy
 from .integrations import IntegrationError, parse_config, provider_class
 from .integrations.proxy import ProxyConfig
 from .logos import HEADERS, TYPES, Logos
-from .models import WIDGET_KINDS, Dashboard, DashboardTile
+from .models import WIDGET_KINDS, Dashboard, DashboardTile, Integration
 from .store import Change
 
 if TYPE_CHECKING:
@@ -29,7 +31,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-INFRASTRUCTURE, WEB, APPS, LINKS = "Infrastructure", "Web", "Apps", "Links"  # the groups of tiles nobody arranged
+# The groups of tiles nobody arranged.
+INFRASTRUCTURE, WEB, APPS, APPS_DEV, LINKS = "Infrastructure", "Web", "Apps", "Apps (dev)", "Links"
 # Where the page for people is, when it is not the address Proxer talks to.
 PAGES = {"cloudflare": "https://dash.cloudflare.com/"}
 PATHS = {"pihole": "/admin/"}
@@ -63,6 +66,22 @@ def _proxy_hosts(store: Store, known: set[str]) -> list[dict[str, Any]]:
     return [out[k] for k in sorted(out)]
 
 
+def _deployed(store: Store, integ: Integration) -> tuple[str, list[dict[str, Any]]]:
+    """The version of a system that deploys apps, and a tile for each of them. Empty for another connection."""
+    if not integ.enabled:
+        return "", []
+    state = store.integration_state(integ.id)
+    health = connectionchecks.view(store, integ, state, store.load_settings().connection_check_interval_min)
+    seen = deployedapps.view(integ, state, health)
+    if not seen:
+        return "", []
+    return seen["version"], [
+        {"id": f"deployed:{integ.id}:{a['id']}", "kind": "deployed", "name": a["name"], "url": a["url"],
+         "description": a["description"], "group": APPS_DEV if a["group"] == deployedapps.DEV else APPS,
+         "state": a["state"], "version": a["version"],
+         "products": [a["icon"]] if a["icon"] else []} for a in seen["items"]]
+
+
 def found(store: Store, report: dict[str, Any], urls: dict[str, str], limited: bool) -> list[dict[str, Any]]:
     """The tiles Proxer makes, from the parts of the map one account may see. ``urls``: app id -> its address."""
     states, out = report["states"], []
@@ -82,9 +101,12 @@ def found(store: Store, report: dict[str, Any], urls: dict[str, str], limited: b
                         "set": p["set"], "category": p["category"], "set_icon": p["icon"], "products": [p["set"]]})
         elif kind == "service" and ident in endpoints:
             integ = endpoints[ident]
+            version, apps = _deployed(store, integ)
+            out += apps
             out.append({"id": p["id"], "kind": "service", "name": p["name"], "url": _page(integ.type, integ.endpoint),
                         "group": INFRASTRUCTURE, "state": states[p["id"]], "capabilities": p["capabilities"],
-                        "off": not integ.enabled, "products": [] if integ.type == "web" else [integ.type]})
+                        "off": not integ.enabled, "version": version,
+                        "products": [] if integ.type == "web" else [integ.type]})
     if not limited:
         known = {(urlsplit(t["url"]).hostname or "").lower() for t in out if t["url"]}
         out += _proxy_hosts(store, known)
@@ -96,8 +118,8 @@ def _tile(base: dict[str, Any] | None, entry: DashboardTile | None) -> dict[str,
     if base is None:
         assert entry is not None
         base = {"id": entry.id, "kind": "link", "group": LINKS}
-    own = {"name": base.get("name", ""), "url": base.get("url", ""), "description": "", "icon": "", "color": "",
-           "group": base["group"]}
+    own = {"name": base.get("name", ""), "url": base.get("url", ""), "description": base.get("description", ""),
+           "icon": "", "color": "", "group": base["group"]}
     # what has no page to open is not on the dashboard until somebody puts it there
     away = base["kind"] != "link" and (not own["url"] or bool(base.get("off")))
     out = {**own, "hidden": away}
@@ -105,7 +127,7 @@ def _tile(base: dict[str, Any] | None, entry: DashboardTile | None) -> dict[str,
         out |= {k: v for k in own if (v := getattr(entry, k))} | {"hidden": entry.hidden}
     return {"id": base["id"], "kind": base["kind"], **out, "own": own, "own_hidden": away, "state": base.get("state"),
             "signed_in_only": bool(entry and entry.signed_in_only), "logo": None,
-            **{k: base[k] for k in ("set", "category", "set_icon", "capabilities") if k in base}}
+            **{k: base[k] for k in ("set", "category", "set_icon", "capabilities", "version") if k in base}}
 
 
 def _put_logos(logos: Logos, tiles: list[dict[str, Any]], found: list[dict[str, Any]], auto: bool) -> None:
@@ -117,6 +139,8 @@ def _put_logos(logos: Logos, tiles: list[dict[str, Any]], found: list[dict[str, 
             continue
         host = (urlsplit(t["url"]).hostname or "").lower()
         names = [t["name"], t["own"]["name"]]
+        if t["kind"] == "deployed":
+            names = [n.removesuffix(" (dev)") for n in names]
         if host and not host.replace(".", "").isdigit() and ":" not in host and t["kind"] in ("host", "link"):
             names.append(host.partition(".")[0])
         t["logo"] = logos.of(chosen, products.get(t["id"], []), [n for n in dict.fromkeys(names) if n],
@@ -152,7 +176,8 @@ def register(app: FastAPI, *, store: Store, look: Callable[[Request], tuple[dict
     @app.get("/api/dashboard")
     def get_dashboard(request: Request, all_widgets: bool = False) -> dict[str, Any]:
         """The dashboard of the services: ``title``, ``groups`` in their order and ``tiles`` in theirs. A tile has
-        ``id``, ``kind`` (app, service, host = a proxy host, proxmox, link = one of your own), ``name``, ``url``,
+        ``id``, ``kind`` (app, service, deployed = an app of deployz, host = a proxy host, proxmox, link = one of
+        your own), ``name``, ``url``, ``version`` (of a deployed app, and of deployz),
         ``description``, ``icon``, ``color``, ``group``, ``hidden``, ``own`` (the same fields without what
         dashboard.yaml changes), ``own_hidden`` (no page or switched off: not shown unless it is listed)
         and ``state`` ({state: ok, busy, warn, bad, off or none, text, and what is known: since,

@@ -612,7 +612,7 @@ class Notifier:
 
     def connections_changed(self, changes: list[dict]) -> None:
         """What is new about the connections (ConnectionMonitor.on_changes): one message per kind of news."""
-        for what in ("down", "up", "conflict", "alert"):
+        for what in ("down", "up", "conflict", "alert", "again"):
             rows = [c for c in changes if c["what"] == what]
             if not rows:
                 continue
@@ -626,6 +626,8 @@ class Notifier:
                     f"{first['name']} {problem_word(first.get('kind'))}"
             elif what == "up":
                 head = f"{len(names)} external services answer again" if several else f"{first['name']} answers again"
+            elif what == "again":
+                head = first["text"] if len(rows) == 1 else f"{len(rows)} apps on {_names(names, 3)} run again"
             else:
                 word = "new conflict" if what == "conflict" else "new alert"
                 head = f"{len(rows)} {word}s" if len(rows) > 1 else word.capitalize()
