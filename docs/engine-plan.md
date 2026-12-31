@@ -365,6 +365,8 @@ found by themselves (`logos.py`).
 Done in 0.31: machine backups are one task per node, and Proxer keeps a backup job in Proxmox for a job definition that
 only makes backups (`engine/backupjobs.py`).
 
+Done after 0.31: deployz as an external service (`deployedapps.py`): its apps on the dashboard, read only.
+
 Open: nothing planned.
 
 Decided against for now (2026-12):

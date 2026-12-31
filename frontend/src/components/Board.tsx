@@ -50,7 +50,7 @@ function Logo({ logo, fallback }: { logo: TileLogo; fallback: ReactNode }) {
   return <span className={`sd-logo${logo.plate.includes(ground) ? ' plate' : ''}`} aria-hidden="true"><img src={src} alt="" draggable={false} onError={() => setBroken(src)} /></span>
 }
 
-const LOOK: Record<DashboardTile['kind'], Look> = { app: ['grid', 'gray'], service: ['plug', 'gray'], host: ['globe', 'purple'], proxmox: ['server', 'coral'], link: ['link', 'blue'] }
+const LOOK: Record<DashboardTile['kind'], Look> = { app: ['grid', 'gray'], service: ['plug', 'gray'], deployed: ['box', 'blue'], host: ['globe', 'purple'], proxmox: ['server', 'coral'], link: ['link', 'blue'] }
 /** Icon and hue of a tile, by what it is, unless somebody picked others. */
 export function tileLook(t: DashboardTile): Look {
   const [icon, hue] = t.kind === 'app' ? categoryLook(t.category ?? '', t.set_icon) : t.kind === 'service' ? connectionLook(t.capabilities ?? []) : LOOK[t.kind]
@@ -65,12 +65,12 @@ export function Mark({ t }: { t: DashboardTile }) {
 /** Where Proxer itself has the thing; for a tile without an address. */
 const inProxer = (t: DashboardTile) => {
   const id = t.id.slice(t.id.indexOf(':') + 1)
-  return t.kind === 'app' ? appHref(id) : t.kind === 'service' ? `#/integrations/${encodeURIComponent(id)}` : null
+  return t.kind === 'app' ? appHref(id) : t.kind === 'service' ? `#/integrations/${encodeURIComponent(id)}` : t.kind === 'deployed' ? `#/integrations/${encodeURIComponent(id.split(':')[0])}` : null
 }
 
 export function TileFace({ t, checked, face }: { t: DashboardTile; checked: number; face: Face }) {
   const s = t.state, said = s && stateText(s, checked), calm = !s || s.state === 'ok' || s.state === 'off' || s.state === 'none'
-  const sub = t.description || (t.url ? shortUrl(t.url).split('/')[0] : 'no web address')
+  const sub = [t.version, t.description || (t.url ? shortUrl(t.url).split('/')[0] : 'no web address')].filter(Boolean).join(' · ')
   // what is fine says so with its lamp alone, unless there is room: the word is for what is not
   const word = s && (!calm || face === 'big') && face !== 'icon' && face !== 'line'
   return (

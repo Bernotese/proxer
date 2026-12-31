@@ -13,6 +13,7 @@ const GROUPS: [capability: string, title: string, what: string][] = [
   ['proxy', 'Reverse proxy', 'Addresses for your apps, with their certificates.'],
   ['nas', 'NAS', 'Pools, disks and alerts, and folders for your machines.'],
   ['backup', 'Backup server', 'The backups of your machines, their retention and their checks.'],
+  ['apps', 'App platform', 'The apps it deploys, on your dashboard with their state and version. Proxer only reads.'],
   ['watch', 'Anything else', 'Proxer asks whether it answers and says when it stops. No credentials.'],
 ]
 

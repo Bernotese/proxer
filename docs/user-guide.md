@@ -372,6 +372,7 @@ The tiles make themselves:
 |------|-------|-------|
 | An app | Its address | Its last [service check](#service-checks-does-it-really-answer) |
 | An external service | Its web page | The last check of the connection |
+| An app of a connected [deployz](#deployz-its-apps-on-your-dashboard) | Its address | What deployz says about it |
 | A proxy host that belongs to no app | Its first domain | *not watched*: Proxer does not ask it |
 | Proxmox | Its web interface | Whether it answers |
 | A link of your own | What you entered | none |
@@ -3221,7 +3222,7 @@ Scripts read it with `GET /api/checks`. Everything is stored where it always was
 Proxer looks at every connection that is switched on (DNS server, proxy, NAS, backup server) by itself, also when no run
 uses it. It only reads.
 
-- **Every 5 minutes: does it answer?** Proxer logs in and reads something small. The state and the time of this look are on
+- **Every 5 minutes: does it answer?** Proxer logs in and reads something small. deployz is asked every minute. The state and the time of this look are on
   *External services* and on the page of the service. A state that is too old is shown as such, never as *reachable*.
 - **One failure is no outage.** Proxer asks again after a minute, and only when that fails as well, the service counts as
   down: it is on the overview, and the notification event **External service** is sent. It is sent once more
@@ -3230,7 +3231,7 @@ uses it. It only reads.
   lock out an address that keeps failing. After you changed the connection or its secret, Proxer asks at once. So does **Test connection**.
 - **Once an hour: is it as wanted?** The same comparison as **Check**, without a run. A new **conflict** (something that is not
   Proxer's has the name) is told once and stays on the overview until it is settled. Differences wait for you: nothing is applied.
-- **Alerts of the NAS** (from *warning* up) are on the overview and are told once, with the same event. When they cannot be
+- **Alerts of the NAS** (from *warning* up) and about the apps of [deployz](#deployz-its-apps-on-your-dashboard) are on the overview and are told once, with the same event. When they cannot be
   read, the last ones stay and Proxer says so.
 - While a run works on a connection, or on the machine behind it, Proxer waits.
 - The trail of the secret store has one line per connection and start of Proxer for these looks, not one every 5 minutes.
@@ -4257,6 +4258,50 @@ credentials and changes nothing there. An outage is on the overview and is told 
   53 DNS (over TCP), 5432 PostgreSQL, 3306 MySQL and MariaDB. UDP cannot be watched.
 
 In the file it is `type: web`, with the endpoint as a URL or as `tcp://nas.lab.example:2049` and the status in `config.status`.
+
+### deployz: its apps on your dashboard
+
+deployz deploys apps from their Git repositories, with an environment for development (DEV) and one for production (PROD).
+Connected to Proxer, these apps are on the [dashboard](#the-dashboard) like everything else you open. Proxer only reads
+and changes nothing there: you deploy in deployz.
+
+You need **deployz 0.2.0 or newer**. Its hub module **deployz** installs it; one that runs already is connected the same way.
+
+1. In deployz: **System > create a token**, name `proxer`, role **status**, for all apps. The token starts with `dz_` and is
+   shown once. The role opens the state of the apps and nothing else. With a token for one app, Proxer sees only that one.
+2. In Proxer: put it into the secret store (**Secrets > New secret**, kind token, e.g. `deployz/token`).
+3. **External services > Connect a service > deployz**. The endpoint is the address of its dashboard with `https://`, such as
+   `https://deployz.lab.example`. **Test connection** says the version and how many apps it sees.
+
+**What you see**
+
+- **On the dashboard** a tile for each app and environment, with its state, its version and its logo. PROD is in the group *Apps*,
+  DEV in *Apps (dev)*. An app without an address has no tile until you show it. Arrange, rename or hide them like all others.
+- **On the page of the connection** all apps with environment, version, last deployment, a newer version that is ready, and
+  the way to the app in deployz.
+- **deployz itself** has a tile with its own state and version.
+
+| deployz says | Proxer shows |
+|---|---|
+| `running` | running. When the last deployment failed and the version before still runs, the tile says so when you point at its lamp |
+| `deploying` | being deployed |
+| `degraded` | does not answer, with the reason |
+| `failed` | does not run |
+| `stopped` | stopped |
+| `unknown` | not known |
+
+**How often.** Proxer asks deployz every minute, unless the checks of the external services are switched off. When deployz does not
+answer twice in a row, the state of its apps is *not known*: they may well run.
+
+**What is told.** An app in PROD that does not run or does not answer for two looks in a row is an alert: it is on the overview
+and is sent with the notification event **External service**, and so is the moment it runs again. The same goes for a problem deployz has with
+itself. DEV is shown, but nobody is told about it. The [lasting link](#on-a-screen-of-its-own) shows the tiles without versions.
+
+| Message | What to do |
+|---|---|
+| the credentials were refused | The token was deleted in deployz or is not complete. Make a new one |
+| allow the network of Proxer | The proxy in front of deployz only lets the networks through that its setup names. Add the one Proxer is in |
+| no status API | deployz is older than 0.2.0, does not run, or the address is another service |
 
 ### Add a connection
 

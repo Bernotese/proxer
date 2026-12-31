@@ -186,6 +186,7 @@ code.break, .break { word-break: break-all; }
 .stack.tight { gap: 8px; }
 .stack-gap { margin-bottom: 16px; }
 .status-line { font-size: var(--fs-sm); margin: -8px 0 16px; display: flex; align-items: center; gap: 8px; }
+.deployed-apps { margin-bottom: 16px; }
 .sticky { position: sticky; top: var(--sticky-top); }
 
 /* --- panels --------------------------------------------------------------------------------- */

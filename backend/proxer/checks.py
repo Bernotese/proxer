@@ -226,7 +226,7 @@ class Checks:
         alerts = sum(len(a["items"]) for _, a in nas)
         text = [f"Cannot be used: {', '.join(down)}"] if down else []
         text += [_n(conflicts, "conflict")] if conflicts else []
-        text += [f"{_n(alerts, 'alert')} of the NAS"] if alerts else []
+        text += [_n(alerts, 'alert')] if alerts else []
         text += [f"The alerts of {name} could not be read" for name, a in nas if a["error"]]
         text += [f"{_n(open_, 'difference')} to apply"] if open_ else []
         text += [f"Failed once, asked again: {', '.join(once)}"] if once else []
