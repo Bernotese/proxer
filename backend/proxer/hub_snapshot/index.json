@@ -386,10 +386,10 @@
       ]
     },
     "ai-projects": {
-      "latest": "2.0.1",
+      "latest": "2.0.3",
       "versions": [
         {
-          "archive": "modules/ai-projects/ai-projects-2.0.1.tar.gz",
+          "archive": "modules/ai-projects/ai-projects-2.0.3.tar.gz",
           "category": "AI",
           "conflicts": [],
           "description": "A list of projects, each with a sandbox of its own that keeps running, Claude Code and Codex in it, and a Hermes agent tied to it.",
@@ -404,9 +404,9 @@
             "docker-sandboxes",
             "hermes-agent"
           ],
-          "sha256": "d2c7aa09183316f9d661d90a0beab3ba6c785c90956460b064eca52546755e04",
-          "size": 21113,
-          "version": "2.0.1"
+          "sha256": "303f0a52e2b8bec22ece9cff12668bdae3565c2e85e74c803be4a39592668224",
+          "size": 21126,
+          "version": "2.0.3"
         }
       ]
     },
@@ -671,6 +671,31 @@
           "sha256": "d6ab1a83a58078a36901c5aeb4adc10da9aa10edcae97a936a76579c77fea8f5",
           "size": 5308,
           "version": "1.1.0"
+        }
+      ]
+    },
+    "deployz": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/deployz/deployz-1.0.0.tar.gz",
+          "category": "Containers",
+          "conflicts": [],
+          "description": "deploys Docker apps with DEV and PROD, tests them with an agent and watches them. Installed from its Git repository.",
+          "homepage": "",
+          "icon": "box",
+          "min_proxer": "0.16.0",
+          "name": "deployz",
+          "os": [
+            "ubuntu",
+            "debian"
+          ],
+          "requires": [
+            "docker"
+          ],
+          "sha256": "7e66f6b3ebcbc261eade200efb0de00d09b5de0b39041b68a9997b6f3baf5fd1",
+          "size": 3465,
+          "version": "1.0.0"
         }
       ]
     },
@@ -1326,6 +1351,29 @@
           "sha256": "86a63edb716a35061ad3ad343b95ca92163bf9ca12b4f0550feefebe319f2f77",
           "size": 3515,
           "version": "1.2.1"
+        }
+      ]
+    },
+    "proton-mail-relay": {
+      "latest": "1.0.0",
+      "versions": [
+        {
+          "archive": "modules/proton-mail-relay/proton-mail-relay-1.0.0.tar.gz",
+          "category": "Network",
+          "conflicts": [],
+          "description": "Takes mail from the servers and services of your network and sends it through your Proton Mail account.",
+          "homepage": "https://proton.me/support/smtp-submission",
+          "icon": "mail",
+          "min_proxer": "0.16.0",
+          "name": "Proton Mail relay",
+          "os": [
+            "debian",
+            "ubuntu"
+          ],
+          "requires": [],
+          "sha256": "be66b42452f9cc72779ed3a5acbbec155a7ffe62ba5e6721d41fea72278fc5c8",
+          "size": 6669,
+          "version": "1.0.0"
         }
       ]
     },
