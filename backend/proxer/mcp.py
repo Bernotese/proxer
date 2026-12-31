@@ -1280,6 +1280,19 @@ TOOLS: list[Tool] = [
                         "space, certificates, backups, restore tests): on or off, how often, last run, what it found, "
                         "which channels are told. `setting` is changed with save_settings (0 = off), `jobs` with "
                         "save_job_def.", "GET", lambda a: "/api/checks", sample="/api/checks"),
+    Tool("get_summary", "How the homelab is, ready to tell: the facts of the daily summary, worked out by fixed "
+                        "rules from what the last checks found. level bad = urgent, soon = can wait for days, info "
+                        "= good to know; kind, machine and a finished sentence. `unchecked` names what nobody looks "
+                        "at. For your own look at it: get_updates, get_vulnerabilities, get_job; guide('updates').",
+         "GET",
+         lambda a: "/api/summary", {"language": {"type": "string", "enum": ["en", "de"]}}, sample="/api/summary",
+         query=_pick("language")),
+    Tool("send_message", "Send a text to the user's notification channels that have the event `message` (Discord, "
+                         "Telegram, ...): your own report or assessment, not a log. Plain text, at most 3000 "
+                         "characters, no secrets. Only when the user asked for it or set up such a report. At most 20 "
+                         "in an hour.", "POST", lambda a: "/api/messages",
+         {"title": S, "text": S, "level": {"type": "string", "enum": ["info", "warn", "bad"]}}, ["title", "text"],
+         body=_pick("title", "text", "level"), sample="/api/messages", read_only=False),
     Tool("list_schedules", "Every cron trigger (job definitions, image rebuilds, the drift interval) with its next "
                            "and last run. A schedule is changed where it lives: the job, the image, the settings.",
          "GET", lambda a: "/api/schedules", sample="/api/schedules"),
@@ -1370,6 +1383,9 @@ NOT_TOOLS: dict[str, str] = {
         "GET /api/own-config", "PUT /api/own-config", "POST /api/own-config/certificate/check",
         "POST /api/own-config/certificate", "POST /api/own-config/restart")},
     "GET /api/notifications/status": "Notification channels are tested by a person in the UI (page Notifications)",
+    "POST /api/notifications/telegram/chats": "Notification channels are set up by a person in the UI",
+    "POST /api/summary/send": "Sent once a day by itself, or by a person in the UI; an agent has get_summary and "
+                              "send_message",
     "POST /api/notifications/test": "Notification channels are tested by a person in the UI (page Notifications)",
     **{r: "What a person's form holds before it is saved; an agent keeps its own draft and uses save_vm or save_app"
        for r in ("GET /api/drafts", "GET /api/drafts/{draft_id}", "PUT /api/drafts/{draft_id}",

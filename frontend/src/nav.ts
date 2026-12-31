@@ -96,7 +96,7 @@ const ALSO: Record<string, string> = {
   modules: 'baseline hub software', variables: 'inputs values', secrets: 'vault password token key environment',
   code: 'yaml files workspace git', settings: 'proxmox defaults log level public url hub', service: 'port certificate restart https',
   integrations: 'integration connections pihole adguard technitium unifi cloudflare npm truenas pbs',
-  notifications: 'discord ntfy mail smtp webhook channel', users: 'accounts roles groups api tokens oidc sso login',
+  notifications: 'discord telegram ntfy mail smtp webhook channel daily summary', users: 'accounts roles groups api tokens oidc sso login',
   account: 'password', 'proxer-update': 'version release upgrade', logs: 'log journal debug',
 }
 /** Places inside a page that people look for by name, and the things one starts from the search. */

@@ -2291,6 +2291,10 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "drift": EventInfo("New drift", "Only what the last drift check did not have"),
     "vulns": EventInfo("New vulnerabilities", "What the last update check did not have, from the severity set on this "
                        "page"),
+    "summary": EventInfo("Daily summary", "Once a day, at the time set on this page: what is urgent, what comes up "
+                         "soon and what is news", False),
+    "message": EventInfo("Message of an assistant", "What an AI agent or a script sends through Proxer, such as its "
+                         "own look at the updates", False),
     "proxer_release": EventInfo("New release of Proxer", "Once per version. Nothing is installed by itself"),
     "updates": EventInfo("New updates", "Packages and container images the last update check did not have", False),
     "machine_changed": EventInfo("Machine created, replaced or deleted", "On Proxmox, by a run", False),
@@ -2423,6 +2427,29 @@ class SmtpChannel(ChannelBase):
         return self
 
 
+TELEGRAM_CHAT_RE = re.compile(r"^(-?[0-9]{1,20}|@[A-Za-z][A-Za-z0-9_]{3,63})\Z")
+
+
+class TelegramChannel(ChannelBase):
+    """A chat of a Telegram bot, written to through Telegram's own Bot API."""
+    type: Literal["telegram"]
+    secret: str  # secret-store entry with the token of the bot (from @BotFather)
+    chat_id: str  # the number of the chat (groups: negative), or @name of a public channel
+
+    @field_validator("secret")
+    @classmethod
+    def _secret(cls, v: str) -> str:
+        return _match(VAULT_NAME_RE, "secret name", v) or v
+
+    @field_validator("chat_id", mode="before")
+    @classmethod
+    def _chat(cls, v: Any) -> str:
+        v = str(v if v is not None else "").strip()
+        if not TELEGRAM_CHAT_RE.match(v):
+            raise ValueError("the number of a chat, like 123456789 or -1001234567890, or @name of a public channel")
+        return v
+
+
 # Headers a token must not replace: they belong to the request itself.
 OWN_HEADERS = {"host", "content-type", "content-length", "transfer-encoding", "connection"}
 
@@ -2453,7 +2480,26 @@ class WebhookChannel(ChannelBase):
         return v
 
 
-NotifyChannel = Annotated[DiscordChannel | NtfyChannel | SmtpChannel | WebhookChannel, Field(discriminator="type")]
+NotifyChannel = Annotated[DiscordChannel | TelegramChannel | NtfyChannel | SmtpChannel | WebhookChannel,
+                          Field(discriminator="type")]
+
+
+class DailySummary(BaseModel):
+    """The message once a day about how the homelab is (summary.py), to the channels with the event ``summary``."""
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = False
+    time: str = "07:30"  # local time of the container
+    language: Literal["en", "de"] = "en"  # of the summary only
+    only_problems: bool = False  # send nothing on a day on which nothing needs anybody
+
+    @field_validator("time", mode="before")
+    @classmethod
+    def _time(cls, v: Any) -> Any:
+        if isinstance(v, int) and not isinstance(v, bool):  # YAML reads an unquoted 12:30 as 750
+            v = f"{v // 60:02d}:{v % 60:02d}"
+        if not isinstance(v, str) or not re.match(r"^([01][0-9]|2[0-3]):[0-5][0-9]\Z", v):
+            raise ValueError("a time like 07:30")
+        return v
 
 
 # The official hub's published index (docs/hub.md). A source that cannot be reached and has no cached index is
@@ -2609,6 +2655,8 @@ class Settings(BaseModel):
     alerts: Alerts = Field(default_factory=Alerts)
     # Global notifications: channels and what each one is told about. Empty = nothing is sent.
     notifications: list[NotifyChannel] = Field(default_factory=list, max_length=MAX_CHANNELS)
+    # Once a day a message about how everything is.
+    summary: DailySummary = Field(default_factory=DailySummary)
     # ACME account contact for certificates that name none (optional: Let's Encrypt sends no expiry mails).
     acme_email: str | None = None
     # The image of a machine that names none: preselected for a new machine in the UI and used for a

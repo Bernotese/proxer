@@ -170,6 +170,7 @@ from .own_backup_api import register as register_own_backup
 from .ownconfig import FILE_NAME as OWN_CONFIG
 from .ownconfig import OwnConfig
 from .ownconfig_api import register as register_own_config
+from .pagesecrets import SecretCheck
 from .pipelines import HookLimiter, TriggerTokens, resolve_params, scope_preview, substitute
 from .proxmox import ProxmoxError, StatusReport, StatusService
 from .proxy_api import register as register_proxy
@@ -192,6 +193,8 @@ from .store import (
     input_secret_name,
     visible_path,
 )
+from .summary import Collector, DailySummaries
+from .summary import register as register_summary
 from .updatecheck import Paths as UpdatePaths
 from .updatecheck import UpdateCheck
 from .usage import SUBJECTS, Node, Usage
@@ -448,7 +451,7 @@ def _admin_only(method: str, path: str) -> bool:
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith(("/api/git-remote", "/api/documentation/folder")) and method not in SAFE_METHODS) or \
-        path == "/api/own-backup/target" or \
+        path in ("/api/own-backup/target", "/api/summary/send") or \
         (path == "/api/backups/proxmox-jobs" and method not in SAFE_METHODS) or \
         (path.startswith("/api/app-sets/") and path.endswith("/submit")) or \
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith(("/subjects", "/uses"))))
@@ -1346,6 +1349,8 @@ def put_settings(s: Settings, request: Request) -> Settings:
         s.own_backup = cur.own_backup
     if "documentation" not in s.model_fields_set:
         s.documentation = cur.documentation
+    if "summary" not in s.model_fields_set:
+        s.summary = cur.summary
     if "proxmox_backup_jobs" not in s.model_fields_set:
         s.proxmox_backup_jobs = cur.proxmox_backup_jobs
     if s.storage_mount != cur.storage_mount:
@@ -3752,6 +3757,25 @@ self_update = SelfUpdate(update_check, runner)
 release_watch = ReleaseWatch(self_update, store, emit=lambda *a: notifier.emit(*a), audit=audit)
 self_update.before = release_watch.ended
 scheduler.idle_hooks.append(release_watch.tick)
+
+
+# --- the daily summary, and messages of an agent (proxer/summary.py) ----------------------------
+def _summary(language: str) -> dict:
+    live, runs = status.cluster(store.load_settings()), runner.all()
+    return Collector(store, engine, live, runs, States(store, engine, live, runs).report, release_watch.newer,
+                     language).report()
+
+
+def _holds_secret(text: str) -> bool:
+    try:
+        return bool(SecretCheck(vault.entries()).page(text))
+    except VaultError as e:
+        raise HTTPException(503, "the secret store cannot be read, so the text cannot be checked against it") from e
+
+
+daily_summary = DailySummaries(store, notifier, _summary)
+scheduler.idle_hooks.append(daily_summary.tick)
+register_summary(app, daily=daily_summary, notifier=notifier, actor=_actor, holds_secret=_holds_secret)
 
 
 @app.get("/api/update")

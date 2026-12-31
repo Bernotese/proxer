@@ -386,6 +386,14 @@ class ReleaseWatch:
                          f"{st['from'] or self.update.check.installed} to {asked['to']}", actor=str(asked["by"]),
                          via="system", outcome="ok" if ok else "failed", detail=st["error"])
 
+    def newer(self) -> str | None:
+        """The version of a newer release, as the last look found it."""
+        data = self._load()
+        if not data.get("looked") or self._stale(data):
+            return None
+        target = self.update.check.status()["target"]
+        return str(target["version"]) if target["state"] == "update" else None
+
     def result(self) -> tuple[float | None, dict[str, str] | None]:
         """For the page Checks."""
         data = self._load()

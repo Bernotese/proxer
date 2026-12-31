@@ -7,7 +7,7 @@ from collections.abc import Callable
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
-from .models import NOTIFY_EVENTS, JobDef, NotifyChannel
+from .models import NOTIFY_EVENTS, JobDef, NotifyChannel, TelegramChannel
 from .notifications import Message, Notifier, channel_secrets
 from .notify import NotifyError
 
@@ -47,6 +47,10 @@ class ChannelTestIn(BaseModel):
     channel: NotifyChannel
 
 
+class TelegramIn(BaseModel):
+    secret: str
+
+
 def register(app: FastAPI, *, notifier: Notifier, need: Callable[[Request, str, str], dict]) -> None:
     @app.get("/api/notifications/events")
     def notification_events() -> list[dict]:
@@ -70,3 +74,17 @@ def register(app: FastAPI, *, notifier: Notifier, need: Callable[[Request, str, 
         except NotifyError as e:
             raise HTTPException(502, str(e)) from None
         return {"ok": True}
+
+    @app.post("/api/notifications/telegram/chats")
+    def telegram_chats(body: TelegramIn, request: Request) -> dict:
+        """The chats the bot with this token (``secret``: its entry in the secret store) heard from in the last 24
+        hours: ``{chats: [{id, name, type}]}``, for the chat ID of a channel. 502 with a general reason."""
+        try:
+            ch = TelegramChannel(type="telegram", name="new", secret=body.secret, chat_id="1")
+        except ValueError:
+            raise HTTPException(422, "not the name of a secret") from None
+        check_channel(ch, lambda name: need(request, name, "read"))
+        try:
+            return {"chats": notifier.telegram_chats(ch.secret, getattr(request.state, "actor", None) or "user")}
+        except NotifyError as e:
+            raise HTTPException(502, str(e)) from None

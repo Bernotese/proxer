@@ -5,7 +5,7 @@ import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from
 import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
 import { runTitle } from './runWords'
-import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, PendingCommit, UpdateRun, UpdateStatus,
+import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, SummaryReport, TelegramChat, PendingCommit, UpdateRun, UpdateStatus,
   ApiToken, AuthStatus, Connection, DashboardConfig, DashboardLink, DashboardReport, SharedDashboard, TokenScope, Baseline, Check, Commit, ContainerTemplates, Drift, HostPreview, HostScope, Image, ImageOut, Info, Job, LogLevel, Logs,
   ForeignGuests, ImportCandidate, ImportEntry, PlanPreview, JobAction, JobDef, JobDefOut, JobFull, Module, ModuleCheck,
   ModuleDetail, ModuleSpec, NodesInfo, Rollout, VulnReport, CheckRow, ScheduleRow, ServiceReport, SpaceReport, NeedsReport, MapReport, WhatRuns, Settings, StatusReport, StepTypes, UpdateReport, Variables, VM, VMDraft, VMOut, RenameResult,
@@ -421,6 +421,9 @@ export const api = {
   notificationEvents: () => req<NotifyEventInfo[]>('GET', '/api/notifications/events'),
   notificationStatus: () => req<Record<string, ChannelStatus>>('GET', '/api/notifications/status'),
   testNotification: (channel: NotifyChannel) => req<{ ok: boolean }>('POST', '/api/notifications/test', { channel }),
+  telegramChats: (secret: string) => req<{ chats: TelegramChat[] }>('POST', '/api/notifications/telegram/chats', { secret }),
+  summary: (language: 'en' | 'de') => req<SummaryReport>('GET', `/api/summary?language=${language}`),
+  sendSummary: () => req<{ channels: string[] }>('POST', '/api/summary/send'),
   connection: () => req<Connection>('GET', '/api/settings/connection'),
   gitRemote: () => req<GitRemoteStatus>('GET', '/api/git-remote'),
   testGitRemote: () => req<GitRemoteTest>('POST', '/api/git-remote/test'),

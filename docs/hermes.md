@@ -284,6 +284,10 @@ hermes -p reports cron create "0 7 * * *" --name homelab-report \
   "Look at Proxer and report in at most ten lines: failed runs since yesterday, services that do not answer, overdue backups, full disks, security updates."
 ```
 
+Proxer can also send such a list by itself, without an agent: the [daily summary](user-guide.md#daily-summary). The agent is
+worth it for what fixed rules cannot do, such as reading the release notes of a new major version. It gets the same facts with
+`get_summary`. With a `write` token it can also send its report over your notification channels (`send_message`).
+
 The report shows the *last* checks. Let Proxer run them: turn on the automatic update check under **Activity > Checks**,
 and make a job with `service-check` and `space-check`.
 

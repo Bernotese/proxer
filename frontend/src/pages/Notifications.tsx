@@ -3,6 +3,7 @@ import { api } from '../api'
 import DocsLink from '../components/DocsLink'
 import GoodToKnow from '../components/GoodToKnow'
 import { NotificationsCard } from '../components/NotificationsCard'
+import { SummaryCard } from '../components/SummaryCard'
 import { SettingsSave } from '../components/SettingsSave'
 import { Card, ErrorBox, Field, FormArea } from '../components/ui'
 import { useRole } from '../me'
@@ -25,9 +26,11 @@ export default function Notifications() {
         <SettingsSave draft={draft} />
       </header>
       <ErrorBox error={error} />
-      <GoodToKnow ids={['notifications']} />
+      <GoodToKnow ids={['notifications', 'summary']} />
       {s && <div className="stack">
         <NotificationsCard channels={s.notifications} hooks={hooks.map((h) => h.name)} jobs={limited ? null : jobs /* a limited account does not see every job */} publicUrl={s.public_url} admin={admin} onHook={loadHooks} onChange={(notifications) => set({ notifications })} />
+        <SummaryCard conf={s.summary} channels={s.notifications} admin={admin} dirty={draft.dirty} epoch={draft.epoch} preview={!limited}
+          onChange={(summary) => set({ summary })} onChannels={(notifications) => set({ notifications })} />
         <Card id="s-alerts" title="New vulnerabilities">
           <FormArea readOnly={!admin}><div className="form">
             <p className="muted small">Channels with the event <strong>New vulnerabilities</strong> are told what a check found that the last one did not have. How often Proxer checks is set under <a href="#/checks">Checks</a>.</p>

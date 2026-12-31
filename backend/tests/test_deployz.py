@@ -205,6 +205,25 @@ def test_a_problem_of_deployz_itself_is_an_alert(lab):
     assert lab.news == [] and row(lab)["deployed"]["message"] == "The test runner is not ready."
 
 
+def test_the_daily_summary_names_the_apps(lab):
+    def facts(language: str) -> list[tuple[str, str, str]]:
+        rows = lab.get("/api/summary", params={"language": language}).json()["facts"]
+        return [(f["level"], f["text"], f["href"]) for f in rows if f["kind"] == "connection"]
+
+    now = time.time()
+    lab.monitor.run_due(now - 120)
+    assert facts("en") == []
+    lab.fake.apps = [app(status="failed", name="Shop"), app("dev", status="failed")]
+    lab.fake.system["health"] = {"status": "degraded", "message": "The test runner is not ready."}
+    lab.monitor.run_due(now - 60)
+    lab.monitor.run_due(now)
+    href = "#/integrations/deployz"
+    assert facts("en") == [("bad", "deployz: 1 app does not run as it should: Shop.", href),
+                           ("soon", "deployz reports a problem of its own.", href)]
+    assert facts("de") == [("bad", "deployz: 1 App läuft nicht richtig: Shop.", href),
+                           ("soon", "deployz meldet ein eigenes Problem.", href)]
+
+
 def test_the_messages(lab):
     said = []
     lab.main.notifier.emit = lambda event, message: said.append((event, message.title, message.path))

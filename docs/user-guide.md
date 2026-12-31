@@ -483,6 +483,7 @@ you rely on them. When something you use lacks a part that is set up on another 
 | [Folders and shares on the NAS](#20-external-services-truenas) | A connection to TrueNAS 25.10 or newer. Optional: the module `nfs` to mount shares | Proxer creates no folders or shares. Machines can still mount shares you made yourself. |
 | [Warning before a disk is full](#space-check-warn-before-a-disk-is-full) | A job on a schedule (**Switch on** on the page [Checks](#10-checks-and-schedules)). Optional: a notification channel | Nobody is warned when a disk runs full. |
 | [Notifications](#notifications) | A channel. Optional: the public URL, for links in the messages | Failures are only visible in Proxer. |
+| [Daily summary](#daily-summary) | A channel with the event Daily summary. Optional: the update check and the space check on a schedule | No summary is sent. |
 | [Drift checks](#8-drift-adopt-revert-fix) | A check on a schedule (on by default). Optional: a notification channel | Changes made by hand are found only when you start a check yourself. |
 | [Service checks](#service-checks-does-it-really-answer) | A check every few minutes (on by default). Optional: software that brings checks, a notification channel | Services are asked only during runs, so a failure in between goes unnoticed. |
 | [Watching external services](#external-services-do-they-answer) | A check every few minutes (on by default), a connection. Optional: a notification channel | An external service that is down is noticed when the next run fails. |
@@ -865,15 +866,20 @@ pushed in the background. The details are in
 ### Notifications
 
 *Settings › Notifications* (admins change it) holds the channels Proxer reports problems and news to by itself.
-Nothing is sent until you add one. **+ Discord**, **+ ntfy**, **+ E-mail** or **+ Webhook** adds a
+Nothing is sent until you add one. **+ Discord**, **+ Telegram**, **+ ntfy**, **+ E-mail** or **+ Webhook** adds a
 channel, **Send test** tries it with the values on the page, **Save & commit** switches it on.
 
 For Discord: copy the webhook URL (channel settings → Integrations → Webhooks → *New webhook*), press
 **+ Discord**, paste it, **Store and use**, **Send test**, **Save & commit**.
 
+For Telegram: write to [@BotFather](https://t.me/BotFather), send `/newbot` and copy the token it answers with. Open the
+new bot and press *Start*, or add it to a group and write something there: a bot cannot write to you first. Then press **+ Telegram**,
+paste the token, **Store and use**, **Find the chat**, pick yours, **Send test**, **Save & commit**.
+
 | Channel | What it needs |
 |---|---|
 | Discord | A webhook URL, pasted here or picked from the secret store (kind *URL*), optionally a mention. Only Discord's own addresses are accepted |
+| Telegram | The token of a bot, pasted here or picked from the secret store (kind *Token*), and the ID of the chat. *Find the chat* lists who wrote to the bot in the last 24 hours; it does not work while another program receives the messages of the same bot |
 | ntfy | The server (`https://ntfy.sh` or your own, also on a private address), a topic and, if the server has access control, the name of a secret with an access token. On a public server the topic is the only protection: tick **Keep the topic in the secret store** |
 | E-mail | Mail server, security (STARTTLS, TLS or none), sender and recipients; for a login the user name and the name of the secret with the password. Without encryption there is no login |
 | Webhook | Any address that takes a JSON POST: n8n, Home Assistant, your own script. Optionally the name of a secret with a token and the header it is sent in. The format is in the [reference](reference.md#notification-webhook) |
@@ -896,6 +902,8 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | New drift | A drift check found something the check before did not have. The same drift is not repeated; drift that was gone and comes back is new. VMs and physical hosts count alike; a machine that cannot be reached is not drift |
 | New vulnerabilities | An update check found something new, from the severity set on this page under *New vulnerabilities* |
 | New release of Proxer | The [daily check](#new-releases) found one. Told once per version |
+| Daily summary * | Once a day: [what is urgent, what comes up soon, what is news](#daily-summary) |
+| Message of an assistant * | An AI agent or a script sent one [through Proxer](#daily-summary) |
 | New updates * | An update check found packages or container images the check before did not have |
 | Machine created, replaced or deleted * | A run did that on Proxmox, whatever the run ended with |
 | Certificate issued or renewed * | It worked |
@@ -908,6 +916,34 @@ One run sends at most one such message per channel. When two Discord channels ho
 names one of them, only that one gets the message. A message has names, status, counts and (with
 a **Public URL**) a link, never log output. Sending happens in the background and is tried once: a
 failure shows up on the channel and in the system log, and never changes a run.
+
+### Daily summary
+
+Once a day Proxer can send one message that says how the homelab is. Switch it on under *Settings › Notifications › Daily
+summary*: the time (local time of the Proxer container), the language (English or German) and the channels.
+**Show it now** displays today's text without sending anything, **Send now** sends it with the saved settings.
+
+Fixed rules decide what goes where. No language model is involved.
+
+| | What |
+|---|---|
+| 🔴 Urgent | Proxmox or a node does not answer, Proxer cannot log in to a machine, a machine is not completely set up, a service or an external service is down, an alert of the NAS with a high level, an app of [deployz](#deployz-its-apps-on-your-dashboard) that does not run, a failed run or backup of the last 24 hours that nothing has made good since, a backup that did not pass its verification, a disk over its limit (85% unless your job says otherwise) or full in about two days, a **critical** vulnerability with a fix, a certificate that could not be renewed, a failed restore test |
+| 🟡 Soon | Vulnerabilities of **high** severity with a fix, security updates, a restart after an update, a disk that is full within 30 days if it goes on like this, an overdue backup, drift, a conflict on a connection, other alerts of the NAS, a problem deployz has with itself |
+| ⚪ Good to know | Other updates, new major versions of container images (read their release notes first), machines without a backup, a new release of Proxer, and what is **not checked** |
+
+- It tells what the last checks found and starts none. Switch the checks for updates and disk space on under
+  [Checks](#10-checks-and-schedules); a check that is off, or older than eight days, is listed as not checked.
+- *Full in about 12 days* needs at least six days of measurements and steady growth in all of them: one big download is no
+  trend. For machines they come from the [space check](#space-check-warn-before-a-disk-is-full), for the storages of Proxmox
+  also from the summary itself.
+- With **Only when something needs me** nothing is sent on a day without anything urgent or soon.
+- Was Proxer off at that time, the summary comes when it is back, up to six hours late.
+
+**A second opinion from an AI agent.** The rules know severities and numbers, no release notes. Claude, Hermes or another
+agent on the [MCP server](#mcp-server-for-ai-agents) reads the same facts with `get_summary`, can look at release notes and your setup, and sends its own
+assessment with `send_message` to every channel with the event **Message of an assistant**. That needs a `write` token. A
+message says who sent it, is refused when it holds a value of the secret store, and there are at most 20 in an hour.
+Scripts use `GET /api/summary` and `POST /api/messages` (`{"title", "text", "level"}`).
 
 ### Ready to roll out?
 
@@ -3489,7 +3525,7 @@ claude mcp add --transport http proxer https://192.168.1.20:8443/api/mcp \
 Any other client takes the same two values: the URL, and the header `Authorization: Bearer pxr_…`.
 A complete setup with Hermes Agent, its permissions and how to look for errors with it: [hermes.md](hermes.md).
 
-**What an agent can do.** Everything the UI can, except managing accounts: the 202 tools cover every
+**What an agent can do.** Everything the UI can, except managing accounts: the 204 tools cover every
 route of the API that is not on the short list below.
 
 | Area | Tools |
@@ -3506,7 +3542,7 @@ route of the API that is not on the short list below.
 | States | `list_states` |
 | Runs | `start_job`, `get_job`, `get_job_output`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Deletions that wait for a person | `list_deletions`, `get_deletion` |
-| Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_checks`, `list_schedules`, `cron_preview` |
+| Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_checks`, `get_summary`, `send_message`, `list_schedules`, `cron_preview` |
 | Updates and services | `get_updates`, `get_vm_updates`, `preview_image_update`, `save_image_update`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `add_dns_record`, `add_dns_machines`, `move_dns_to_job`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `add_proxy_host`, `move_proxy_to_job`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
 | Backups of Proxer itself | `get_own_backup`, `run_own_backup`, `set_own_backup_target` |

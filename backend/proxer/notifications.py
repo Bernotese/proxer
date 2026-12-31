@@ -1,5 +1,5 @@
-"""Global notifications: the channels of proxer.yaml (``notifications``: Discord, ntfy, e-mail, webhook) and
-the events they subscribe to.
+"""Global notifications: the channels of proxer.yaml (``notifications``: Discord, Telegram, ntfy, e-mail, webhook)
+and the events they subscribe to.
 
 A new event: an entry in models.NOTIFY_EVENTS and, where it happens, ``notifier.emit("<event>", Message(...))``.
 What a run ended with is found in ``run_events`` instead, so that a run sends one message, not several.
@@ -10,14 +10,17 @@ What a run ended with is found in ``run_events`` instead, so that a run sends on
   log and the channel's last result (GET /api/notifications/status). There is no retry.
 - Credentials are read from the secret store when a message is sent. An error never contains them, nor
   anything the other side answered.
-- Discord stays limited to Discord's hosts (notify.check_webhook). ntfy and SMTP servers and webhooks may be
-  private addresses: only admins can set a channel (main._admin_only). Redirects are not followed.
+- Discord stays limited to Discord's hosts (notify.check_webhook), Telegram to its own API. ntfy and
+  SMTP servers and webhooks may be private addresses: only admins can set a channel (main._admin_only).
+  Redirects are not followed.
 """
 from __future__ import annotations
 
+import html
 import json
 import logging
 import queue
+import re
 import smtplib
 import ssl
 import threading
@@ -35,15 +38,17 @@ from .connectionchecks import problem_word
 from .integrations.http import ca_context
 from .models import (
     NTFY_TOPIC_RE,
+    TELEGRAM_CHAT_RE,
     DiscordChannel,
     IntegrationTLS,
     JobDef,
     NotifyChannel,
     NtfyChannel,
     SmtpChannel,
+    TelegramChannel,
     WebhookChannel,
 )
-from .notify import TIMEOUT, NotifyError, _duration, _message, findings_summary, send_discord, should_notify
+from .notify import MAX_WAIT, TIMEOUT, NotifyError, _duration, _message, findings_summary, send_discord, should_notify
 from .store import Store
 from .vault import Vault, VaultError
 
@@ -136,6 +141,73 @@ def send_ntfy(ch: NtfyChannel, topic: str, token: str | None, msg: Message, link
         raise NotifyError(f"the ntfy server refused the access token or the topic (HTTP {status})")
     if not 200 <= status < 300:
         raise NotifyError(f"the ntfy server answered HTTP {status}")
+
+
+TELEGRAM = "https://api.telegram.org"
+BOT_TOKEN_RE = re.compile(r"^[0-9]{3,20}:[A-Za-z0-9_-]{20,100}\Z")
+
+
+def _telegram(token: str, method: str, body: dict[str, Any], transport: httpx.BaseTransport | None = None,
+              sleep: Callable[[float], None] = time.sleep) -> Any:
+    """One call of the Bot API (https://core.telegram.org/bots/api). The token is part of the address: no error names
+    it, nor what Telegram answered."""
+    if not BOT_TOKEN_RE.match(token):
+        raise NotifyError("the token in the secret store does not look like one of a Telegram bot (123456:ABC...)")
+    try:
+        with httpx.Client(timeout=TIMEOUT, follow_redirects=False, trust_env=False, transport=transport) as c:
+            for again in (True, False):
+                r = c.post(f"{TELEGRAM}/bot{token}/{method}", json=body)
+                if r.status_code != 429 or not again:
+                    break
+                try:
+                    wait = float(r.json()["parameters"]["retry_after"])
+                except (ValueError, TypeError, KeyError):
+                    wait = 2.0
+                if not 0 <= wait <= MAX_WAIT:
+                    break
+                sleep(wait + 0.1)
+    except httpx.TimeoutException as e:
+        raise NotifyError(f"Telegram did not answer within {TIMEOUT:.0f} s") from e
+    except httpx.HTTPError as e:
+        raise NotifyError(f"cannot reach Telegram ({type(e).__name__})") from e
+    if r.status_code >= 300:
+        why = {400: "the chat ID is wrong, or nobody has written to the bot in this chat yet",
+               401: "the token of the bot is wrong or was revoked", 404: "the token of the bot is wrong",
+               403: "the bot was blocked, or it is not a member of the chat", 429: "too many messages",
+               409: "something else is receiving the messages of this bot"}.get(r.status_code, "")
+        raise NotifyError(f"Telegram answered HTTP {r.status_code}" + (f": {why}" if why else ""))
+    try:
+        return r.json()["result"]
+    except (ValueError, TypeError, KeyError) as e:
+        raise NotifyError("the answer of Telegram was not understood") from e
+
+
+def send_telegram(ch: TelegramChannel, token: str, msg: Message, link: str | None,
+                  transport: httpx.BaseTransport | None = None) -> None:
+    def esc(text: str) -> str:
+        return html.escape(text, quote=False)
+
+    text = f"<b>{esc(_line(msg.title)[:250])}</b>\n{esc(msg.body())}"  # MAX_BODY keeps it below Telegram's 4096
+    if link:
+        text += f'\n\n<a href="{html.escape(link)}">Proxer</a>'
+    _telegram(token, "sendMessage", {"chat_id": ch.chat_id, "text": text, "parse_mode": "HTML",
+                                     "link_preview_options": {"is_disabled": True}}, transport)
+
+
+def telegram_chats(token: str, transport: httpx.BaseTransport | None = None) -> list[dict[str, str]]:
+    """The chats that wrote to the bot in the last 24 hours, or that it was added to: [{id, name, type}], the newest
+    first. Only looks: the messages stay for whoever else reads them."""
+    found: dict[str, dict[str, str]] = {}
+    updates = _telegram(token, "getUpdates", {"timeout": 0}, transport)
+    for u in reversed(updates if isinstance(updates, list) else []):
+        for part in (u.values() if isinstance(u, dict) else ()):
+            chat = part.get("chat") if isinstance(part, dict) else None
+            if isinstance(chat, dict) and TELEGRAM_CHAT_RE.match(str(chat.get("id"))):
+                name = chat.get("title") or " ".join(str(chat[k]) for k in ("first_name", "last_name") if chat.get(k)) \
+                    or chat.get("username") or ""
+                found.setdefault(str(chat["id"]), {"id": str(chat["id"]), "name": _line(name)[:100],
+                                                   "type": _line(chat.get("type") or "")[:20]})
+    return list(found.values())[:30]
 
 
 def webhook_payload(msg: Message, link: str | None) -> dict[str, Any]:
@@ -384,6 +456,7 @@ class Notifier:
         self.discord_transport = discord_transport
         self.ntfy_transport: httpx.BaseTransport | None = None  # tests put an httpx.MockTransport here
         self.webhook_transport: httpx.BaseTransport | None = None  # here too
+        self.telegram_transport: httpx.BaseTransport | None = None  # and here
         self.last: dict[str, dict] = {}  # channel name -> {at, ok, error}: since the start of Proxer
         self._queue: queue.Queue[tuple[NotifyChannel, Message]] = queue.Queue(maxsize=200)
         self._worker: threading.Thread | None = None
@@ -407,6 +480,8 @@ class Notifier:
             elif isinstance(ch, NtfyChannel):
                 topic = self._secret(ch.topic_secret, actor) if ch.topic_secret else ch.topic
                 send_ntfy(ch, topic or "", secret, msg, link, self.ntfy_transport)
+            elif isinstance(ch, TelegramChannel):
+                send_telegram(ch, secret or "", msg, link, self.telegram_transport)
             elif isinstance(ch, WebhookChannel):
                 token = self._secret(ch.token_secret, actor) if ch.token_secret else None
                 send_webhook(ch, secret or "", token, msg, link, self.webhook_transport)
@@ -494,6 +569,13 @@ class Notifier:
         title = f"Schedule {'missed' if status == 'missed' else 'failed to start'}: {name}"
         self.emit("schedule_missed", Message(title, [reason], "schedules", "warn" if status == "missed" else "bad",
                                              data={"schedule": schedule, "name": name, "status": status}))
+
+    def telegram_chats(self, secret: str, actor: str) -> list[dict[str, str]]:
+        """Which chats the bot knows, for the form of a channel. NotifyError with a text that is safe to show."""
+        try:
+            return telegram_chats(self._secret(secret, actor), self.telegram_transport)
+        except VaultError as e:
+            raise NotifyError("the secret store cannot be read") from e
 
     def git_failed(self, kind: str) -> None:
         """The first failed push of the workspace's mirror (GitSync.on_failure)."""
