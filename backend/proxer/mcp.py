@@ -964,6 +964,12 @@ TOOLS: list[Tool] = [
                          "verified it) and a state: ok, overdue, failed, missing, unknown, none; plus the jobs that "
                          "back it up. Start a vm-backup job to make one now.", "GET",
          lambda a: "/api/backups", sample="/api/backups"),
+    Tool("sync_backup_jobs", "Compare the backup jobs in Proxmox (Datacenter > Backup) with the schedules here now and "
+                             "write what differs; Proxer also does it by itself. enabled=false removes them from "
+                             "Proxmox and Proxer starts the backups itself, true brings them back. The state is "
+                             "proxmox_jobs of list_backups. Admins only.", "POST",
+         lambda a: "/api/backups/proxmox-jobs", {"enabled": {"type": "boolean"}}, body=_pick("enabled"),
+         sample="/api/backups/proxmox-jobs", read_only=False),
     Tool("get_backup_setup", "The guided setup of the machine backups, step by step with the state of each: what is "
                              "done, and what is still to do (action: a run to start, or a command the user runs on "
                              "the Proxmox host). nas: the NAS connections a new setup can use. storage: without a "

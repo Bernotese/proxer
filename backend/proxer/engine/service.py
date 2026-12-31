@@ -36,6 +36,7 @@ from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
 from . import EngineError, Reporter, appupdate, cancelled, cut_short, imageversions, publish, space
 from .appsets import APP_SECRETS, AppSetError, Derived, Placed, with_requires
+from .backups import Scheduled
 from .containers import CONTAINER_TAG, ensure_login
 from .hosts import bootstrap_script
 from .images import ImageBuilder
@@ -1760,12 +1761,17 @@ class Engine:
         return PbsRunner(self, _actor(r)).run(r, ids, apply)
 
     def vm_backup(self, r: Reporter, names: list[str] | None = None, opts: dict[str, Any] | None = None,
-                  picked: bool = True) -> bool:
-        """Back up machines with Proxmox (vzdump), one after the other; ``names`` None: every one on Proxmox.
-        ``picked`` false: the names come from a scope like "all", so one not on Proxmox yet is left out."""
+                  picked: list[str] | None = None, scheduled: Scheduled | None = None,
+                  on_host: Callable[[str, str, str], None] | None = None) -> bool:
+        """Back up machines with Proxmox (vzdump), those of a node in one task; ``names`` None: every one on Proxmox.
+        ``picked``: which of them were named one by one (None: all); any other that is not on Proxmox yet is left out.
+        ``scheduled``: Proxmox starts this backup itself (engine/backupjobs.py), follow it."""
         from .backups import VmBackup
 
-        return VmBackup(self).run(r, names, opts or {}, picked)
+        b = VmBackup(self)
+        if on_host:
+            b.on_host = on_host
+        return b.run(r, names, opts or {}, picked, scheduled)
 
     def vm_restore(self, r: Reporter, name: str, opts: dict[str, Any]) -> bool:
         """Put a machine back to the state of one of its backups. What it was until then is overwritten."""

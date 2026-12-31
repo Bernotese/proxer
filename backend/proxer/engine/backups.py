@@ -6,9 +6,11 @@ Three parts, each of which can stand alone:
 - ``PbsRunner`` checks and applies what a backup connection (Proxmox Backup Server, integrations/pbs.py) wants on
   its datastore: retention, garbage collection, verification. Of the server's jobs it changes only its own two
   (``proxer-<datastore>``); a second retention job of somebody else is reported, because it thins out as well.
-- ``VmBackup`` starts vzdump for single machines through the Proxmox API and follows the task. It needs VM.Backup
-  on the machines (Proxer's pool) and the right to write to the storage, nothing on the whole host. The machine
-  the backup server itself runs on is left out: it would have to store its own frozen disk.
+- ``VmBackup`` starts vzdump through the Proxmox API and follows the task: one task per node for all its machines, so
+  Proxmox has one entry in its history and sends one mail. It needs VM.Backup on the machines (Proxer's pool) and the
+  right to write to the storage, nothing on the whole host. The machine the backup server itself runs on is left out:
+  it would have to store its own frozen disk. When Proxmox runs the schedule itself (backupjobs.py), a scheduled run
+  follows the task Proxmox started, and backs up only what that one does not hold.
 - ``overview`` reads the backups Proxmox knows of and says per machine how old the newest one is.
 
 Nothing here removes a backup. The backup server thins them out by the retention numbers, and the account Proxmox
@@ -24,6 +26,7 @@ import shlex
 import ssl
 import time
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
@@ -47,7 +50,7 @@ PROGRESS_EVERY = 60  # seconds between two progress lines of a run
 WARN_HOURS = 48  # without a backup connection that says otherwise
 ROLE = "ProxerBackup"
 PROGRESS = re.compile(r"^INFO:\s+(\d+% \(.*)$")
-RESULT = re.compile(r"^INFO: (backup was done incrementally.*|transferred .*|Finished Backup of .*)$")
+RESULT = re.compile(r"^INFO: (backup was done incrementally.*|transferred .*)$")
 
 
 # --- the backup connections ---------------------------------------------------------------------------
@@ -305,10 +308,38 @@ class PbsRunner:
 
 
 # --- backup runs --------------------------------------------------------------------------------------------
+STARTED = re.compile(r"^INFO: Starting Backup of VM (\d+) ")
+FINISHED = re.compile(r"^INFO: Finished Backup of VM (\d+) \((\d+):(\d+):(\d+)\)")
+FAILED = re.compile(r"^ERROR: Backup of VM (\d+) failed - (.*)$")
+MAY_NOT = re.compile(r"/vms/(\d+), VM\.Backup")
+COMMAND = re.compile(r"^INFO: starting new backup job: vzdump ((?:\d+ )+)(.*)$")
+CANCELLED = "cancelled"
+WAIT_FOR_PROXMOX = 180.0  # seconds after the time of the schedule; Proxmox looks once a minute
+
+
+@dataclass
+class Scheduled:
+    """A scheduled run of a job whose schedule Proxmox keeps (backupjobs.py): when it was due, and the VM IDs of the
+    job there."""
+    due: float
+    vmids: set[int]
+
+
+@dataclass
+class _Task:
+    """What the log of a vzdump task has said so far."""
+    verdicts: dict[int, str | None] = field(default_factory=dict)  # VM ID -> None (good) or what went wrong
+    current: int | None = None
+    errors: list[str] = field(default_factory=list)
+
+
 class VmBackup:
     def __init__(self, engine: Engine):
         self.engine, self.store = engine, engine.store
         self.poll = 2.0
+        self.barred: int | None = None  # the machine whose missing right ended the last task before it began
+        # (machine, status, note): a job step draws a box per machine from it
+        self.on_host: Callable[[str, str, str], None] = lambda name, status, note: None
 
     def storage(self, opts: dict[str, Any]) -> tuple[str, str | None]:
         """(storage, the machine the backup server behind it runs on)."""
@@ -326,34 +357,68 @@ class VmBackup:
         raise EngineError(f"no backup storage: set up backups first (page Backups){hint}" if not names else
                           f"several backup storages ({', '.join(names)}): {way}")
 
-    def run(self, r: Reporter, names: list[str] | None, opts: dict[str, Any], picked: bool = True) -> bool:
-        """``picked``: the names were given one by one; one that is not on Proxmox yet is then an error."""
+    def run(self, r: Reporter, names: list[str] | None, opts: dict[str, Any], picked: Iterable[str] | None = None,
+            scheduled: Scheduled | None = None) -> bool:
+        """``picked``: the names that were given one by one (None: all of ``names``); one of them that is not on
+        Proxmox yet is an error. ``scheduled``: Proxmox starts this backup itself, follow it."""
         storage, server = self.storage(opts)
         machines = [m for m in self.store.list_machines() if (names is None and not isinstance(m, Host))
                     or (names is not None and m.name in names)]
         if not machines:
             raise EngineError(f"no machine named {', '.join(names)} in the spec" if names else "no machine to back up")
+        explicit = set(names or ()) if picked is None else set(picked)
         c = self.engine.client()
         ok = True
         try:
             rows = {str(x.get("vmid")): x for x in c.get("/cluster/resources", type="vm") or []}
+            nodes: dict[str, dict[int, str]] = {}
             for m in machines:
-                if cancelled(r):
-                    r.log("! cancelled: the remaining machines are not backed up")
-                    return False
                 try:
-                    if note := self.leave_out(m, server, explicit=picked and names is not None):
+                    if note := self.leave_out(m, server, explicit=m.name in explicit):
                         r.log(f"– {m.name}: skipped, {note}")
-                        r.event("vm-backup", vm=m.name, status="skipped", note=note)
+                        self._say(r, m.name, "skipped", note=note)
                         continue
-                    self.one(r, c, m, rows.get(str(m.vmid)), storage, str(opts.get("mode") or "snapshot"))
-                except (EngineError, ProxmoxError) as e:
+                    nodes.setdefault(self.owned(m, rows.get(str(m.vmid))), {})[int(m.vmid or 0)] = m.name
+                except EngineError as e:
                     ok = False
-                    r.log(f"✘ {m.name}: {e}")
-                    r.event("vm-backup", vm=m.name, status="failed", error=str(e))
+                    self._failed(r, m.name, str(e))
+            mode = str(opts.get("mode") or "snapshot")
+            for node, todo in nodes.items():
+                if self._halted(r, todo):
+                    ok = False
+                    continue
+                if scheduled:
+                    good, todo = self.proxmox_did(r, c, node, todo, storage, scheduled)
+                    ok = good and ok
+                if todo:
+                    ok = self.together(r, c, node, todo, storage, mode) and ok
         finally:
             c.close()
         return ok
+
+    def _say(self, r: Reporter, name: str, status: str, note: str = "", **data: Any) -> None:
+        r.event("vm-backup", vm=name, status=status, **({"note": note} if note else {}), **data)
+        self.on_host(name, status, note)
+
+    def _failed(self, r: Reporter, name: str, error: str) -> None:
+        r.log(f"✘ {name}: {error}")
+        self._say(r, name, "failed", error=error)
+
+    def _lost(self, r: Reporter, name: str, error: str) -> None:
+        """No backup of this machine: it failed, or the run was cancelled."""
+        if error.startswith(CANCELLED):
+            r.log(f"! {name}: {error}")
+            self.on_host(name, "cancelled", "")
+        else:
+            self._failed(r, name, error)
+
+    def _halted(self, r: Reporter, names: dict[int, str]) -> bool:
+        if not cancelled(r):
+            return False
+        r.log(f"! cancelled: {', '.join(names.values())} not backed up")
+        for name in names.values():
+            self.on_host(name, "cancelled", "")
+        return True
 
     @staticmethod
     def leave_out(m: Machine, server: str | None, explicit: bool) -> str | None:
@@ -370,51 +435,119 @@ class VmBackup:
             return "not on Proxmox yet"
         return None
 
-    def one(self, r: Reporter, c: ProxmoxClient, m: Machine, row: dict | None, storage: str, mode: str,
-            note: str = "{{guestname}}") -> None:
-        # Same ownership rule as power(): the VM ID in the spec alone could point at any VM on the cluster.
+    @staticmethod
+    def owned(m: Machine, row: dict | None) -> str:
+        """The node a machine of Proxer's is on. Same ownership rule as power(): the VM ID in the spec alone could
+        point at any VM on the cluster."""
         kind = "container" if m.is_container else "VM"
         if row is None or row.get("type", "qemu") != api_of(m):
             raise EngineError(f"{kind} {m.vmid} does not exist on Proxmox")
         if row.get("template") or not row_managed(row):
             raise EngineError(f"{kind} {m.vmid} '{row.get('name')}' is not managed by Proxer (no '{MANAGED_TAG}' tag)")
-        node = str(row.get("node"))
-        r.log(f"… {m.name}: backing up to {storage}")
-        r.event("vm-backup", vm=m.name, status="running")
-        started = time.time()
+        return str(row.get("node"))
+
+    def one(self, r: Reporter, c: ProxmoxClient, m: Machine, row: dict | None, storage: str, mode: str,
+            note: str = "{{guestname}}") -> None:
+        """One machine, whose backup something else depends on: raises when there is none."""
+        node = self.owned(m, row)
+        r.log(f"… backing up {m.name} to {storage}")
+        error = self._dump(r, c, node, {int(m.vmid or 0): m.name}, storage, mode, note)[int(m.vmid or 0)]
+        if error is not None:
+            raise EngineError(error)
+
+    def together(self, r: Reporter, c: ProxmoxClient, node: str, todo: dict[int, str], storage: str,
+                 mode: str) -> bool:
+        """The machines of a node in one task of Proxmox."""
+        r.log(f"… backing up {', '.join(todo.values())} to {storage}")
+        ok = True
+        while todo:
+            self.barred = None
+            verdicts = self._dump(r, c, node, todo, storage, mode)
+            # A missing right on one machine ends the task before its first backup: the others get a task without it.
+            done = [self.barred] if self.barred in todo and len(todo) > 1 else list(todo)
+            for i in done:
+                if (error := verdicts[i]) is not None:
+                    ok = False
+                    self._lost(r, todo[i], error)
+            todo = {i: n for i, n in todo.items() if i not in done}
+        return ok
+
+    def _dump(self, r: Reporter, c: ProxmoxClient, node: str, todo: dict[int, str], storage: str, mode: str,
+              note: str = "{{guestname}}") -> dict[int, str | None]:
+        """Start one vzdump task and follow it: VM ID -> None (backed up) or what went wrong."""
         # remove=0: thinning out is the backup server's job, vzdump must not do it with other numbers
         try:
-            upid = c.post(f"/nodes/{node}/vzdump", vmid=m.vmid, storage=storage, mode=mode, remove=0,
-                          **self._packed(c, node, storage), **{"notes-template": note})
+            upid = c.post(f"/nodes/{node}/vzdump", vmid=",".join(map(str, todo)), storage=storage, mode=mode, remove=0,
+                          **packed(c, node, storage), **{"notes-template": note})
         except ProxmoxError as e:
             if "Permission check failed" in str(e):  # this one is refused before there is a task
-                raise EngineError(_explain(f"no right to write to {storage}", ["Permission check failed"])) from e
-            raise
-        tail = self.follow(r, c, node, str(upid), m.name)
-        for line in tail:
-            r.log(f"    {line}")
-        r.log(f"✔ {m.name}: backed up in {_duration(time.time() - started)}")
-        r.event("vm-backup", vm=m.name, status="succeeded", seconds=round(time.time() - started))
+                return dict.fromkeys(todo, _explain(f"no right to write to {storage}", ["Permission check failed"]))
+            return dict.fromkeys(todo, str(e))
+        return self.follow(r, c, node, str(upid), todo)
 
-    @staticmethod
-    def _packed(c: ProxmoxClient, node: str, storage: str) -> dict[str, str]:
-        """Proxmox writes archives uncompressed unless it is told otherwise. A backup server packs by itself."""
-        try:
-            rows = c.get(f"/nodes/{node}/storage") or []
-        except ProxmoxError as e:
-            log.debug("the type of storage %s is not known: %s", storage, e)
-            return {}
-        kind = next((s.get("type") for s in rows if s.get("storage") == storage), None)
-        return {"compress": "zstd"} if kind and kind != "pbs" else {}
+    # --- a backup Proxmox started by itself ---
+    def proxmox_did(self, r: Reporter, c: ProxmoxClient, node: str, todo: dict[int, str], storage: str,
+                    sch: Scheduled) -> tuple[bool, dict[int, str]]:
+        """Follow the task of the backup job in Proxmox on this node: (were all of its backups good, the machines it
+        does not hold)."""
+        theirs = {i: n for i, n in todo.items() if i in sch.vmids}
+        if not theirs:
+            return True, todo
+        upid = self._find(r, c, node, storage, sch)
+        if upid is None:
+            if self._halted(r, todo):
+                return False, {}
+            r.log("! Proxmox did not start its backup job, so Proxer does it")
+            return True, todo
+        r.log(f"… Proxmox runs the backup job on {node}: {', '.join(theirs.values())} to {storage}")
+        ok = True
+        for i, error in self.follow(r, c, node, upid, theirs, own=False).items():
+            if error is not None:
+                ok = False
+                self._lost(r, theirs[i], error)
+        rest = {i: n for i, n in todo.items() if i not in theirs}
+        if rest and self._halted(r, rest):
+            return False, {}
+        if rest:
+            r.log(f"! not in the backup job of Proxmox yet: {', '.join(rest.values())}")
+        return ok, rest
 
-    def follow(self, r: Reporter, c: ProxmoxClient, node: str, upid: str, name: str) -> list[str]:
-        """Wait for a vzdump task with a progress line now and then; returns its result lines. A cancelled run
-        stops the task: a half-made backup leaves nothing behind."""
+    def _find(self, r: Reporter, c: ProxmoxClient, node: str, storage: str, sch: Scheduled) -> str | None:
+        """The task Proxmox started for its job. Its first line names the VM IDs; while another backup runs on the
+        node it only says that it waits, and so does this."""
+        until = sch.due + WAIT_FOR_PROXMOX
+        while True:
+            waiting = False
+            try:
+                rows = c.get(f"/nodes/{node}/tasks", source="all", typefilter="vzdump", since=int(sch.due) - 5,
+                             limit=100) or []
+                for t in rows:
+                    if t.get("user") != "root@pam":  # Proxmox's own scheduler
+                        continue
+                    first = c.get(f"/nodes/{node}/tasks/{t['upid']}/log", limit=20) or []
+                    hit = next((m for x in first if (m := COMMAND.match(str(x.get("t") or "")))), None)
+                    if hit is None:
+                        waiting = waiting or not t.get("endtime")
+                        continue
+                    ids = {int(x) for x in hit[1].split()}
+                    same = ids == sch.vmids or len(ids & sch.vmids) > 1
+                    if same and f"--storage {storage} " in f"{hit[2]} ":
+                        return str(t["upid"])
+            except ProxmoxError as e:
+                log.debug("the tasks of %s could not be read: %s", node, e)
+            if cancelled(r) or (time.time() > until and not waiting) or time.time() > until + TASK_TIMEOUT:
+                return None
+            time.sleep(self.poll)
+
+    def follow(self, r: Reporter, c: ProxmoxClient, node: str, upid: str, names: dict[int, str],
+               own: bool = True) -> dict[int, str | None]:
+        """Wait for a vzdump task with a progress line now and then: VM ID -> None (backed up) or what went wrong. A
+        cancelled run stops the task: a half-made backup leaves nothing behind. One that Proxmox started (``own``
+        false) goes on there, Proxer may not stop it."""
         path = f"/nodes/{node}/tasks/{upid}"
         begin = shown = time.monotonic()
         seen, last, misses = 0, "", 0
-        result: list[str] = []
-        errors: list[str] = []
+        t = _Task()
         while True:
             try:
                 state = c.get(f"{path}/status") or {}
@@ -423,7 +556,7 @@ class VmBackup:
             except ProxmoxError as e:
                 misses += 1  # hours long: one lost answer must not end it
                 if misses >= 30:
-                    raise EngineError(f"lost sight of the backup, it may still run on Proxmox: {e}") from None
+                    return self._rest(names, t, f"lost sight of the backup, it may still run on Proxmox: {e}")
                 time.sleep(self.poll)
                 continue
             rows = [x for x in rows if int(x.get("n") or 0) > seen]
@@ -432,10 +565,10 @@ class VmBackup:
                 text = str(x.get("t") or "")
                 if m := PROGRESS.match(text):
                     last = m[1]
-                elif m := RESULT.match(text):
-                    result.append(m[1])
-                elif "ERROR:" in text:
-                    errors.append(text.split("ERROR:", 1)[1].strip())
+                    continue
+                if STARTED.match(text):
+                    begin, last = time.monotonic(), ""
+                self._line(r, names, t, text)
             if state.get("status") == "stopped" and not rows:
                 break
             if last and time.monotonic() - shown >= PROGRESS_EVERY:
@@ -443,16 +576,61 @@ class VmBackup:
                 last, shown = "", time.monotonic()
             if state.get("status") != "stopped":
                 if cancelled(r) or time.monotonic() - begin > TASK_TIMEOUT:
+                    why = CANCELLED if cancelled(r) else f"stopped after {TASK_TIMEOUT // 3600} hours"
+                    if not own:
+                        return self._rest(names, t, f"{why}, but Proxmox goes on with its backup job: stop it there")
                     c.delete(path)
-                    raise EngineError("cancelled, the backup was stopped" if cancelled(r) else
-                                      f"stopped after {TASK_TIMEOUT // 3600} hours")
+                    return self._rest(names, t, f"{why}, the backup was stopped")
                 time.sleep(self.poll)
         status = str(state.get("exitstatus") or "")
         if status == "OK" or status.startswith("WARNINGS"):
             if status != "OK":
-                r.log(f"! {name}: finished with {status.lower()}, see the task on Proxmox")
-            return result
-        raise EngineError(_explain(status, errors))
+                r.log(f"! finished with {status.lower()}, see the task on Proxmox")
+            for i, name in names.items():
+                if i not in t.verdicts:  # a version that words its log differently: the task itself is good
+                    r.log(f"✔ {name}: backed up")
+                    self._say(r, name, "succeeded")
+            return {i: t.verdicts.get(i) for i in names}
+        if not t.verdicts and (m := MAY_NOT.search("\n".join([status, *t.errors]))):
+            self.barred = int(m[1])
+        return self._rest(names, t, _explain(status, t.errors))
+
+    @staticmethod
+    def _rest(names: dict[int, str], t: _Task, error: str) -> dict[int, str | None]:
+        """The verdicts, with ``error`` for the machines that have none."""
+        return {i: t.verdicts.get(i, error) for i in names}
+
+    def _line(self, r: Reporter, names: dict[int, str], t: _Task, text: str) -> None:
+        if m := STARTED.match(text):
+            t.current = int(m[1])
+            if name := names.get(t.current):
+                self.on_host(name, "running", "")
+                r.log(f"… {name}: backing up")
+                r.event("vm-backup", vm=name, status="running")
+        elif m := FINISHED.match(text):
+            i, seconds = int(m[1]), int(m[2]) * 3600 + int(m[3]) * 60 + int(m[4])
+            t.verdicts[i] = None
+            if i in names:
+                r.log(f"✔ {names[i]}: backed up in {_duration(seconds)}")
+                self._say(r, names[i], "succeeded", seconds=seconds)
+        elif m := FAILED.match(text):
+            t.verdicts[int(m[1])] = _explain("", [text.split("ERROR:", 1)[1].strip()])
+        elif m := RESULT.match(text):
+            if t.current in names:
+                r.log(f"    {m[1]}")
+        elif "ERROR:" in text:
+            t.errors.append(text.split("ERROR:", 1)[1].strip())
+
+
+def packed(c: ProxmoxClient, node: str, storage: str) -> dict[str, str]:
+    """Proxmox writes archives uncompressed unless it is told otherwise. A backup server packs by itself."""
+    try:
+        rows = c.get(f"/nodes/{node}/storage") or []
+    except ProxmoxError as e:
+        log.debug("the type of storage %s is not known: %s", storage, e)
+        return {}
+    kind = next((s.get("type") for s in rows if s.get("storage") == storage), None)
+    return {"compress": "zstd"} if kind and kind != "pbs" else {}
 
 
 def _explain(status: str, errors: list[str]) -> str:

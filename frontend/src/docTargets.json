@@ -28,6 +28,7 @@
     "certificateOnMachine": ["network/certificates/#put-a-certificate-on-a-machine", "putting a certificate on a machine"],
     "backups": ["storage/machine-backups/", "backups of the machines"],
     "backupServer": ["storage/machine-backups/#set-up-a-backup-server", "setting up a backup server"],
+    "backupJobs": ["storage/machine-backups/#the-backup-job-in-proxmox", "the backup job in Proxmox"],
     "backupWithoutServer": ["storage/machine-backups/#back-up-without-a-backup-server", "backups without a backup server"],
     "restoreTests": ["storage/restore-tests/", "restore tests"],
     "nas": ["storage/nas/", "folders and shares on the NAS"],

@@ -13,7 +13,7 @@ import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, 
   Certificate, CertificateOut, NextAddress, Subnet, SubnetList, SubnetOut, EnvIn, EnvSubjects, Me, SecretEnv, User, UserRole,
   Integration, IntegrationDetail, IntegrationOut, IntegrationTest, IntegrationType,
   Host, HostAnalysis, HostImport, HostList, HostOut, MachineRef,
-  BackupOverview, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasFolder, NasOverview, NasShareOffers, NasUpdate, OwnBackup, RestoreLook, RestoreTest, RestoreTestList, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
+  BackupOverview, ProxmoxJobs, BackupServer, BackupSetup, BackupSetupIn, NasDetail, NasFolder, NasOverview, NasShareOffers, NasUpdate, OwnBackup, RestoreLook, RestoreTest, RestoreTestList, NasShareKind, ProxyDetail, ProxyImportEntry, ProxyNotImported, ProxyOptions,
   HubAppSetPreview, HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
 import type { Deletion, GitRemoteStatus, GitRemoteTest, OpenChanges, OwnConfig, States, WebCertInfo } from './types'
@@ -358,6 +358,7 @@ export const api = {
   /** Look at machines over SSH (reads only); null: every running VM and container. */
   survey: (machines: string[] | null) => req<{ machines: Record<string, unknown> }>('POST', '/api/survey', { machines }),
   backups: (fresh = false) => req<BackupOverview>('GET', `/api/backups${fresh ? '?fresh=true' : ''}`),
+  syncBackupJobs: (enabled?: boolean) => req<ProxmoxJobs>('POST', '/api/backups/proxmox-jobs', enabled === undefined ? {} : { enabled }),
   backupServer: (id: string) => req<BackupServer>('GET', `/api/backups/servers/${encodeURIComponent(id)}`),
   /** What lets Proxer back up to a storage of Proxmox that it cannot see yet. */
   storageCommand: async (storage: string) => (await req<BackupSetup>('GET', `/api/backups/setup?storage=${encodeURIComponent(storage)}`)).storage_commands?.[storage] ?? '',

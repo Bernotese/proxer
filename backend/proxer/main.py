@@ -83,6 +83,7 @@ from .engine import dns as dns_engine
 from .engine import nas as nas_engine
 from .engine import proxy as proxy_engine
 from .engine.appsets import APP_SECRETS, AppSet, AppSetError, helper_info
+from .engine.backupjobs import BackupJobs
 from .engine.backups import rule_clashes, rules_of
 from .engine.certs import deploy_again, start_pending_deploys
 from .engine.cron import validate as validate_cron
@@ -306,6 +307,8 @@ runner.idle = _runner_free
 runner.still_due = scheduler.still_due
 scheduler.idle_hooks.append(_certificate_deploys)
 scheduler.idle_hooks.append(runner.look_again)  # the limit in the settings may be higher by now
+backup_jobs = BackupJobs(engine)
+scheduler.idle_hooks.append(backup_jobs.tick)  # the backup jobs in Proxmox follow the job definitions
 scheduler.idle_hooks.append(lambda: hub.refresh_if_due())  # the hub indexes, every hub.refresh_hours
 
 
@@ -446,6 +449,7 @@ def _admin_only(method: str, path: str) -> bool:
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith(("/api/git-remote", "/api/documentation/folder")) and method not in SAFE_METHODS) or \
         path == "/api/own-backup/target" or \
+        (path == "/api/backups/proxmox-jobs" and method not in SAFE_METHODS) or \
         (path.startswith("/api/app-sets/") and path.endswith("/submit")) or \
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith(("/subjects", "/uses"))))
 
@@ -1342,6 +1346,8 @@ def put_settings(s: Settings, request: Request) -> Settings:
         s.own_backup = cur.own_backup
     if "documentation" not in s.model_fields_set:
         s.documentation = cur.documentation
+    if "proxmox_backup_jobs" not in s.model_fields_set:
+        s.proxmox_backup_jobs = cur.proxmox_backup_jobs
     if s.storage_mount != cur.storage_mount:
         raise HTTPException(422, "storage_mount is set by the installer (the container's bind mount); change it in "
                                  "proxer.yaml from the shell")
@@ -3724,7 +3730,8 @@ def _setup_secret(request: Request, name: str, description: str) -> None:
 
 register_backups(app, store=store, engine=engine, machines=_machines, actor=_actor, error=_integration_error,
                  put_integration=put_integration, create_vm=create_vm, put_jobdef=put_jobdef,
-                 install=_install_for_setup, new_secret=_setup_secret, token=status.token)
+                 install=_install_for_setup, new_secret=_setup_secret, token=status.token, jobs=backup_jobs,
+                 put_settings=put_settings)
 register_restore(app, store=store, engine=engine, machines=_machines, actor=_actor)
 register_history(app, store=store, vault=vault, commit_as=COMMIT_AS, scrub=_scrub_diff, principal=_principal,
                  savers={"machine": put_vm, "host": put_host, "job": put_jobdef,

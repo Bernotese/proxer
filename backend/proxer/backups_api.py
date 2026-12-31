@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from . import auditlog
 from .access import Machines
+from .engine.backupjobs import BackupJobs
 from .engine.backups import (
     ROLE,
     PbsRunner,
@@ -116,11 +117,17 @@ class SetupIn(BaseModel):
         return self
 
 
+class ProxmoxJobsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool | None = None
+
+
 def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[Request], Machines],
              actor: Callable[[Request], str], error: Callable[[IntegrationError], HTTPException],
              put_integration: Callable[..., Any], create_vm: Callable[..., Any], put_jobdef: Callable[..., Any],
              install: Callable[[Literal["module", "image"], str, Request], Any],
-             new_secret: Callable[[Request, str, str], None], token: Callable[[], str | None]) -> None:
+             new_secret: Callable[[Request, str, str], None], token: Callable[[], str | None],
+             jobs: BackupJobs, put_settings: Callable[..., Any]) -> None:
     cache: dict[str, tuple[float, Any]] = {}
     lock = threading.Lock()
 
@@ -142,7 +149,9 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
         """Every machine with its backups (newest first, at most 50) and a verdict: ``state`` ok, overdue (older than
         ``warn_hours``), failed (the newest one did not pass the verification), missing, unknown or none (nothing to
         back up). Also the jobs that back it up on a schedule, the backup storages of Proxmox and the backup
-        connections. At most ten seconds old; ``fresh`` reads again. Limited accounts see their machines only."""
+        connections. At most ten seconds old; ``fresh`` reads again. Limited accounts see their machines only.
+        ``proxmox_jobs``: the backup jobs Proxer keeps in Proxmox (``state`` ok, off, none, rights or error), which
+        schedules it starts itself and why (``own``), and the ``command`` that gives it the rights."""
         limit = machines(request)
         # the spec is part of the answer: a changed job or machine must not wait for the cache
         key = f"overview:{store.head()}"
@@ -151,9 +160,21 @@ def register(app: FastAPI, *, store: Store, engine: Engine, machines: Callable[[
                 cache.pop(key, None)
         data = cached(key, lambda: overview(engine, lambda _: True))
         if limit is None:
-            return data
+            return {**data, "proxmox_jobs": jobs.view(token())}
         return {**data, "machines": [m for m in data["machines"] if m["name"] in limit], "storages": [],
-                "connections": []}
+                "connections": [], "proxmox_jobs": None}
+
+    @app.post("/api/backups/proxmox-jobs")
+    def post_proxmox_jobs(body: ProxmoxJobsIn, request: Request) -> dict:
+        """Compare the backup jobs in Proxmox with the schedules here now, and write what differs. ``enabled`` switches
+        them on or off for good (``proxmox_backup_jobs`` in proxer.yaml): off removes Proxer's jobs from Proxmox, and
+        Proxer starts the backups itself. The answer is ``proxmox_jobs`` of GET /api/backups."""
+        s = store.load_settings()
+        if body.enabled is not None and body.enabled != s.proxmox_backup_jobs:
+            s.proxmox_backup_jobs = body.enabled
+            put_settings(s, request)
+        jobs.sync()
+        return jobs.view(token())
 
     @app.get("/api/backups/servers/{integration_id}")
     def get_server(integration_id: str, request: Request) -> dict:

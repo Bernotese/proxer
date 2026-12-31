@@ -3509,7 +3509,7 @@ route of the API that is not on the short list below.
 | Updates and services | `get_updates`, `get_vm_updates`, `preview_image_update`, `save_image_update`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `add_dns_record`, `add_dns_machines`, `move_dns_to_job`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `add_proxy_host`, `move_proxy_to_job`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
 | Backups of Proxer itself | `get_own_backup`, `run_own_backup`, `set_own_backup_target` |
-| Backups | `list_backups`, `get_backup_server`, `get_backup_setup`, `create_backup_setup` |
+| Backups | `list_backups`, `get_backup_server`, `get_backup_setup`, `create_backup_setup`, `sync_backup_jobs` |
 | Restore tests | `list_restore_tests`, `get_restore_test`, `look_at_restore_copy`, `add_restore_note`, `finish_restore_test` |
 | Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
 | Secret store | `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`, `generate_secret`, `list_secret_envs`, `secrets_usage`, `secrets_audit`, `list_secret_approvals`, `approve_secret_use`, `revoke_secret_approval`, `list_discord_webhooks`, `test_discord_webhook` |
@@ -4954,6 +4954,45 @@ What is different from a backup server:
 - [App updates](#apps-finished-applications) and updates of container images still ask for a connected backup server
   for the backup they start with.
 
+### The backup job in Proxmox
+
+Every run backs up its machines in **one task per node**: one entry in the task history of Proxmox and one mail, however
+many machines there are.
+
+Proxer can also keep a real backup job in Proxmox, the kind you see under **Datacenter > Backup**. Proxmox then
+starts the backup itself at the time of the job in Proxer, also while Proxer is down or being updated. A new Proxer may not
+write such jobs, so this takes one command:
+
+1. Open **Backups**. The card **Schedules** has **Set up the backup job in Proxmox** (admins only).
+2. Run the command shown there once as root on the Proxmox host.
+3. Choose **I ran it, check**. The card then says *started by Proxmox* behind the schedule, and the job
+   `proxer-<job>` is in Proxmox.
+
+**What the command allows.** Proxmox has no right for backup jobs alone. It asks for *Sys.Modify* on `/` and for
+*Datastore.Allocate* on the storage of the backups. The first is given for `/` only and is not handed down, so nodes and
+other machines are not part of it, but other settings of the datacenter, such as its firewall, are. The second covers the
+settings of that one storage and the backups on it. On a backup server the account of Proxmox still cannot remove any
+backup; on a plain storage this right would allow it, though Proxer has no function for that. Without the command
+Proxer starts the backups itself, as before.
+
+**How it works from then on:**
+
+- **Change the job in Proxer, not in Proxmox.** Time, machines, storage, mode and on/off follow the job within a minute;
+  what is changed there in these fields is set back. Everything else, such as who gets the mail, the bandwidth or
+  fleecing, is yours to set in Proxmox and stays.
+- The run in Proxer is still there at the same time. It follows the task of Proxmox and shows the result per machine, so
+  messages and the overview work as before. A cancel in Proxer does not stop the task: stop it in Proxmox.
+- When Proxmox does not start its job within three minutes, or a machine is not in it yet, Proxer makes that backup itself.
+- **Run now** in Proxer starts a task of Proxer's own.
+- Only a job whose single step is *Machine backup* is handed over. One with more steps is started by Proxer, and so is one
+  with a schedule Proxmox has no words for (a day of the month together with a weekday). The card says why.
+- Proxmox shows the time with `UTC` when the clock of Proxer's container is on UTC and that of the host is not. It is the
+  same moment as in Proxer.
+- Jobs you made in Proxmox yourself are not touched. When you remove Proxer, delete its `proxer-…` jobs in Proxmox.
+
+**Without a job in Proxmox** on the card removes it and lets Proxer start the backups again (`proxmox_backup_jobs: false`
+in `proxer.yaml`).
+
 ### What a backup covers
 
 - VMs and containers Proxer manages (tag `proxer`, containers also `proxer-ct`) are backed up, one after the other, while
@@ -5106,6 +5145,7 @@ curl -s -H "$H" $P/api/backups/setup                      # the steps with their
 curl -s -H "$H" $P/api/restore-tests                      # restore tests, and whether the network is there
 curl -s -H "$H" $P/api/restore-tests/0123456789ab         # one report; .markdown is the same as text
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "restore-test", "target": "web01"}'
+curl -s -H "$H" -X POST $P/api/backups/proxmox-jobs -d '{}' # compare the backup jobs in Proxmox now
 curl -s -H "$H" $P/api/backups/servers/pbs                # space, deduplication, last and next runs
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "vm-backup", "target": "web01"}'
 curl -s -H "$H" -X POST $P/api/jobs -d '{"action": "vm-restore", "target": "web01", "options": {"backup": "pbs:backup/vm/101/2026-12-20T01:00:00Z", "allow_overwrite": true}}'

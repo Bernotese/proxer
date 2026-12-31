@@ -12,7 +12,7 @@ import { Icon } from '../components/icons'
 import { machineHref } from '../machines'
 import { useRole } from '../me'
 import { go } from '../router'
-import type { BackupGuide, BackupMachine, BackupOverview, BackupServer, BackupSetup, BackupSetupIn, BackupState, BackupStep, JobAction, NodesInfo, PbsKeep, PbsRun, RestoreTestBrief, RestoreTestList } from '../types'
+import type { BackupGuide, BackupMachine, BackupOverview, BackupServer, BackupSetup, BackupSetupIn, BackupState, BackupStep, JobAction, NodesInfo, ProxmoxJobs, PbsKeep, PbsRun, RestoreTestBrief, RestoreTestList } from '../types'
 import { KEEP, KEEP_DEFAULT, ago, describeCron, keepText, when } from './jobUtils'
 import OwnBackupCard from './OwnBackup'
 import { RestoreDialog } from './RestoreDialog'
@@ -140,7 +140,7 @@ export default function Backups() {
         </div>
         <div className="row gap">
           <button disabled={loading} onClick={() => { setLoading(true); setAsked((n) => n + 1); void load(true) }}>{loading ? 'Reading…' : 'Refresh'}</button>
-          {canWrite && connected && !unfinished && <button className="primary" title="Back up every machine now, one after the other" onClick={backUpAll}><Icon name="play" />Back up all now</button>}
+          {canWrite && connected && !unfinished && <button className="primary" title="Back up every machine now" onClick={backUpAll}><Icon name="play" />Back up all now</button>}
         </div>
       </header>
       <ErrorBox error={error} />
@@ -172,9 +172,10 @@ export default function Backups() {
               {plans.map((p) => (
                 <li key={p.id}><Icon name="clock" />
                   <span><a href={`#/jobs/def/${encodeURIComponent(p.id)}`}><strong>{p.name}</strong></a> <span className="muted">{p.schedules.map(describeCron).join(', ')},
-                    {' '}{p.machines.length === 1 ? p.machines[0] : `${p.machines.length} machines`}</span></span></li>
+                    {' '}{p.machines.length === 1 ? p.machines[0] : `${p.machines.length} machines`}{startedBy(data?.proxmox_jobs, p.id)}</span></span></li>
               ))}
             </ul>
+            {data?.proxmox_jobs && <InProxmox jobs={data.proxmox_jobs} onChanged={() => load(true)} />}
           </Card>
         )}
         {covered && start}
@@ -209,6 +210,48 @@ function usableStorages(data: BackupOverview): PlainStorage[] {
 }
 
 /** The way without a backup server: Proxmox writes whole archives to one of its storages. */
+const startedBy = (j: ProxmoxJobs | null | undefined, id: string) => {
+  if (!j || !['ok', 'error'].includes(j.state)) return ''
+  const own = j.own.find((o) => o.job === id)
+  return own ? `, started by Proxer: ${own.why}` : j.jobs.some((x) => x.job === id) ? ', started by Proxmox' : ''
+}
+
+/** Whether Proxmox has a backup job for the schedules, and what is missing for it. */
+function InProxmox({ jobs, onChanged }: { jobs: ProxmoxJobs; onChanged: () => Promise<unknown> }) {
+  const { admin } = useRole()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const sync = async (enabled?: boolean) => {
+    setBusy(true); setError(null)
+    try { await api.syncBackupJobs(enabled); await onChanged() } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  if (jobs.state === 'none' && jobs.enabled) return null
+  return (
+    <div className="stack tight">
+      <ErrorBox error={error} />
+      {jobs.state === 'ok' && jobs.jobs.length > 0 && <p><Led tone="ok" /> In Proxmox under Datacenter &gt; Backup as {jobs.jobs.map((j, i) => <span key={j.id}>{i > 0 && ', '}<code>{j.id}</code></span>)}. Change it here, not there. <DocsLink to="backupJobs" /></p>}
+      {jobs.state === 'error' && <p className="status-line warn-text"><Led tone="warn" />The backup jobs in Proxmox could not be compared: {jobs.error}</p>}
+      {jobs.state === 'off' && <p className="muted">Proxer starts the backups itself, there is no backup job in Proxmox. <DocsLink to="backupJobs" /></p>}
+      {jobs.state === 'rights' && <>
+        <p><Led tone="none" /> Proxer starts these backups itself. With one more right it keeps a real backup job in Proxmox, which then runs without Proxer too. <DocsLink to="backupJobs" /></p>
+        {jobs.command && admin && <details><summary>Set up the backup job in Proxmox</summary>
+          <div className="stack tight">
+            <p className="muted small">Run this once as root on the Proxmox host. Proxer may then change settings of the whole datacenter, such as backup jobs and the firewall there, and the storage of the backups. Nodes and other machines are not part of it.</p>
+            <pre className="code">{jobs.command}</pre>
+            <div className="row gap center"><button type="button" onClick={() => { void copyText(jobs.command!).then(() => setCopied(true)) }}>{copied ? 'Copied' : 'Copy'}</button>
+              <button type="button" className="primary" disabled={busy} onClick={() => sync()}>{busy ? 'Checking…' : 'I ran it, check'}</button></div>
+          </div>
+        </details>}
+      </>}
+      {admin && jobs.state !== 'rights' && <div className="row gap center">
+        {jobs.enabled && <button type="button" className="small" disabled={busy} onClick={() => sync()}>{busy ? 'Comparing…' : 'Compare now'}</button>}
+        <button type="button" className="small" disabled={busy} title={jobs.enabled ? 'Removes the backup job from Proxmox. Proxer starts the backups itself.' : 'Proxer creates the backup job in Proxmox.'} onClick={() => sync(!jobs.enabled)}>{jobs.enabled ? 'Without a job in Proxmox' : 'Use a job in Proxmox'}</button>
+      </div>}
+    </div>
+  )
+}
+
 function PlainStorages({ storages, place, all, commands, jobs, unscheduled, onPlace, onRun, onNightly }: {
   storages: PlainStorage[]; place?: PlainStorage; all: boolean; commands: Record<string, string>; onPlace: (s: string) => void; onRun?: () => void
   /** the jobs that back machines up already; `onNightly` creates one for every night, undefined for who may not */
@@ -218,7 +261,7 @@ function PlainStorages({ storages, place, all, commands, jobs, unscheduled, onPl
 }) {
   const command = place && commands[place.name]
   return (
-    <Card title="Without a backup server" actions={onRun && place && all && <button title={`Back up every machine to ${place.name} now, one after the other`} onClick={onRun}><Icon name="play" />Back up all now</button>}>
+    <Card title="Without a backup server" actions={onRun && place && all && <button title={`Back up every machine to ${place.name} now`} onClick={onRun}><Icon name="play" />Back up all now</button>}>
       <div className="stack">
         <p>Archives on a storage of Proxmox need more space, and nothing verifies them. <DocsLink to="backupWithoutServer" /></p>
         {place ? <>
