@@ -2560,6 +2560,9 @@ Nothing is shared until you choose it, per deployment or one by one:
 - **A secret:** the same switch on the secret. It goes before the one of the app or machine.
 - **An environment:** in its dialog, for every secret in it that has no choice of its own.
 
+Sharing an app, a machine or an environment leaves a secret alone that you kept from agents one by one. Taking it away from agents
+also takes the secrets in it that were shared one by one.
+
 A change moves the item to the other vault. Taking a secret away from agents does not make them forget it: set a new value.
 
 Only people can change what is shared and the connection to 1Password. While two vaults are in use, a token also cannot

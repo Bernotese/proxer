@@ -400,8 +400,9 @@ class Vault:
         return {"owners": dict(found.get("owners") or {}), "envs": dict(found.get("envs") or {})}
 
     def share(self, kind: str, key: str, on: bool | None, source: str = "user") -> None:
-        """``kind``: secret | owner (a deployment) | env. ``on`` None: no choice of its own any more. What belongs to
-        a deployment or an environment follows that choice, also where an entry had one of its own."""
+        """``kind``: secret | owner (a deployment) | env. ``on`` None: no choice of its own any more. Taking a
+        deployment or an environment away from agents takes its single shared entries along. Sharing it leaves alone
+        what somebody kept from agents one by one."""
         with self._edit_state() as state:
             entries = state["entries"]
             if kind == "secret":
@@ -416,8 +417,8 @@ class Vault:
                 if on is not None:
                     rules[key] = on
                 for n, e in entries.items():
-                    if owner_of(n) == key if kind == "owner" else e["env"] == key:
-                        e.pop("agents", None)
+                    if not on and e.get("agents") and (owner_of(n) == key if kind == "owner" else e["env"] == key):
+                        e.pop("agents")
         self.audit("share" if on else "unshare", key if kind == "secret" else f"{kind}:{key}", source)
 
     # --- something of Proxer's own that may hold a secret and is kept outside the store -----------------

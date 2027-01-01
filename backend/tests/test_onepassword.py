@@ -489,3 +489,14 @@ def test_errors_of_the_connection(two, fake):
     r = two.post("/api/onepassword/sync")
     assert r.status_code == 502 and "cannot be reached" in r.text
     assert two.post("/api/secrets/db/main/reveal").status_code == 200  # Proxer goes on with its copy
+
+
+def test_sharing_more_keeps_a_single_no(two):
+    def share(kind, key, on):
+        assert two.put("/api/onepassword/sharing", json={"kind": kind, "key": key, "shared": on}).status_code == 200
+        return {m["name"]: m["shared"] for m in two.get("/api/secrets").json()}
+
+    two.post("/api/secrets", json={"name": "db/other", "kind": "password", "value": "another-value"})
+    share("secret", "db/main", False)
+    assert share("env", "default", True) == {"db/main": False, "db/other": True, "debug/token": True}
+    assert share("env", "default", False) == {"db/main": False, "db/other": False, "debug/token": False}
