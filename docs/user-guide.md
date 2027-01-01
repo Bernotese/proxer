@@ -2194,7 +2194,7 @@ baseline, and one on each machine; the same name on the machine wins there. Each
 
 **Proxer's own login** is something else: the account `proxer`, with Proxer's key and `sudo`. It is the same on every
 machine and cannot be changed, listed as a user or taken away with one. cloud-init creates it on a new VM, the first run on a new
-container, the [bootstrap package](#hosts-machines-without-proxmox) on a physical host.
+container, the [bootstrap package](#19-physical-hosts) on a physical host.
 
 A machine from before 0.26 may still have another name there. It goes on working. **Move it to proxer** on its page logs in with the
 old account, creates `proxer`, tests login and `sudo`, and only then switches; when that fails, everything stays as it was. The old

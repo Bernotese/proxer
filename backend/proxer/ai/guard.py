@@ -10,10 +10,11 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .view import View
 
-WORDS = {1: "ein|eine|einen|einem|one|a", 2: "zwei|two|doppel|double|dual", 3: "drei|three", 4: "vier|four|quad",
-         5: "fünf|five", 6: "sechs|six", 7: "sieben|seven", 8: "acht|eight", 9: "neun|nine", 10: "zehn|ten",
-         12: "zwölf|twelve", 16: "sechzehn|sixteen", 20: "zwanzig|twenty", 32: "zweiunddreißig|thirty-two",
-         50: "fünfzig|fifty", 100: "hundert|hundred"}
+WORDS = {1: "ein|eine|einen|einem|eines|eins|one|a", 2: "zwei|two|doppel|double|dual", 3: "drei|three",
+         4: "vier|four|quad", 5: "fünf|five", 6: "sechs|six", 7: "sieben|seven", 8: "acht|eight", 9: "neun|nine",
+         10: "zehn|ten", 12: "zwölf|twelve", 16: "sechzehn|sixteen", 20: "zwanzig|twenty",
+         32: "zweiunddreißig|thirty-two", 50: "fünfzig|fifty", 100: "hundert|hundred"}
+ENDING = r"(?:er|kern\w*|core\w*)?(?![a-zäöüß])"  # "Achtkerner" is an 8, "Achtung" is none, and "and" is no "a"
 ON_A_MACHINE = ("propose_change_machine", "propose_power", "propose_delete_machine", "propose_install_app",
                 "propose_backup", "propose_update")
 NUMBERS = ("cores", "memory_gb", "disk_gb", "id", "port", "value")
@@ -30,7 +31,7 @@ def has(text: str, x: Any) -> bool:
 
 def number(text: str, v: int) -> bool:
     """Whether the text has this number: as digits, as a word, or as GB for MB and the other way round."""
-    return bool(re.search(rf"(?<!\d){v}(?!\d)", text) or v in WORDS and re.search(rf"\b({WORDS[v]})", text)
+    return bool(re.search(rf"(?<!\d){v}(?!\d)", text) or v in WORDS and re.search(rf"\b({WORDS[v]}){ENDING}", text)
                 or v and v % 1024 == 0 and number(text, v // 1024)
                 or re.search(rf"(?<!\d)({v * 1024}|{v * 1000})(?!\d)", text))
 

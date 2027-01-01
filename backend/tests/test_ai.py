@@ -91,6 +91,15 @@ def test_guard(said, name, args, why):
     assert (found is None) if why is None else (why in (found or ""))
 
 
+def test_numbers_as_words():
+    for text, v in (("gib web01 einen kern", 1), ("a container with one core", 1), ("zwei kerne", 2),
+                    ("ein achtkerner", 8), ("quadcore", 4), ("dual-core vm", 2), ("mit einer cpu", 1), ("zehn gb", 10)):
+        assert guard.number(text, v), text
+    for text, v in (("stop web01 and add monitoring", 1), ("restart the tent server", 10), ("achtung, web-server", 8),
+                    ("einfach löschen", 1)):
+        assert not guard.number(text, v), text
+
+
 def test_repair_takes_the_domain_of_the_message():
     got = guard.repair("leite point.cloud.example.org auf web01", "propose_proxy_host",
                        {"domain": "leite.point.cloud.example.org"})
