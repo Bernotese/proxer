@@ -1812,6 +1812,10 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
 .kiosk { min-height: 100vh; display: grid; outline: none; }
 
 /* --- energy: sums, the chart, the plugs --- */
+.sz-table .sz-use { min-width: 170px; font-variant-numeric: tabular-nums; }
+.sz-spark { display: block; width: 100%; max-width: 220px; height: 30px; margin-top: 5px; border-radius: 3px; background: var(--panel-2); }
+.sz-spark path { fill: var(--accent); opacity: .6; } .sz-spark line { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.sz-sum { margin: 0 0 8px; } .sz-state { display: inline-flex; align-items: center; gap: 7px; } .sz-line { margin: 0 0 8px; }
 .en-sums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 24px; }
 .en-sums > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .en-value { font-size: var(--fs-2xl); font-weight: 600; line-height: 1.25; letter-spacing: -.015em; font-variant-numeric: proportional-nums; }

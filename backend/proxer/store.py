@@ -49,6 +49,7 @@ from .engine.modules import (
     load_modules,
     version_tuple,
 )
+from .engine.sizing import SizingState
 from .engine.space import SpaceState
 from .grants import Grants
 from .models import (
@@ -1586,6 +1587,7 @@ class Store:
                     self._save_json(f, data)
             (self.state_dir / "service-checks" / f"{name}.json").unlink(missing_ok=True)
         SpaceState(self.state_dir / "space.json").forget(name)
+        SizingState(self.state_dir / "sizing.json").forget(name)
 
     def load_vulns(self) -> dict:
         """Last vulnerability scan per VM: {name: report} (see engine/vulns.py)."""

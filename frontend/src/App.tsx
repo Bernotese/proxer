@@ -196,6 +196,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       break
     case 'chat': page = <P.Chat />; break
     case 'map': page = route[1] === 'list' ? <P.WhatRuns /> : <P.LabMap />; break
+    case 'sizing': page = <P.Sizing />; break
     case 'energy': page = route[1] === 'devices' ? <P.EnergyDevices /> : <P.Energy />; break
     case 'dashboard': page = <P.ServiceDashboard />; break
     case 'documentation': page = <P.Documentation at={route.slice(1).join('/')} />; break

@@ -600,6 +600,17 @@ TOOLS: list[Tool] = [
                       "a space-check step. start_job('space-check') asks now; to be warned, save a job with a "
                       "space-check step (options.max_used = percent) and a schedule.",
          "GET", lambda a: "/api/space", sample="/api/space"),
+    Tool("get_sizing", "Do the VMs and containers have the size their work needs? Per machine the load of the last 30 "
+                       "days, suggested ({cores, memory_mb}, null = leave it) and reasons. state: smaller (has more "
+                       "than it needs), larger (too small), mixed, fits, early (not enough days yet), unknown. "
+                       "memory.exact false = the file cache is counted too, never read it as full. Take suggestions "
+                       "over with set_sizes.",
+         "GET", lambda a: "/api/sizing", sample="/api/sizing"),
+    Tool("set_sizes", "Give machines another number of cores or memory in the workspace (one commit): machines = "
+                      "{name: {cores, memory_mb}}, left out = as it is. Then apply; a VM needs a restart for it, "
+                      "which stops its services for a moment.",
+         "POST", lambda a: "/api/sizing", {"machines": OBJ}, ["machines"],
+         body=lambda a: {"machines": a["machines"]}, sample="/api/sizing", read_only=False),
     Tool("get_what_runs", "What runs where, as the workspace wants it (asks nothing outside): per machine its apps, "
                           "modules, the DNS records and proxy hosts that lead to it, the NAS folders it may mount and "
                           "the jobs that work on it (vm-backup among their actions = its backup). by = where an entry "

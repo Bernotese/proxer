@@ -53,7 +53,7 @@ apps/<id>.yaml        apps: finished applications on a machine, with the answers
 sets/<id>/<version>/  the templates apps are made from: set.yaml and its files
 hub.lock.yaml         what was installed from the hub: version, source, checksums (docs/hub.md)
 AGENTS.md             guide for people and AIs; rewritten on every start
-.proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, space.json, space-history.json, service-checks/,
+.proxer/              runtime, git-ignored: jobs/ (runs), drift.json, updates.json, vulns.json, space.json, space-history.json, sizing.json, service-checks/,
                       outputs.json (addresses), rolled-out.json (what of the spec is rolled out),
                       drafts.json (new machines and apps not saved yet, without passwords),
                       restores/ (a restore that is under way), rename.json (a rename that is under way),
@@ -722,6 +722,18 @@ a changing run works on, and drops answers that a run started in between may hav
 result go to the notification event `service`. The checks are kept per source: the machine's own modules, or
 `job:<id>` for the module list of a job. Deleting, destroying or replacing a machine forgets them.
 
+### Sizes of the machines
+
+`engine/sizing.py` decides whether a VM or container has too much or too little: pure functions over the load of 30
+days. The CPU comes from Proxmox (`rrddata`, `AVERAGE` and `MAX`; steps of 30 minutes on VE 9, 12 hours on VE 8). The
+memory of a VM does not: Proxmox takes total minus free, which counts the file cache as used, so there its number is only an
+upper limit. `SizingMonitor` (`sizing.py`, its own thread, not a run) reads `MemAvailable`, the swap and the number of
+programs the kernel ended, every `sizing_interval_min` minutes, and keeps the highest value of six hours each in
+`.proxer/sizing.json`. For a container the number of Proxmox leaves the cache out and is used as it is.
+The history of Proxmox is asked when the page is opened and kept for ten minutes. A suggestion is written by
+`POST /api/sizing`, one commit for all; nothing is changed by itself. Deleting, destroying or replacing a machine forgets
+its numbers.
+
 ### Documentation (`documentation.py`, `markdown.py`, `pagesecrets.py`)
 `Documentation(...).build()` turns the workspace into Markdown files (path to text) and knows nothing of where they go. What
 stands where comes from `whatruns.py`, what depends on what from `labmap.connections()`, the note "not rolled out" from
@@ -990,6 +1002,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/open-changes` | What is saved but not rolled out yet, per machine (`proxer/openchanges.py`): the spec against the note of the last rollout in `.proxer/rolled-out.json`, which runs, plans and guest checks keep. Asks no machine |
 | GET | `/api/states` | The one state of every machine and app (`proxer/states.py`), worked out from the same note, the runs and the last list of machines. Asks no machine |
 | GET | `/api/rollout[?vm=]` | Rollout preview by stage: spec commits since the last rollout, Proxmox plan with `warnings` (what does not fit), modules per guest, last drift check, and which stages each action runs |
+| GET, POST | `/api/sizing` | The load of every VM and container in 30 days and a better size (`suggested`, `reasons`, `state`); POST `{machines: {name: {cores, memory_mb}}}` saves sizes in one commit, for limited accounts with the right `run` |
 | GET | `/api/space` | Disks of the machines and storages of Proxmox at the last space check: size, used, free, percent, limit, `low`; `jobs` with a `space-check` step |
 | GET | `/api/service-checks[?history=true]` | Service checks per machine: last result, reason, answer time, since when, modules whose checks start with the next configure run (`waiting`); with `history` the last 24 hours |
 | GET | `/api/vulns[?severity=&fixable=]` | Last vulnerability scan per VM (`engine/vulns.py`: dpkg/apk inventory over SSH, host and container images, matched against OSV.dev, fix state from the apt candidates and registry digests) |

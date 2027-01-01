@@ -113,7 +113,7 @@ KEEPS = {
     "POST /api/documentation/folder/key",
     "POST /api/vms", "PUT /api/vms/{name}", "POST /api/vms/{name}/manage", "POST /api/import/vms",
     "POST /api/guests/{vmid}/appliance",
-    "POST /api/machines/{name}/rename", "POST /api/machines/tags",
+    "POST /api/machines/{name}/rename", "POST /api/machines/tags", "POST /api/sizing",
     "POST /api/drift/adopt", "POST /api/hosts", "PUT /api/hosts/{name}", "POST /api/hosts/{name}/check",
     "POST /api/hosts/{name}/analyze", "POST /api/hosts/{name}/import", "PUT /api/modules/{module_id}",
     "POST /api/hub/modules/{module_id}/install", "POST /api/hub/sets/{set_id}/install", "PUT /api/images/{image_id}",
