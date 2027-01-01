@@ -2504,23 +2504,26 @@ def _write_secret(name: str, body: SecretIn, request: Request, create: bool) -> 
                            kind=body.kind):
             raise HTTPException(404, "secret not found")
         return _vault_call(vault.meta, name)
-    value, fields = body.value, body.fields
+    value, fields, given = body.value, body.fields, True
     if body.generate and not value:
         if body.kind == "ssh-key":
             value, pub = generate_ssh_key(name.rsplit("/", 1)[-1])
             fields = {**(fields or {}), "public_key": pub}
         else:
             value = _vault_call(generate_password, body.length, body.charset)
-    old = vault.get_entry(name) if exists else None
+    old, typed = vault.get_entry(name) if exists else None, set(fields or {})
     if old is not None and fields is not None:
         # PUT merges fields: a given field replaces the stored one, an empty one removes it.
         fields = {k: v for k, v in {**old.get("fields", {}), **fields}.items() if v != ""}
     if value is None:
         if old is None:
             raise HTTPException(422, "a value is needed (or generate: true)")
-        value = old["value"]
+        value, given = old["value"], False
+    # who may not read an entry must not become the one who gave it its value by adding a field to it (Levels.uses)
+    kept = {k for k, v in ((old or {}).get("fields") or {}).items() if v != "" and k not in typed}
     _vault_call(vault.put, name, value, body.kind, body.description or "", actor, fields=fields, tags=body.tags,
-                env=None if exists else (body.env or DEFAULT_ENV), agents=body.shared)
+                env=None if exists else (body.env or DEFAULT_ENV), agents=body.shared, whole=given and not kept,
+                blind=exists and not allows(Levels(request).of(vault.meta(name)), "read"))
     return _vault_call(vault.meta, name)
 
 

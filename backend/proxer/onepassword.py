@@ -26,6 +26,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -58,6 +59,7 @@ TICK = 30.0  # a change made by another process (`proxer set`) is noticed after 
 DEBOUNCE = 2.0
 RETRY = (300.0, 900.0, 3600.0)
 TIMEOUT = 120.0
+MANY = 5  # so many requests in a row that fail are not about the entries
 CREATE_BATCH, READ_BATCH = 50, 50
 BATCH_BYTES = 4 * 2**20
 SECRET_SECTION, META_SECTION = "secret", "proxer"
@@ -83,8 +85,9 @@ TEXTS = {
 }
 
 
-def explain(e: BaseException) -> OnePasswordError:
-    """An error of the SDK in Proxer's words. Its own text is kept only where it cannot hold a value."""
+def explain(e: BaseException, login: bool = False) -> OnePasswordError:
+    """An error of the SDK in Proxer's words. ``login``: while it logged in, where a token it cannot parse is one.
+    Its own text is kept only where it cannot hold a value."""
     if isinstance(e, OnePasswordError):
         return e
     name, text = type(e).__name__, str(e)
@@ -92,7 +95,7 @@ def explain(e: BaseException) -> OnePasswordError:
     if name == "RateLimitExceededException" or "rate limit" in low or "too many requests" in low:
         return OnePasswordError("limit", TEXTS["limit"])
     if name == "AuthExpiredException" or "service account token" in low or "authenticat" in low \
-            or "deserialization failed" in low:
+            or (login and "deserialization failed" in low):
         return OnePasswordError("token", TEXTS["token"])
     if isinstance(e, TimeoutError) or any(w in low for w in ("network", "connect", "dns", "timed out", "timeout",
                                                               "sending request")):
@@ -228,12 +231,16 @@ class Client:
         self._sdk: Any = None
 
     def _run(self, call: Callable[[Any], Any]) -> Any:
+        login = self._sdk is None
+
         async def go() -> Any:
+            nonlocal login
             if self._sdk is None:
                 from onepassword import Client as Sdk
 
                 self._sdk = await Sdk.authenticate(auth=self.token, integration_name="Proxer",
                                                    integration_version=f"v{__version__}")
+                login = False
             return await call(self._sdk)
 
         async def limited() -> Any:
@@ -242,7 +249,7 @@ class Client:
         try:
             return asyncio.run(limited())
         except Exception as e:  # noqa: BLE001 - the SDK raises plain Exception
-            err = explain(e)
+            err = explain(e, login)
             if err.kind == "token" and self._sdk is not None:  # a login that has run out: once more, from the start
                 self._sdk = None
                 return self._run(call)
@@ -259,16 +266,19 @@ class Client:
         return {i.id: {"title": i.title, "at": i.updated_at.isoformat()}
                 for i in self._run(lambda c: c.items.list(vault)) if i.state.value == "active"}
 
-    def get(self, vault: str, ids: list[str]) -> dict[str, Any]:
-        """Those that are there."""
+    def get(self, vault: str, ids: list[str], unread: set[str] | None = None) -> dict[str, Any]:
+        """Those that are there. ``unread`` gets the ones 1Password could not read; without it that is an error."""
         out = {}
         for i in range(0, len(ids), READ_BATCH):
             part = ids[i:i + READ_BATCH]
             answer = self._run(lambda c, part=part: c.items.get_all(vault, part))
-            for r in answer.individual_responses:
+            for i, r in zip(part, answer.individual_responses, strict=True):
                 if r.content is not None:
                     out[r.content.id] = r.content
                 elif getattr(r.error, "type", "") != "itemNotFound":
+                    if unread is not None:
+                        unread.add(i)
+                        continue
                     raise OnePasswordError("error", "1Password could not read an item")
         return out
 
@@ -337,7 +347,8 @@ class Sync:
         data = {**self._notes(), **values}
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.state_file.with_name(f".{self.state_file.name}.tmp")
-        tmp.write_text(json.dumps(data, indent=2))
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:  # it names secrets
+            f.write(json.dumps(data, indent=2))
         tmp.replace(self.state_file)
 
     def client(self, token: str) -> Client:
@@ -412,6 +423,9 @@ class Sync:
             ids = {v["id"] for v in chosen}
             with self.vault.edit_state(quiet=True) as state:
                 trash = [t for t in (state.get("onepassword") or {}).get("trash") or [] if t["vault"] in ids]
+                left = state.get("op_trash") or {}  # from before it was switched off
+                trash += [{"vault": v, "item": i} for i, v in left.items() if v in ids]
+                state["op_trash"] = {i: v for i, v in left.items() if v not in ids}
                 for e in state["entries"].values():
                     if e.get("op") and e["op"]["vault"] not in ids:  # the other vault keeps what it has
                         del e["op"]
@@ -438,7 +452,9 @@ class Sync:
             except OnePasswordError as e:  # a lost token must not keep anybody here
                 log.warning("1Password: switched off without a last look (%s)", e.kind)
             with self.vault.edit_state(quiet=True) as state:
-                state.pop("onepassword", None)
+                was = state.pop("onepassword", None) or {}
+                # not deleted there yet: they must not come back as new ones when it is switched on again
+                state.setdefault("op_trash", {}).update({t["item"]: t["vault"] for t in was.get("trash") or []})
                 for e in state["entries"].values():
                     e.pop("op", None)
             self._client = None
@@ -555,7 +571,8 @@ class Sync:
                 new.append(item)
                 taken.add(title)
                 ignored.pop(item, None)
-        items = client.get(vid, [*changed, *adopt, *new]) if changed or adopt or new else {}
+        # one that cannot be read is left for the next full look
+        items = client.get(vid, [*changed, *adopt, *new], set()) if changed or adopt or new else {}
         pulled: list[tuple[str, str]] = []
         with self.vault.edit_state(quiet=True) as now:
             here = now["entries"]
@@ -580,6 +597,9 @@ class Sync:
                     if e.get("op"):
                         now["onepassword"].setdefault("trash", []).append(
                             {"vault": e["op"]["vault"], "item": e["op"]["item"]})
+                    said = read_item(items[i])  # what somebody noted there stays, unless there is something here
+                    e["description"] = e.get("description") or said["description"]
+                    e["tags"] = e.get("tags") or said["tags"]
                     e["op"] = {"vault": vid, "item": i, "at": found[i]["at"],
                                "digest": self._digest_there(e, items[i])}  # differs: what is here is written there
                     ignored.pop(i, None)
@@ -607,10 +627,17 @@ class Sync:
         return next(v["title"] for v in (cfg["vault"], cfg.get("shared")) if v and v["id"] == vid)
 
     @staticmethod
-    def _digest_there(e: dict, item: Any) -> str:
-        said = read_item(item)
+    def _digest_said(e: dict, said: dict) -> str:
         return digest({**said, "value": said["value"] or "", "env": said["env"] or e["env"],
                        "kind": said["kind"] if said["ours"] else e["kind"]})
+
+    def _digest_there(self, e: dict, item: Any) -> str:
+        return self._digest_said(e, read_item(item))
+
+    @staticmethod
+    def _value_there(said: dict) -> str:
+        """Of the value and the fields of an item, to notice that only something else about it changed."""
+        return hashlib.sha256(json.dumps([said["value"], said["fields"]], sort_keys=True).encode()).hexdigest()
 
     def _take(self, e: dict, item: Any, at: str) -> str:
         """What an item says now, into its entry. Returns why it cannot be taken; the entry stays as it is then."""
@@ -618,6 +645,12 @@ class Sync:
         op["at"] = at
         if op["digest"] != digest(e):
             return ""  # changed here as well and not written yet: that wins
+        if op.get("altered"):
+            if op.get("there") == self._value_there(said):  # still what 1Password made of it, not what somebody typed
+                said.update(value=e["value"], fields=dict(e.get("fields") or {}))
+            else:
+                op.pop("altered")
+                op.pop("there", None)
         if said["value"] is None or (said["value"] == "" and e["value"] != ""):
             return "it has no value any more, so Proxer keeps the last one"
         if e["kind"] in ("password", "token") and len(said["value"]) < MIN_PASSWORD:
@@ -626,7 +659,7 @@ class Sync:
             Vault._validate(e["name"], said["value"], e["kind"], said["fields"])
         except ValueError:
             return "its value does not fit in Proxer, so the last one stays"
-        there, now = self._digest_there(e, item), time.time()
+        there, now = self._digest_said(e, said), time.time()
         if said["value"] != e["value"] or said["fields"] != (e.get("fields") or {}):
             e.update(value=said["value"], fields=said["fields"], version=e.get("version", 1) + 1, value_by=ACTOR,
                      info=_derive_info(e["kind"], said["value"], said["fields"]))
@@ -662,8 +695,7 @@ class Sync:
         if not cfg:
             return
         known = self._notes().get("failed") or {}
-        waiting = [e for e in self._pending(cfg, state)
-                   if (known.get(e["name"]) or {}).get("digest") != self._tried(cfg, state, e)]
+        waiting = [e for e in self._pending(cfg, state) if not self._refused(known, cfg, state, e)]
         failed = {n: f for n, f in known.items() if n in state["entries"] and n not in {e["name"] for e in waiting}}
         creates: dict[str, list[dict]] = {}
         updates: dict[str, list[dict]] = {}
@@ -672,27 +704,69 @@ class Sync:
             same = e.get("op") and e["op"]["vault"] == want and not e["op"].get("missing")
             (updates if same else creates).setdefault(want, []).append(e)
 
-        def fail(e: dict, why: str) -> None:
-            failed[e["name"]] = {"digest": self._tried(cfg, state, e), "why": why}
+        def fail(e: dict, why: str, **more: float) -> None:
+            failed[e["name"]] = {"digest": self._tried(cfg, state, e), "why": why, **more}
             self._note(failed=failed)
+
+        broken = 0
+
+        def wrong(e: dict, err: OnePasswordError) -> None:
+            """A request about this one entry failed. The others go on, and it is tried again later: nobody knows
+            whether it is the entry. Many in a row, or a reason that is not about one: the pass ends."""
+            nonlocal broken
+            broken += 1
+            if err.kind != "error" or broken > MANY:
+                raise err
+            fail(e, err.message, again=time.time() + RETRY[-1])
+
+        def create(vid: str, part: list[dict]) -> Iterator[tuple[dict, Any, str]]:
+            nonlocal broken
+            try:
+                answer = client.create(vid, [new_item(e, vid) for e in part])
+            except OnePasswordError as err:
+                if err.kind != "error" or len(part) == 1:
+                    wrong(part[0], err)
+                    return
+                half = len(part) // 2  # find the one it is about
+                yield from create(vid, part[:half])
+                yield from create(vid, part[half:])
+                return
+            broken = 0
+            for e, (item, why) in zip(part, answer, strict=True):
+                yield e, item, why
 
         for vid, todo in creates.items():
             for part in _batches(todo):
-                for e, (item, why) in zip(part, client.create(vid, [new_item(e, vid) for e in part]), strict=True):
+                for e, item, why in create(vid, part):
                     if item is None:
                         fail(e, why)
                     else:
                         self._written(e, item, vid)
         for vid, todo in updates.items():
-            items = client.get(vid, [e["op"]["item"] for e in todo])
+            unread: set[str] = set()
+            items = client.get(vid, [e["op"]["item"] for e in todo], unread)
             for e in todo:
+                if e["op"]["item"] in unread:
+                    fail(e, "1Password could not read its item", again=time.time() + RETRY[-1])
+                    continue
                 if (item := items.get(e["op"]["item"])) is None:
                     with self.vault.edit_state(quiet=True) as now:
                         if (op := (now["entries"].get(e["name"]) or {}).get("op")) and op == e["op"]:
                             op["missing"] = True
                     continue
-                self._written(e, client.put(changed_item(item, e)), vid)
+                try:
+                    item = client.put(changed_item(item, e))
+                except OnePasswordError as err:
+                    wrong(e, err)
+                    continue
+                broken = 0
+                self._written(e, item, vid)
         self._note(failed=failed)
+
+    def _refused(self, known: dict, cfg: dict, state: dict, e: dict, now: float | None = None) -> bool:
+        """This was tried the way it is and did not work, and it is not time to try it again."""
+        f = known.get(e["name"]) or {}
+        return f.get("digest") == self._tried(cfg, state, e) and (now or time.time()) < f.get("again", float("inf"))
 
     def _tried(self, cfg: dict, state: dict, e: dict) -> str:
         """What a refused attempt was about: tried again when the entry or its vault is another one. The notes are
@@ -705,7 +779,7 @@ class Sync:
         want = {k: v for k, v in (e.get("fields") or {}).items() if v != ""}
         op: dict[str, Any] = {"vault": vid, "item": item.id, "at": item.updated_at.isoformat(), "digest": digest(e)}
         if (said["value"] or "") != e["value"] or {k: said["fields"].get(k) for k in want} != want:
-            op["altered"] = True
+            op.update(altered=True, there=self._value_there(said))
         with self.vault.edit_state(quiet=True) as state:
             now = state["entries"].get(e["name"])
             trash = state["onepassword"].setdefault("trash", []) if state.get("onepassword") else []
@@ -766,8 +840,7 @@ class Sync:
         if now - float(notes.get("last_sync") or 0) >= POLL or (cfg.get("trash") and woken):
             return True
         known = notes.get("failed") or {}
-        return any((known.get(e["name"]) or {}).get("digest") != self._tried(cfg, state, e)
-                   for e in self._pending(cfg, state))
+        return any(not self._refused(known, cfg, state, e, now) for e in self._pending(cfg, state))
 
     def _loop(self) -> None:
         while not self._stop.is_set():

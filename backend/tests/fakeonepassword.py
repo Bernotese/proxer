@@ -143,6 +143,8 @@ class _Items(_Api):
 
     async def put(self, item):
         v = self._call("items.put", item.vault_id)
+        if item.title in self.fake.refuse:
+            raise Exception("item version conflict")
         assert v["items"][item.id].version == item.version
         v["items"][item.id] = item = item.model_copy(deep=True)
         self.fake.touch(item.vault_id, item)

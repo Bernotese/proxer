@@ -36,7 +36,7 @@ export function planText(now: OnePasswordStatus, vault: { title: string; items?:
   const out = [`${count(now.entries, 'secret')} ${now.entries === 1 ? 'goes' : 'go'} to the vault “${vault.title}”${shared ? `, and those agents may read to “${shared.title}”` : ''}.`]
   for (const v of [vault, shared]) {
     if (v?.items && ![now.vault?.title, now.shared?.title].includes(v.title)) {
-      out.push(`“${v.title}” holds ${count(v.items, 'item')} already, which Proxer takes in as secrets. Where the names are the same, the value from Proxer is written over the one there.`)
+      out.push(`“${v.title}” holds ${count(v.items, 'item')} already, which Proxer takes in as secrets. Where the names are the same, the value from Proxer is written over the one there, and so are notes and tags if it has any.`)
     }
   }
   return out

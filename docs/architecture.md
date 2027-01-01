@@ -933,7 +933,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/onepassword` | 1Password as the secret store: `on`, `mode` (`one`, `two`), the vaults, `pending`, `missing`, `failed`, `ignored`, last look and error, `sharing` (admin) |
 | POST | `/api/onepassword/check` `{token}` | The vaults a service account reaches; saves nothing (admin, not with a token) |
 | PUT, DELETE | `/api/onepassword` `{token, vault, shared}` | Switch it on or change it (`token: null` keeps the stored one, `shared` = the second vault); switch it off (admin, not with a token) |
-| POST | `/api/onepassword/sync` | Fetch and write now; 502 with the reason when it fails (admin) |
+| POST | `/api/onepassword/sync` | Fetch and write now; 502 with the reason when it fails; a token may once in five minutes, else 429 (admin) |
 | POST | `/api/onepassword/resolve` `{name, action}` | A secret whose item is gone there: `restore` or `delete` (admin, not with a token) |
 | PUT | `/api/onepassword/sharing` `{kind, key, shared}` | Whether agents may read a secret, those of an owner (`web01`, `_app.<id>`) or of an environment; `null` = no choice of its own (admin, not with a token) |
 | GET | `/api/secret-envs/subjects` | Users, roles and tokens an environment can grant access to |

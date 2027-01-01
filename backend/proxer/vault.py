@@ -121,7 +121,8 @@ class Principal:
 AGENT_SCOPES = ("write", "secrets", "admin")
 # What a state of the store has besides "entries" and "envs": the approvals, the connection to 1Password, and what is
 # shared with agents.
-EXTRAS = ("grants", "onepassword", "sharing")
+# "op_trash": items in 1Password whose entries were deleted here before it was switched off (item -> vault).
+EXTRAS = ("grants", "onepassword", "sharing", "op_trash")
 
 
 def access_level(env: dict | None, who: Principal) -> str:
@@ -641,9 +642,11 @@ class Vault:
 
     def put(self, name: str, value: str, kind: str = "text", description: str = "", source: str = "user", *,
             fields: dict[str, str] | None = None, tags: list[str] | None = None, env: str | None = None,
-            agents: bool | None = None) -> None:
+            agents: bool | None = None, whole: bool = True, blind: bool = False) -> None:
         """Create or replace an entry. ``fields``/``tags``/``env`` None keep the stored ones (a new entry
-        without ``env`` goes to modules for inputs/..., else to default). ``agents``: whether a new entry is shared."""
+        without ``env`` goes to modules for inputs/..., else to default). ``agents``: whether a new entry is shared.
+        ``whole`` False: a part of it is what was stored, so nobody is the one who gave it its value. ``blind``: written
+        by somebody who may not read it, and nothing may tell them whether the value was this one already."""
         self._validate(name, value, kind, fields)
         if kind in ("password", "token") and len(value) < MIN_PASSWORD:
             # Shorter values cannot be masked in job logs without masking ordinary words too.
@@ -656,7 +659,7 @@ class Vault:
             if target not in state["envs"]:
                 raise ValueError(f"no environment '{target}'")
             new_fields = dict(old.get("fields") or {}) if old and fields is None else dict(fields or {})
-            changed = not old or old["value"] != value or (old.get("fields") or {}) != new_fields
+            changed = not old or old["value"] != value or (old.get("fields") or {}) != new_fields or blind
             entries[name] = {
                 "name": name, "kind": kind, "value": value, "fields": new_fields, "env": target,
                 "description": description if description or not old else old.get("description", ""),
@@ -665,7 +668,7 @@ class Vault:
                 "created_by": old["created_by"] if old else source, "updated_by": source,
                 "version": (old.get("version", 1) + (1 if changed else 0)) if old else 1,
                 "info": _derive_info(kind, value, new_fields),
-                "value_by": source if changed or not old else old.get("value_by", ""),
+                "value_by": "" if old and not whole else source if changed else old.get("value_by", ""),
             }
             if (own := old.get("agents") if old else agents) is not None:
                 entries[name]["agents"] = own
@@ -760,8 +763,10 @@ class Vault:
             if isinstance(state.get("grants"), dict):
                 grants(state["grants"])
             owners = (state.get("sharing") or {}).get("owners") or {}
-            if owner_of(old) in owners and owner_of(new):
-                owners[owner_of(new)] = owners.pop(owner_of(old))
+            rule = owners.pop(owner_of(old), None)
+            owners.pop(owner_of(new), None)  # left over from another one of that name
+            if rule is not None and owner_of(new):
+                owners[owner_of(new)] = rule
         for name, target in moved:
             self.audit("rename", target, source, old=name)
         return len(moved)
