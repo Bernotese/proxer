@@ -371,8 +371,8 @@ summary (`summary.py`), and Telegram as a channel for notifications. The page En
 the devices behind smart plugs use and cost, read through a connection to Home Assistant
 (`integrations/homeassistant.py`). It only reads.
 
-Done after 0.32: the AI mode (`ai/`): a small language model on a container of its own, a chat with cards to confirm, and the
-opening sentences of the daily summary.
+Done in 0.33: the AI mode (`ai/`): a small language model on a container of its own, a chat with cards to confirm, and the
+opening sentences of the daily summary. 1Password as the secret store (`onepassword.py`), with one or two vaults.
 
 Open: suggestions for saving energy on Proxmox and the NAS, made from what is measured.
 
