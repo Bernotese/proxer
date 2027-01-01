@@ -300,8 +300,7 @@ def test_move_from_the_machine_of_033(ai, tmp_path, monkeypatch):  # noqa: F811
     h.spots.meminfo.write_text(f"MemTotal: {3072 * 1024} kB\nMemAvailable: {2500 * 1024} kB\n")
     got = c.post("/api/ai/on").json()
     assert (got["enabled"], got["machine"], got["old_machine"]) == (True, None, "proxer-ai")
-    job = next(iter(c.main.runner.jobs.values())) if len(c.main.runner.jobs) == 1 else c.main.runner.all()[0]
-    until(lambda: job.status not in ("queued", "running"))
+    until(lambda: c.get("/api/ai").json()["run"] is None)  # the run that stops it
     assert c.get("/api/vms/proxer-ai").json()["vm"]["started"] is False  # stopped, and still there
     store = c.main.store
     assert AI_MODULE not in [x[0] for x in store.selections(store.try_vm("proxer-ai"))]
