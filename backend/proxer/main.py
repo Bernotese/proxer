@@ -8,10 +8,11 @@ import logging
 import os
 import re
 import secrets
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
+from contextlib import AbstractContextManager, asynccontextmanager, closing, contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 from typing import Any
@@ -30,6 +31,7 @@ from .access_api import register as register_access
 from .ai import intro
 from .ai.api import register as register_ai
 from .ai.chat import Chats
+from .ai.here import Here
 from .ai.model import Model
 from .ai.switch import Switch as AiSwitch
 from .apps_api import AppIn
@@ -422,6 +424,8 @@ async def lifespan(_: FastAPI):
             notifier.run_ended(job, None, "failed")
     audit.close_open(runner.jobs)
     deletions.start()
+    ai = store.load_settings().ai
+    threading.Thread(target=ai_switch.here.start, args=(ai.enabled and not ai.machine,), daemon=True).start()
     log.info("ready: %d VMs, %d hosts, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
              len(store.list_hosts()),
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
@@ -3885,9 +3889,23 @@ def _holds_secret(text: str) -> bool:
         raise HTTPException(503, "the secret store cannot be read, so the text cannot be checked against it") from e
 
 
-# --- the AI mode: a small language model on a container of its own, and the chat (proxer/ai/) ----
+def _own_container() -> int | None:
+    """The ID of the container Proxer runs in: the one with its tag and this host name."""
+    try:
+        with closing(status.client(store.load_settings(), timeout=5)) as c:
+            rows = [int(r["vmid"]) for r in c.get("/cluster/resources", type="vm") or []
+                    if r.get("type") == "lxc" and r.get("name") == socket.gethostname()
+                    and "proxer" in re.split(r"[;, ]", str(r.get("tags") or ""))]
+    except (ProxmoxError, EngineError) as e:
+        log.debug("the own container was not looked up: %s", e)
+        return None
+    return rows[0] if len(rows) == 1 else None
+
+
+# --- the AI mode: a small language model in Proxer's own container, and the chat (proxer/ai/) ----
 ask_model = Model(engine)
-ai_switch = AiSwitch(store, runner, ask_model, _commit)
+ai_switch = AiSwitch(store, runner, ask_model, _commit, Here(_own_container))
+needs.ai_blocked = ai_switch.here.blocked
 register_ai(app, switch=ai_switch, chats=Chats(ask_model), runner=runner)
 
 

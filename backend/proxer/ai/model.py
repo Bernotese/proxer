@@ -1,9 +1,12 @@
-"""Asks the language model. It listens on its own machine only, so the question goes there over SSH."""
+"""Asks the language model. It listens on 127.0.0.1 of Proxer's own container. Where the AI mode was switched on with
+Proxer 0.33 it is on a machine of its own, and the question goes there over SSH."""
 from __future__ import annotations
 
 import json
 import logging
 from typing import TYPE_CHECKING, Any, Protocol
+
+import httpx
 
 from ..engine import EngineError
 from ..engine.modules import AI_MODULE, builtin_module
@@ -54,6 +57,19 @@ class Model:
     def __init__(self, engine: Engine, within: int = ANSWER_WITHIN):
         self.engine, self.within = engine, within
 
+    def _here(self, method: str, path: str, body: str | None, timeout: float) -> str:
+        """The body of the answer, and the HTTP status in the last line, as curl prints them on a machine."""
+        try:
+            with httpx.Client(trust_env=False, timeout=httpx.Timeout(timeout, connect=5)) as c:
+                r = c.request(method, URL + path, content=body, headers={"Content-Type": "application/json"})
+        except httpx.HTTPError as e:
+            slow = isinstance(e, httpx.ReadTimeout)
+            raise ModelError("The model took too long to answer." if slow else "The model does not answer.") from e
+        return f"{r.text}\n{r.status_code}"
+
+    def _own(self) -> bool:
+        return self.engine.store.load_settings().ai.machine is None
+
     def _run(self, script: str, timeout: float) -> str:
         store = self.engine.store
         name = store.load_settings().ai.machine
@@ -74,6 +90,8 @@ class Model:
 
     def __call__(self, messages: list[dict], *, tools: list[dict] | None = None,
                  max_tokens: int = 600) -> dict[str, Any]:
+        if self._own():
+            return answer(self._here("POST", "/v1/chat/completions", payload(messages, tools, max_tokens), self.within))
         return answer(self._run(
             f"curl -sS --max-time {self.within} -H 'Content-Type: application/json' --data-binary @- "
             f"-w '\\n%{{http_code}}' {URL}/v1/chat/completions <<'PROXER_QUESTION'\n"
@@ -81,4 +99,8 @@ class Model:
 
     def check(self) -> None:
         """Raises ModelError when it does not answer. Asking wakes nothing up."""
+        if self._own():
+            if not self._here("GET", "/health", None, 10).endswith("\n200"):
+                raise ModelError("The model does not answer.")
+            return
         self._run(f"curl -fsS --max-time 10 -o /dev/null {URL}/health", 30)

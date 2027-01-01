@@ -1,5 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
-import type { AiPlace, AiState, Chat, EnergyConfig, EnergyHistory, EnergyReport, EnergySensor, EnergySpan } from './types'
+import type { AiState, Chat, EnergyConfig, EnergyHistory, EnergyReport, EnergySensor, EnergySpan } from './types'
 import type { Draft, StepOutput, Documentation, NotesFolder, NotesFolderStatus, NotesPlace, NotesFolderTest, RestorePreview, RestoreResult } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
@@ -487,7 +487,7 @@ export const api = {
   needs: (fresh = false) => req<NeedsReport>('GET', `/api/needs${fresh ? '?fresh=true' : ''}`),
   ai: () => req<AiState>('GET', '/api/ai'),
   aiSwitch: () => req<AiState>('GET', AI_SWITCH),
-  aiOn: (place: AiPlace) => req<AiState>('POST', '/api/ai/on', place),
+  aiOn: () => req<AiState>('POST', '/api/ai/on'),
   aiOff: () => req<AiState>('POST', '/api/ai/off'),
   chat: () => req<Chat>('GET', '/api/ai/chat'),
   chatSay: (text: string) => req<Chat>('POST', '/api/ai/chat', { text }),

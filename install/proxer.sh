@@ -218,7 +218,7 @@ defaults() {
   CTID="${PROXER_CTID:-$(pvesh get /cluster/nextid)}"
   CT_HOSTNAME="${PROXER_HOSTNAME:-proxer}"
   CORES="${PROXER_CORES:-2}"
-  RAM="${PROXER_RAM:-2048}"
+  RAM="${PROXER_RAM:-3072}"  # a limit, not a reservation; the model of the AI mode needs 1.7 GB of it
   DISK="${PROXER_DISK:-8}"
   STORAGE="${PROXER_STORAGE:-$(storage_for rootdir)}"
   TEMPLATE_STORAGE="${PROXER_TEMPLATE_STORAGE:-$(storage_for vztmpl)}"

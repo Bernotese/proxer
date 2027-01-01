@@ -602,10 +602,17 @@ this. `integrations/ws.py` is the WebSocket client it shares with TrueNAS. `Ener
 many are missing; an hour in which the counter fell or rose by more than 25 kWh is one of them. The widget of the dashboard never waits: `latest()` answers
 from the last report and lets a thread make the next. Faked in `tests/fakehass.py`.
 
-**AI mode (`ai/`).** A small language model (Qwen3.5-2B, trained for Proxer, Apache-2.0) on a container of its own, asked by the
-chat and by the daily summary. `switch.py` makes the container with the same requests as the web UI (`POST /api/vms`, a run
-`deploy`) and notes its name in `proxer.yaml` (`ai: {enabled, machine}`); `Store.selections` gives that machine the builtin module
-`proxer-ai`. `model.py` asks it with `curl` on the machine over Proxer's SSH connection, since it listens on 127.0.0.1 only.
+**AI mode (`ai/`).** A small language model (Qwen3.5-2B, trained for Proxer, Apache-2.0) in Proxer's own container, asked by the
+chat and by the daily summary on 127.0.0.1. The web service has no right to install or start anything, so `here.py` only writes a
+file with a random mark, `/run/proxer-ai/on`. `proxer-ai.path` sees it and starts `install/proxer-ai.py` as the user `proxer-ai`: it
+downloads the program and the model (fixed versions, SHA-256), runs them, writes how it goes into `/var/lib/proxer-ai/status.json`,
+and deletes everything when the file is gone. `here.py` also says before that whether memory and disk are enough; the
+token has no right to change Proxer's own container, so the page shows the `pct` command. Under memory pressure the kernel ends the
+model first (`OOMScoreAdjust`). An update of Proxer stops the model while the web UI is built.
+
+Proxer 0.33 made a machine for the model. `ai.machine` in `proxer.yaml` names it as long as the model is still there:
+`Store.selections` then gives it the builtin module `proxer-ai`, and `model.py` asks with `curl` over SSH. `POST /api/ai/on` moves the
+model, stops that machine and keeps its name in `ai.old_machine`, until somebody deletes it.
 
 ```
  question -> view.look()      the homelab, through the API as the person who asks
@@ -961,8 +968,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/energy/history?period=hour\|day\|month` | The kWh per meter of the last 48 hours, 31 days or 12 months (null = nothing measured, `running` = not over) |
 | GET, PUT | `/api/energy/config` | `energy.yaml`: `price`, `currency`, `meters` (`id`, `name`, `connection`, `power`, `energy`, `measures`) |
 | GET | `/api/integrations/{id}/energy/sensors` | The power and energy sensors of a connection, read now |
-| GET | `/api/ai` | The AI mode: `enabled`, `machine`, `state` (off, stopping, starting, ready, failed), `error`, `run`. `?check=false` does not ask the model: `state` is off or on |
-| POST | `/api/ai/on`, `/api/ai/off` | Switch it: `{node, storage, subnet, name}` for a new container, all optional. Off stops the container (admin, no token) |
+| GET | `/api/ai` | The AI mode: `enabled`, `state` (off, stopping, starting, ready, failed), `step`, `error`, `blocked` (`text`, `command`: why the model cannot run here), `machine` and `old_machine` (the container 0.33 made), `run`. `?check=false` does not ask the model: `state` is off or on |
+| POST | `/api/ai/on`, `/api/ai/off` | Switch it, without a body. On loads the model into Proxer's own container, 409 when there is no room; off deletes it (admin, no token) |
 | GET, POST | `/api/ai/chat` | The own conversation (`entries`, `busy`), and a question `{text}`. The answer comes later in the GET (no token) |
 | POST | `/api/ai/chat/new` | Start over; 409 while a question is being answered |
 | POST | `/api/ai/chat/cards/{id}/confirm`, `.../form`, `.../dismiss` | Do what a card shows, with changed `values` and for a deletion the `name`; go on in the form (`href`); drop it |

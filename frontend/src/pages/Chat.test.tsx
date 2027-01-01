@@ -13,13 +13,13 @@ vi.mock('../api', () => {
     api: {
       ai: () => Promise.resolve(at.ai), aiSwitch: () => Promise.resolve(at.ai), chat: () => Promise.resolve(at.chat), subnets: () => Promise.resolve({ subnets: [{ id: 'lan', name: 'Home' }] }),
       chatSay: note('say', () => at.chat), chatConfirm: note('confirm', () => at.chat), chatDismiss: note('dismiss', () => at.chat), chatNew: note('new', () => at.chat),
-      aiOn: note('on', () => ({ ...(at.ai as AiState), enabled: true, state: 'starting', machine: 'proxer-ai', run: 'r1' })), aiOff: note('off', () => at.ai),
+      aiOn: note('on', () => ({ ...(at.ai as AiState), enabled: true, state: 'starting', step: 'Downloading the model, 3 %' })), aiOff: note('off', () => at.ai),
     },
   }
 })
 vi.mock('../me', () => ({ useRole: () => ({ admin: at.writes, writes: at.writes, canWrite: at.writes }) }))
 
-const AI: AiState = { enabled: true, machine: 'proxer-ai', state: 'ready', error: '', run: null }
+const AI: AiState = { enabled: true, machine: null, old_machine: null, state: 'ready', error: '', step: '', run: null, blocked: null }
 const CARD: ChatCard = {
   id: 'c1', kind: 'create', title: 'Create a container', action: 'Create', machine: 'web02', notes: [], warnings: [], links: [], danger: false, form: true, only_form: false, state: 'open', error: '', run: null, href: '', after: null,
   fields: [{ key: 'memory', label: 'Memory', value: 2, by: 'you', kind: 'number', options: [], editable: true, was: null, unit: 'GB' }, { key: 'name', label: 'Name', value: 'web02', by: 'proxer', kind: 'text', options: [], editable: true, was: null, unit: '' }],
@@ -132,14 +132,14 @@ describe('Chat', () => {
 })
 
 describe('the switch in the settings', () => {
-  const card = (admin = true) => <AiCard admin={admin} nodes={['pve']} storages={['local-lvm']} defaults={{ default_node: 'pve', default_storage: 'local-lvm' }} />
-  it('sends only what was chosen, and follows the run', async () => {
+  const card = (admin = true) => <AiCard admin={admin} />
+  it('sends no choice, and shows how far it is', async () => {
     at.ai = { ...AI, enabled: false, machine: null, state: 'off' }
     await show(card())
     await click('Switch on')
-    expect(at.calls).toEqual([['on', {}]])
+    expect(at.calls.map((c) => c[0])).toEqual(['on'])
     expect(host.textContent).toContain('Setting up')
-    expect(host.querySelector('a[href="#/jobs/r1"]')).not.toBeNull()
+    expect(host.textContent).toContain('Downloading the model, 3 %')
   })
 
   it('is for admins', async () => {

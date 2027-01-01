@@ -160,6 +160,7 @@ on_exit() {
     fi
     [[ "$SERVICE_STOPPED" != yes ]] || systemctl start proxer.service || true
   fi
+  [[ ! -f /etc/systemd/system/proxer-ai.path ]] || systemctl start proxer-ai.path || true
   exit "$code"
 }
 trap on_exit EXIT
@@ -212,9 +213,9 @@ arch() {
 install_packages() {
   msg_info "Installing system packages"
   quiet apt-get update
-  # libatomic1: the official builds of Node.js 26, which builds the web UI, need it
+  # libatomic1: the official builds of Node.js 26, which builds the web UI, need it. libgomp1: the AI mode's program
   quiet apt-get install -y --no-install-recommends \
-    ca-certificates curl git gnupg jq libatomic1 nftables openssh-client openssl python3 python3-venv rsync \
+    ca-certificates curl git gnupg jq libatomic1 libgomp1 nftables openssh-client openssl python3 python3-venv rsync \
     sudo tar unzip xz-utils
   msg_ok "Installed system packages"
 }
@@ -573,7 +574,8 @@ create_rollback_point() {
     /etc/systemd/system/proxer-backup.service /etc/systemd/system/proxer-backup.timer \
     /usr/local/bin/proxer /usr/local/bin/proxer-update /etc/motd \
     /etc/systemd/system/proxer-self-update.path /etc/systemd/system/proxer-self-update.service \
-    /usr/local/lib/proxer-self-update.py; do
+    /usr/local/lib/proxer-self-update.py /usr/local/lib/proxer-ai.py \
+    /etc/systemd/system/proxer-ai.path /etc/systemd/system/proxer-ai.service; do
     [[ -e "$p" ]] && paths+=("${p#/}")
   done
   (
@@ -867,7 +869,8 @@ RestartSec=3
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=$DATA_DIR $CONF_DIR -$STORAGE_MOUNT
+# /run/proxer-ai: where it says whether the model of the AI mode is wanted (proxer-ai.path).
+ReadWritePaths=$DATA_DIR $CONF_DIR -$STORAGE_MOUNT -/run/proxer-ai
 # /run/proxer: where the service asks for an update of Proxer (proxer-self-update.path). It is empty after
 # every start, so a request never outlives the service that made it.
 RuntimeDirectory=proxer
@@ -1018,6 +1021,81 @@ EOF
     msg_warn "Updates from the web UI are not available (systemctl status proxer-self-update.path)"
 }
 
+# While the web UI is built, the memory belongs to the build. on_exit or install_ai start it again.
+pause_ai() {
+  [[ -f /etc/systemd/system/proxer-ai.path ]] || return 0
+  systemctl stop proxer-ai.path proxer-ai.service 2>/dev/null || true
+}
+
+# The language model of the AI mode. Until somebody switches it on, nothing runs and nothing is downloaded: the
+# service writes a file, and systemd starts the model as a user of its own, who can read nothing of Proxer's.
+# Before proxer.service starts: that gets the right to write in /run/proxer-ai only when the folder is there.
+prepare_ai() {
+  id proxer-ai >/dev/null 2>&1 ||
+    useradd --system --user-group --no-create-home --home-dir /var/lib/proxer-ai --shell /usr/sbin/nologin proxer-ai
+  echo "d /run/proxer-ai 0755 $SVC_USER $SVC_USER -" >/etc/tmpfiles.d/proxer-ai.conf
+  chmod 0644 /etc/tmpfiles.d/proxer-ai.conf
+  systemd-tmpfiles --create /etc/tmpfiles.d/proxer-ai.conf
+  install -m 0755 -o root -g root "$SRC_DIR/install/proxer-ai.py" /usr/local/lib/proxer-ai.py
+  cat >/etc/systemd/system/proxer-ai.service <<'EOF'
+[Unit]
+Description=Language model of the AI mode of Proxer
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=proxer-ai
+Group=proxer-ai
+StateDirectory=proxer-ai
+ExecStart=/usr/bin/python3 -I /usr/local/lib/proxer-ai.py
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+# Proxer itself goes first: with the processor, and when the memory of the container runs out. Then the model ends
+# and is started again, and nothing else.
+Nice=10
+CPUWeight=20
+IOWeight=20
+OOMScoreAdjust=900
+OOMPolicy=continue
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+InaccessiblePaths=-/etc/proxer -/var/lib/proxer -/mnt
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0022
+EOF
+  cat >/etc/systemd/system/proxer-ai.path <<'EOF'
+[Unit]
+Description=Waits for the AI mode of Proxer to be switched on
+
+[Path]
+PathExists=/run/proxer-ai/on
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 0644 /etc/systemd/system/proxer-ai.service /etc/systemd/system/proxer-ai.path
+}
+
+install_ai() {
+  systemctl daemon-reload
+  systemctl enable -q proxer-ai.path
+  systemctl start proxer-ai.path 2>/dev/null ||
+    msg_warn "The AI mode is not available (systemctl status proxer-ai.path)"
+}
+
 # A copy that a restore test started may answer Proxer, and nothing more: it must not open a
 # connection to this container. The rules also hold when the card restore0 is added later.
 protect_restore_net() {
@@ -1136,17 +1214,20 @@ main() {
   use_release_installer
   # from here on, not only from the rollback point: the one of 0.23 and before does not know the lock
   [[ ! -x /usr/local/bin/proxer-rollback ]] || install_rollback_tool
+  pause_ai
   build_ui
   create_rollback_point
   install_ui
   install_app
   configure
   set_admin_password
+  prepare_ai
   install_service
   wait_healthy
   setup_backup_passphrase
   install_backup_timer
   install_self_update
+  install_ai
   protect_restore_net
   check_storage_mount
   motd

@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from test_access import group
 from test_api import env, run  # noqa: F401
-from test_containers import DEB
 from test_security import _login
 
 from proxer.ai import contract, guard, hubsearch, intro, manual
@@ -629,8 +628,8 @@ def test_status_and_settings(ai):
     s = ai.get("/api/settings").json()
     s["ai"] = {"enabled": False, "machine": None}  # an older page saves its settings
     assert ai.put("/api/settings", json=s).status_code == 200
-    assert ai.get("/api/ai?check=false").json() == {"enabled": True, "machine": "proxer-ai", "state": "on", "error": "",
-                                                     "run": None}
+    got = ai.get("/api/ai?check=false").json()
+    assert (got["enabled"], got["machine"], got["state"], got["error"]) == (True, "proxer-ai", "on", "")
     sel = [x[0] for x in ai.main.store.selections(ai.main.store.try_vm("proxer-ai"))]
     assert AI_MODULE in sel
 
@@ -642,40 +641,6 @@ def test_rename_and_delete_follow(ai):
     assert ai.delete("/api/vms/brain").status_code == 200
     assert ai.get("/api/ai").json()["state"] == "off"
     assert ai.post("/api/ai/chat", json={"text": "hi"}).status_code == 409
-
-
-def wait_state(c, *states: str) -> dict:
-    for _ in range(600):
-        got = c.get("/api/ai").json()
-        if got["state"] in states:
-            return got
-        time.sleep(0.05)
-    raise AssertionError((got, c.get(f"/api/jobs/{got['run']}").json()["log"][-4:]))
-
-
-def test_on_and_off(env, monkeypatch):  # noqa: F811
-    c = env
-    c.pve.storages[1]["content"] = "snippets,import,vztmpl"
-    c.pve.storage_content["proxer"].append({"volid": f"proxer:vztmpl/{DEB}", "content": "vztmpl"})
-    AiGuest.script, AiGuest.asked, AiGuest.down = [], [], False
-    c.main.engine.connect = lambda v, host: AiGuest(host)
-    assert c.get("/api/ai").json()["state"] == "off"
-    assert c.post("/api/ai/chat", json={"text": "hi"}).status_code == 409
-    r = c.post("/api/ai/on", json={"node": "pve"})
-    assert r.status_code == 200, r.text
-    assert r.json()["state"] == "starting" and r.json()["machine"] == "proxer-ai" and r.json()["run"]
-    spec = c.get("/api/vms/proxer-ai").json()["vm"]
-    assert (spec["type"], spec["memory_mb"], spec["disk"]["size_gb"]) == ("container", 3072, 10)
-    got = wait_state(c, "ready", "failed")
-    job = c.get(f"/api/jobs/{got['run']}").json()
-    assert got["state"] == "ready", (got, job["log"][-5:])
-    assert c.post("/api/ai/off").json()["enabled"] is False
-    assert wait_state(c, "off")["machine"] == "proxer-ai"
-    assert c.get("/api/vms/proxer-ai").json()["vm"]["started"] is False
-    assert c.post("/api/ai/on").status_code == 200  # the same container again
-    wait_state(c, "ready", "failed")
-    assert [v["vm"]["name"] for v in c.get("/api/vms").json()] == ["proxer-ai"]
-    assert c.get("/api/vms/proxer-ai").json()["vm"]["started"] is True
 
 
 def test_the_module_is_sound():

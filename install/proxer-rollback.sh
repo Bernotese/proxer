@@ -105,6 +105,9 @@ restore() {
   trap '' HUP INT TERM PIPE # not interrupted halfway
   msg_info "Stopping Proxer"
   systemctl stop proxer.service proxer-backup.timer 2>/dev/null || true
+  # the model of the AI mode: the Proxer that comes back says anew whether it wants it
+  systemctl stop proxer-ai.path proxer-ai.service 2>/dev/null || true
+  rm -f /run/proxer-ai/on
 
   msg_info "Putting back Proxer $(meta "$name" version)"
   rm -rf "$VENV"
@@ -148,6 +151,7 @@ restore() {
     return 0
   fi
   systemctl start proxer.service
+  [[ ! -f /etc/systemd/system/proxer-ai.path ]] || systemctl start proxer-ai.path 2>/dev/null || true
   [[ ! -f /etc/systemd/system/proxer-backup.timer ]] || systemctl start proxer-backup.timer 2>/dev/null || true
   # Running for a few seconds in a row: a service that crashes on start is restarted by systemd
   # and looks active in between.

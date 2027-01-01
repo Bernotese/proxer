@@ -374,6 +374,9 @@ the devices behind smart plugs use and cost, read through a connection to Home A
 Done in 0.33: the AI mode (`ai/`): a small language model on a container of its own, a chat with cards to confirm, and the
 opening sentences of the daily summary. 1Password as the secret store (`onepassword.py`), with one or two vaults.
 
+Done after 0.33: the model of the AI mode runs in Proxer's own container (`ai/here.py`, `install/proxer-ai.py`), no longer on a
+machine of its own.
+
 Open: suggestions for saving energy on Proxmox and the NAS, made from what is measured.
 
 Decided against for now (2026-12):

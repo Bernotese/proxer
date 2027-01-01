@@ -1369,13 +1369,12 @@ export type AppOffers = {
 }
 export const emptyAddress = (): AppAddress => ({ name: '', dns: '', proxy: '', target: '', certificate: '', access_list: null })
 
-/** The AI mode: the container with the language model, and whether it answers. `on`: only the switch was asked for. */
+/** The AI mode and whether its model answers. `on`: only the switch was asked for. The model is in Proxer's own container; `machine`: still on
+ *  this one, which 0.33 made; `old_machine`: that one is not needed any more. `blocked`: why it cannot run, and the command that helps. */
 export type AiState = {
   enabled: boolean; machine: string | null; state: 'off' | 'stopping' | 'starting' | 'ready' | 'failed' | 'on'
-  error: string; run: string | null
+  error: string; step: string; run: string | null; old_machine: string | null; blocked: { text: string; command: string } | null
 }
-/** Where a new container of the AI mode goes; what is left out is a default. Without `subnet` it uses DHCP. */
-export type AiPlace = { node?: string; storage?: string; subnet?: string }
 export type ChatLink = { text: string; href: string }
 export type ChatCell = string | number | null | ChatLink
 /** A list from Proxer next to an answer. Without `columns` the rows are label and value. */

@@ -114,9 +114,9 @@ export default function Chat() {
 
 /** Why there is no answer yet: the model is being set up, or it does not answer. */
 function Wait({ ai, admin }: { ai: AiState; admin: boolean }) {
-  if (ai.state === 'starting') return <p className="status-line"><Led tone="busy" /> The model is being set up. That takes a few minutes. {ai.run && <a href={`#/jobs/${ai.run}`}>Open run</a>}</p>
+  if (ai.state === 'starting') return <p className="status-line"><Led tone="busy" /> The model is being set up. {ai.step || 'That takes a few minutes.'}</p>
   if (ai.state !== 'failed') return null
-  return <p className="status-line"><Led tone="bad" /> <span>{ai.error} {ai.run && <a href={`#/jobs/${ai.run}`}>Open run</a>}{admin && <> · <a href="#/settings/ai">Settings</a></>}</span></p>
+  return <p className="status-line"><Led tone="bad" /> <span>{ai.error}{admin && <> · <a href="#/settings/ai">Settings</a></>}</span></p>
 }
 
 function Entry({ e, readOnly, next, act }: { e: ChatEntry; readOnly: boolean; next?: string; act: Parameters<typeof ChatCard>[0]['act'] }) {

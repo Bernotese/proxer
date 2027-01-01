@@ -1,6 +1,6 @@
-"""The switch of the AI mode: on makes a container (or starts the one that is there), puts the model on it and waits
-until it answers; off ends the chat and stops the container. The container is a machine like any other: it is in the
-workspace, on the page Machines, in the backups, and it is deleted there."""
+"""The switch of the AI mode: on has the model loaded and started in Proxer's own container (here.py); off ends the chat
+and deletes the model. Proxer 0.33 made a container for it, a machine like any other: where the AI mode was on then, it
+stays there until it is switched on anew. That container is then stopped, and deleted only by a person."""
 from __future__ import annotations
 
 import asyncio
@@ -11,7 +11,8 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from ..models import DEFAULT_CONTAINER_TEMPLATE, AiMode
+from ..models import AiMode
+from .here import Here
 from .model import Model, ModelError
 from .view import Api
 
@@ -21,14 +22,16 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 FILE = "ai.json"
-NAME = "proxer-ai"
-CORES, MEMORY_MB, DISK_GB = 4, 3072, 10  # the model takes 2.5 GB of memory while it is loaded, and 1.3 GB of the disk
 CHECKED_FOR = 15.0  # seconds an answer of the model about itself counts
 
 
+class CannotRun(Exception):
+    """The text is for the person who switched it on."""
+
+
 class Switch:
-    def __init__(self, store: Store, runner: JobRunner, model: Model, commit: Callable[..., Any]):
-        self.store, self.runner, self.model, self.commit = store, runner, model, commit
+    def __init__(self, store: Store, runner: JobRunner, model: Model, commit: Callable[..., Any], here: Here):
+        self.store, self.runner, self.model, self.commit, self.here = store, runner, model, commit, here
         self._seen: tuple[float, str] | None = None  # when it was asked last, and what was wrong
         self._lock = threading.Lock()
 
@@ -39,63 +42,49 @@ class Switch:
             self.store.save_settings(s, commit=False)
         self._seen = None
 
-    async def on(self, request: Any, api: Api, place: dict[str, Any]) -> None:
-        """``place``: node, storage, subnet and name of a new container; not used when there is one."""
+    async def on(self, request: Any, api: Api) -> None:
+        """Puts the model into Proxer's own container, or tries again. The container 0.33 made for it is stopped."""
         ai = self.store.load_settings().ai
-        name = ai.machine if ai.machine and self.store.try_vm(ai.machine) else None
-        if name:
-            vm = (await api.get(f"/api/vms/{quote(name)}"))["vm"]
-            if not vm["started"]:
-                await api.send("PUT", f"/api/vms/{quote(name)}", {**vm, "started": True})
-        else:
-            name = place.get("name") or self._free()
-            cores = [int(n.get("maxcpu") or CORES) for n in (await api.maybe("/api/nodes")).get("nodes") or []
-                     if not place.get("node") or n.get("node") == place["node"]]
-            await api.send(
-                "POST",
-                "/api/vms",
-                {
-                    "name": name,
-                    "type": "container",
-                    "image": DEFAULT_CONTAINER_TEMPLATE,
-                    "description": "The language model of Proxer's AI mode",
-                    "cores": min([CORES, *cores]),
-                    "memory_mb": MEMORY_MB,
-                    "disk": {"size_gb": DISK_GB, "storage": place.get("storage") or None},
-                    "node": place.get("node") or None,
-                    "networks": [
-                        {"mode": "static", "subnet": place["subnet"]} if place.get("subnet") else {"mode": "dhcp"}
-                    ],
-                },
-            )
-        await asyncio.to_thread(self._save, request, AiMode(enabled=True, machine=name))
-        await self._start(api, "deploy", name)
+        if why := await asyncio.to_thread(self.here.blocked):
+            raise CannotRun(" ".join(t for t in (why["text"], why["command"]) if t))
+        old = next((n for n in (ai.machine, ai.old_machine) if n and self.store.try_vm(n)), None)
+        stop = old is not None and await self._stopped(api, old)
+        try:
+            await asyncio.to_thread(self.here.on)
+        except OSError as e:
+            raise CannotRun(f"The model could not be started ({type(e).__name__}).") from e
+        await asyncio.to_thread(self._save, request, AiMode(enabled=True, old_machine=old))
+        if stop:
+            await self._roll_out(api, old)
 
     async def off(self, request: Any, api: Api) -> None:
-        name = self.store.load_settings().ai.machine
-        await asyncio.to_thread(self._save, request, AiMode(enabled=False, machine=name))
-        if name and self.store.try_vm(name):
-            vm = (await api.get(f"/api/vms/{quote(name)}"))["vm"]
-            if vm["started"]:
-                await api.send("PUT", f"/api/vms/{quote(name)}", {**vm, "started": False})
-            await self._start(api, "apply", name)
+        ai = self.store.load_settings().ai
+        await asyncio.to_thread(self._save, request, ai.model_copy(update={"enabled": False}))
+        await asyncio.to_thread(self.here.off)
+        if ai.machine and self.store.try_vm(ai.machine) and await self._stopped(api, ai.machine):
+            await self._roll_out(api, ai.machine)
 
-    async def _start(self, api: Api, action: str, name: str) -> None:
-        job = await api.send("POST", "/api/jobs", {"action": action, "target": name, "queue": True})
+    async def _stopped(self, api: Api, name: str) -> bool:
+        """Saves that the machine is off. False when it was already."""
+        vm = (await api.get(f"/api/vms/{quote(name)}"))["vm"]
+        if not vm["started"]:
+            return False
+        await api.send("PUT", f"/api/vms/{quote(name)}", {**vm, "started": False})
+        return True
+
+    async def _roll_out(self, api: Api, name: str | None) -> None:
+        job = await api.send("POST", "/api/jobs", {"action": "apply", "target": name, "queue": True})
         self.store._save_json(FILE, {"run": job["id"]})
-
-    def _free(self) -> str:
-        name, i = NAME, 2
-        while self.store.name_taken(name):
-            name, i = f"{NAME}-{i}", i + 1
-        return name
 
     def forget(self, name: str) -> bool:
         """The machine is deleted: nothing is left to ask. True when the settings were changed (not committed)."""
         s = self.store.load_settings()
-        if s.ai.machine != name:
+        if s.ai.machine == name:
+            s.ai = AiMode()
+        elif s.ai.old_machine == name:
+            s.ai.old_machine = None
+        else:
             return False
-        s.ai = AiMode()
         self.store.save_settings(s, commit=False)
         return True
 
@@ -110,24 +99,25 @@ class Switch:
                     self._seen = (time.monotonic(), str(e))
             return self._seen[1]
 
-    def status(self) -> dict[str, Any]:
-        """``state``: off, stopping, starting, ready or failed, with ``error``; ``run``: the run that does it."""
+    def status(self, check: bool = True) -> dict[str, Any]:
+        """``state``: off, stopping, starting, ready or failed, with ``error`` and, while it starts, ``step``."""
         ai = self.store.load_settings().ai
+        out = {"enabled": ai.enabled, "machine": ai.machine, "old_machine": ai.old_machine, "error": "", "step": "",
+               "state": "on" if ai.enabled else "off", "run": None, "blocked": None}
+        if not check:
+            return out
         job = self.runner.jobs.get(str(self.store._json(FILE, {}).get("run") or ""))  # type: ignore[union-attr]
-        going = job is not None and job.status in ("queued", "running")
-        out = {
-            "enabled": ai.enabled,
-            "machine": ai.machine,
-            "state": "off",
-            "error": "",
-            "run": job.id if job else None,
-        }
+        if job is not None and job.status in ("queued", "running"):
+            out["run"] = job.id
         if not ai.enabled:
-            return {**out, "state": "stopping" if going and ai.machine else "off"}
-        if going:
-            return {**out, "state": "starting"}
-        if not (wrong := self._wrong()):
-            return {**out, "state": "ready"}
-        if job is not None and job.status != "succeeded":
-            wrong = "Setting up the model did not work. The run says why."
-        return {**out, "state": "failed", "error": wrong}
+            going = bool(out["run"] and ai.machine)
+            return {**out, "state": "stopping" if going else "off", "blocked": None if going else self.here.blocked()}
+        if not ai.machine:
+            state, text = self.here.status()
+            if state == "starting":
+                return {**out, "state": state, "step": text}
+            if state == "failed":
+                return {**out, "state": state, "error": text, "blocked": self.here.blocked()}
+        if wrong := self._wrong():
+            return {**out, "state": "failed", "error": wrong}
+        return {**out, "state": "ready"}

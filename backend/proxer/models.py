@@ -2686,13 +2686,15 @@ class NotesFolder(BaseModel):
 
 
 class AiMode(BaseModel):
-    """The AI mode (proxer/ai/): a small language model on a container of its own, and the chat that asks it."""
+    """The AI mode (proxer/ai/): a small language model in Proxer's own container, and the chat that asks it."""
     model_config = ConfigDict(extra="forbid")
     enabled: bool = False
-    # The container with the model. It stays when the AI mode is switched off, stopped.
+    # The model is still on this machine, which Proxer 0.33 made for it. None: in Proxer's own container.
     machine: str | None = None
+    # That machine, once the model is not there any more: until somebody deletes it.
+    old_machine: str | None = None
 
-    @field_validator("machine")
+    @field_validator("machine", "old_machine")
     @classmethod
     def _machine(cls, v: str | None) -> str | None:
         return _match(NAME_RE, "machine name", v) if v else None

@@ -154,6 +154,9 @@ the key is changed, and what happens when it leaks, is in [CI/CD](ci.md#signing-
 | `/opt/proxer/rollback-points` | names, versions, dates and sizes of the rollback points, written by the installer for the page *Proxer update* (the points are in `/var/lib/proxer-rollback`, root only) |
 | `/run/proxer` | where the service puts its request for an update (`update-request`, a version and nothing else); gone with every restart |
 | `/usr/local/lib/proxer-self-update.py` | root's program that checks this request and runs `proxer-update`, started by `proxer-self-update.path` |
+| `/run/proxer-ai/on` | says that the model of the AI mode is wanted; written by the service, seen by `proxer-ai.path` |
+| `/usr/local/lib/proxer-ai.py` | loads and runs the model as the user `proxer-ai` (`proxer-ai.service`) |
+| `/var/lib/proxer-ai` | the model and its program, 1.3 GB, while the AI mode is on, and `status.json` |
 | `/var/lib/proxer-update` | how the last update from the web UI went: `status.json` and `update.log`, written by root, readable for the service |
 | `/etc/proxer/` | `proxer.env`, `secrets.env` (Proxmox token), `ssh/`, `admin.hash`, `users.json`, `machine-groups.json` (who is limited to which machines), `oidc.json` (login provider with its client secret), `api-tokens.json`, `cli.token` (the CLI's own token), `session.key`, `sessions-revoked.json`, `tls/` (the web UI's certificate and key), `pve-ca.pem`, `vault.key` (key of the secret store), `backup.pass` (backup passphrase), `git-sync/` (key pair and known hosts of the workspace's git remote), `documentation-git/` (the same for the git repository of the documentation) |
 | `/var/lib/proxer/workspace` | the git repo: `vms/`, `hosts/`, `images/`, `modules/`, `jobs/`, `integrations/`, `certificates/`, `subnets/`, `apps/`, `sets/`, `baseline.yaml`, `dashboard.yaml`, `energy.yaml`, `proxer.yaml`, `hub.lock.yaml`; runtime data in `.proxer/` (not in git) |

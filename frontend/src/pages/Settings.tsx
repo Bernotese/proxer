@@ -125,7 +125,7 @@ export default function SettingsPage({ section }: { section?: string }) {
             )}
           </div></FormArea>
         </Card>
-        <AiCard admin={admin} nodes={nodeNames(pve) ?? []} storages={otherNode ? [] : diskStorages(pve) ?? []} defaults={s} />
+        <AiCard admin={admin} />
         <Card id="s-runs" title="Runs">
           <FormArea readOnly={!admin}><div className="form">
             <div className="row gap">
