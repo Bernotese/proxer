@@ -66,7 +66,7 @@ AGENTS.md             guide for people and AIs; rewritten on every start
                       attempt, result, error, expiry, pending deploy job), subnet-scans.json
                       (addresses that answered the last scan), hub/ (cached indexes), restore-tests/ (reports),
                       apps.json (published addresses), apps-running.json, survey.json, analysis.json, git-sync.json, notify.json,
-                      summary.json (when the daily summary was sent),
+                      summary.json (when the daily summary was sent), onepassword.json (the last look at 1Password),
                       documentation.json (hashes of the pages in the vault, and what waits there),
                       own-backup.json (how the last copy on the NAS went), deletions.json (deletions that wait
                       for a person, and the last 100 decided ones; the stored request is encrypted),
@@ -175,6 +175,24 @@ A run only gets the stored inputs of modules that run on the VM, each from its o
 (`Store.run_secrets`: baseline modules from `_baseline`, the VM's own modules from the VM). During a run the Jinja global `secret(name, generate=False, length=32, kind='password',
 field=None)` and `vault:<name>` input references read the vault; generated entries record
 `job:<id>`, and every value read is added to the run's masker.
+
+### 1Password as the store (`backend/proxer/onepassword.py`)
+
+Optional. The entries live in one or two vaults of a 1Password account, reached with the official SDK and the token of a
+service account. `vault.enc` stays as the working copy, so nothing that reads a secret waits for the network: runs, the CLI and a start
+without internet work as before. The connection (token, vaults) and the sharing rules are in the encrypted
+state; `.proxer/onepassword.json` has only times, versions and errors.
+
+- **Each entry knows its item** (`op`: vault, item, time there, a digest of what was last the same on both sides). Digest differs from
+  the entry = not written yet. This is the whole queue: a crash between two steps loses nothing.
+- **A pass** (`Sync.sync`): one request lists the vaults with their content versions; only a vault with another version, or once an hour
+  every one, is listed. Changed items are fetched in groups of 50, then open entries are written and deleted items
+  removed. It runs two seconds after a change here and every 10 minutes; after a failure it waits 5, 15, then 60 minutes.
+- **Who wins:** an entry with an unwritten change, otherwise the item. An item that is gone only marks the entry (`missing`).
+- **Agents.** With two vaults `vault.is_shared` decides the vault of an entry: its own `agents`, else the rule of its owner (`web01`,
+  `_app.<id>`, `_job.<id>`, `_baseline`), else that of its environment, else no. `Levels` in `main.py` turns it into the level
+  of a token: `write` on shared entries, `put` (names, create, new value) on the others. 1Password cannot enforce this, since there writing
+  includes reading.
 
 ### Approvals (`backend/proxer/grants.py`)
 
@@ -912,6 +930,12 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/secret-approvals/approve`, `/revoke` `{place, module, secret, version}` | Decide about one use (read access to the secret; `*` needs an admin; not with a token of scope `read`). Approve answers 409 when the module is another version than the one given |
 | GET, POST | `/api/secret-envs` | Environments you may list (with your level); create one (admin) |
 | PUT, DELETE | `/api/secret-envs/{id}` | Change name, colour, `jobs`, `access` grants; remove an empty one (admin) |
+| GET | `/api/onepassword` | 1Password as the secret store: `on`, `mode` (`one`, `two`), the vaults, `pending`, `missing`, `failed`, `ignored`, last look and error, `sharing` (admin) |
+| POST | `/api/onepassword/check` `{token}` | The vaults a service account reaches; saves nothing (admin, not with a token) |
+| PUT, DELETE | `/api/onepassword` `{token, vault, shared}` | Switch it on or change it (`token: null` keeps the stored one, `shared` = the second vault); switch it off (admin, not with a token) |
+| POST | `/api/onepassword/sync` | Fetch and write now; 502 with the reason when it fails (admin) |
+| POST | `/api/onepassword/resolve` `{name, action}` | A secret whose item is gone there: `restore` or `delete` (admin, not with a token) |
+| PUT | `/api/onepassword/sharing` `{kind, key, shared}` | Whether agents may read a secret, those of an owner (`web01`, `_app.<id>`) or of an environment; `null` = no choice of its own (admin, not with a token) |
 | GET | `/api/secret-envs/subjects` | Users, roles and tokens an environment can grant access to |
 | GET | `/api/secret-envs/{id}/uses` | What still names the environment as the place to generate a secret in (`${secret:...\|generate,env=<id>}`, `secret(..., env='<id>')`): machines, baseline, apps, jobs, modules. Asked before it is removed (admin) |
 | GET, POST | `/api/users` | Logins and roles (admin) |

@@ -9,6 +9,7 @@ import { AppIcon, AppNow, AppTable, Chain } from '../components/AppParts'
 import { Icon } from '../components/icons'
 import { useLiveStatus } from '../components/LiveStatus'
 import { LastRuns, useRuns, WhatHappens } from '../components/MachineOverview'
+import { AgentSecrets } from '../components/OnePassword'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import ServiceChecks from '../components/ServiceChecks'
 import { Badge, Card, Empty, ErrorBox, ErrorText, Led, Modal } from '../components/ui'
@@ -182,6 +183,7 @@ export function AppPage({ id }: { id: string }) {
               <dt>Backup</dt><dd>{backup.text ? <a className={backup.tone ? `${backup.tone}-text` : undefined} href="#/backups">{backup.text}</a> : <span className="muted">not known</span>}</dd>
               {!hosts.includes(spec.machine) && <><dt>Restore test</dt><dd><LastTest test={tests.find((t) => t.machine === spec.machine)} /></dd></>}
             </dl>
+            <AgentSecrets owner={`_app.${id}`} what="the secrets of this app" />
           </Card>
           <LastRuns name={spec.machine} title="Last runs on this app and its machine" also={(j) => j.action.startsWith('app-') && j.target === id} />
           </div>

@@ -25,7 +25,7 @@ tools at `POST /api/mcp` (with an API token): the tool `guide` explains the work
 | `subnets/<id>.yaml` | Networks and the address ranges Proxer assigns from, see below; `/api/schema/subnet` | yes (or `PUT /api/subnets/<id>`) |
 | `apps/<id>.yaml` | Apps: finished applications on a machine (`set`, `version`, `machine`, `values`), see below; `/api/schema/app` | yes (or `POST/PUT /api/apps`) |
 | `sets/<id>/<version>/` | App sets: `set.yaml` and its files; `/api/schema/app-set`. From the hub: `POST /api/hub/app-sets/<id>/install` | yes (or `PUT /api/app-sets/<id>`; give a changed set a higher version) |
-| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), pages in the vault (`documentation.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), deletions that wait for approval (`deletions.json`), SSH known hosts | **no** |
+| `.proxer/` | Runtime (git-ignored): `integrations.json` (DNS records, proxy hosts and NAS items Proxer owns per connection, uploaded certificates, last checks), `certificates.json` (last attempt and expiry per certificate), runs (`jobs/`), drift report, how the last copy of Proxer's own backup went (`own-backup.json`), pages in the vault (`documentation.json`), update status (`updates.json`), vulnerability scan (`vulns.json`), service checks and their results (`service-checks/`), addresses, the encrypted secret store (`vault.enc`) and its audit log, the general audit log (`audit.jsonl`), deletions that wait for approval (`deletions.json`), the last look at 1Password (`onepassword.json`), SSH known hosts | **no** |
 
 ## Notification channels (`proxer.yaml`, `notifications`)
 
@@ -37,7 +37,7 @@ notifications:              # empty = nothing is sent; only admins can change th
     topic: proxer           # or topic_secret: <vault entry that holds the topic>, never both
     secret: ntfy/token      # vault entry with an access token; optional
     events: [run_failed, image_failed, certificate_failed, backup_failed, restore_failed, schedule_missed, git_failed,
-             documentation_failed, login_locked, service, connection, drift, vulns, deletion_waiting, space_low, proxer_release]
+             onepassword_failed, documentation_failed, login_locked, service, connection, drift, vulns, deletion_waiting, space_low, proxer_release]
                                            # = the default; also: updates, machine_changed,
                                            #   certificate_issued, run_succeeded, summary, message; [] = only jobs that name it
   - type: smtp
@@ -574,6 +574,9 @@ module `ssl` with the inputs `certificate: ${secret:certs/web}`,
   Create entries with `env` in the body; jobs can only use environments with `jobs: true`. A token
   with scope `secrets` reaches only the secret store. If you get 403/404 on a secret, ask a human
   admin for a grant; do not try another token.
+- **Secrets kept in 1Password.** With two vaults there, `GET /api/secrets` says per entry whether it is `shared` with agents. The others
+  (`access: put`) you can create and give a new value, never read: a person decides that, so do not look for a way around it.
+  Send `shared: true` when you create one that you need to read again.
 - **Machine groups.** An account or token can be limited to some machines (`machines` in
   `GET /api/auth/me`; null = every machine) with the rights `read`, `run` and `delete`. Other machines do not
   appear in any list, and calls about them answer 403. Name, VM ID, network, login and tags of a machine,
@@ -693,6 +696,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET/POST /api/secrets`, `GET/PUT/DELETE /api/secrets/{name}`, `POST /api/secrets/{name}/reveal`, `POST /api/secrets/generate`, `GET /api/secrets/audit`, `GET /api/secrets/usage` | secret store: metadata, create/change/delete, value (needs read access to the entry's environment), random value, audit trail, where entries are used |
 | `GET /api/secret-approvals`, `POST /api/secret-approvals/{approve,revoke}` | which module may use which secret where: state of every use; decide about one (`{place, module, secret, version}`) |
 | `GET/POST /api/secret-envs`, `PUT/DELETE /api/secret-envs/{id}` | secret environments (writing: admin) |
+| `GET/PUT/DELETE /api/onepassword`, `POST /api/onepassword/{check,sync,resolve}`, `PUT /api/onepassword/sharing` | 1Password as the secret store (admin; a token may only look and sync) |
 | `GET/POST /api/users`, `PUT/DELETE /api/users/{name}` | logins and roles (admin) |
 | `GET /api/auth/me` | who this token is, its scope, and whether its deletions need approval |
 | `GET /api/deletions`, `GET /api/deletions/{id}` | what this token asked to delete and what a person decided |

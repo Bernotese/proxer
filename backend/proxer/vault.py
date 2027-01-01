@@ -22,6 +22,10 @@ whether jobs (pipelines, modules) may use its secrets and which users, roles and
 read or write them; admins (role admin, admin-scoped tokens) may do everything everywhere. Two exist
 from the start: ``default`` (General) and ``modules`` (secret module inputs, managed by Proxer).
 
+With 1Password as the secret store (onepassword.py) the entries live in a vault there and this file is the encrypted
+copy Proxer works with: runs, restarts and an outage of 1Password need it. ``op`` of an entry says which item it is
+there. With two vaults there an entry is either *shared* with agents or not: ``is_shared`` and ``entry_level``.
+
 Metadata (``list``, ``meta``) never carries values. Values never go into logs, exceptions or the
 audit log (``.proxer/vault-audit.jsonl``), which records who did what to which entry, and when.
 """
@@ -113,6 +117,13 @@ class Principal:
         return set()
 
 
+# Scopes of the API tokens that may write to the store when two vaults are in use (see entry_level).
+AGENT_SCOPES = ("write", "secrets", "admin")
+# What a state of the store has besides "entries" and "envs": the approvals, the connection to 1Password, and what is
+# shared with agents.
+EXTRAS = ("grants", "onepassword", "sharing")
+
+
 def access_level(env: dict | None, who: Principal) -> str:
     """What ``who`` may do in ``env``: none, list, read or write."""
     if env is None:
@@ -132,7 +143,43 @@ def access_level(env: dict | None, who: Principal) -> str:
 
 
 def allows(level: str, needed: str) -> bool:
+    """Besides LEVELS there is ``put``: sees names, creates and replaces values, and reads none of them."""
+    if needed == "put":
+        return level in ("put", "write")
+    if level == "put":
+        return needed in ("none", "list")
     return LEVELS.index(level) >= LEVELS.index(needed)
+
+
+def entry_level(env: dict | None, who: Principal, shared: bool, automatic: bool = True) -> str:
+    """What ``who`` may do with an entry while two vaults are in use. For people and jobs the environment decides, as
+    always. For an API token the vault does: a shared entry it reads and writes, any other it can only create and
+    replace, whatever its scope is. ``automatic`` False: only as far as the environment lets it in at all."""
+    level = access_level(env, who)
+    if who.kind != "token" or env is None:
+        return level
+    writes = who.role in AGENT_SCOPES and (automatic or allows(level, "write"))
+    if shared:
+        return "write" if writes else level
+    return "put" if writes else "list" if allows(level, "list") else "none"
+
+
+def owner_of(name: str) -> str | None:
+    """Whose stored input this is: a machine, ``_baseline``, ``_job.<id>`` or ``_app.<id>``."""
+    return name[len(INPUTS_PREFIX):].split("/")[0] if name.startswith(INPUTS_PREFIX) else None
+
+
+def is_shared(name: str, env: str, sharing: dict | None, own: bool | None = None) -> bool:
+    """Whether agents may read an entry: its own choice, else that of the deployment it belongs to, else that of its
+    environment, else no."""
+    if own is not None:
+        return own
+    sharing = sharing or {}
+    owners = sharing.get("owners") or {}
+    owner = owner_of(name)
+    if owner in owners:
+        return bool(owners[owner])
+    return bool((sharing.get("envs") or {}).get(env))
 
 
 class VaultError(Exception):
@@ -264,8 +311,7 @@ class Vault:
         for n, e in entries.items():
             if e.get("env") not in envs:
                 e["env"] = env_for_name(n) if e.get("env") is None else DEFAULT_ENV
-        grants = state.get("grants")
-        return {"entries": entries, "envs": envs, **({"grants": grants} if isinstance(grants, dict) else {})}
+        return {"entries": entries, "envs": envs, **{k: state[k] for k in EXTRAS if isinstance(state.get(k), dict)}}
 
     def _read_state(self) -> dict:
         if not self.path.exists():
@@ -288,7 +334,7 @@ class Vault:
         key = self._key(create=True)
         nonce = os.urandom(12)
         # "grants" is missing until the first list of approvals is made (grants.py)
-        plain = json.dumps({k: state[k] for k in ("entries", "envs", "grants") if k in state},
+        plain = json.dumps({k: state[k] for k in ("entries", "envs", *EXTRAS) if k in state},
                            separators=(",", ":")).encode()
         data = AESGCM(key).encrypt(nonce, plain, _AAD)
         _write_private(self.path, json.dumps({
@@ -301,12 +347,78 @@ class Vault:
             yield state["entries"]
 
     @contextlib.contextmanager
-    def _edit_state(self) -> Iterator[dict[str, dict]]:
+    def _edit_state(self, quiet: bool = False) -> Iterator[dict[str, dict]]:
+        """``quiet``: a note of onepassword.py about an entry, no change of one: nobody has to hear of it."""
         with self._lock, self._file_lock():
             state = self._load_state()
+            items = {n: (e["op"], e.get("created")) for n, e in state["entries"].items() if e.get("op")} \
+                if state.get("onepassword") else {}
             yield state
+            if state.get("onepassword"):
+                self._keep_items(state, items)
             self._save(state)
-        self.on_change()
+        if not quiet:
+            self.on_change()
+
+    @staticmethod
+    def _keep_items(state: dict[str, dict], before: dict[str, tuple[dict, Any]]) -> None:
+        """After a change: an entry that was written anew keeps its item in 1Password, and the item of an entry that is
+        gone goes to the trash of onepassword.py, which deletes it there."""
+        for name, e in state["entries"].items():
+            if not e.get("op") and name in before and before[name][1] == e.get("created") \
+                    and not e.pop("op_drop", None):
+                e["op"] = before[name][0]
+            e.pop("op_drop", None)
+        used = {e["op"]["item"] for e in state["entries"].values() if e.get("op")}
+        trash = {t["item"]: t for t in state["onepassword"].get("trash") or []}
+        for op, _ in before.values():
+            trash.setdefault(op["item"], {"vault": op["vault"], "item": op["item"]})
+        state["onepassword"]["trash"] = [t for i, t in trash.items() if i not in used]
+
+    # --- 1Password (onepassword.py owns what is in it) and what agents may read ------------------------
+    def onepassword(self) -> dict[str, Any] | None:
+        """The connection to 1Password with its token, or None. Not for the API."""
+        with self._lock:
+            return self._load_state().get("onepassword")
+
+    @property
+    def split(self) -> bool:
+        """Two vaults are in use: API tokens read only what is shared with them."""
+        return bool((self.onepassword() or {}).get("shared"))
+
+    def state(self) -> dict[str, Any]:
+        """Everything with its values, read in one go (onepassword.py; not for the API)."""
+        with self._lock:
+            return self._load_state()
+
+    def edit_state(self, quiet: bool = False) -> contextlib.AbstractContextManager[dict[str, Any]]:
+        return self._edit_state(quiet)
+
+    def sharing(self) -> dict[str, dict[str, bool]]:
+        with self._lock:
+            found = self._load_state().get("sharing") or {}
+        return {"owners": dict(found.get("owners") or {}), "envs": dict(found.get("envs") or {})}
+
+    def share(self, kind: str, key: str, on: bool | None, source: str = "user") -> None:
+        """``kind``: secret | owner (a deployment) | env. ``on`` None: no choice of its own any more. What belongs to
+        a deployment or an environment follows that choice, also where an entry had one of its own."""
+        with self._edit_state() as state:
+            entries = state["entries"]
+            if kind == "secret":
+                if key not in entries:
+                    raise KeyError(key)
+                entries[key]["agents"] = on
+            else:
+                if kind == "env" and key not in state["envs"]:
+                    raise KeyError(key)
+                rules = state.setdefault("sharing", {}).setdefault("owners" if kind == "owner" else "envs", {})
+                rules.pop(key, None)
+                if on is not None:
+                    rules[key] = on
+                for n, e in entries.items():
+                    if owner_of(n) == key if kind == "owner" else e["env"] == key:
+                        e.pop("agents", None)
+        self.audit("share" if on else "unshare", key if kind == "secret" else f"{kind}:{key}", source)
 
     # --- something of Proxer's own that may hold a secret and is kept outside the store -----------------
     def seal(self, data: bytes) -> str:
@@ -380,14 +492,19 @@ class Vault:
 
     # --- reading --------------------------------------------------------------------------------------
     @staticmethod
-    def _meta(e: dict) -> dict:
-        return {k: v for k, v in e.items() if k not in ("value", "fields")} | {"fields": sorted(e.get("fields") or {})}
+    def _meta(e: dict, state: dict | None = None) -> dict:
+        """``state`` of a store with two vaults: then it says whether agents may read the entry (``shared``)."""
+        out = {k: v for k, v in e.items() if k not in ("value", "fields", "op", "agents")} \
+            | {"fields": sorted(e.get("fields") or {})}
+        if state and (state.get("onepassword") or {}).get("shared"):
+            out["shared"] = is_shared(e["name"], e["env"], state.get("sharing"), e.get("agents"))
+        return out
 
     def list(self, prefix: str = "", env: str | None = None) -> list[dict]:
         """Metadata of every entry (sorted by name), never values."""
         with self._lock:
-            entries = self._load()
-        return [self._meta(e) for n, e in sorted(entries.items())
+            state = self._load_state()
+        return [self._meta(e, state) for n, e in sorted(state["entries"].items())
                 if n.startswith(prefix) and (env is None or e.get("env") == env)]
 
     def env_of(self, name: str) -> str | None:
@@ -458,6 +575,7 @@ class Vault:
             if used:
                 raise ValueError(f"'{env_id}' still holds {len(used)} secret(s); move or delete them first")
             del state["envs"][env_id]
+            ((state.get("sharing") or {}).get("envs") or {}).pop(env_id, None)
         self.audit("env-delete", f"env:{env_id}", source)
 
     def move(self, name: str, env_id: str, source: str = "user") -> bool:
@@ -474,8 +592,9 @@ class Vault:
 
     def meta(self, name: str) -> dict | None:
         with self._lock:
-            e = self._load().get(name)
-        return self._meta(e) if e else None
+            state = self._load_state()
+        e = state["entries"].get(name)
+        return self._meta(e, state) if e else None
 
     def exists(self, name: str) -> bool:
         with self._lock:
@@ -520,9 +639,10 @@ class Vault:
                 raise ValueError(f"field '{k}' must be text of at most {MAX_VALUE // 1024} KiB")
 
     def put(self, name: str, value: str, kind: str = "text", description: str = "", source: str = "user", *,
-            fields: dict[str, str] | None = None, tags: list[str] | None = None, env: str | None = None) -> None:
+            fields: dict[str, str] | None = None, tags: list[str] | None = None, env: str | None = None,
+            agents: bool | None = None) -> None:
         """Create or replace an entry. ``fields``/``tags``/``env`` None keep the stored ones (a new entry
-        without ``env`` goes to modules for inputs/..., else to default)."""
+        without ``env`` goes to modules for inputs/..., else to default). ``agents``: whether a new entry is shared."""
         self._validate(name, value, kind, fields)
         if kind in ("password", "token") and len(value) < MIN_PASSWORD:
             # Shorter values cannot be masked in job logs without masking ordinary words too.
@@ -544,7 +664,10 @@ class Vault:
                 "created_by": old["created_by"] if old else source, "updated_by": source,
                 "version": (old.get("version", 1) + (1 if changed else 0)) if old else 1,
                 "info": _derive_info(kind, value, new_fields),
+                "value_by": source if changed or not old else old.get("value_by", ""),
             }
+            if (own := old.get("agents") if old else agents) is not None:
+                entries[name]["agents"] = own
         self.audit("update" if old else "create", name, source, kind=kind, env=target,
                    **({} if changed else {"value": "same"}))
 
@@ -594,7 +717,7 @@ class Vault:
                 entries[name] = {"name": name, "kind": kind, "value": value, "fields": fields, "env": target,
                                  "description": description or "generated", "tags": [], "created": now,
                                  "updated": now, "created_by": source, "updated_by": source, "version": 1,
-                                 "info": _derive_info(kind, value, fields)}
+                                 "info": _derive_info(kind, value, fields), "value_by": source}
                 created = True
         if created:
             self.audit("generate", name, source, kind=kind, env=target)
@@ -635,15 +758,21 @@ class Vault:
                 moved.append((name, target))
             if isinstance(state.get("grants"), dict):
                 grants(state["grants"])
+            owners = (state.get("sharing") or {}).get("owners") or {}
+            if owner_of(old) in owners and owner_of(new):
+                owners[owner_of(new)] = owners.pop(owner_of(old))
         for name, target in moved:
             self.audit("rename", target, source, old=name)
         return len(moved)
 
     def delete_prefix(self, prefix: str, source: str = "user") -> int:
-        with self._edit() as entries:
+        with self._edit_state() as state:
+            entries = state["entries"]
             gone = [n for n in entries if n.startswith(prefix)]
             for n in gone:
                 del entries[n]
+            if prefix.endswith("/") and prefix.count("/") == 2:  # a new one of that name starts without the choice
+                ((state.get("sharing") or {}).get("owners") or {}).pop(owner_of(prefix), None)
         for n in gone:
             self.audit("delete", n, source)
         return len(gone)
@@ -692,6 +821,7 @@ class Vault:
                               "description": (old or {}).get("description") or description,
                               "tags": (old or {}).get("tags", []), "created": old["created"] if old else now,
                               "updated": now, "created_by": old["created_by"] if old else source,
-                              "updated_by": source, "version": old.get("version", 1) + 1 if old else 1, "info": {}}
+                              "updated_by": source, "version": old.get("version", 1) + 1 if old else 1, "info": {},
+                              "value_by": source, **({"agents": old["agents"]} if old and "agents" in old else {})}
         for n in changed:
             self.audit("import", n, source)

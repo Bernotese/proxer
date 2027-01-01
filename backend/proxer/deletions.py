@@ -99,13 +99,15 @@ ACCOUNTS = {
     "PUT /api/tokens/{name}", "DELETE /api/tokens/{name}", "PUT /api/machine-groups/{group_id}",
     "DELETE /api/machine-groups/{group_id}", "POST /api/machine-groups/limit", "PUT /api/oidc", "DELETE /api/oidc",
     "POST /api/dashboard/link", "DELETE /api/dashboard/link",
+    "PUT /api/onepassword", "DELETE /api/onepassword", "POST /api/onepassword/resolve",
+    "PUT /api/onepassword/sharing",
     "POST /api/auth/password", "POST /api/deletions/{deletion_id}/approve", "POST /api/deletions/{deletion_id}/reject",
 }
 # They create, change, start or stop something. What they overwrite is in the git history.
 KEEPS = {
     "POST /api/auth/login", "POST /api/auth/logout", "PUT /api/settings", "PUT /api/baseline",
     "PUT /api/dashboard", "PUT /api/energy/config", "POST /api/summary/send", "POST /api/messages",
-    "POST /api/git-remote/sync", "POST /api/git-remote/key",
+    "POST /api/git-remote/sync", "POST /api/git-remote/key", "POST /api/onepassword/sync",
     # what is replaced or gone on the machine is moved to an archive folder there
     "PUT /api/documentation/folder", "POST /api/documentation/folder/write", "POST /api/documentation/folder/choice",
     "POST /api/documentation/folder/key",

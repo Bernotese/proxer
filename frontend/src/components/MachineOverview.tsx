@@ -11,6 +11,7 @@ import type { BackupOverview, Baseline, Job, LoginUser, RunsJob, RunsMachine, Sc
 import DocsLink from './DocsLink'
 import { Icon } from './icons'
 import { IconTile, runLook, type Look } from './looks'
+import { AgentSecrets } from './OnePassword'
 import { Entries, Folder, RecordName } from './RunsParts'
 import ServiceChecks from './ServiceChecks'
 import { Card, Led } from './ui'
@@ -61,6 +62,7 @@ export default function MachineOverview({ name, kind, appliance, modules, users,
             <li><IconTile look={['key', 'gray']} size={12} /><span className="mo-main"><span className="mono">{user}</span><span className="sub-line">Proxer’s own login</span></span></li>
           </ul>
         </Card>}
+        <AgentSecrets owner={name} what="the secrets of this machine" card />
       </div>
     </div>
   )

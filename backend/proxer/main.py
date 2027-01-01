@@ -175,6 +175,8 @@ from .notify import (
 )
 from .oidc import Oidc
 from .oidc_api import register as register_oidc
+from .onepassword import Sync as OnePasswordSync
+from .onepassword_api import register as register_onepassword
 from .own_backup_api import register as register_own_backup
 from .ownconfig import FILE_NAME as OWN_CONFIG
 from .ownconfig import OwnConfig
@@ -220,8 +222,10 @@ from .vault import (
     VaultError,
     access_level,
     allows,
+    entry_level,
     generate_password,
     generate_ssh_key,
+    owner_of,
     valid_name,
 )
 from .webcert import WebCert
@@ -297,7 +301,17 @@ documentation_pages = Pages(store, engine.open, status.token)
 notes_folder = NotesFolderWriter(store, engine, documentation_pages.build, NotesRepo(NOTES_GIT_COPY, NOTES_GIT_DIR),
                                  busy=monitor.worked_on)
 notes_folder.on_failure = notifier.documentation_failed
-vault.on_change = notes_folder.notify  # a page may hold the value of a new entry
+onepassword = OnePasswordSync(vault, WORKSPACE / ".proxer" / "onepassword.json")
+onepassword.on_pulled = notes_folder.notify
+onepassword.on_failure = notifier.onepassword_failed
+
+
+def _on_secret() -> None:
+    notes_folder.notify()  # a page may hold the value of a new entry
+    onepassword.notify()
+
+
+vault.on_change = _on_secret
 connection_monitor = ConnectionMonitor(store, engine, runner)
 connection_monitor.on_changes = notifier.connections_changed
 scheduler.on_missed = notifier.schedule_missed
@@ -400,6 +414,7 @@ async def lifespan(_: FastAPI):
     connection_monitor.start()
     engine.restores.start()
     gitsync.start()
+    onepassword.start()
     notes_folder.start()
     logos.start()
     for job in runner.interrupted:  # failed while nobody was there to say so
@@ -416,6 +431,7 @@ async def lifespan(_: FastAPI):
     connection_monitor.stop()
     engine.restores.stop()
     gitsync.stop()
+    onepassword.stop()
     notes_folder.stop()
     logos.stop()
     notifier.flush(5)
@@ -455,7 +471,7 @@ def _admin_only(method: str, path: str) -> bool:
     # .../manage puts a VM that Proxer did not build under its control (the `proxer` tag): from then on
     # it can be changed, stopped and destroyed through Proxer.
     return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/audit", "/api/notifications",
-                            "/api/machine-groups", "/api/oidc", "/api/own-config", "/api/update/",
+                            "/api/machine-groups", "/api/oidc", "/api/onepassword", "/api/own-config", "/api/update/",
                             "/api/dashboard/link", "/api/ai/on", "/api/ai/off")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
@@ -464,6 +480,15 @@ def _admin_only(method: str, path: str) -> bool:
         (path == "/api/backups/proxmox-jobs" and method not in SAFE_METHODS) or \
         (path.startswith("/api/app-sets/") and path.endswith("/submit")) or \
         (path.startswith("/api/secret-envs") and (method not in SAFE_METHODS or path.endswith(("/subjects", "/uses"))))
+
+
+def _persons_only(method: str, path: str) -> bool:
+    """What no API token may do, whatever its scope. Who decides what agents may read is not an agent; and while two
+    vaults are in use, a token must not make itself a login that reads the other one."""
+    if method in SAFE_METHODS:
+        return False
+    return path.startswith("/api/onepassword") and path != "/api/onepassword/sync" or \
+        path.startswith(("/api/users", "/api/oidc")) and vault.split
 
 
 # The secret store decides itself, per environment, who may list, read or write (see vault.access_level). Only a
@@ -754,6 +779,9 @@ async def _guard(request: Request, call_next):
             if not _scope_allows(scope, request.method, path):
                 return JSONResponse({"detail": f"the token '{name}' has scope '{scope}', which does not allow "
                                                f"{request.method} {path}"}, status_code=403)
+            if _persons_only(request.method, path):
+                return JSONResponse({"detail": "only a person who is logged in may do this, no API token"},
+                                    status_code=403)
             request.state.scope = scope
             request.state.user, request.state.role, request.state.token = None, None, name
             # no cookie involved, so no CSRF check needed
@@ -1243,7 +1271,7 @@ def put_module(module_id: str, body: ModuleIn, request: Request, create: bool = 
     current = store.modules().get(module_id)
     before, was_dynamic = _module_secret_names(module_texts(current)) if current else ({}, False)
     was_dynamic = was_dynamic or (current is not None and _computes_secret_names(current, None))
-    if dynamic and not was_dynamic and not _principal(request).admin:
+    if dynamic and not was_dynamic and not Levels(request).admin:
         raise HTTPException(403, "secret(...) with a computed name can read any secret jobs may use: only an "
                                  "admin may save that; give the name as text, secret('name')")
     _check_secret_rights(request, now, before)
@@ -1355,6 +1383,9 @@ def put_settings(s: Settings, request: Request) -> Settings:
     cur = store.load_settings()
     if "hub" not in s.model_fields_set:  # a client from before the hub: its settings form does not know the key
         s.hub = cur.hub
+    if s.hub.sources != cur.hub.sources and _agent(request):  # modules from there keep their approvals
+        raise HTTPException(403, "while agents have a vault of their own, only a person who is logged in changes the "
+                                 "addresses of the hubs")
     if "own_backup" not in s.model_fields_set:
         s.own_backup = cur.own_backup
     if "documentation" not in s.model_fields_set:
@@ -1854,6 +1885,7 @@ register_access(app, access=access, actor=_actor, audit=lambda *a, **kw: vault.a
 register_certificates(app, store=store, vault=vault, commit=_commit, principal=_principal)
 register_ipam(app, store=store, ipam=ipam, commit=_commit)
 register_gitsync(app, sync=gitsync, actor=_actor)
+register_onepassword(app, sync=onepassword, vault=vault, actor=_actor)
 
 
 # --- updates (read-only; checking and applying are the jobs `updates` and `upgrade`) -----
@@ -2229,6 +2261,7 @@ class SecretIn(BaseModel):
     description: str | None = None
     tags: list[str] | None = None
     env: str | None = None  # POST: default "default"; PUT: a different one moves the entry
+    shared: bool | None = None  # with two vaults in 1Password: may agents read it (None: what its environment says)
     generate: bool = False  # no value: generate one (password, token, ssh-key)
     length: int = Field(32, ge=8, le=256)
     charset: str = "alnum"
@@ -2255,6 +2288,42 @@ def _env_levels(request: Request) -> dict[str, str]:
     return {e["id"]: access_level(e, who) for e in _vault_call(vault.envs)}
 
 
+class Levels:
+    """What a request may do with the entries of the store (vault.py: none, list, put, read, write)."""
+
+    def __init__(self, request: Request):
+        self.who = _principal(request)
+        self.envs = {e["id"]: e for e in _vault_call(vault.envs)}
+        self.split = self.who.kind == "token" and _vault_call(lambda: vault.split)
+        self.sharing = _vault_call(vault.sharing) if self.split else None
+        self.limited = _machines(request) is not None
+
+    def _level(self, env: str, shared: bool, own: bool = False) -> str:
+        if not self.split:
+            return access_level(self.envs.get(env), self.who)
+        # a token of a machine group gets the inputs of its machines; for anything else its environments let it in
+        return entry_level(self.envs.get(env), self.who, shared, automatic=own or not self.limited)
+
+    def of(self, meta: dict | None) -> str:
+        return "none" if meta is None else \
+            self._level(meta["env"], bool(meta.get("shared")), owner_of(meta["name"]) is not None)
+
+    def new(self, env: str) -> str:
+        """For an entry that is not there yet."""
+        return self._level(env, bool(self.sharing and self.sharing["envs"].get(env)))
+
+    def uses(self, meta: dict | None) -> bool:
+        """Whether a spec of theirs may refer to the entry: who may read it. A token also to one whose value it put
+        there itself."""
+        return allows(self.of(meta), "read") or bool(
+            self.split and meta and meta.get("value_by") == self.who.actor and allows(self.of(meta), "put"))
+
+    @property
+    def admin(self) -> bool:
+        """Reads every entry there is."""
+        return self.who.admin and not self.split
+
+
 def _sees_secret(request: Request) -> Callable[[str], bool]:
     """A stored module input belongs to its machine (or the baseline, a job): a limited account reaches only
     those of its machines, whatever its environments grant."""
@@ -2265,30 +2334,35 @@ def _sees_secret(request: Request) -> Callable[[str], bool]:
 
 def _lists_secret(request: Request) -> Callable[[str], bool]:
     """Whether this request may know that an entry exists."""
-    levels, sees = _env_levels(request), _sees_secret(request)
-    envs = {e["name"]: e["env"] for e in _vault_call(vault.list)}
-    return lambda name: sees(name) and allows(levels.get(envs.get(name, ""), "none"), "list")
+    levels, sees = Levels(request), _sees_secret(request)
+    metas = {e["name"]: e for e in _vault_call(vault.list)}
+    return lambda name: sees(name) and allows(levels.of(metas.get(name)), "list")
 
 
 def _need(request: Request, name: str, level: str) -> dict:
     """The entry's metadata if the request may ``level`` it; 404 when it may not even list it."""
     m = _vault_call(vault.meta, name) if _sees_secret(request)(name) else None
-    have = _env_levels(request).get(m["env"], "none") if m else "none"
+    have = Levels(request).of(m)
     if m is None or not allows(have, "list"):
         raise HTTPException(404, "secret not found")
     if not allows(have, level):
-        raise HTTPException(403, f"you may only {have} secrets in the environment '{m['env']}'")
-    if level == "write" and name.startswith(INPUTS_PREFIX):
+        raise HTTPException(403, NOT_SHARED.format(name) if have == "put" else
+                            f"you may only {have} secrets in the environment '{m['env']}'")
+    if level in ("put", "write") and name.startswith(INPUTS_PREFIX):
         need(_machines(request), [name[len(INPUTS_PREFIX):].split("/")[0]], "run")
     return m
 
 
-def _need_env(request: Request, env_id: str, level: str = "write") -> None:
-    have = _env_levels(request).get(env_id)
-    if have is None:
+NOT_SHARED = "'{}' is not shared with agents: an API token may give it a new value, but not read, move or delete it"
+
+
+def _need_env(request: Request, env_id: str, level: str = "put") -> None:
+    levels = Levels(request)
+    if env_id not in levels.envs:
         raise HTTPException(422, f"no environment '{env_id}'")
-    if not allows(have, level):
-        raise HTTPException(403, f"you may not {level} secrets in the environment '{env_id}'")
+    if not allows(levels.new(env_id), level):
+        raise HTTPException(403, f"you may not {'write' if level == 'put' else level} secrets in the environment "
+                                 f"'{env_id}'")
 
 
 DYNAMIC_SECRET_RE = re.compile(r"\bsecret\(\s*(?!['\"])")
@@ -2308,18 +2382,20 @@ def _secret_names(value: Any) -> dict[str, dict]:
     return out
 
 
-def _reference_error(request: Request, levels: dict[str, str], name: str, ref: dict) -> str | None:
+def _reference_error(request: Request, levels: Levels, name: str, ref: dict) -> str | None:
     """Why somebody with these environment levels may not refer to this secret; None when they may."""
     m = _vault_call(vault.meta, name) if _sees_secret(request)(name) else None
-    have = levels.get(m["env"], "none") if m else "none"
-    if m is not None and allows(have, "read"):
+    have = levels.of(m)
+    if levels.uses(m):
         return None
+    if m is not None and have == "put":
+        return f"'{name}' is not shared with agents: a person has to put the reference there, or share the secret"
     if m is not None and allows(have, "list"):
         return (f"'{name}' is in the environment '{m['env']}', where you may only {have} "
                 "(a reference needs read access)")
     if m is None and ref.get("generate"):
         env = ref.get("env") or DEFAULT_ENV
-        return None if allows(levels.get(env, "none"), "write") else \
+        return None if allows(levels.new(env), "put") else \
             f"'{name}' would be generated in the environment '{env}', where you may not write"
     return f"no secret '{name}' that you may see (create it first, or let a job create it with |generate)"
 
@@ -2334,6 +2410,11 @@ def _selection_secrets(sels: list[ModuleSelection]) -> dict[str, dict]:
     return out
 
 
+def _agent(request: Request) -> bool:
+    """An API token while two vaults are in use: what it brings along itself is not trusted with other secrets."""
+    return _principal(request).kind == "token" and vault.split
+
+
 def _computes_secret_names(mod: Module, templates: dict[str, str] | None) -> bool:
     """Whether ``secret()`` gets a name that is not written out, however the call is written. ``templates``:
     the texts of a draft whose folder is gone; None reads the module's own."""
@@ -2345,8 +2426,8 @@ def _computes_secret_names(mod: Module, templates: dict[str, str] | None) -> boo
 
 def _may_use(request: Request) -> Callable[[str, dict], bool]:
     """Whether this request may approve the use of a secret by a module: who could read it (or create it)."""
-    admin = _principal(request).admin
-    levels = _env_levels(request)
+    levels = Levels(request)
+    admin = levels.admin
     return lambda name, ref: admin or (name != ANY and _reference_error(request, levels, name, ref) is None)
 
 
@@ -2359,17 +2440,18 @@ def _approvals(request: Request, place: str | None = None, sels: list[ModuleSele
     typed = {input_secret_name(place or "", m.key, k) for m in sels or [] if m.key in mods
              for k, spec in mods[m.key].inputs.items() if spec.type == "secret" and m.inputs.get(k) not in (None, "")}
     return store.grants.saving(_may_use(request), _actor(request), [place] if place else None,
-                               provided=typed | (provided or set()), trusted=trusted)
+                               provided=typed | (provided or set()),
+                               trusted=trusted and not (request.url.path == "/api/hub/upload" and _agent(request)))
 
 
 def _check_secret_rights(request: Request, new: dict[str, dict], old: dict[str, dict] | None = None) -> None:
     """A run reads secrets with the job's rights, not the author's. So whoever saves a spec may only add
     references to entries they could read themselves (generate: where they could write). References the
     stored spec already had stay. 403 names what is not allowed; never tells whether a hidden entry exists."""
-    who = _principal(request)
-    if who.admin:
+    levels = Levels(request)
+    who = levels.who
+    if levels.admin:
         return
-    levels = _env_levels(request)
     errors = [why for name, ref in new.items() if not (old and name in old)
               and (why := _reference_error(request, levels, name, ref))]
     if errors:
@@ -2402,14 +2484,19 @@ def _write_secret(name: str, body: SecretIn, request: Request, create: bool) -> 
         raise HTTPException(422, f"the environment '{MODULES_ENV}' only holds module inputs")
     if create and exists:
         # Only say so to someone who may see it; others get the same answer as for a free name.
-        if allows(_env_levels(request).get(vault.env_of(name) or "", "none"), "list"):
+        if allows(Levels(request).of(vault.meta(name)), "list"):
             raise HTTPException(409, f"secret '{name}' exists already")
         raise HTTPException(403, "this name is taken by a secret you cannot see")
     if exists:
-        current = _need(request, name, "write")
+        current = _need(request, name, "put")
         if body.env and body.env != current["env"]:
-            _need_env(request, body.env)
+            _need(request, name, "write")
+            _need_env(request, body.env, "write")
             _vault_call(vault.move, name, body.env, actor)
+        if body.shared is not None and body.shared != current.get("shared", body.shared):
+            if not Levels(request).admin:
+                raise HTTPException(403, "only an admin who is logged in decides whether agents may read a secret")
+            _vault_call(vault.share, "secret", name, body.shared, actor)
     else:
         _need_env(request, body.env or DEFAULT_ENV)
     if body.value is None and body.fields is None and not body.generate and exists:
@@ -2433,7 +2520,7 @@ def _write_secret(name: str, body: SecretIn, request: Request, create: bool) -> 
             raise HTTPException(422, "a value is needed (or generate: true)")
         value = old["value"]
     _vault_call(vault.put, name, value, body.kind, body.description or "", actor, fields=fields, tags=body.tags,
-                env=None if exists else (body.env or DEFAULT_ENV))
+                env=None if exists else (body.env or DEFAULT_ENV), agents=body.shared)
     return _vault_call(vault.meta, name)
 
 
@@ -2441,11 +2528,11 @@ def _write_secret(name: str, body: SecretIn, request: Request, create: bool) -> 
 def list_secrets(request: Request, prefix: str = "", kind: str | None = None, env: str | None = None) -> list[dict]:
     """The metadata of every entry you may list (name, kind, environment, description, tags, who created
     and changed it, version, field names, certificate subject/expiry, where it is used). Never values."""
-    levels = _env_levels(request)
+    levels = Levels(request)
     usage, seen = _shown_usage(request), _sees_secret(request)
-    return [{**m, "access": levels.get(m["env"], "none"), "used_by": usage.get(m["name"], [])}
+    return [{**m, "access": levels.of(m), "used_by": usage.get(m["name"], [])}
             for m in _vault_call(vault.list, prefix, env)
-            if (kind is None or m["kind"] == kind) and seen(m["name"]) and allows(levels.get(m["env"], "none"), "list")]
+            if (kind is None or m["kind"] == kind) and seen(m["name"]) and allows(levels.of(m), "list")]
 
 
 @app.post("/api/secrets")
@@ -2466,10 +2553,10 @@ def secrets_audit(request: Request, name: str | None = None, limit: int = 500) -
     who = _principal(request)
     if who.admin:
         return rows
-    levels, seen = _env_levels(request), _sees_secret(request)
-    envs = {m["name"]: m["env"] for m in vault.list()}
+    levels, seen = Levels(request), _sees_secret(request)
+    metas = {m["name"]: m for m in vault.list()}
     return [r for r in rows if seen(name := r.get("name", ""))
-            and allows(levels.get(envs.get(name, ""), "none"), "list")]
+            and allows(levels.of(metas.get(name)), "list")]
 
 
 @app.post("/api/secrets/generate")
@@ -2569,9 +2656,9 @@ def get_usage(kind: str, ident: str, request: Request) -> dict[str, list[dict]]:
     reference that leads nowhere, for a secret also one you may not see. What you may not see is left out."""
     if kind not in SUBJECTS:
         raise HTTPException(404, f"unknown kind; one of {', '.join(SUBJECTS)}")
-    levels, seen, sees = _env_levels(request), _sees_secret(request), _sees(request)
+    levels, seen, sees = Levels(request), _sees_secret(request), _sees(request)
     stored = {m["name"] for m in _vault_call(vault.list)
-              if seen(m["name"]) and allows(levels.get(m["env"], "none"), "list")}
+              if seen(m["name"]) and allows(levels.of(m), "list")}
     limited = _machines(request) is not None
     jobs = {jd.id for jd in store.list_jobdefs() if _shows_def(request, jd)} if limited else set()
 
@@ -2600,16 +2687,16 @@ def _all_strings(value: Any) -> list[str]:
 @app.get("/api/secrets/usage")
 def secrets_usage(request: Request) -> dict[str, list[dict]]:
     """Where every entry you may list is used (see secret_usage)."""
-    levels, seen = _env_levels(request), _sees_secret(request)
-    envs = {m["name"]: m["env"] for m in vault.list()}
+    levels, seen = Levels(request), _sees_secret(request)
+    metas = {m["name"]: m for m in vault.list()}
     return {k: v for k, v in _shown_usage(request).items()
-            if v and seen(k) and (k not in envs or allows(levels.get(envs[k], "none"), "list"))}
+            if v and seen(k) and (k not in metas or allows(levels.of(metas[k]), "list"))}
 
 
 @app.get("/api/secrets/{name:path}")
 def get_secret(name: str, request: Request) -> dict:
     m = _need(request, name, "list")
-    return {**m, "access": _env_levels(request).get(m["env"], "none"), "used_by": _shown_usage(request).get(name, [])}
+    return {**m, "access": Levels(request).of(m), "used_by": _shown_usage(request).get(name, [])}
 
 
 @app.post("/api/secrets/{name:path}/reveal")
@@ -2654,17 +2741,17 @@ def list_approvals(request: Request) -> list[dict]:
     ``state``: approved, missing (never approved), changed (another version of the module was approved) or
     revoked. A run gets a secret only while its use is approved. ``can_approve``: whether you may. Uses of
     secrets you may not list are left out."""
-    may, levels, who = _may_use(request), _env_levels(request), _principal(request)
+    may, levels, who = _may_use(request), Levels(request), _principal(request)
     admin, decides = who.admin, (who.kind, who.role) != ("token", "read")
-    envs = {m["name"]: m["env"] for m in _vault_call(vault.list)}
+    metas = {m["name"]: m for m in _vault_call(vault.list)}
     hosts = {h.name for h in store.list_hosts()}
     out = []
     sees, limited = _sees(request), _machines(request) is not None
     for r in store.grants.listing():
         if limited and not sees(r["place"]):  # the baseline and jobs are not about their machines only
             continue
-        env = envs.get(r["secret"], r["env"] or DEFAULT_ENV)
-        if admin or (r["secret"] != ANY and allows(levels.get(env, "none"), "list")):
+        have = levels.of(metas[r["secret"]]) if r["secret"] in metas else levels.new(r["env"] or DEFAULT_ENV)
+        if admin or (r["secret"] != ANY and allows(have, "list")):
             out.append({k: v for k, v in r.items() if k not in ("generate", "env")} |
                        {"host": r["place"] in hosts, "can_approve": decides and may(r["secret"], r)})
     return out
@@ -2716,10 +2803,10 @@ class EnvIn(BaseModel):
 def list_envs(request: Request) -> list[dict]:
     """The environments you may list secrets in, with your access level and the entry count. Admins
     see every environment and its access list."""
-    who = _principal(request)
-    out = []
+    levels = Levels(request)
+    who, out = levels.who, []
     for e in _vault_call(vault.envs):
-        level = access_level(e, who)
+        level = levels.new(e["id"])
         if not allows(level, "list"):
             continue
         out.append(e | {"level": level} if who.admin else
@@ -3628,9 +3715,9 @@ class WebhookIn(BaseModel):
 def list_webhooks(request: Request) -> list[dict]:
     """Secret-store entries that can serve as a Discord webhook (kind url) in the environments you may
     list. Names only."""
-    levels = _env_levels(request)
+    levels = Levels(request)
     return [{"name": e["name"], "description": e.get("description") or ""} for e in vault.list()
-            if e.get("kind") == "url" and allows(levels.get(e.get("env") or DEFAULT_ENV, "none"), "list")]
+            if e.get("kind") == "url" and allows(levels.of(e), "list")]
 
 
 @app.post("/api/discord/webhooks")
@@ -3646,7 +3733,7 @@ def put_webhook(body: WebhookIn, request: Request) -> dict:
     # Same rules as any other write to the secret store (environment access, reserved names), and an
     # existing entry is only replaced when it is a webhook already: never a password by accident.
     if vault.exists(body.name):
-        if _need(request, body.name, "write").get("kind") != "url":
+        if _need(request, body.name, "put").get("kind") != "url":
             raise HTTPException(409, f"'{body.name}' exists and is not a URL entry; pick another name")
     _write_secret(body.name, SecretIn(kind="url", value=url, description=body.description or "Discord webhook"),
                   request, create=not vault.exists(body.name))

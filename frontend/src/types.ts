@@ -888,12 +888,23 @@ export type SecretMeta = {
   name: string; kind: SecretKind; description: string; tags: string[]; fields: string[]; env: string
   created: number; updated: number; created_by: string; updated_by: string; version: number; info: SecretInfo
   access?: EnvLevel; used_by?: SecretUse[]
+  /** only with two vaults in 1Password: agents may read it */
+  shared?: boolean
 }
 export type SecretValue = { name: string; kind: SecretKind; value: string; fields: Record<string, string>; version: number }
 export type SecretIn = {
   name?: string; kind: SecretKind; value?: string | null; fields?: Record<string, string> | null
   description?: string | null; tags?: string[] | null; generate?: boolean; length?: number; charset?: string
-  env?: string | null
+  env?: string | null; shared?: boolean | null
+}
+export type OnePasswordVault = { id: string; title: string; items?: number }
+/** GET /api/onepassword (onepassword.py). sharing: what agents may read, by deployment (a machine, _app.<id>, ...) and environment */
+export type OnePasswordStatus = {
+  on: boolean; entries: number; sharing: { owners: Record<string, boolean>; envs: Record<string, boolean> }
+  mode?: 'one' | 'two'; vault?: OnePasswordVault; shared?: OnePasswordVault | null; since?: number; by?: string
+  pending?: number; waiting_deletes?: number; syncing?: boolean; last_sync?: number | null
+  last_error?: { at: number; kind: string; message: string } | null
+  missing?: string[]; failed?: { name: string; why: string }[]; ignored?: { title: string; vault: string; why: string }[]
 }
 /** One use of a secret by a module (grants.py). place: a machine, _baseline or _job.<id>; secret '*': the module computes the name */
 export type SecretApproval = {

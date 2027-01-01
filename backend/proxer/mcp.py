@@ -1060,17 +1060,19 @@ TOOLS: list[Tool] = [
          query=lambda a: {k: a[k] for k in ("prefix", "env", "kind") if a.get(k)}, sample="/api/secrets"),
     Tool("get_secret", "Metadata of one entry (no value).", "GET", lambda a: f"/api/secrets/{a['name']}",
          {"name": S}, ["name"], sample="/api/secrets/x"),
-    Tool("reveal_secret", "The value (and fields) of one entry. Needs read access to its environment; audited.",
+    Tool("reveal_secret", "The value (and fields) of one entry. Needs read access to it (list_secrets: access read or "
+                          "write; `put` = not shared with agents, only a new value can be set); audited.",
          "POST", lambda a: f"/api/secrets/{a['name']}/reveal", {"name": S}, ["name"], body=lambda a: {},
          sample="/api/secrets/x/reveal"),
     Tool("put_secret", "Create or change an entry. value, or generate=true (with length) for a random password. "
-                       "env only when creating (default: default).", "PUT", lambda a: f"/api/secrets/{a['name']}",
+                       "env only when creating (default: default). shared, only when creating: with two vaults in "
+                       "1Password, may agents read it.", "PUT", lambda a: f"/api/secrets/{a['name']}",
          {"name": S, "value": S,
           "kind": {"type": "string", "enum": ["password", "token", "certificate", "ssh-key", "text", "url"]},
           "description": S, "env": S, "generate": {"type": "boolean"},
           "length": {"type": "integer", "minimum": 8, "maximum": 256}, "charset": S,
           "fields": _obj("further named values of the entry (e.g. username), all strings"),
-          "tags": _names("labels")}, ["name"],
+          "tags": _names("labels"), "shared": {"type": "boolean"}}, ["name"],
          body=lambda a: {k: v for k, v in a.items() if k != "name"}, sample="/api/secrets/x", read_only=False,
          destructive=True),
     Tool("delete_secret", "Delete an entry from the secret store.", "DELETE", lambda a: f"/api/secrets/{a['name']}",
@@ -1412,6 +1414,9 @@ NOT_TOOLS: dict[str, str] = {
     **{r: "The configuration of Proxer itself is for a person in the web UI: it decides whom Proxer trusts" for r in (
         "GET /api/own-config", "PUT /api/own-config", "POST /api/own-config/certificate/check",
         "POST /api/own-config/certificate", "POST /api/own-config/restart")},
+    **{r: "Where the secrets are kept and what agents may read is decided by a person in the web UI" for r in (
+        "GET /api/onepassword", "POST /api/onepassword/check", "PUT /api/onepassword", "DELETE /api/onepassword",
+        "POST /api/onepassword/sync", "POST /api/onepassword/resolve", "PUT /api/onepassword/sharing")},
     "GET /api/notifications/status": "Notification channels are tested by a person in the UI (page Notifications)",
     "POST /api/notifications/telegram/chats": "Notification channels are set up by a person in the UI",
     "POST /api/summary/send": "Sent once a day by itself, or by a person in the UI; an agent has get_summary and "
