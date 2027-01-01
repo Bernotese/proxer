@@ -500,3 +500,107 @@ def test_sharing_more_keeps_a_single_no(two):
     share("secret", "db/main", False)
     assert share("env", "default", True) == {"db/main": False, "db/other": True, "debug/token": True}
     assert share("env", "default", False) == {"db/main": False, "db/other": False, "debug/token": False}
+
+
+def test_a_field_does_not_make_the_value_its_own(two):
+    agent = client(two, scope="admin", approve_deletes=False)
+    conn = {"id": "dns", "name": "dns", "type": "pihole", "endpoint": "https://pi.hole",
+            "credentials": {"secret": "db/main"}, "config": {"zone": "lab.example.com"}}
+    for body in ({"fields": {"user": "x"}}, {"value": "value-of-db/main", "fields": {"more": "y"}}):
+        assert agent.put("/api/secrets/db/main", json={"kind": "password", **body}).status_code == 200
+        assert agent.put("/api/integrations/dns", json=conn).status_code == 403, body
+        two.put("/api/secrets/db/main", json={"kind": "password", "value": "value-of-db/main",
+                                              "fields": {"key": "of-a-person"}})
+
+
+def test_a_guess_looks_like_any_other_new_value(two):
+    agent = client(two, scope="admin", approve_deletes=False)
+    versions = [agent.put("/api/secrets/db/main", json={"kind": "password", "value": "value-of-db/main"}).json()
+                ["version"] for _ in range(2)]
+    assert versions == [2, 3]
+    assert not any("same" in str(line.values()) for line in agent.get("/api/secrets/audit").json())
+
+
+def test_a_token_asks_seldom(two):
+    agent = client(two, scope="admin", approve_deletes=False)
+    assert [agent.post("/api/onepassword/sync").status_code for _ in range(2)] == [200, 429]
+    assert two.post("/api/onepassword/sync").status_code == 200
+
+
+def test_one_refused_update_does_not_stop_the_others(fake, vault, sync):
+    on(sync)
+    fake.refuse["api/token"] = "conflict"
+    vault.put("api/token", "tok-changed", "token")
+    vault.put("db/main", "changed-too", "password")
+    st = sync.sync()
+    assert [f["name"] for f in st["failed"]] == ["api/token"] and st["pending"] == 1
+    assert next(f.value for f in fake.item("main", "db/main").fields if f.id == "password") == "changed-too"
+    assert not sync.due(True) and sync.due(True, time.time() + 4000)  # later once more
+    fake.refuse.clear()
+    assert sync.sync(force=True)["failed"] == []
+
+
+def test_one_item_that_breaks_a_whole_request(fake, vault, sync, monkeypatch):
+    from proxer.onepassword import Client
+    real = Client.create
+
+    def create(self, vid, items):
+        if any(i.title == "keys/deploy" for i in items):
+            raise OnePasswordError("error", "broken")
+        return real(self, vid, items)
+
+    monkeypatch.setattr(Client, "create", create)
+    st = on(sync)
+    assert [f["name"] for f in st["failed"]] == ["keys/deploy"] and len(fake.titles("main")) == 4
+
+
+def test_an_altered_value_stays_here_until_somebody_types_another(fake, vault, sync):
+    on(sync)
+    fake.flatten = True
+    vault.put("cert/key", PEM, "text")
+    sync.sync()
+    item = fake.item("main", "cert/key")
+    item.tags = ["new"]
+    fake.touch("main", item)
+    st = sync.sync()
+    assert vault.get("cert/key") == PEM and vault.get_entry("cert/key")["tags"] == ["new"]
+    assert [f["name"] for f in st["failed"]] == ["cert/key"] and st["pending"] == 0
+    fake.edit("main", "cert/key", "typed-there")
+    st = sync.sync()
+    assert vault.get("cert/key") == "typed-there" and st["failed"] == []
+
+
+def test_a_delete_outlives_the_switch(fake, vault, sync):
+    on(sync)
+    vault.delete("db/main")
+    fake.fail = TimeoutError()
+    sync.turn_off("user:admin")
+    fake.fail = None
+    on(sync)
+    assert not vault.exists("db/main") and "db/main" not in fake.titles("main")
+
+
+def test_notes_there_stay_when_there_are_none_here(fake, vault, sync):
+    fake.make("main", "api/token", notes="Who made it", password="old-value-1").tags = ["mine"]
+    fake.make("main", "db/main", notes="Other words", password="old-value-2")
+    on(sync)
+    assert fake.item("main", "api/token").notes == "Who made it" and fake.item("main", "api/token").tags == ["mine"]
+    assert fake.item("main", "db/main").notes == "The database"
+    assert vault.get("api/token") == "tok-123456"
+
+
+def test_a_rename_brings_its_own_rule_or_none(vault):
+    vault.share("owner", "web02", True)  # of a machine that is gone
+    vault.rename_prefix("inputs/web01/", "inputs/web02/", lambda g: None)
+    assert vault.sharing()["owners"] == {}
+    vault.share("owner", "web02", True)
+    vault.rename_prefix("inputs/web02/", "inputs/web03/", lambda g: None)
+    assert vault.sharing()["owners"] == {"web03": True}
+
+
+def test_the_notes_are_private_and_errors_say_what_they_are(fake, sync, tmp_path):
+    from proxer.onepassword import explain
+    on(sync)
+    assert (tmp_path / ".proxer" / "onepassword.json").stat().st_mode & 0o777 == 0o600
+    bad = Exception("deserialization failed")
+    assert explain(bad, login=True).kind == "token" and explain(bad).kind == "error"

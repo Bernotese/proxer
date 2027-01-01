@@ -4,6 +4,7 @@ changes the connection or what agents may read is for a person who is logged in,
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from typing import Literal
 
@@ -15,6 +16,7 @@ from .onepassword import OnePasswordError, Sync
 from .vault import Vault, VaultError
 
 log = logging.getLogger(__name__)
+TOKEN_PAUSE = 300.0
 
 
 class TokenIn(BaseModel):
@@ -48,6 +50,8 @@ def register(app: FastAPI, *, sync: Sync, vault: Vault, actor: Callable[[Request
         except VaultError as e:
             raise HTTPException(500, str(e)) from None
 
+    asked = 0.0
+
     def status() -> dict:
         return {**call(sync.status), "sharing": call(vault.sharing)}
 
@@ -78,9 +82,16 @@ def register(app: FastAPI, *, sync: Sync, vault: Vault, actor: Callable[[Request
         return status()
 
     @app.post("/api/onepassword/sync")
-    def onepassword_sync() -> dict:
-        """Fetch and write now, and wait for it. 502 with the reason when it fails."""
-        call(sync.sync, True)
+    def onepassword_sync(request: Request) -> dict:
+        """Fetch and write now, and wait for it. 502 with the reason when it fails. An API token may ask once in five
+        minutes (429): the requests of the account are counted."""
+        if token := actor(request).startswith("token:"):
+            nonlocal asked
+            if asked and time.monotonic() - asked < TOKEN_PAUSE:
+                raise HTTPException(429, "a token asked less than five minutes ago, and 1Password counts the requests. "
+                                         "Proxer looks by itself every ten minutes")
+            asked = time.monotonic()
+        call(sync.sync, not token)
         return status()
 
     @app.post("/api/onepassword/resolve")
