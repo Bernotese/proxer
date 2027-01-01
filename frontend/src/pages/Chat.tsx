@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { AI_DOCS, nextLook } from '../aiMode'
+import { AI_DOCS, nextLook, WARM_FOR } from '../aiMode'
 import { seen } from '../answers'
 import { api, ApiError } from '../api'
 import { ChatCard } from '../components/ChatCard'
@@ -43,6 +43,14 @@ export default function Chat() {
     const t = window.setInterval(loadAi, 5000)
     return () => window.clearInterval(t)
   }, [waits, loadAi])
+  // the model is loaded while the person still types. Whether that works nobody has to know: the question says so
+  const warmed = useRef(-Infinity), ready = ai?.state === 'ready'
+  const warm = useCallback(() => {
+    if (!ready || Date.now() - warmed.current < WARM_FOR) return
+    warmed.current = Date.now()
+    api.chatWarm().catch(() => {})
+  }, [ready])
+  useEffect(warm, [warm])
   const soon = nextLook(chat)
   useEffect(() => {
     if (soon === null) return
@@ -60,7 +68,7 @@ export default function Chat() {
 
   const say = async (what: string) => {
     if (!what.trim() || busy || acting.current) return
-    setSending(true); setError(null); setText('')
+    setSending(true); setError(null); setText(''); warmed.current = Date.now()
     try { await send(() => api.chatSay(what.trim())) } catch (e) {
       setError((e as Error).message)
       setText((now) => now || what)
@@ -103,7 +111,7 @@ export default function Chat() {
       <ErrorBox error={error} />
       <form className="chat-ask" onSubmit={(e) => { e.preventDefault(); void say(text) }}>
         <textarea ref={box} rows={1} maxLength={MAX} value={text} aria-label="Your question" placeholder="Ask, or say what to change"
-          onChange={(e) => setText(e.target.value)}
+          onFocus={warm} onChange={(e) => { warm(); setText(e.target.value) }}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void say(text) } }} />
         <button type="submit" disabled={busy || sending || !text.trim()} aria-label="Send" title="Send (Enter)"><Icon name="up" size={18} /></button>
       </form>

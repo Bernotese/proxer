@@ -36,10 +36,13 @@ MODEL = "proxer-chat-1-Q4_K_M.gguf"
 MODEL_URL = "https://github.com/Bernotese/proxer/releases/download/chat-model-1/proxer-chat-1-Q4_K_M.gguf"
 MODEL_SHA256 = "b5ff63a37a6577b4f581b4a8ea139169d4e96b21bbdc03e43a632acc63049cbe"
 PORT = 9001
-# After five minutes without a question the model leaves the memory; the next question loads it again. It keeps no
-# old conversations in memory: the container is shared with Proxer.
+# It keeps no old conversations in memory: the container is shared with Proxer.
 OPTIONS = ["--jinja", "-c", "8192", "-np", "1", "--cache-ram", "0", "--no-ui", "--offline", "--host", "127.0.0.1",
-           "--port", str(PORT), "--sleep-idle-seconds", "300"]
+           "--port", str(PORT)]
+# After five minutes without a question the model leaves the memory; the next question loads it again. Not with a mark
+# that ends like this (backend/proxer/ai/here.py).
+IDLE = ["--sleep-idle-seconds", "300"]
+KEEP = "-keep"
 
 CHUNK = 1 << 20
 ATTEMPTS = 6  # of a download; each goes on where the last one stopped
@@ -164,9 +167,9 @@ class Runner:
         while True:
             self.say("loading", "Starting the model")
             began = time.monotonic()
-            cpus = len(os.sched_getaffinity(0))
+            threads = cores()
             self.server = subprocess.Popen([str(HOME / PROGRAM / "llama-server"), "-m", str(HOME / MODEL), *OPTIONS,
-                                            "-t", str(min(cpus, 4))], cwd=HOME, stdin=subprocess.DEVNULL)
+                                            *([] if self.mark.endswith(KEEP) else IDLE), "-t", str(threads)], cwd=HOME, stdin=subprocess.DEVNULL)
             up = False
             while self.server.poll() is None:
                 if not up and answers():
@@ -175,7 +178,13 @@ class Runner:
                 elif not up and time.monotonic() - began > START_WITHIN:
                     self.stop()
                     raise Failed("The model did not start in time.")
+                elif up and cores() != threads and not busy():
+                    print(f"the container has {cores()} cores for the model now, it starts anew", flush=True)
+                    self.stop()
+                    break
                 self.rest(LOOK)
+            if self.server is None:
+                continue
             code = self.server.returncode
             quick = quick + 1 if time.monotonic() - began < QUICK else 0
             why = "there is not enough memory" if code == -signal.SIGKILL else f"exit code {code}"
@@ -225,12 +234,29 @@ def clear(keep: set[str]) -> None:
             p.unlink(missing_ok=True)
 
 
-def answers() -> bool:
+def cores() -> int:
+    """How many the model uses. Somebody may give the container more while it runs."""
+    return min(len(os.sched_getaffinity(0)), 4)
+
+
+def ask(path: str) -> bytes | None:
     try:
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with direct.open(f"http://127.0.0.1:{PORT}/health", timeout=5) as r:
-            return r.status == 200
+        with direct.open(f"http://127.0.0.1:{PORT}{path}", timeout=5) as r:
+            return r.read()
     except OSError:
+        return None
+
+
+def answers() -> bool:
+    return ask("/health") is not None
+
+
+def busy() -> bool:
+    """Whether it is answering right now."""
+    try:
+        return any(slot.get("is_processing") for slot in json.loads(ask("/slots") or b"[]"))
+    except (ValueError, AttributeError, TypeError):
         return False
 
 

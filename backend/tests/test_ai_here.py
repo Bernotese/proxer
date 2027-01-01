@@ -174,6 +174,38 @@ def test_a_server_that_ends_at_once(box, monkeypatch):
     t.join(20)
 
 
+ARGS = SERVER.replace("import http.server, sys", """import http.server, pathlib, sys
+log = pathlib.Path(__file__).parents[1] / "args"
+log.open("a").write(" ".join(sys.argv[1:]) + "\\n")""").replace(
+    "self.end_headers()", "self.end_headers(); self.wfile.write(log.with_name('slots').read_bytes())")
+
+
+def test_it_stays_in_memory_and_takes_more_cores(box, monkeypatch):
+    def args() -> list[str]:
+        return (box.home / "args").read_text().splitlines() if (box.home / "args").exists() else []
+    box.files["/program"] = box.archive(ARGS)
+    box.sums()
+    clear = box.p.clear
+    monkeypatch.setattr(box.p, "clear", lambda keep: clear(keep | {"args", "slots"} if keep else keep))
+    monkeypatch.setattr(box.p.os, "sched_getaffinity", lambda _: {0, 1})
+    (box.home / "slots").write_text('[{"is_processing": true}]')
+    t = box.start("one")
+    until(lambda: box.said().get("state") == "running")
+    assert "--sleep-idle-seconds 300" in args()[-1] and args()[-1].endswith("-t 2")
+    monkeypatch.setattr(box.p.os, "sched_getaffinity", lambda _: set(range(8)))
+    time.sleep(0.3)
+    assert len(args()) == 1  # not in the middle of an answer
+    (box.home / "slots").write_text('[{"is_processing": false}]')
+    until(lambda: len(args()) == 2)
+    assert args()[-1].endswith("-t 4")
+    box.on.write_text("two-keep\n")
+    until(lambda: box.said().get("mark") == "two-keep" and box.said().get("state") == "running")
+    assert len(args()) == 3 and "--sleep-idle-seconds" not in args()[-1]
+    box.on.unlink()
+    t.join(20)
+    assert not list(box.home.iterdir())
+
+
 def test_another_processor(box, monkeypatch):
     monkeypatch.setattr(box.p.platform, "machine", lambda: "aarch64")
     t = box.start()
@@ -188,10 +220,11 @@ def test_program_and_module_have_the_same_versions():
     for value in (p.PROGRAM_URL, p.PROGRAM_SHA256, p.MODEL_URL, p.MODEL_SHA256, p.PROGRAM, p.MODEL):
         assert value in module
     command = next(line for line in module.splitlines() if "ExecStart=" in line)
+    options = " ".join([*p.OPTIONS, *p.IDLE])
     for part in ("--jinja", "-c 8192", "-np 1", "--no-ui", "--offline", "--host 127.0.0.1", "--sleep-idle-seconds 300"):
-        assert part in command and part in " ".join(p.OPTIONS)
+        assert part in command and part in options
     from proxer.ai.model import PORT
-    assert p.PORT == PORT
+    assert p.PORT == PORT and p.KEEP == here_mod.KEEP
 
 
 # --- the switch ---------------------------------------------------------------------------------
@@ -251,6 +284,29 @@ def test_states(tmp_path):
     assert not h._file.exists()
 
 
+def test_the_mark_says_that_it_stays_in_memory(tmp_path):
+    h = Here(spots=spots(tmp_path))
+    h.start(True, True)
+    first = h._mark()
+    assert first.endswith("-keep")
+    h.start(True, True)
+    assert h._mark() == first
+    h.start(True, False)
+    assert h._mark() and not h._mark().endswith("-keep")
+
+
+def test_slow(tmp_path, monkeypatch):
+    asked = []
+    h = Here(lambda: asked.append(1), spots(tmp_path))  # Proxmox does not say which container it is
+    monkeypatch.setattr(here_mod.os, "sched_getaffinity", lambda _: {0, 1})
+    assert "2 cores" in h.slow()["text"] and h.slow()["command"] == "pct set ID --cores 4"
+    assert len(asked) == 1  # and is not asked with every look
+    h._id = 120
+    assert h.slow()["command"] == "pct set 120 --cores 4"
+    monkeypatch.setattr(here_mod.os, "sched_getaffinity", lambda _: set(range(4)))
+    assert h.slow() is None
+
+
 class Direct:
     """The model on 127.0.0.1."""
     def __init__(self, c, monkeypatch):
@@ -285,6 +341,18 @@ def test_on_and_off(env, tmp_path, monkeypatch):  # noqa: F811
     c.post("/api/ai/chat", json={"text": "hi"})
     until(lambda: not c.get("/api/ai/chat").json()["busy"])
     assert c.get("/api/ai/chat").json()["entries"][-1]["text"] == "Hello." and model.asked
+    monkeypatch.setattr(here_mod.os, "sched_getaffinity", lambda _: {0, 1})
+    assert c.get("/api/ai").json()["slow"]["command"] == "pct set 120 --cores 4"
+    before = h._mark()
+    got = c.post("/api/ai/keep", json={"keep": True}).json()
+    assert got["keep_loaded"] and got["state"] == "starting" and h._mark() != before and h._mark().endswith("-keep")
+    before = h._mark()
+    c.post("/api/ai/keep", json={"keep": True})
+    assert h._mark() == before  # nothing new: the model is not started anew
+    c.post("/api/ai/off")
+    assert c.post("/api/ai/keep", json={"keep": False}).status_code == 409
+    assert c.post("/api/ai/on").json()["keep_loaded"] and h._mark().endswith("-keep")  # it is remembered
+    say(h, "running")
     assert c.post("/api/ai/off").json()["state"] == "off" and not h._file.exists()
     assert c.post("/api/ai/chat", json={"text": "hi"}).status_code == 409
 

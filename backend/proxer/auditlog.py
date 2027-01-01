@@ -60,6 +60,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/messages": ("settings", "Sent a message to the notification channels"),
     "POST /api/ai/on": ("settings", "Switched the AI mode on"),
     "POST /api/ai/off": ("settings", "Switched the AI mode off"),
+    "POST /api/ai/keep": ("settings", "Changed whether the model of the AI mode stays in memory"),
     "PUT /api/baseline": ("settings", "Saved the baseline"),
     "PUT /api/energy/config": ("settings", "Saved the energy settings"),
     "PUT /api/dashboard": ("settings", "Saved the dashboard"),
@@ -187,7 +188,7 @@ NOT_RECORDED: dict[str, str] = {
         "POST /api/git-remote/test", "POST /api/onepassword/check", "POST /api/documentation/folder/test",
         "POST /api/oidc/test", "POST /api/discord/test",
         "POST /api/notifications/test", "POST /api/notifications/telegram/chats",
-        "POST /api/restore-tests/{test_id}/look")},
+        "POST /api/restore-tests/{test_id}/look", "POST /api/ai/chat/warm")},
     **{r: "What a form holds and nobody saved yet" for r in (
         "PUT /api/drafts/{draft_id}", "DELETE /api/drafts/{draft_id}")},
     **{r: "What a confirmed card does is recorded as the requests it makes" for r in (

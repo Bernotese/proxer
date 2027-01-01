@@ -377,6 +377,9 @@ opening sentences of the daily summary. 1Password as the secret store (`onepassw
 Done in 0.34: the model of the AI mode runs in Proxer's own container (`ai/here.py`, `install/proxer-ai.py`), no longer on a
 machine of its own. The page Optimization (`sizing.py`): a better size for a machine, from 30 days of its load.
 
+Done in 0.35: the chat answers faster: the model is loaded when the page is opened, and simple questions take one round
+(`ai/direct.py`).
+
 Open: suggestions for saving energy on Proxmox and the NAS, made from what is measured.
 
 Decided against for now (2026-12):

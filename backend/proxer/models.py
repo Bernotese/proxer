@@ -2689,6 +2689,8 @@ class AiMode(BaseModel):
     """The AI mode (proxer/ai/): a small language model in Proxer's own container, and the chat that asks it."""
     model_config = ConfigDict(extra="forbid")
     enabled: bool = False
+    # The model stays in memory (1.7 GB) also when nobody asks, so that the first answer comes as fast as the next.
+    keep_loaded: bool = False
     # The model is still on this machine, which Proxer 0.33 made for it. None: in Proxer's own container.
     machine: str | None = None
     # That machine, once the model is not there any more: until somebody deletes it.

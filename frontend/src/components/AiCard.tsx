@@ -36,12 +36,17 @@ export default function AiCard({ admin }: { admin: boolean }) {
     }
   }
   const state = ai && STATE[ai.state]
-  const blocked = ai?.blocked
+  const blocked = ai?.blocked, slow = admin ? ai?.slow : null
   return (
     <Card id="s-ai" title="AI mode" actions={state && <span className="row gap center small"><Led tone={state[0]} /> {state[1]}</span>}>
       <p className="muted small">A chat with a small language model in Proxer's own container: ask about your machines, or change them in your own words. <DocsLink {...AI_DOCS} /></p>
       <ErrorBox error={error ?? (ai?.state === 'failed' && !blocked ? ai.error : null)} />
       {ai && !ai.enabled && !blocked && <p className="muted small">Downloads 1.3 GB. The model leaves the memory after five minutes without a question.</p>}
+      {ai?.enabled && !ai.machine && <label className="check small">
+        <input type="checkbox" checked={ai.keep_loaded} disabled={!admin || busy || moving} onChange={(e) => { const keep = e.target.checked; void act(() => api.aiKeep(keep)) }} />
+        Keep the model in memory. It takes 1.7 GB all the time, and the first answer does not wait for it.
+      </label>}
+      {slow && <div className="small ai-blocked"><p>{slow.text}</p><pre className="code">{slow.command}</pre></div>}
       {blocked && <div className="small ai-blocked"><p>{blocked.text}</p>{blocked.command && <pre className="code">{blocked.command}</pre>}</div>}
       {ai?.step && <p className="small" role="status">{ai.step}</p>}
       {ai?.enabled && ai.machine && <p className="small">The model still runs on the container <Machine name={ai.machine} />. It can move into Proxer's own; that container is then stopped.</p>}

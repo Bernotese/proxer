@@ -429,7 +429,8 @@ async def lifespan(_: FastAPI):
     audit.close_open(runner.jobs)
     deletions.start()
     ai = store.load_settings().ai
-    threading.Thread(target=ai_switch.here.start, args=(ai.enabled and not ai.machine,), daemon=True).start()
+    threading.Thread(target=ai_switch.here.start, args=(ai.enabled and not ai.machine, ai.keep_loaded),
+                     daemon=True).start()
     log.info("ready: %d VMs, %d hosts, %d images, %d job definitions, %d saved runs", len(store.list_vms()),
              len(store.list_hosts()),
              len(store.list_images()), len(store.list_jobdefs()), len(runner.jobs))
@@ -461,7 +462,8 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
 READ_ONLY_POSTS = {"/api/preview", "/api/plan/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
                    "/api/cron/preview", "/api/images/preview", "/api/hub/refresh", "/api/apps/preview",
-                   "/api/app-sets/check", "/api/image-updates/preview", "/api/ai/chat", "/api/ai/chat/new"}
+                   "/api/app-sets/check", "/api/image-updates/preview", "/api/ai/chat", "/api/ai/chat/new",
+                   "/api/ai/chat/warm"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
 KIOSK_LOGOS = "/api/kiosk/logos/"  # they check the key of the lasting link, like /api/kiosk
@@ -481,7 +483,7 @@ def _admin_only(method: str, path: str) -> bool:
     # it can be changed, stopped and destroyed through Proxer.
     return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/audit", "/api/notifications",
                             "/api/machine-groups", "/api/oidc", "/api/onepassword", "/api/own-config", "/api/update/",
-                            "/api/dashboard/link", "/api/ai/on", "/api/ai/off")) or \
+                            "/api/dashboard/link", "/api/ai/on", "/api/ai/off", "/api/ai/keep")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith(("/api/git-remote", "/api/documentation/folder")) and method not in SAFE_METHODS) or \
@@ -3913,7 +3915,8 @@ def _own_container() -> int | None:
 ask_model = Model(engine)
 ai_switch = AiSwitch(store, runner, ask_model, _commit, Here(_own_container))
 needs.ai_blocked = ai_switch.here.blocked
-register_ai(app, switch=ai_switch, chats=Chats(ask_model), runner=runner)
+chats = Chats(ask_model)
+register_ai(app, switch=ai_switch, chats=chats, runner=runner)
 
 
 def _opening(facts: dict) -> str:

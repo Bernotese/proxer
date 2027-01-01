@@ -93,6 +93,7 @@ class View:
         self.services = services or []  # (id, name) of what the hub offers as a service
         self.problems, self.updates = problems or [], updates or []
         self.largest_memory = largest_memory
+        self.currency = "EUR"  # of the energy costs, once they were read
 
 
 def service_name(name: str) -> str:
@@ -236,6 +237,7 @@ class Reader:
     async def _get_energy(self, a: dict) -> Any:
         report = await self.api.get("/api/energy")
         period, meters = a.get("period") or "now", report["meters"]
+        self.view.currency = report["currency"]
         if not meters:
             return {"error": "no smart plug is set up, so nothing is measured"}
         if period == "now":

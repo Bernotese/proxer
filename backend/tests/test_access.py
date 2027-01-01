@@ -386,7 +386,8 @@ def test_every_route_is_open_filtered_or_closed_on_purpose(env):  # noqa: F811
         DELETE apps/{app_id}|GET app-sets|GET app-sets/{set_id}
         POST secrets/generate|GET secrets/usage|GET secrets/{name:path}|PUT secrets/{name:path}
         DELETE secrets/{name:path}|POST secrets/{name:path}/reveal|POST mcp|GET mcp
-        GET ai|GET ai/chat|POST ai/chat|POST ai/chat/new|POST ai/chat/cards/{card_id}/confirm
+        GET ai|GET ai/chat|POST ai/chat|POST ai/chat/new|POST ai/chat/warm
+        POST ai/chat/cards/{card_id}/confirm
         POST ai/chat/cards/{card_id}/form|POST ai/chat/cards/{card_id}/dismiss
         """.strip().replace("\n        ", "|").strip().split("|"))
 

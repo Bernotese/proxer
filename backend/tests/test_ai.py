@@ -12,7 +12,7 @@ from test_access import group
 from test_api import env, run  # noqa: F401
 from test_security import _login
 
-from proxer.ai import contract, guard, hubsearch, intro, manual
+from proxer.ai import contract, direct, guard, hubsearch, intro, manual
 from proxer.ai.cards import Card, CardError, Cards, Field, Refused, take, typed
 from proxer.ai.chat import HISTORY, INVENTORY, NO_ANSWER, TURNS, Chats, fitted, inventory, recent, respond, said_in
 from proxer.ai.model import ModelError, answer, payload
@@ -190,10 +190,92 @@ def answered(ask, text="stop web01", reads=None, turns=()):
 
 def test_an_answer_after_a_reading_tool():
     ask, reads = Script(call("get_updates"), says("web01 has 3.")), Reads()
-    reply, turn = answered(ask, "updates?", reads)
+    reply, turn = answered(ask, "what about web01", reads)
     assert reply.text == "web01 has 3." and not reply.cards and reads.calls == [("get_updates", {})]
     assert [m["role"] for m in turn] == ["user", "assistant", "tool", "assistant"]
     assert json.loads(ask.asked[1][-1]["content"])[0]["packages"] == 3
+
+
+# --- a simple question is answered from what was read ------------------------------------------------------------
+GUEST = {"name": "web01", "type": "vm", "node": "pve", "ip": "10.0.0.5", "cores": 1, "memory_gb": 1.5, "disk_gb": 20,
+         "more_disks_gb": [100], "apps": [], "state": "on", "last_backup": "2026-12-24 03:00"}
+RUNS = [{"id": "2", "action": "deploy", "machine": "db01", "status": "succeeded"},
+        {"id": "1", "action": "vm-backup", "machine": "web01", "status": "failed", "reason": "storage offline"}]
+OPEN = [{"name": "web01", "packages": 3, "security": 1}, {"name": "db01", "packages": 2, "security": 0}]
+POWER = {"pve": {"kwh": 50.0, "eur": 15.5}, "nas01": {"kwh": 20.25, "eur": 6.0}}
+HOSTS = [{"domain": "a.example.org", "machine": "web01", "port": 80}]
+
+
+@pytest.mark.parametrize(("question", "read", "says_"), [
+    ("How many cores does web01 have?", [("get_machine", {"name": "web01"}, GUEST)], "web01: 1 core."),
+    ("Wieviel RAM und Platte hat web01?", [("get_machine", {"name": "web01"}, GUEST)],
+     "web01: 1,5 GB RAM, 20 + 100 GB Platte."),
+    ("Wann lief das letzte Backup von web01?", [("list_backups", {"name": "web01"}, [
+        {"time": "2026-12-01 03:00"}, {"time": "2026-12-24 03:00"}])],
+     "Letztes Backup von web01: 24.12.2026, 03:00 Uhr."),
+    ("when was the last backup of web01?", [("list_backups", {"name": "web01"}, [])], "There is no backup of web01."),
+    ("Are updates open?", [("get_updates", {}, OPEN)], "Open updates: web01 (3, 1 security), db01 (2)."),
+    ("any updates for db01?", [("get_updates", {"name": "db01"}, [])], "No open updates are known for db01."),
+    ("Warum ist der letzte Job fehlgeschlagen?", [("get_jobs", {}, RUNS)],
+     "Zuletzt fehlgeschlagen: vm-backup (web01). Grund: storage offline"),
+    ("show the last runs", [("get_jobs", {}, RUNS)], "Last run: deploy (db01), succeeded."),
+    ("what does the power cost this month?", [("get_energy", {"period": "month"}, POWER)],
+     "All devices together: this month 21.50 EUR."),
+    ("Wieviel Strom verbraucht nas01?", [("get_energy", {"period": "now"}, {"nas01": {"watt": 41}})],
+     "nas01: gerade 41 W."),
+    ("which domain leads to web01?", [("list_proxy_hosts", {}, HOSTS)], "a.example.org → web01:80."),
+    # the model answers: something is to be done, compared or left out
+    ("are updates open? then install them", [("get_updates", {}, OPEN)], ""),
+    ("Schau nach Updates und führe sie durch", [("get_updates", {}, OPEN)], ""),
+    ("does web01 have enough memory?", [("get_machine", {"name": "web01"}, GUEST)], ""),
+    ("which machine has the most updates?", [("get_updates", {}, OPEN)], ""),
+    ("which machines have no backup?", [("list_backups", {"name": "web01"}, [])], ""),
+    ("Hat web01 gestern ein Backup bekommen?", [("list_backups", {"name": "web01"}, [])], ""),
+    ("and that of db01?", [("list_backups", {"name": "db01"}, [])], ""),
+    # ... or not all of it was read, or something else, or nothing
+    ("are there problems or updates?", [("get_updates", {}, OPEN)], ""),
+    ("how much memory have web01 and db01?", [("get_machine", {"name": "web01"}, GUEST)], ""),
+    ("how much memory has nas?", [("get_machine", {"name": "nas"}, {"name": "nas", "state": "on"})], ""),
+    ("when was the last backup of web01?", [("list_backups", {"name": "web01"}, {"error": "no answer"})], ""),
+    ("what does the power cost this month?", [("get_energy", {"period": "month"}, {"pve": {"eur": None}})], ""),
+    ("which domain leads to db01?", [("list_proxy_hosts", {}, HOSTS)], ""),
+    ("is there a module for updates?", [("search_hub", {"query": "updates"}, [])], ""),
+])
+def test_a_sentence_from_what_was_read(question, read, says_):
+    german = said_in(question, ("", "x")) == "x"
+    assert direct.sentence(view(), question, german, read) == says_
+
+
+def test_a_sentence_about_everything():
+    v = view(problems=[{"machine": "db01", "problem": "disk full"}])
+    gap = {"machine": None, "problem": "web01 was not checked"}
+    read = [("get_problems", {}, [*v.problems, gap]), ("get_updates", {}, [])]
+    assert direct.sentence(v, "what is up, any problems or updates?", False, read) == (
+        "Running: web01, nas. 1 problem: db01. Not everything was checked. No open updates are known.")
+    v.problems = []
+    assert direct.sentence(v, "Ist alles in Ordnung?", True, [("get_problems", {}, [gap])]) == (
+        "Keine Probleme bekannt. Nicht alles wurde geprüft.")
+    many = [{"name": f"vm{i}", "packages": 1, "security": 0} for i in range(20)]
+    assert direct.sentence(v, "open updates?", False, [("get_updates", {}, many)]).endswith("vm11 (1) and 8 more.")
+
+
+def test_a_simple_question_takes_one_round():
+    class Updates(Reads):
+        async def call(self, name, args):
+            await super().call(name, args)
+            return OPEN if name == "get_updates" else []
+    ask = Script(call("get_updates"))
+    reply, turn = answered(ask, "are updates open?", Updates())
+    assert reply.text.startswith("Open updates: web01") and len(ask.asked) == 1
+    assert turn[-1] == {"role": "assistant", "content": reply.text}
+    # the rest is read first, also in a second round
+    ask = Script(call("get_problems"), call("get_updates"))
+    reply, _ = answered(ask, "any problems or updates?", Updates())
+    assert "No problems" in reply.text and "web01 (3" in reply.text and len(ask.asked) == 2
+    # and what is to be done is proposed
+    ask = Script(call("get_updates"), call("propose_update", name="web01"))
+    reply, _ = answered(ask, "check web01 for updates and install them", Updates())
+    assert [c.kind for c in reply.cards] == ["propose_update"]
 
 
 def test_a_refused_proposal_goes_back_and_shows_nothing():
@@ -579,6 +661,35 @@ def test_one_question_at_a_time(ai, monkeypatch):
             assert talk["entries"][-1]["role"] == "assistant"
 
 
+def until_warm(c, n: int) -> list[dict]:
+    """The model was asked so many times, and is done."""
+    for _ in range(200):
+        if len(AiGuest.asked) >= n and not c.main.chats.turn.locked():
+            return AiGuest.asked
+        time.sleep(0.02)
+    raise AssertionError("it was not asked")
+
+
+def test_the_model_is_loaded_ahead(ai):
+    AiGuest.script = [says("")]
+    assert ai.post("/api/ai/chat/warm").json() == {}
+    first = until_warm(ai, 1)[0]
+    assert first["max_tokens"] == 1 and "web01" in first["messages"][0]["content"]
+    assert ai.get("/api/ai/chat").json() == {"busy": None, "since": None, "entries": []}  # nobody sees it
+    assert ask(ai, "hi", says("Hello."))["text"] == "Hello."
+    real = AiGuest.asked[1]
+    # all that is in front of the question is the same, so the model does not read it again
+    assert real["messages"][:-1] == first["messages"][:-1] and real["tools"] == first["tools"]
+    AiGuest.script = []  # it fails: nobody is told
+    assert ai.post("/api/ai/chat/warm").status_code == 200
+    until_warm(ai, 3)
+    assert len(ai.get("/api/ai/chat").json()["entries"]) == 2
+    s = ai.main.store.load_settings()
+    s.ai.enabled = False
+    ai.main.store.save_settings(s)
+    assert ai.post("/api/ai/chat/warm").status_code == 409
+
+
 def test_an_empty_answer_is_not_shown_empty(ai):
     assert "could not work this out" in ask(ai, "hi", says(""))["text"]
 
@@ -603,6 +714,10 @@ def test_who_may(ai):
     group(ai, ["web01"], "read", "run")
     with _login(ai, "vera", "vera-password") as vera:
         assert vera.post("/api/ai/off").status_code == 403
+        assert vera.post("/api/ai/keep", json={"keep": True}).status_code == 403
+        AiGuest.script = [says("")]
+        assert vera.post("/api/ai/chat/warm").status_code == 200
+        until_warm(ai, 1)
         card = card_of(ask(ai, "restart web01", call("propose_power", name="web01", action="restart"), by=vera))
         assert ai.get("/api/ai/chat").json()["entries"] == []  # a conversation is private
         assert ai.post(f"/api/ai/chat/cards/{card['id']}/confirm", json={}).status_code == 404
@@ -617,6 +732,7 @@ def test_who_may(ai):
     ai.cookies.clear()
     assert ai.post("/api/ai/chat", json={"text": "hi"}, headers=head).status_code == 403
     assert ai.get("/api/ai/chat", headers=head).status_code == 403
+    assert ai.post("/api/ai/chat/warm", headers=head).status_code == 403
     assert ai.get("/api/ai").status_code == 401
 
 

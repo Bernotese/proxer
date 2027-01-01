@@ -17,6 +17,9 @@ export function useAiMode(): boolean {
   return on
 }
 
+/** The model leaves the memory after five minutes without a question. A little sooner than that the chat has it loaded again. */
+export const WARM_FOR = 4 * 60_000
+
 /** What somebody typed on a card: only the fields that differ from what it shows. A number that is none stays a text, the server says so. */
 export function changedValues(card: ChatCard, typed: Record<string, string>): Record<string, string | number> {
   const out: Record<string, string | number> = {}
