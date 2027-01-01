@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import httpx
 import pytest
@@ -106,6 +107,21 @@ def test_the_picker(logos, net):
     logos.fetch("../../etc/passwd")
     assert logos.file("jellyfin") and logos.file("../index") is None and logos.file("nothing") is None
     assert "x" not in json.loads((logos.path / "index.json").read_text())["files"]
+
+
+def test_the_picker_tries_again_after_a_failure(logos, net, monkeypatch):
+    logos.names()
+    logos.work()
+    net.up = False
+    logos.fetch("jellyfin")
+    n = len(net.asked)
+    net.up = True
+    logos.fetch("jellyfin")
+    assert logos.file("jellyfin") is None and len(net.asked) == n  # not at once
+    now = time.time()
+    monkeypatch.setattr("proxer.logos.time.time", lambda: now + 61)
+    logos.fetch("jellyfin")
+    assert logos.file("jellyfin")
 
 
 def test_what_is_an_image():

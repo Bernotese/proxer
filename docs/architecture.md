@@ -854,7 +854,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/info`, `/api/health` | Version, SSH public key; `instance` of `/api/health` changes with every start of the service |
-| GET | `/api/update` `?lookup=true` | Before an update of Proxer itself, read-only: installed version and source, what the install follows, the version an update installs, the releases in between, free disk space, rollback points, the commands root runs. `lookup` asks the repository (cached ten minutes). What cannot be read (host data, root-only rollback points) is `available: false` with a `reason`. `changes.breaking`: `none`, `some` or `unknown`, with a `mark` for this very list. `start`: whether an admin can start it here, and why not |
+| GET | `/api/update` `?lookup=true` | Before an update of Proxer itself, read-only: installed version and source, what the install follows, the version an update installs, the releases in between, free disk space, rollback points, the commands root runs. `lookup` asks the repository, each time (an answer of the last ten seconds is taken again). What cannot be read (host data, root-only rollback points) is `available: false` with a `reason`. `changes.breaking`: `none`, `some` or `unknown`, with a `mark` for this very list. `start`: whether an admin can start it here, and why not |
 | POST | `/api/update/start` | Admins in the web UI only, never a token: `{version, seen, accept_breaking}` (`seen`: the `mark`). Looks again, then asks root's program for the update. 409 while runs go or when this install cannot be updated from here |
 | GET | `/api/update/run` | Admins: how that update goes or went (`state`, `from`, `to`, `step`, `error`, `rollback`, `installed`, the end of its `log`) |
 | GET | `/api/auth/status` | Is the login on, is a password set, is this request logged in and as whom, the login provider's name (`sso`), minimum password length (public) |
@@ -964,7 +964,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/ai` | The AI mode: `enabled`, `machine`, `state` (off, stopping, starting, ready, failed), `error`, `run`. `?check=false` does not ask the model: `state` is off or on |
 | POST | `/api/ai/on`, `/api/ai/off` | Switch it: `{node, storage, subnet, name}` for a new container, all optional. Off stops the container (admin, no token) |
 | GET, POST | `/api/ai/chat` | The own conversation (`entries`, `busy`), and a question `{text}`. The answer comes later in the GET (no token) |
-| POST | `/api/ai/chat/new` | Start over |
+| POST | `/api/ai/chat/new` | Start over; 409 while a question is being answered |
 | POST | `/api/ai/chat/cards/{id}/confirm`, `.../form`, `.../dismiss` | Do what a card shows, with changed `values` and for a deletion the `name`; go on in the form (`href`); drop it |
 | GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |
 | GET | `/api/machine-groups` | Machine groups and the accounts and tokens they limit (admin) |

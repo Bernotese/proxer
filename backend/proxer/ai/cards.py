@@ -90,8 +90,10 @@ def take(card: Card, values: dict[str, Any]) -> None:
         if f.kind == "number":
             if value in (None, "") and f.value in (None, ""):
                 continue
-            if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+            if isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value < 1e9:
                 raise CardError(f"{f.label}: a number above 0")
+            if f.key != "memory_gb" and value != int(value):
+                raise CardError(f"{f.label}: a whole number")
         elif not isinstance(value, str) or len(value) > 300:
             raise CardError(f"{f.label}: a text")
         elif f.kind == "choice" and value not in {o["value"] for o in f.options}:

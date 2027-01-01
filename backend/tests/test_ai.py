@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -13,8 +14,8 @@ from test_containers import DEB
 from test_security import _login
 
 from proxer.ai import contract, guard, hubsearch, intro, manual
-from proxer.ai.cards import Card, CardError, Field, Refused, take, typed
-from proxer.ai.chat import HISTORY, INVENTORY, TURNS, Chats, inventory, recent, respond
+from proxer.ai.cards import Card, CardError, Cards, Field, Refused, take, typed
+from proxer.ai.chat import HISTORY, INVENTORY, NO_ANSWER, TURNS, Chats, fitted, inventory, recent, respond, said_in
 from proxer.ai.model import ModelError, answer, payload
 from proxer.ai.view import View
 from proxer.engine.modules import AI_MODULE, builtin_module
@@ -88,6 +89,15 @@ def test_answers_of_the_model():
 def test_guard(said, name, args, why):
     found = guard.guard(view(), said, name, args)
     assert (found is None) if why is None else (why in (found or ""))
+
+
+def test_numbers_as_words():
+    for text, v in (("gib web01 einen kern", 1), ("a container with one core", 1), ("zwei kerne", 2),
+                    ("ein achtkerner", 8), ("quadcore", 4), ("dual-core vm", 2), ("mit einer cpu", 1), ("zehn gb", 10)):
+        assert guard.number(text, v), text
+    for text, v in (("stop web01 and add monitoring", 1), ("restart the tent server", 10), ("achtung, web-server", 8),
+                    ("einfach löschen", 1)):
+        assert not guard.number(text, v), text
 
 
 def test_repair_takes_the_domain_of_the_message():
@@ -232,6 +242,37 @@ def test_broken_arguments_are_told_to_the_model():
     bad["tool_calls"][0]["function"]["arguments"] = "{"
     reply, turn = answered(Script(bad, says("Sorry.")))
     assert reply.text == "Sorry." and "not valid JSON" in turn[2]["content"]
+
+
+@pytest.mark.parametrize(("name", "args", "why"), [
+    ("propose_power", {"name": ["web01"], "action": "stop"}, "name has to be of type string"),
+    ("propose_create_machine", {"cores": "many"}, "cores has to be of type integer"),
+    ("propose_create_machine", {"cores": True}, "cores has to be of type integer"),
+    ("propose_create_machine", {"memory_gb": float("nan")}, "memory_gb has to be of type integer"),
+    ("propose_create_machine", {"os": {"a": 1}}, "os has to be of type string"),
+])
+def test_arguments_of_the_wrong_type_go_back(name, args, why):
+    assert fitted(name, args) == (args, why)
+    reply, turn = answered(Script(call(name, **args), says("Which one?")))
+    assert reply.text == "Which one?" and not reply.cards and json.loads(turn[2]["content"]) == {"error": why}
+
+
+def test_arguments_that_can_be_read_are_taken():
+    assert fitted("propose_create_machine", {"cores": "4", "software": "docker, git", "name": None}) == (
+        {"cores": 4, "software": ["docker", "git"], "name": None}, None)
+
+
+def test_the_same_proposal_twice_in_one_answer_is_one_card():
+    one = call("propose_power", name="web01", action="stop")["tool_calls"]
+    reply, turn = answered(Script({"role": "assistant", "content": "", "tool_calls": [*one, *one]}))
+    assert len(reply.cards) == 1 and [m["role"] for m in turn] == ["user", "assistant", "tool", "tool"]
+
+
+def test_the_language_of_a_fixed_text():
+    for english in ("What was the last backup of web01?", "did the container die in the den?"):
+        assert said_in(english, NO_ANSWER) == NO_ANSWER[0]
+    for german in ("Was ist mit web01?", "was steht in den Logs", "läuft alles", "stoppe web01"):
+        assert said_in(german, NO_ANSWER) == NO_ANSWER[1]
 
 
 def test_what_the_model_gets_has_a_limit():
@@ -507,6 +548,54 @@ def test_what_goes_wrong_is_said(ai):
     assert ai.post("/api/ai/chat", json={"text": "x" * 2001}).status_code == 422
     assert ai.post("/api/ai/chat/cards/none/confirm", json={}).status_code == 404
     assert ai.post("/api/ai/chat/new").json()["entries"] == []
+
+
+def test_one_question_at_a_time(ai, monkeypatch):
+    go, asked = threading.Event(), []
+
+    def slow(self, script, timeout=900):
+        if "PROXER_QUESTION" in script:
+            asked.append(1)
+            go.wait(20)
+        return plain(self, script, timeout)
+    plain = AiGuest.run
+    monkeypatch.setattr(AiGuest, "run", slow)
+    ai.post("/api/users", json={"name": "vera", "password": "vera-password", "role": "viewer"})
+    AiGuest.script = [says("one"), says("two")]
+    with _login(ai, "vera", "vera-password") as vera:
+        try:
+            assert ai.post("/api/ai/chat", json={"text": "hi"}).status_code == 200
+            assert ai.post("/api/ai/chat", json={"text": "hi"}).status_code == 409
+            assert ai.post("/api/ai/chat/new").status_code == 409  # no way around it
+            assert vera.post("/api/ai/chat", json={"text": "hi"}).status_code == 200
+            time.sleep(0.5)
+            assert len(asked) == 1  # the other account waits for its turn
+        finally:
+            go.set()
+        for who in (ai, vera):
+            for _ in range(200):
+                if not (talk := who.get("/api/ai/chat").json())["busy"]:
+                    break
+                time.sleep(0.02)
+            assert talk["entries"][-1]["role"] == "assistant"
+
+
+def test_an_empty_answer_is_not_shown_empty(ai):
+    assert "could not work this out" in ask(ai, "hi", says(""))["text"]
+
+
+def test_an_error_before_anything_was_saved_leaves_the_card_open(ai, monkeypatch):
+    card = card_of(ask(ai, "3 cores for web01", call("propose_change_machine", name="web01", what="cores",
+                                                     mode="set_to", value=3)))
+    assert ai.post(f"/api/ai/chat/cards/{card['id']}/confirm", content='{"values": {"cores": NaN}}',
+                   headers={"content-type": "application/json"}).status_code == 422
+    assert confirm(ai, card, values={"cores": 2.5}).status_code == 422
+    with monkeypatch.context() as m:
+        m.setattr(Cards, "_resized", staticmethod(lambda *_: 1 / 0))
+        assert confirm(ai, card).status_code == 500
+    now = ai.get("/api/ai/chat").json()["entries"][-1]["cards"][0]
+    assert now["state"] == "open" and "did not work" in now["error"]
+    assert confirm(ai, card).status_code == 200 and settled(ai, card["id"])["state"] == "done"
 
 
 def test_who_may(ai):

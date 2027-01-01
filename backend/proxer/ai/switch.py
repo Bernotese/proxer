@@ -3,6 +3,7 @@ until it answers; off ends the chat and stops the container. The container is a 
 workspace, on the page Machines, in the backups, and it is deleted there."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 import time
@@ -67,12 +68,12 @@ class Switch:
                     ],
                 },
             )
-        self._save(request, AiMode(enabled=True, machine=name))
+        await asyncio.to_thread(self._save, request, AiMode(enabled=True, machine=name))
         await self._start(api, "deploy", name)
 
     async def off(self, request: Any, api: Api) -> None:
         name = self.store.load_settings().ai.machine
-        self._save(request, AiMode(enabled=False, machine=name))
+        await asyncio.to_thread(self._save, request, AiMode(enabled=False, machine=name))
         if name and self.store.try_vm(name):
             vm = (await api.get(f"/api/vms/{quote(name)}"))["vm"]
             if vm["started"]:

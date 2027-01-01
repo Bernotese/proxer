@@ -51,8 +51,8 @@ def answer(text: str) -> dict[str, Any]:
 
 
 class Model:
-    def __init__(self, engine: Engine):
-        self.engine = engine
+    def __init__(self, engine: Engine, within: int = ANSWER_WITHIN):
+        self.engine, self.within = engine, within
 
     def _run(self, script: str, timeout: float) -> str:
         store = self.engine.store
@@ -75,9 +75,9 @@ class Model:
     def __call__(self, messages: list[dict], *, tools: list[dict] | None = None,
                  max_tokens: int = 600) -> dict[str, Any]:
         return answer(self._run(
-            f"curl -sS --max-time {ANSWER_WITHIN} -H 'Content-Type: application/json' --data-binary @- "
+            f"curl -sS --max-time {self.within} -H 'Content-Type: application/json' --data-binary @- "
             f"-w '\\n%{{http_code}}' {URL}/v1/chat/completions <<'PROXER_QUESTION'\n"
-            f"{payload(messages, tools, max_tokens)}\nPROXER_QUESTION\n", ANSWER_WITHIN + 20))
+            f"{payload(messages, tools, max_tokens)}\nPROXER_QUESTION\n", self.within + 20))
 
     def check(self) -> None:
         """Raises ModelError when it does not answer. Asking wakes nothing up."""

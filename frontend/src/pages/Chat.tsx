@@ -20,10 +20,20 @@ export default function Chat() {
   const [chat, setChat] = useState<Chat_ | null>(() => seen('/api/ai/chat'))
   const [error, setError] = useState<string | null>(null)
   const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const acting = useRef(0)  // what was sent and is not answered yet; known at once, so two quick Enter are one question
   const end = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
 
-  const load = useCallback(() => api.chat().then(setChat).catch((e) => { if (!(e instanceof ApiError && e.status === 409)) setError((e as Error).message) }), [])
+  // an answer that was asked for before another one is old, and what the person did counts more than a look
+  const turn = useRef(0)
+  const take = useCallback(async (ask: () => Promise<Chat_>) => {
+    const mine = ++turn.current, got = await ask()
+    if (mine === turn.current) setChat(got)
+  }, [])
+  // while something is sent nobody looks: that answer would be newer and may not know of it yet
+  const send = async (ask: () => Promise<Chat_>) => { acting.current++; try { await take(ask) } finally { acting.current-- } }
+  const load = useCallback(() => take(api.chat).catch((e) => { if (!(e instanceof ApiError && e.status === 409)) setError((e as Error).message) }), [take])
   const loadAi = useCallback(() => api.ai().then(setAi).catch((e) => setError((e as Error).message)), [])
   useEffect(() => { void load(); void loadAi() }, [load, loadAi])
   // it is set up, or it does not answer: look again until it does
@@ -36,7 +46,7 @@ export default function Chat() {
   const soon = nextLook(chat)
   useEffect(() => {
     if (soon === null) return
-    const t = window.setInterval(() => { if (!document.hidden) void load() }, soon)
+    const t = window.setInterval(() => { if (!document.hidden && !acting.current) void load() }, soon)
     return () => window.clearInterval(t)
   }, [soon, load])
 
@@ -49,21 +59,24 @@ export default function Chat() {
   }, [text])
 
   const say = async (what: string) => {
-    if (!what.trim() || busy) return
-    setError(null)
-    try { setChat(await api.chatSay(what.trim())); setText('') } catch (e) { setError((e as Error).message) }
+    if (!what.trim() || busy || acting.current) return
+    setSending(true); setError(null); setText('')
+    try { await send(() => api.chatSay(what.trim())) } catch (e) {
+      setError((e as Error).message)
+      setText((now) => now || what)
+    } finally { setSending(false) }
     box.current?.focus()
   }
   const act = async (what: 'confirm' | 'form' | 'dismiss', card: Card_, values: Record<string, string | number>, name: string) => {
     setError(null)
     try {
       if (what === 'form') go((await api.chatForm(card.id, values)).href.replace(/^#/, ''))
-      else setChat(what === 'confirm' ? await api.chatConfirm(card.id, values, name) : await api.chatDismiss(card.id))
+      else await send(() => what === 'confirm' ? api.chatConfirm(card.id, values, name) : api.chatDismiss(card.id))
     } catch (e) { setError((e as Error).message); void load() }
   }
   const startOver = async () => {
     setError(null)
-    try { setChat(await api.chatNew()); box.current?.focus() } catch (e) { setError((e as Error).message) }
+    try { await send(api.chatNew); box.current?.focus() } catch (e) { setError((e as Error).message) }
   }
 
   if (!ai) return error ? <ErrorBox error={error} /> : <PageSkeleton title="Chat" />
@@ -77,7 +90,7 @@ export default function Chat() {
     <div className="chat">
       <div className="page-head">
         <div><h1>Chat</h1><p>Ask about your machines, or say what to change. Nothing changes before you confirm it. <DocsLink {...AI_DOCS} /></p></div>
-        {count > 0 && <div><button onClick={startOver} disabled={busy}>New chat</button></div>}
+        {count > 0 && <div><button onClick={startOver} disabled={busy || sending}>New chat</button></div>}
       </div>
       <Wait ai={ai} admin={admin} />
       <div className="chat-log" role="log" aria-label="Conversation">
@@ -85,14 +98,14 @@ export default function Chat() {
         {busy && <p className="chat-busy" role="status"><Led tone="busy" /> {chat!.busy}…</p>}
       </div>
       {count === 0 && chat && <div className="chat-start">
-        {EXAMPLES.map((x) => <button key={x} onClick={() => say(x)}>{x}</button>)}
+        {EXAMPLES.map((x) => <button key={x} disabled={sending} onClick={() => say(x)}>{x}</button>)}
       </div>}
       <ErrorBox error={error} />
       <form className="chat-ask" onSubmit={(e) => { e.preventDefault(); void say(text) }}>
         <textarea ref={box} rows={1} maxLength={MAX} value={text} aria-label="Your question" placeholder="Ask, or say what to change"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void say(text) } }} />
-        <button type="submit" disabled={busy || !text.trim()} aria-label="Send" title="Send (Enter)"><Icon name="up" size={18} /></button>
+        <button type="submit" disabled={busy || sending || !text.trim()} aria-label="Send" title="Send (Enter)"><Icon name="up" size={18} /></button>
       </form>
       <div ref={end} className="chat-end" />
     </div>

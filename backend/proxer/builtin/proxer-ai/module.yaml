@@ -55,7 +55,13 @@ steps:
           https://github.com/Bernotese/proxer/releases/download/chat-model-1/proxer-chat-1-Q4_K_M.gguf || rc=$?
         size="$(stat -c %s "$part" 2>/dev/null || echo 0)"
         if [ "$size" -lt 1285213152 ]; then
-          if [ "$rc" = 28 ] && [ {{ item }} -lt 6 ]; then echo "$size of 1285213152 bytes so far"; exit 0; fi
+          # its time is over, or the line broke: what is there stays, and the next round goes on
+          case "$rc" in
+            28) again=1 ;;
+            6|7|18|35|52|55|56|92) again=1; sleep 10 ;;
+            *) again=0 ;;
+          esac
+          if [ "$again" = 1 ] && [ {{ item }} -lt 6 ]; then echo "$size of 1285213152 bytes so far"; exit 0; fi
           echo "the model could not be loaded (curl ended with $rc after $size bytes)" >&2; exit 1
         fi
         if ! echo "$sum  $part" | sha256sum -c --quiet -; then

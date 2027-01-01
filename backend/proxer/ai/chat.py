@@ -9,10 +9,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 import traceback
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -36,9 +38,13 @@ MAX_ENTRIES = 200
 # What Proxer says instead of the model, in English and German: the languages it was trained in
 NO_ANSWER = ("I could not work this out. Please say it in other words, or ask for one thing at a time.",
              "Das habe ich nicht verstanden. Sag es bitte anders, oder frag nach einer Sache auf einmal.")
+TYPES: dict[str, Any] = {"string": str, "integer": (int, float), "boolean": bool, "array": list, "object": dict}
+ASKS = {t["function"]["name"]: t["function"]["parameters"]["properties"] for t in TOOLS}
 NOT_IN_THE_MANUAL = ("The user guide has nothing about this.", "Dazu steht nichts im Handbuch.")
-IS_GERMAN = re.compile(r"\b(ich|ist|sind|der|die|das|den|dem|und|nicht|ein|eine|einen|wie|was|welche|wo|mir|mein|bitte|"
-                       r"auf|für|mit|gib|mach|starte|erstelle|zeig|alles)\b|[äöüß]", re.I)
+# No word that is an English one as well, such as "was" and "die"
+IS_GERMAN = re.compile(r"\b(ich|ist|sind|der|das|dem|und|nicht|ein|eine|einen|wie|welche|wo|mir|mein|bitte|vom|"
+                       r"zum|auf|für|mit|gib|gibt|steht|kein|keine|mach|starte|stoppe|erstelle|zeig|alle|"
+                       r"alles)\b|[äöüß]", re.I)
 HOW = re.compile(r"\b(wie|wo|how|where|kann ich|can i)\b", re.I)
 STEPS = {
     "get_machine": "Looks at the machine",
@@ -99,6 +105,25 @@ def _arguments(call: dict) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
+def fitted(name: str, args: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """The arguments in the types the tool asks for, and what is wrong with them: nothing behind this has to expect a
+    list where a name belongs."""
+    out = dict(args)
+    for key, asks in ASKS.get(name, {}).items():
+        value, kind = args.get(key), asks["type"]
+        if value is None:
+            continue
+        if kind == "integer" and isinstance(value, str) and re.fullmatch(r"\s*\d{1,9}\s*", value):
+            value = int(value)
+        elif kind == "array" and isinstance(value, str):
+            value = [v.strip() for v in value.split(",") if v.strip()]
+        if not isinstance(value, TYPES[kind]) or kind == "integer" and (
+                isinstance(value, bool) or not math.isfinite(value)):
+            return args, f"{key} has to be of type {kind}"
+        out[key] = value
+    return out, None
+
+
 def said_in(question: str, both: tuple[str, str]) -> str:
     """A fixed text in the language of the question."""
     return both[bool(IS_GERMAN.search(question))]
@@ -118,15 +143,18 @@ async def respond(
     text: str,
     step: Callable[[str], None] = lambda _: None,
     waiting: Callable[[str, dict], bool] = lambda *_: False,
+    turn_at_model: AbstractAsyncContextManager[Any] | None = None,
 ) -> tuple[Reply, list[dict]]:
     """Answer one question. Returns the reply, and the turn as the model gets it with the next question. ``waiting``:
-    whether a card for exactly this proposal is already there, not confirmed."""
+    whether a card for exactly this proposal is already there, not confirmed. ``turn_at_model``: held while the model
+    is asked."""
     before = [{"role": "system", "content": inventory(view, text)}, *recent(turns)]
     turn: list[dict] = [{"role": "user", "content": text}]
     reply = Reply()
     tried: list[Any] = []
     for _ in range(ROUNDS):
-        message = await asyncio.to_thread(ask, [*before, *turn], tools=TOOLS)
+        async with turn_at_model or nullcontext():
+            message = await asyncio.to_thread(ask, [*before, *turn], tools=TOOLS)
         wanted = message.get("tool_calls") or []
         if not wanted:
             reply.text = (message.get("content") or "").strip()
@@ -140,8 +168,10 @@ async def respond(
             if args is None:
                 args, why = {}, "the arguments are not valid JSON"
             else:
-                args = guard.repair(said, name, args)
-                why = guard.guard(view, said, name, args)
+                args, why = fitted(name, args)
+                if why is None:
+                    args = guard.repair(said, name, args)
+                    why = guard.guard(view, said, name, args)
                 if why is None and waiting(name, args):
                     why = "this card is shown already; do what the last message of the user asks"
                 if why is None and guard.is_card(name):
@@ -151,6 +181,7 @@ async def respond(
                         why = str(e)
             parsed.append((call, name, args, why, card))
         found: list[str] | None = None
+        shown: list[Any] = []
         refused = any(why for *_, why, _ in parsed)
         again = refused and (now := [(name, args) for _, name, args, *_ in parsed]) in tried
         tried += [now] if refused and not again else []
@@ -161,7 +192,9 @@ async def respond(
                     answer: Any = {"error": why or guard.AGAIN}
                 else:
                     answer = {"status": "card shown"}
-                    reply.cards.append(card)  # type: ignore[arg-type]
+                    if (name, args) not in shown:  # the same proposal two times in one answer is one card
+                        shown.append((name, args))
+                        reply.cards.append(card)  # type: ignore[arg-type]
             elif why:
                 answer = {"error": why}
             else:
@@ -241,6 +274,7 @@ class Chats:
         self.ask, self.clock = ask, clock
         self._talks: dict[str, Talk] = {}
         self._tasks: set[asyncio.Task] = set()
+        self._model = asyncio.Lock()  # who waits for it holds no thread, and no time to answer runs out meanwhile
 
     def of(self, who: str) -> Talk:
         now = self.clock()
@@ -248,7 +282,7 @@ class Chats:
         return self._talks.setdefault(who, Talk())
 
     def new(self, who: str) -> Talk:
-        """A new conversation. An answer that is still on its way goes to the old one, which nobody sees any more."""
+        """A new conversation. Not while an answer is on its way: each would go on beside the next one."""
         self._talks[who] = Talk()
         return self._talks[who]
 
@@ -272,7 +306,10 @@ class Chats:
 
         try:
             view, reader, cards = await prepare()
-            reply, turn = await respond(self.ask, view, reader, cards.make, talk.turns, text, step, talk.waiting)
+            reply, turn = await respond(self.ask, view, reader, cards.make, talk.turns, text, step, talk.waiting,
+                                        self._model)
+            if not (reply.text or reply.cards or reader.shown or reader.docs):
+                reply.text = said_in(text, NO_ANSWER)  # it said nothing at all
             talk.turns = [*talk.turns, turn][-TURNS:]
             talk.cards |= {c.id: c for c in reply.cards}
             talk.add("assistant", reply.text, cards=[c.id for c in reply.cards],

@@ -361,6 +361,8 @@ def test_schemas_and_files(env):
     assert c.get("/api/schema/nope").status_code == 404
     files = c.get("/api/files").json()
     assert "proxer.yaml" in files and not any(f.startswith(".proxer") for f in files)
+    for odd in ("vms/\x00", "x" * 5000):
+        assert c.get("/api/files/content", params={"path": odd}).status_code == 404
     assert c.get("/api/files/content", params={"path": ".proxer/secrets.yml"}).status_code == 404
     assert c.get("/api/files/content", params={"path": "../etc/x"}).status_code == 404
 

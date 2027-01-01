@@ -6,6 +6,7 @@ machine groups decide, as everywhere else.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -42,6 +43,7 @@ class CardIn(BaseModel):
 
 
 def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -> None:
+    # Everything that reads or changes a conversation is async: it runs on one thread, so nothing changes in between
     def who(request: Request) -> str:
         if getattr(request.state, "token", None):
             raise HTTPException(403, "the chat is for people in the web UI; an agent uses the MCP server")
@@ -92,7 +94,7 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
             await switch.on(request, api(request, "ui"), (body or OnIn()).model_dump(exclude_none=True))
         except ApiError as e:
             raise HTTPException(e.status, str(e)) from None
-        return switch.status()
+        return await asyncio.to_thread(switch.status)
 
     @app.post("/api/ai/off")
     async def ai_off(request: Request) -> dict[str, Any]:
@@ -103,10 +105,10 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
         except ApiError as e:
             raise HTTPException(e.status, str(e)) from None
         chats.clear()
-        return switch.status()
+        return await asyncio.to_thread(switch.status)
 
     @app.get("/api/ai/chat")
-    def get_chat(request: Request) -> dict[str, Any]:
+    async def get_chat(request: Request) -> dict[str, Any]:
         """The own conversation: ``entries`` ({role: user, assistant or error, text, tables, docs, cards}) and ``busy``,
         what it is doing right now, null when it waits for a question."""
         enabled()
@@ -131,9 +133,13 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
         return shown(chats.say(me, body.text.strip(), prepare))
 
     @app.post("/api/ai/chat/new")
-    def new_chat(request: Request) -> dict[str, Any]:
-        """Start over. The cards of the old conversation are gone with it; runs they started go on."""
-        return shown(chats.new(who(request)))
+    async def new_chat(request: Request) -> dict[str, Any]:
+        """Start over, 409 while a question is being answered. The cards of the old conversation are gone with it; runs
+        they started go on."""
+        me = who(request)
+        if chats.of(me).busy:
+            raise HTTPException(409, "the last question is not answered yet")
+        return shown(chats.new(me))
 
     def card_of(request: Request, card_id: str) -> tuple[Talk, Card]:
         enabled()
@@ -173,8 +179,10 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
         except (ApiError, CardError) as e:
             # nothing is saved yet: it can be changed and confirmed again
             card.state, card.error = "failed" if card.plan.get("saved") else "open", str(e)
-        except BaseException:
-            card.state, card.error = "failed", "This did not work. The log has the details."
+        except BaseException as e:
+            # before anything was saved it can be confirmed again; a request that was cut off may have got through
+            again = isinstance(e, Exception) and not card.plan.get("saved")
+            card.state, card.error = "open" if again else "failed", "This did not work. The log has the details."
             raise
         return shown(talk)
 
@@ -192,7 +200,7 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
             raise HTTPException(getattr(e, "status", 422), str(e)) from None
 
     @app.post("/api/ai/chat/cards/{card_id}/dismiss")
-    def dismiss_card(card_id: str, request: Request) -> dict[str, Any]:
+    async def dismiss_card(card_id: str, request: Request) -> dict[str, Any]:
         """Drop a card. Nothing happens."""
         talk, card = card_of(request, card_id)
         card.state = "dismissed"

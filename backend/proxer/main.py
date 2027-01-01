@@ -206,8 +206,8 @@ from .store import (
 )
 from .summary import Collector, DailySummaries
 from .summary import register as register_summary
+from .updatecheck import ASKED_SECONDS, UpdateCheck
 from .updatecheck import Paths as UpdatePaths
-from .updatecheck import UpdateCheck
 from .usage import SUBJECTS, Node, Usage
 from .variables import collect as collect_variables
 from .variables import module_texts, yaml_strings
@@ -2905,8 +2905,12 @@ def list_files() -> list[str]:
 
 @app.get("/api/files/content")
 def file_content(path: str) -> dict:
-    p = (WORKSPACE / path).resolve()
-    if WORKSPACE not in p.parents or not p.is_file() or p.name == "secrets.yml" or ".git" in p.parts \
+    try:
+        p = (WORKSPACE / path).resolve()
+        known = WORKSPACE in p.parents and p.is_file()
+    except (ValueError, OSError):  # a zero byte, or a name no file can have
+        known = False
+    if not known or p.name == "secrets.yml" or ".git" in p.parts \
             or ".proxer" in p.parts:
         raise HTTPException(404, "file not found")
     return {"path": path, "content": p.read_text(errors="replace")}
@@ -3886,8 +3890,10 @@ register_ai(app, switch=ai_switch, chats=Chats(ask_model), runner=runner)
 
 def _opening(facts: dict) -> str:
     """The first sentences of the daily summary, while the AI mode is on."""
-    return intro.write(ask_model, facts, [m.name for m in store.list_machines()]) if store.load_settings().ai.enabled \
-        else ""
+    # nobody waits for it longer than for a cold start: the summary goes out without an opening then
+    if not store.load_settings().ai.enabled:
+        return ""
+    return intro.write(Model(engine, within=90), facts, [m.name for m in store.list_machines()])
 
 
 daily_summary = DailySummaries(store, notifier, _summary, opening=_opening)
@@ -3901,9 +3907,10 @@ def update_status(lookup: bool = False) -> dict:
     follows, the version an update installs, the releases in between with their notes, free disk space, the rollback
     points and the commands that run the update in a terminal. ``changes.breaking``: the breaking changes of all these
     releases (``state``: none, some, or unknown when notes could not be read). ``start``: whether an admin can start it
-    in the web UI now, and why not. ``lookup=true`` also asks the repository for its releases (cached for ten
-    minutes); without it the last answer is shown. Data of the Proxmox host is ``available: false`` with the reason."""
-    st = update_check.status(lookup=lookup)
+    in the web UI now, and why not. ``lookup=true`` also asks the repository for its releases, each time (an answer of
+    the last ten seconds is taken again); without it the last answer is shown. Data of the Proxmox host is
+    ``available: false`` with the reason."""
+    st = update_check.status(lookup=lookup, max_age=ASKED_SECONDS)
     blockers = self_update.blockers(st)
     return {**st, "start": {"possible": not blockers, "blockers": blockers}}
 

@@ -42,7 +42,41 @@ beforeEach(() => {
 })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
 
+const later = <T,>() => { let resolve!: (v: T) => void; return { promise: new Promise<T>((r) => { resolve = r }), resolve: (v: T) => resolve(v) } }
+
 describe('Chat', () => {
+  it('sends a question once, and keeps what is typed meanwhile', async () => {
+    const wait = later<void>(), { api } = await import('../api')
+    const say = vi.spyOn(api, 'chatSay').mockImplementation(async () => { await wait.promise; return at.chat as ChatT })
+    await show()
+    const box = host.querySelector('textarea')!
+    const enter = () => act(async () => { box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+    await type(box, 'first')
+    await enter()
+    expect(box.value).toBe('')
+    await type(box, 'my next question')
+    await enter()
+    await act(async () => wait.resolve())
+    expect(say.mock.calls).toEqual([['first']])
+    expect(box.value).toBe('my next question')
+    say.mockRejectedValueOnce(new Error('no answer'))
+    await enter()
+    expect(box.value).toBe('my next question')
+    say.mockRestore()
+  })
+
+  it('does not show an old look over a newer answer', async () => {
+    const old = later<ChatT>(), { api } = await import('../api')
+    const look = vi.spyOn(api, 'chat').mockReturnValue(old.promise)
+    at.chat = chatWith(CARD)
+    await show()
+    await type(host.querySelector('textarea')!, 'a container')
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[type=submit]')!.click() })
+    await act(async () => old.resolve({ busy: null, since: null, entries: [] }))
+    expect(host.textContent).toContain('Create a container')
+    look.mockRestore()
+  })
+
   it('sends a question with Enter, a line break with Shift', async () => {
     await show()
     const box = host.querySelector('textarea')!
