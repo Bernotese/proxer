@@ -509,7 +509,7 @@ a.chip:hover { border-color: var(--accent); }
 }
 .mem-part:empty { padding: 0; }
 .mem-part.other { background: repeating-linear-gradient(135deg, var(--rule) 0 2px, transparent 2px 7px); color: var(--muted); font-weight: 400; }
-.mem-part.off { background: var(--panel-2); color: var(--muted); font-weight: 400; }
+.mem-part.free { background: none; color: var(--muted); font-weight: 400; }
 .mrow {
   display: grid; align-items: center; gap: 8px 20px; padding: 14px 16px; min-height: 68px; border-radius: var(--r-box); position: relative;
   grid-template-columns: 32px minmax(0, 1.5fr) minmax(0, 1.2fr) minmax(0, .9fr) minmax(0, 1.1fr) minmax(0, 1.2fr) 36px;

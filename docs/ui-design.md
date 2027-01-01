@@ -211,7 +211,8 @@ everything.
   out and why. Each action is one run or one commit, never a loop of requests.
 - Machines, containers and hardware share **one list** (`VmList.tsx`). What a row shows comes from `MachineItem`
   (`machineItems.ts`); a new kind of machine is a function that makes one.
-- The bar of a node (`.mem-bar`) shows parts of a whole by width: tinted = running, grey = stopped. The names in it are
+- The bar of a node (`.mem-bar`) shows parts of a whole by width, all of one kind (memory in use now): tinted = a machine,
+  hatched = everything else, empty = free. A maximum is not a part and stays in the text. The names in it are
   a help only, the numbers are in the text above it and in its accessible name.
 
 - **Settings of a connection and its contents are two places.** The connection (address, credentials) is under

@@ -75,12 +75,13 @@ export function byNode(items: MachineItem[]): [string, MachineItem[]][] {
   return groups
 }
 
-export type MemoryShare = { name: string; kind: MachineKind; bytes: number; running: boolean }
-/** What Proxer's machines on a node were given, the largest first. Only those that exist there. */
+export type MemoryShare = { name: string; kind: MachineKind; used: number; max: number }
+/** The memory of Proxer's machines on a node: what each uses now (nothing while it is stopped) and may take at most, the
+ *  one that uses most first. Only those that exist there. */
 export function memoryShares(items: MachineItem[], node: string): MemoryShare[] {
   return items.filter((m) => m.node === node && m.st?.found)
-    .map((m) => ({ name: m.name, kind: m.kind, bytes: m.st!.maxmem || (m.vm?.vm.memory_mb ?? 0) * 1024 ** 2, running: m.st!.status === 'running' }))
-    .sort((a, b) => b.bytes - a.bytes)
+    .map((m) => ({ name: m.name, kind: m.kind, used: m.st!.status === 'running' ? m.st!.mem ?? 0 : 0, max: m.st!.maxmem || (m.vm?.vm.memory_mb ?? 0) * 1024 ** 2 }))
+    .sort((a, b) => b.used - a.used)
 }
 
 /** The backup of a machine in a few words. A missing one is only a fault once there is a backup server. */
