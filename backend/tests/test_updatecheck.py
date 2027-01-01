@@ -12,7 +12,7 @@ from test_api import env  # noqa: F401 - pytest fixture
 from test_installer import _install_function
 
 from proxer.config import DOCS_SITE
-from proxer.updatecheck import Paths, UpdateCheck, github_repo, read_rollback, repo_label
+from proxer.updatecheck import ASKED_SECONDS, Paths, UpdateCheck, github_repo, read_rollback, repo_label
 
 REPO = "https://github.com/Bernotese/proxer.git"
 WRAPPER = """#!/usr/bin/env bash
@@ -110,6 +110,18 @@ def test_the_answer_of_the_repository_is_kept_for_a_while(tmp_path: Path):
     i.clock = 700
     i.check.status(lookup=True)
     assert len(i.git_calls) == 2
+
+
+def test_who_asks_gets_a_new_answer(tmp_path: Path):
+    i = Install(tmp_path)
+    i.check.status(lookup=True, max_age=ASKED_SECONDS)
+    i.tags = (*i.tags, "v0.14.0")
+    i.clock = 5                                                # a double click
+    assert i.check.status(lookup=True, max_age=ASKED_SECONDS)["target"]["version"] == "0.13.0"
+    i.clock = 30
+    assert i.check.status(lookup=True, max_age=ASKED_SECONDS)["target"]["version"] == "0.14.0"
+    i.clock = 60                                               # the start of an update right after takes this answer
+    assert i.check.status(lookup=True)["target"]["version"] == "0.14.0" and len(i.git_calls) == 2
 
 
 def test_the_last_answer_survives_a_restart(tmp_path: Path):

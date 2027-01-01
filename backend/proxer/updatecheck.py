@@ -9,7 +9,8 @@ of the web service:
 - what the install follows from the ``proxer-update`` wrapper the installer wrote (it is never executed);
 - the releases with one ``git ls-remote`` on the source's own remote and, for a repository on github.com,
   the release notes from its public API (releasenotes.py reads them). Only when asked (``lookup``, and by the daily
-  check, see selfupdate.py), cached for a few minutes; the last answer is kept in ``state`` over a restart;
+  check, see selfupdate.py), a person always gets
+  a new answer, the rest takes one of the last few minutes; the last answer is kept in ``state`` over a restart;
 - free disk space with statvfs;
 - the rollback points from the list the installer publishes (``rollback-points``): the points themselves
   hold the secrets and are readable by root only.
@@ -45,6 +46,7 @@ log = logging.getLogger(__name__)
 DOCS = DOCS_SITE + "operate/update/"
 HOST_COMMAND = 'bash -c "$(curl -fsSL https://raw.githubusercontent.com/Bernotese/proxer/main/install/proxer.sh)"'
 CACHE_SECONDS = 600
+ASKED_SECONDS = 10  # a person who asks gets a new answer, a double click does not ask twice
 GIT_TIMEOUT = 20
 # Rule of thumb for "enough space": the new program is built beside the running one (Python environment,
 # Node.js and the UI build, temporary) and a rollback point is saved.
@@ -244,11 +246,11 @@ class UpdateCheck:
         return {"checked": True, "ok": True, "at": at, "tags": tags, "notes": notes, "notes_reason": reason,
                 "error": None}
 
-    def _remote(self, source: dict, lookup: bool) -> dict:
+    def _remote(self, source: dict, lookup: bool, max_age: float) -> dict:
         with self._lock:
             if self._cache is None:
                 self._cache, self._cache_at = self._kept(source), float("-inf")
-            fresh = self._cache is not None and self.now() - self._cache_at < CACHE_SECONDS
+            fresh = self._cache is not None and self.now() - self._cache_at < max_age
             # An answer is kept; a failure is tried again with the next request that asks.
             if lookup and not (fresh and self._cache and self._cache["ok"]):
                 self._cache, self._cache_at = self._lookup(source), self.now()
@@ -281,15 +283,15 @@ class UpdateCheck:
         return read_source(self.paths)["kind"] == "git"
 
     # --- the answer ---------------------------------------------------------------------------
-    def status(self, lookup: bool = False) -> dict:
+    def status(self, lookup: bool = False, max_age: float = CACHE_SECONDS) -> dict:
         """Everything the page shows. ``lookup``: also ask the repository (the only thing that leaves the
-        container). Nothing is written, changed or started."""
+        container), unless its last answer is younger than ``max_age`` seconds. Nothing is written, changed or started."""
         source = read_source(self.paths)
         follows = read_follows(self.paths)
         rollback = read_rollback(self.paths)
         last = rollback["points"][0]["size"] if rollback["points"] else None
         can_look = source["kind"] == "git"
-        remote = self._remote(source, lookup) if can_look else {
+        remote = self._remote(source, lookup, max_age) if can_look else {
             "checked": False, "ok": False, "at": None, "tags": [], "notes": None, "notes_reason": "", "error": None}
         target = self._target(source, follows, remote)
         return {

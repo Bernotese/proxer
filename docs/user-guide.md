@@ -3984,8 +3984,8 @@ The same page shows what an update would do on this installation.
 | What changes | the releases after the installed one up to the one an update installs, with their notes | release notes from the public API of github.com, for a repository there |
 
 Opening the page reads local facts and the last answer of the repository. **Check for updates** asks the repository for its
-releases (one `git ls-remote`, and the release notes for a repository on github.com); the answer
-is kept for ten minutes. What the page cannot read is marked "not available" with the reason,
+releases (one `git ls-remote`, and the release notes for a repository on github.com); every
+click asks again. What the page cannot read is marked "not available" with the reason,
 never guessed:
 
 - **Up to date** and **update available**: the installed and the newest (or pinned) release are compared.
