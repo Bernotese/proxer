@@ -270,11 +270,11 @@ function WidgetDialog({ w, onDone, onClose }: { w: DashboardWidget; onDone: (w: 
 function LogoPicker({ now, onPick }: { now: string; onPick: (name: string) => void }) {
   const [q, setQ] = useState('')
   const [got, setGot] = useState<{ q: string; ready: boolean; names: string[] } | null>(null)
-  const wait = useRef<number | undefined>(undefined)
+  const wait = useRef<number | undefined>(undefined), latest = useRef('')
   const look = (text: string) => {
-    setQ(text)
+    setQ(text); latest.current = text
     window.clearTimeout(wait.current)
-    if (text.trim()) wait.current = window.setTimeout(() => { api.dashboardLogos(text.trim()).then((r) => setGot({ q: text, ...r }), () => setGot({ q: text, ready: false, names: [] })) }, 250)
+    if (text.trim()) wait.current = window.setTimeout(() => { const say = (r: { ready: boolean; names: string[] }) => { if (latest.current === text) setGot({ q: text, ...r }) }; api.dashboardLogos(text.trim()).then(say, () => say({ ready: false, names: [] })) }, 250)
   }
   useEffect(() => () => window.clearTimeout(wait.current), [])
   const names = q.trim() ? got?.names ?? [] : now ? [now] : []

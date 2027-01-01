@@ -204,8 +204,8 @@ from .store import (
 )
 from .summary import Collector, DailySummaries
 from .summary import register as register_summary
-from .updatecheck import Paths as UpdatePaths
 from .updatecheck import ASKED_SECONDS, UpdateCheck
+from .updatecheck import Paths as UpdatePaths
 from .usage import SUBJECTS, Node, Usage
 from .variables import collect as collect_variables
 from .variables import module_texts, yaml_strings
@@ -3815,7 +3815,8 @@ def update_status(lookup: bool = False) -> dict:
     points and the commands that run the update in a terminal. ``changes.breaking``: the breaking changes of all these
     releases (``state``: none, some, or unknown when notes could not be read). ``start``: whether an admin can start it
     in the web UI now, and why not. ``lookup=true`` also asks the repository for its releases, each time (an answer of
-    the last ten seconds is taken again); without it the last answer is shown. Data of the Proxmox host is ``available: false`` with the reason."""
+    the last ten seconds is taken again); without it the last answer is shown. Data of the Proxmox host is
+    ``available: false`` with the reason."""
     st = update_check.status(lookup=lookup, max_age=ASKED_SECONDS)
     blockers = self_update.blockers(st)
     return {**st, "start": {"possible": not blockers, "blockers": blockers}}

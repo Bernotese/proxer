@@ -20,7 +20,7 @@ export function SummaryCard({ conf = OFF, channels, admin, dirty, epoch, preview
   const [said, setSaid] = useState<string | null>(null)
   useEffect(() => { setSaid(null) }, [conf.language, epoch])
   const told = channels.filter((c) => c.events.includes('summary'))
-  const toggle = (name: string, on: boolean) => onChannels(channels.map((c) => c.name !== name ? c : { ...c, events: on ? [...c.events, 'summary'] : c.events.filter((e) => e !== 'summary') }))
+  const toggle = (at: number, on: boolean) => onChannels(channels.map((c, i) => i !== at ? c : { ...c, events: on ? [...c.events, 'summary'] : c.events.filter((e) => e !== 'summary') }))
   const show = async () => {
     setBusy('show'); setError(null); setSaid(null)
     try { setReport(await api.summary(conf.language)) } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
@@ -41,7 +41,7 @@ export function SummaryCard({ conf = OFF, channels, admin, dirty, epoch, preview
           <label className="check"><input type="checkbox" checked={conf.only_problems} onChange={(e) => onChange({ ...conf, only_problems: e.target.checked })} /> Only when something needs me</label>
           {channels.length > 0 && <div role="group" aria-label="Channels of the daily summary">
             <span className="field-label">Send it to</span>
-            {channels.map((c, i) => <label key={i} className="check"><input type="checkbox" checked={c.events.includes('summary')} onChange={(e) => toggle(c.name, e.target.checked)} /> {c.name || '(no name)'}</label>)}
+            {channels.map((c, i) => <label key={i} className="check"><input type="checkbox" checked={c.events.includes('summary')} onChange={(e) => toggle(i, e.target.checked)} /> {c.name || '(no name)'}</label>)}
           </div>}
           {told.length === 0 && <p className="warn-text small">{channels.length ? 'Choose a channel, otherwise nothing is sent.' : 'Add a channel above first, otherwise nothing is sent.'}</p>}
         </>}

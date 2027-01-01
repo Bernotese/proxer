@@ -285,7 +285,8 @@ class UpdateCheck:
     # --- the answer ---------------------------------------------------------------------------
     def status(self, lookup: bool = False, max_age: float = CACHE_SECONDS) -> dict:
         """Everything the page shows. ``lookup``: also ask the repository (the only thing that leaves the
-        container), unless its last answer is younger than ``max_age`` seconds. Nothing is written, changed or started."""
+        container), unless its last answer is younger than ``max_age`` seconds. Nothing is written, changed
+        or started."""
         source = read_source(self.paths)
         follows = read_follows(self.paths)
         rollback = read_rollback(self.paths)

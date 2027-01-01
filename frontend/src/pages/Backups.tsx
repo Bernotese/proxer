@@ -209,7 +209,7 @@ function usableStorages(data: BackupOverview): PlainStorage[] {
   return [...out].map(([name, nodes]) => ({ name, nodes }))
 }
 
-/** The way without a backup server: Proxmox writes whole archives to one of its storages. */
+/** Who starts the backups of a job, as the end of its line. */
 const startedBy = (j: ProxmoxJobs | null | undefined, id: string) => {
   if (!j || !['ok', 'error'].includes(j.state)) return ''
   const own = j.own.find((o) => o.job === id)
@@ -252,6 +252,7 @@ function InProxmox({ jobs, onChanged }: { jobs: ProxmoxJobs; onChanged: () => Pr
   )
 }
 
+/** The way without a backup server: Proxmox writes whole archives to one of its storages. */
 function PlainStorages({ storages, place, all, commands, jobs, unscheduled, onPlace, onRun, onNightly }: {
   storages: PlainStorage[]; place?: PlainStorage; all: boolean; commands: Record<string, string>; onPlace: (s: string) => void; onRun?: () => void
   /** the jobs that back machines up already; `onNightly` creates one for every night, undefined for who may not */

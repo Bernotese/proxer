@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { Icon } from './icons'
 import { CHANNEL_LOOK, IconTile } from './looks'
@@ -162,9 +162,13 @@ function TelegramFields({ channel: c, onChange }: { channel: NotifyChannel & { t
   const [busy, setBusy] = useState(false)
   const load = () => api.secrets().then((r) => setTokens(r.filter((s) => s.kind === 'token').map((s) => s.name))).catch(() => {})
   useEffect(() => { load() }, [])
+  const bot = useRef(c.secret)  // the answer for a bot that is no longer chosen is not shown
+  useEffect(() => { bot.current = c.secret }, [c.secret])
   const find = async () => {
+    const asked = c.secret
     setBusy(true); setError(null); setChats(null)
-    try { setChats((await api.telegramChats(c.secret)).chats) } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+    try { const { chats } = await api.telegramChats(asked); if (bot.current === asked) setChats(chats) }
+    catch (e) { if (bot.current === asked) setError((e as Error).message) } finally { setBusy(false) }
   }
   return (
     <div className="stack tight">
