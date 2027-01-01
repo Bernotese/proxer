@@ -15,20 +15,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from .. import auditlog
 from ..jobs import JobRunner
 from ..mcp import asgi_call
-from ..models import NAME_RE
 from .cards import Card, CardError, Cards, take
 from .chat import QUESTION, Chats, Talk
-from .switch import Switch
+from .switch import CannotRun, Switch
 from .view import Api, ApiError, Reader, View, look
-
-
-class OnIn(BaseModel):
-    """Where a new container goes. All of it has a default, and none of it counts when there is a container already."""
-    model_config = ConfigDict(extra="forbid")
-    name: str | None = Field(None, max_length=63, pattern=NAME_RE.pattern.replace(r"\Z", "$"))
-    node: str | None = Field(None, max_length=63)
-    storage: str | None = Field(None, max_length=100)
-    subnet: str | None = Field(None, max_length=63, description="Takes the next free address of it. Left out: DHCP.")
 
 
 class SayIn(BaseModel):
@@ -75,30 +65,30 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
 
     @app.get("/api/ai")
     def get_ai(check: bool = True) -> dict[str, Any]:
-        """The AI mode: ``enabled``, ``machine`` (the container with the model), ``state`` (off, starting, ready,
-        failed, stopping), ``error`` and ``run`` (the run that sets it up or stops it). ``check=false`` does not ask the
-        model whether it answers: ``state`` is then only off or on."""
-        if not check:
-            ai = switch.store.load_settings().ai
-            return {"enabled": ai.enabled, "machine": ai.machine, "state": "on" if ai.enabled else "off", "error": "",
-                    "run": None}
-        return switch.status()
+        """The AI mode: ``enabled``, ``state`` (off, starting, ready, failed, stopping), ``step`` (what it does while it
+        starts), ``error``, and ``blocked``: why it cannot be switched on, ``text`` and ``command``, or null. The model
+        is in Proxer's own container; ``machine``: it is still on this one, which 0.33 made; ``old_machine``: that one
+        is not needed any more; ``run``: the run that stops it. ``check=false`` does not ask whether the model
+        answers: ``state`` is then only off or on."""
+        return switch.status(check)
 
     @app.post("/api/ai/on")
-    async def ai_on(request: Request, body: OnIn | None = None) -> dict[str, Any]:
-        """Switch the AI mode on: makes a container for the model (4 cores, 3 GB of memory, 10 GB of disk), or starts
-        the one that is there, and installs the model with a run ``deploy``. The chat is there when ``state`` is
-        ready."""
+    async def ai_on(request: Request) -> dict[str, Any]:
+        """Switch the AI mode on: loads the model (1.3 GB) into Proxer's own container and starts it there, or tries
+        that again. 409 when it has not enough memory or disk. The chat is there when ``state`` is ready."""
         who(request)
         try:
-            await switch.on(request, api(request, "ui"), (body or OnIn()).model_dump(exclude_none=True))
+            await switch.on(request, api(request, "ui"))
+        except CannotRun as e:
+            raise HTTPException(409, str(e)) from None
         except ApiError as e:
             raise HTTPException(e.status, str(e)) from None
         return await asyncio.to_thread(switch.status)
 
     @app.post("/api/ai/off")
     async def ai_off(request: Request) -> dict[str, Any]:
-        """Switch the AI mode off: the conversations are gone and the container is stopped. It is not deleted."""
+        """Switch the AI mode off: the conversations are gone, and the model is stopped and deleted. A container
+        that 0.33 made for it is stopped, not deleted."""
         who(request)
         try:
             await switch.off(request, api(request, "ui"))

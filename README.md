@@ -25,7 +25,7 @@ with everything kept as plain YAML in a git repository.
   run (Pi-hole, AdGuard Home, Technitium, UniFi, Cloudflare, Nginx Proxy Manager).
 - **Storage and backups.** Backups to a Proxmox Backup Server with restore tests, and shares on TrueNAS.
 - **Energy.** What your servers use and cost, measured by smart plugs in Home Assistant.
-- **AI mode.** A chat with a small language model on your own Proxmox: ask about your machines, or change them in your
+- **AI mode.** A chat with a small language model inside Proxer's container: ask about your machines, or change them in your
   own words. Nothing changes before you confirm it.
 - **Staying healthy.** Service checks, drift, pending updates and known vulnerabilities per machine, jobs on a
   schedule or from a webhook, and a message when something fails.

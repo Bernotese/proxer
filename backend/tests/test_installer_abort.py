@@ -103,8 +103,8 @@ echo new >"$out/index.html"
         lib = self.root / "i.sh"
         lib.write_text(moved("proxer-install.sh", self.root))
         steps = ("install_packages create_user configure set_admin_password install_service wait_healthy "
-                 "setup_backup_passphrase install_backup_timer install_self_update protect_restore_net "
-                 "check_storage_mount motd show_backup_passphrase")
+                 "setup_backup_passphrase install_backup_timer install_self_update prepare_ai install_ai "
+                 "protect_restore_net check_storage_mount motd show_backup_passphrase")
         script = "\n".join([
             f"PROXER_INSTALL_LIB=1 source '{lib}'", "export INSTALLER=$$",
             *(f"{s}() {{ :; }}" for s in steps.split()),

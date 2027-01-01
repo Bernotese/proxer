@@ -62,7 +62,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          real memory (Proxmox counts the file cache of a VM as used)
   proxer/states.py       The one state of every machine and app, with the reason and the next step (GET /api/states); src/states.ts has the
                          words. Every page takes it from there
-  proxer/ai/             The AI mode: a small language model on a container (builtin module proxer-ai), the chat and the opening of the
+  proxer/ai/             The AI mode: a small language model in Proxer's own container (here.py), the chat and the opening of the
                          daily summary. contract.py, guard.py and the prompt in intro.py belong to the trained model: change them only with a
                          new measurement. view.py: what it reads; cards.py: from a proposal to a card, and what a confirmed one
                          does (a new kind = `_propose_<x>` and `_do_<kind>`); manual.py: sections of the user guide; switch.py, api.py
@@ -159,7 +159,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          name, the handler adds with `auditlog.note(...)`, never a value; audit_api.py: its route
   proxer/doctor.py, backup.py, config.py
   proxer/statefile.py    The small JSON state files (users, tokens, ...): a corrupt one is moved aside and not read; the caller gets the default, so e.g. no API token works until it is recovered
-  proxer/builtin/        Modules that are part of Proxer and in no list: proxer-users (the area Users), proxer-ai (the model of the AI mode); Store.selections adds them
+  proxer/builtin/        Modules that are part of Proxer and in no list: proxer-users (the area Users), proxer-ai (the model, on a machine 0.33 made); Store.selections adds them
   proxer/AGENTS.workspace.md  Copied to the workspace as AGENTS.md on every start
   proxer/engine/
     vms.py               Desired vs actual per VM (incl. data disks on scsi10+), plan, VMApplier, replace, destroy,
@@ -266,6 +266,8 @@ install/                 Bash installers in the style of the Proxmox community s
                          on an update it saves a rollback point first and puts it back when a step fails
   proxer-self-update.py  Root's side of an update from the web UI, started by proxer-self-update.path: checks the service's
                          request as untrusted input and runs `proxer-update`; standard library only
+  proxer-ai.py           The model of the AI mode as the user proxer-ai, started by proxer-ai.path when the service asks for it: downloads,
+                         runs and deletes it; standard library only
   proxer-rollback.sh     Installed as `proxer-rollback`: puts a rollback point back
   release-signers        Public keys that sign releases; both installers carry a copy (release-signers.sh sync)
   proxer-template.sh

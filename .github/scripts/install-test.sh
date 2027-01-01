@@ -66,4 +66,25 @@ api GET /api/own-config | jq -e '.pending == [] and any(.entries[]; .name == "PR
 INSIDE
 check "restart from the web UI" active "$(in_ct systemctl is-active proxer.service || true)"
 check "log format after it" json "$(in_ct journalctl -u proxer.service -n 1 -o cat | jq -r 'if .msg then "json" else "text" end')"
+
+# The AI mode: the service asks with a file, systemd starts the program of the model as its own user, and switched off
+# nothing of it stays. The download itself (1.3 GB) is not waited for.
+check "no model before it is wanted" inactive "$(in_ct systemctl is-active proxer-ai.service || true)"
+docker exec -i "$NAME" bash -s <<'INSIDE'
+set -Eeuo pipefail
+jar="$(mktemp)" base=https://127.0.0.1
+password="$(sed -n 's/^Proxer admin password: //p' /root/proxer.creds)"
+api() { curl -sk --fail-with-body -b "$jar" -c "$jar" -X "$1" -H 'Content-Type: application/json' ${3:+-d "$3"} "$base$2"; }
+wait_for() { for _ in $(seq 1 60); do ! "$@" || return 0; sleep 0.5; done; echo "not reached: $*" >&2; exit 1; }
+api POST /api/auth/login "{\"username\": \"admin\", \"password\": \"$password\"}" >/dev/null
+api POST /api/ai/on | jq -e '.enabled and .state == "starting"' >/dev/null
+loads() { api GET /api/ai | jq -e '.step | startswith("Downloading")' >/dev/null; }
+wait_for loads
+[[ "$(ps -o user= -p "$(systemctl show proxer-ai.service -p MainPID --value)")" == proxer-ai ]]
+! runuser -u proxer-ai -- ls /etc/proxer >/dev/null 2>&1 || { echo "the model's user can read /etc/proxer" >&2; exit 1; }
+api POST /api/ai/off | jq -e '.state == "off"' >/dev/null
+gone() { ! systemctl is-active -q proxer-ai.service && [[ -z "$(ls -A /var/lib/proxer-ai)" ]]; }
+wait_for gone
+INSIDE
+check "waits for the AI mode" active "$(in_ct systemctl is-active proxer-ai.path || true)"
 echo "Fresh install with HTTPS on port 443: fine"

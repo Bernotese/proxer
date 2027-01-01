@@ -1,34 +1,32 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AI_DOCS } from '../aiMode'
 import { api } from '../api'
-import type { AiState, SubnetOut } from '../types'
+import type { AiState } from '../types'
 import DocsLink from './DocsLink'
-import { Card, ErrorBox, Field, FormArea, Led, type Tone } from './ui'
+import { Card, ErrorBox, Led, type Tone } from './ui'
 
 const STATE: Record<AiState['state'], [Tone, string]> = {
   off: ['off', 'Off'], on: ['ok', 'On'], stopping: ['busy', 'Stopping'], starting: ['busy', 'Setting up'], ready: ['ok', 'Ready'], failed: ['bad', 'Does not answer'],
 }
+const Machine = ({ name }: { name: string }) => <a href={`#/vms/${encodeURIComponent(name)}`}>{name}</a>
 
 /**
- * Settings › AI mode: the switch of the chat. It works at once, apart from the Save of the page: on makes a container for the
- * model, or starts the one that is there, and a run installs the model on it.
+ * Settings › AI mode: the switch of the chat. It works at once, apart from the Save of the page, and there is nothing to choose: the
+ * model is loaded into Proxer's own container.
  */
-export default function AiCard({ admin, nodes, storages, defaults }: {
-  admin: boolean; nodes: string[]; storages: string[]; defaults: { default_node: string; default_storage: string }
-}) {
+export default function AiCard({ admin }: { admin: boolean }) {
   const [ai, setAi] = useState<AiState | null>(null)
-  const [subnets, setSubnets] = useState<SubnetOut[]>([])
-  const [place, setPlace] = useState({ node: '', storage: '', subnet: '' })
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const load = useCallback(() => api.ai().then(setAi).catch((e) => setError((e as Error).message)), [])
-  useEffect(() => { void load(); api.subnets().then((r) => setSubnets(r.subnets)).catch(() => {}) }, [load])
+  useEffect(() => { void load() }, [load])
   const moving = ai?.state === 'starting' || ai?.state === 'stopping'
+  const often = moving || !!ai?.blocked  // somebody gives the container more memory meanwhile
   useEffect(() => {
-    if (!moving) return
+    if (!often) return
     const t = window.setInterval(load, 3000)
     return () => window.clearInterval(t)
-  }, [moving, load])
+  }, [often, load])
 
   const act = async (f: () => Promise<AiState>) => {
     setBusy(true); setError(null)
@@ -37,31 +35,24 @@ export default function AiCard({ admin, nodes, storages, defaults }: {
       api.aiSwitch().catch(() => {})  // the side bar listens
     }
   }
-  const on = () => act(() => api.aiOn(Object.fromEntries(Object.entries(place).filter(([, v]) => v))))
   const state = ai && STATE[ai.state]
-  const another = place.node && place.node !== defaults.default_node  // the list of storages is the one of the default node
+  const blocked = ai?.blocked
   return (
     <Card id="s-ai" title="AI mode" actions={state && <span className="row gap center small"><Led tone={state[0]} /> {state[1]}</span>}>
-      <p className="muted small">A chat with a small language model on your own Proxmox: ask about your machines, or change them in your own words. <DocsLink {...AI_DOCS} /></p>
-      <ErrorBox error={error ?? (ai?.state === 'failed' ? ai.error : null)} />
-      {ai && !ai.enabled && !ai.machine && <FormArea readOnly={!admin || busy}><div className="form">
-        <div className="row gap">
-          {nodes.length > 1 && <Field label="Node"><select value={place.node || defaults.default_node} onChange={(e) => setPlace({ ...place, node: e.target.value, storage: '' })}>{nodes.map((n) => <option key={n}>{n}</option>)}</select></Field>}
-          {storages.length > 0 && !another && <Field label="Storage"><select value={place.storage || defaults.default_storage} onChange={(e) => setPlace({ ...place, storage: e.target.value })}>
-            {!storages.includes(defaults.default_storage) && <option>{defaults.default_storage}</option>}{storages.map((n) => <option key={n}>{n}</option>)}</select></Field>}
-          <Field label="Address"><select value={place.subnet} onChange={(e) => setPlace({ ...place, subnet: e.target.value })}>
-            <option value="">DHCP</option>{subnets.map((n) => <option key={n.id} value={n.id}>Next free one in {n.name || n.id}</option>)}</select></Field>
-        </div>
-        <p className="muted small">Makes a container with 4 cores, 3 GB of memory and 10 GB of disk, and downloads 1.3 GB. The model leaves the memory after five minutes without a question.</p>
-      </div></FormArea>}
-      {ai && !ai.enabled && ai.machine && ai.state === 'off' && <p className="small">The container <a href={`#/vms/${encodeURIComponent(ai.machine)}`}>{ai.machine}</a> is still there, stopped. Delete it on its page to free its disk.</p>}
-      {ai?.enabled && ai.machine && <p className="small">The model runs on <a href={`#/vms/${encodeURIComponent(ai.machine)}`}>{ai.machine}</a>.</p>}
+      <p className="muted small">A chat with a small language model in Proxer's own container: ask about your machines, or change them in your own words. <DocsLink {...AI_DOCS} /></p>
+      <ErrorBox error={error ?? (ai?.state === 'failed' && !blocked ? ai.error : null)} />
+      {ai && !ai.enabled && !blocked && <p className="muted small">Downloads 1.3 GB. The model leaves the memory after five minutes without a question.</p>}
+      {blocked && <div className="small ai-blocked"><p>{blocked.text}</p>{blocked.command && <pre className="code">{blocked.command}</pre>}</div>}
+      {ai?.step && <p className="small" role="status">{ai.step}</p>}
+      {ai?.enabled && ai.machine && <p className="small">The model still runs on the container <Machine name={ai.machine} />. It can move into Proxer's own; that container is then stopped.</p>}
+      {ai && (ai.old_machine || (!ai.enabled && ai.machine)) && <p className="small">The container <Machine name={(ai.old_machine || ai.machine)!} /> is not needed any more. Delete it on its page.</p>}
       {ai && <div className="row gap center ai-actions">
-        {admin && !ai.enabled && <button onClick={on} disabled={busy || moving}>{busy ? 'Switching on…' : 'Switch on'}</button>}
+        {admin && !ai.enabled && <button onClick={() => act(api.aiOn)} disabled={busy || moving || !!blocked}>{busy ? 'Switching on…' : 'Switch on'}</button>}
         {ai.state === 'ready' && <a className="btn-link" href="#/chat">Open the chat</a>}
-        {admin && ai.state === 'failed' && <button onClick={on} disabled={busy}>Set up again</button>}
-        {admin && ai.enabled && <button onClick={() => act(api.aiOff)} disabled={busy || moving}>Switch off</button>}
-        {ai.run && (moving || ai.state === 'failed') && <a className="small" href={`#/jobs/${ai.run}`}>Open run</a>}
+        {admin && ai.enabled && ai.machine && <button onClick={() => act(api.aiOn)} disabled={busy}>Move into Proxer</button>}
+        {admin && ai.state === 'failed' && !ai.machine && <button onClick={() => act(api.aiOn)} disabled={busy || !!blocked}>Try again</button>}
+        {admin && ai.enabled && <button onClick={() => act(api.aiOff)} disabled={busy}>Switch off</button>}
+        {ai.run && ai.state === 'stopping' && <a className="small" href={`#/jobs/${ai.run}`}>Open run</a>}
       </div>}
     </Card>
   )

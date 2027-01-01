@@ -149,7 +149,7 @@ FEATURES: dict[str, Feature] = {
     "ai": Feature(
         "AI mode and chat", "Overview", "Answers questions about your machines and changes them in your own words.",
         "#/settings/ai", "There is no chat, and the daily summary has no opening sentences.",
-        ("The model runs on a container of its own on your Proxmox: 4 cores, 3 GB of memory, 10 GB of disk.",
+        ("The model runs in Proxer's own container: 1.7 GB of memory while it works, 1.3 GB of disk.",
          "It is a small model and can misunderstand you. Nothing changes before you confirm it."),
         "reference/settings/"),
     "notifications": Feature(
@@ -251,6 +251,7 @@ class Checker:
         self.engine, self.store, self.live = engine, engine.store, live
         self.settings = self.store.load_settings()
         self.passphrase_file = passphrase_file
+        self.ai_blocked: Callable[[], dict[str, str] | None] = lambda: None
         self.machines = [m for m in self.store.list_machines() if sees(m.name)]
         self.apps = [a for a in self.store.list_apps() if all(sees(n) for n in a.machines)]
         self.jobs = [j for j in self.store.list_jobdefs() if j.enabled]
@@ -493,7 +494,11 @@ class Checker:
                 ], bool(conf.meters)
 
     def needs_ai(self) -> tuple[list, bool]:
-        return self.needs_containers()[0], self.settings.ai.enabled
+        ai = self.settings.ai
+        why = None if ai.enabled else self.ai_blocked()
+        return [need(why is None, "Room for the model in Proxer's container: 3 GB of memory, 2 GB of free disk",
+                     " ".join(why.values()).strip() if why else "", "#/settings/ai", action="Open the AI mode")
+                ], ai.enabled
 
     def needs_notifications(self) -> tuple[list, bool]:
         rows = self.settings.notifications
@@ -572,6 +577,7 @@ class Needs:
 
     def __init__(self, engine: Engine, passphrase_file: Path):
         self.engine, self.passphrase_file = engine, passphrase_file
+        self.ai_blocked: Callable[[], dict[str, str] | None] = lambda: None  # why the model cannot run here
         self._lock = threading.Lock()
         self._live: tuple[float, str | None, Live] | None = None
 
@@ -583,4 +589,6 @@ class Needs:
             return self._live[2]
 
     def report(self, sees: Callable[[str], bool], limited: bool = False, fresh: bool = False) -> list[dict[str, Any]]:
-        return report(Checker(self.engine, self.live(fresh), self.passphrase_file, sees), limited)
+        checker = Checker(self.engine, self.live(fresh), self.passphrase_file, sees)
+        checker.ai_blocked = self.ai_blocked
+        return report(checker, limited)

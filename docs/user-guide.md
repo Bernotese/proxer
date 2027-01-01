@@ -157,7 +157,7 @@ form starts with:
 |---|---|---|
 | Container ID | next free ID | `PROXER_CTID` |
 | Hostname | `proxer` | `PROXER_HOSTNAME` |
-| CPU cores / Memory (MiB) / Disk (GiB) | 2 / 2048 / 8 | `PROXER_CORES`, `PROXER_RAM` (at least 1024), `PROXER_DISK` (at least 4) |
+| CPU cores / Memory (MiB) / Disk (GiB) | 2 / 3072 / 8 | `PROXER_CORES`, `PROXER_RAM` (at least 1024), `PROXER_DISK` (at least 4) |
 | Disk storage | first storage with `rootdir` | `PROXER_STORAGE` |
 | Template storage (the Debian LXC template) | first storage with `vztmpl` | `PROXER_TEMPLATE_STORAGE` |
 | Bridge / VLAN tag | `vmbr0` / none | `PROXER_BRIDGE`, `PROXER_VLAN` |
@@ -487,7 +487,7 @@ you rely on them. When something you use lacks a part that is set up on another 
 | [Warning before a disk is full](#space-check-warn-before-a-disk-is-full) | A job on a schedule (**Switch on** on the page [Checks](#10-checks-and-schedules)). Optional: a notification channel | Nobody is warned when a disk runs full. |
 | [Right size of the machines](#optimization-does-a-machine-have-the-right-size) | The look at the memory of the machines, which is on at first (page [Checks](#10-checks-and-schedules)) | Memory that a VM does not need is not found. |
 | [Energy and costs](#22-energy-what-your-servers-use-and-cost) | A connection to Home Assistant, a device with its plug. Optional: the price of a kWh | Nothing is measured. |
-| [AI mode and chat](#23-ai-mode-and-chat) | Proxmox connected, a storage that holds container templates | There is no chat, and the daily summary has no opening sentences. |
+| [AI mode and chat](#23-ai-mode-and-chat) | Room for the model in Proxer's container: 3 GB of memory, 2 GB of free disk | There is no chat, and the daily summary has no opening sentences. |
 | [Notifications](#notifications) | A channel. Optional: the public URL, for links in the messages | Failures are only visible in Proxer. |
 | [Daily summary](#daily-summary) | A channel with the event Daily summary. Optional: the update check and the space check on a schedule | No summary is sent. |
 | [Drift checks](#8-drift-adopt-revert-fix) | A check on a schedule (on by default). Optional: a notification channel | Changes made by hand are found only when you start a check yourself. |
@@ -5454,27 +5454,35 @@ curl -s -H "$H" -X PUT $P/api/energy/config -d '{"price": 0.32, "currency": "EUR
 
 ## 23. AI mode and chat
 
-The AI mode is a chat with a small language model that runs on your own Proxmox. You ask about your machines, or say what
-to change, in English or German. Nothing leaves your network: the questions go to a container Proxer makes for it.
+The AI mode is a chat with a small language model that runs inside Proxer's own container. You ask about your machines, or
+say what to change, in English or German. Nothing leaves your network, and no other machine is made for it.
 
 ### Switch it on
 
-**Settings > AI mode > Switch on** (admins). Choose the storage and the address of the container first, and the node when
-there are several. Proxer then makes the container `proxer-ai` and a run installs the model on it:
+**Settings > AI mode > Switch on** (admins). There is nothing to choose. Proxer downloads the model and starts it; the card
+shows how far it is:
 
 | | |
 |---|---|
-| Container | Debian 13, 4 cores (fewer when the node has fewer), 3 GB of memory, 10 GB of disk |
 | Downloads | The program [llama.cpp](https://github.com/ggml-org/llama.cpp) and the model, 1.3 GB, from GitHub. Both have a fixed version and are checked against their SHA-256 |
-| Processor | 64-bit Intel or AMD. A graphics card is not needed. The model has low priority, so your other services go first |
-| Memory | About 2.1 GB while it works. After five minutes without a question it leaves the memory; the next answer then takes some seconds longer |
+| Memory | At least 1.7 GB free in Proxer's container when it is switched on. After five minutes without a question the model leaves the memory; the next answer then takes some seconds longer |
+| Disk | At least 2 GB free in Proxer's container |
+| Processor | 64-bit Intel or AMD. A graphics card is not needed. The model uses up to 4 cores and has low priority, so the web UI goes first |
 
 When the card says *Ready*, **Chat** is in the side bar for everybody who can log in. An answer takes about 3 to 10 seconds
-on a usual home server.
+on a usual home server with 4 cores. With 2 it is slower, and the first answer can take a minute.
 
-The container is a machine like any other: it is on the page Machines, gets updates, and your backup jobs cover it. It
-holds nothing of yours. **Switch off** ends the conversations and stops it. Delete it on its page to get its disk back; the
-next **Switch on** makes a new one.
+**The container is too small.** Proxer has no right to change its own container, so the card shows the command for the Proxmox
+host instead, for example `pct set 120 --memory 3072`. It counts at once, without a restart, and the button can then be
+used. `pct set 120 --cores 4` makes the answers faster. Installations from before 0.34 have 2 GB of memory unless you chose more.
+
+The model is a service of its own (`proxer-ai.service`) with its own user, who cannot read Proxer's data or secrets. When the
+container runs out of memory, the model ends first and Proxer stays up. **Switch off** ends the conversations and deletes
+the model again. A backup of Proxer's container on Proxmox holds the model too; Proxer's own backups do not.
+
+**From Proxer 0.33.** That version made a container, `proxer-ai`, for the model. It goes on working after the update. **Move
+into Proxer** on the card loads the model into Proxer's own container and stops the other one. Proxer does not delete it: do
+that on its page.
 
 ### Ask
 

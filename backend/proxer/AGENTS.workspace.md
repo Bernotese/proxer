@@ -408,8 +408,8 @@ To mount a share on a machine: `GET /api/nas-shares?machine=<name>` gives `sourc
 (`<source> <mount point>`) and `open`. When it is `no`, or for a new share: `POST /api/integrations/<id>/nas/share {path,
 machines}`, then the run `nas-apply` with `options.delete: false`. `GET /api/nas-updates`: updates of TrueNAS itself, shown only.
 
-The AI mode is `ai: {enabled, machine}` in `proxer.yaml`. Do not edit it: the switch is in the settings (`POST /api/ai/on`, `/off`, people only), and
-`machine` gets the language model from Proxer itself, so that module is in no list.
+The AI mode is `ai: {enabled, machine, old_machine}` in `proxer.yaml`. Do not edit it: the switch is in the settings (`POST /api/ai/on`, `/off`, people
+only). The model runs in Proxer's own container; `machine` and `old_machine` name a container that Proxer 0.33 made for it.
 
 Copies of Proxer's own backups go to `own_backup: {nfs: "server:/path", keep: 30}` in `proxer.yaml` (`nfs: ""` = none, `keep:
 0` = all). Set it with `POST /api/own-backup/target` (admin): `{nas, dataset}` only writes the wanted dataset and share, so
