@@ -44,6 +44,9 @@ CHECKS: dict[str, Info] = {
                         ("connection_check_interval_min", "minutes", 1440)),
     "space": Info("Disk space", "How full the disks of the machines and the storages of Proxmox are", "#/storage",
                   ("space-check",), ("space_low", "run_failed")),
+    "sizing": Info("Load of the machines", "How much memory does every VM and container really need? For the "
+                   "suggestions of the page Optimization", "#/sizing", (), (),
+                   ("sizing_interval_min", "minutes", 1440)),
     "certificates": Info("Certificates", "Renews certificates in time", "#/certificates", ("certificate",),
                          ("certificate_failed", "run_failed")),
     "backups": Info("Backups", "Backs up the machines and says when one fails", "#/backups", ("vm-backup",),
@@ -104,6 +107,8 @@ class Checks:
         if ident == "connections" and every:  # and so has each connection
             nxt += [max(h["next"], time.time()) for _, h, _ in self._health() if h and h["next"]]
         nxt += [max(own, time.time())] if own is not None else []
+        if ident == "sizing" and every and checked:
+            nxt += [max(checked + every * 60, time.time())]
         # nobody but the monitor sends its event: switched off, only the runs of a job tell somebody
         events = () if ident == "connections" and not every else info.events
         return {
@@ -252,6 +257,15 @@ class Checks:
             text.append(f"{failed} not read")
         return _newest(r.get("checked") for r in rows), \
             _result("warn", ", ".join(text)) if text else _result("ok", f"Enough space on {where}")
+
+    def _sizing(self) -> tuple[float | None, dict | None]:
+        data = {n: r for n, r in self.engine.sizing_state.load().items() if n in self.machines}
+        if not data:
+            return None, None
+        failed = sum(1 for r in data.values() if r.get("error"))
+        text = f"Memory of {_n(len(data) - failed, 'machine')} read"
+        return _newest(r.get("checked") for r in data.values()), \
+            _result("warn", f"{text}, {failed} not reached") if failed else _result("ok", text)
 
     def _certificates(self) -> tuple[float | None, dict | None]:
         state = self.store.load_certificate_state()

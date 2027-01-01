@@ -194,6 +194,8 @@ from .rollout import rollout_preview
 from .scheduler import Scheduler, next_runs
 from .selfupdate import CannotUpdate, ReleaseWatch, SelfUpdate
 from .servicechecks import ServiceMonitor
+from .sizing import Sizing, SizingMonitor
+from .sizing import register as register_sizing
 from .states import States
 from .store import (
     BASELINE_SECRETS,
@@ -315,6 +317,7 @@ def _on_secret() -> None:
 
 vault.on_change = _on_secret
 connection_monitor = ConnectionMonitor(store, engine, runner)
+sizing_monitor = SizingMonitor(store, engine, monitor.worked_on)
 connection_monitor.on_changes = notifier.connections_changed
 scheduler.on_missed = notifier.schedule_missed
 gitsync.on_failure = notifier.git_failed
@@ -414,6 +417,7 @@ async def lifespan(_: FastAPI):
     scheduler.start()
     monitor.start()
     connection_monitor.start()
+    sizing_monitor.start()
     engine.restores.start()
     gitsync.start()
     onepassword.start()
@@ -433,6 +437,7 @@ async def lifespan(_: FastAPI):
     scheduler.stop()
     monitor.stop()
     connection_monitor.stop()
+    sizing_monitor.stop()
     engine.restores.stop()
     gitsync.stop()
     onepassword.stop()
@@ -1879,6 +1884,8 @@ put_host = register_hosts(
 renamer = register_machines(app, store=store, engine=engine, runner=runner, access=access, commit=_commit,
                             actor=_actor)
 runner.blocked = renamer.blocked
+register_sizing(app, store=store, sizes=Sizing(store, engine), sees=_sees, machines=_machines, commit=_commit,
+                actor=_actor)
 register_drafts(app, store=store, actor=_actor)
 renamer.notes = notes_folder
 register_oidc(app, oidc=oidc, auth=auth, set_session=_set_session, actor=_actor, audit=vault.audit,

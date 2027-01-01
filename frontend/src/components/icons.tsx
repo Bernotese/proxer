@@ -56,6 +56,7 @@ const UI_PATHS: Record<string, string[]> = {
   bolt: ['M13 3 5 14h6l-1 7 8-11h-6z'],
   code: ['m8 7-5 5 5 5', 'm16 7 5 5-5 5'],
   list: ['M9 6h11', 'M9 12h11', 'M9 18h11', 'M4.5 6h.01', 'M4.5 12h.01', 'M4.5 18h.01'],
+  gauge: ['M4 18a9 9 0 1 1 16 0', 'm12 14 4-5', 'M12 14h.01'],
   // app chrome
   host: ['M6 6h12v12H6z', 'M10 10h4v4h-4z', 'M9 3v3', 'M15 3v3', 'M9 18v3', 'M15 18v3', 'M3 9h3', 'M3 15h3', 'M18 9h3', 'M18 15h3'],
   screen: ['M3 4h18v12H3z', 'M8 20h8', 'M12 16v4'],

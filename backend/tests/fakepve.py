@@ -40,6 +40,7 @@ class FakePVE:
         self.fail_tasks: set[str] = set()  # task types that end with an error
         self.status_code: int | None = None  # force every answer to this status
         self.undeletable: set[int] = set()  # templates with linked clones: Proxmox refuses the destroy
+        self.rrd: dict[tuple[int, str], list[dict]] = {}  # (VM ID, AVERAGE or MAX) -> the steps of rrddata
         self.resource_lag = 0  # /cluster/resources shows a new template only after this many more reads
         self._lagging: dict[int, int] = {}
         self._mac = itertools.count(0x10)
@@ -353,6 +354,9 @@ class FakePVE:
             return self._upid("download", "")
         if method == "POST" and path == f"/nodes/{n}/lxc":
             return self._create_ct(data)
+        m = re.fullmatch(rf"/nodes/{n}/(?:qemu|lxc)/(\d+)/rrddata", path)
+        if m and method == "GET":
+            return self.rrd.get((int(m[1]), params["cf"]), []) if params["timeframe"] == "month" else []
         m = re.fullmatch(rf"/nodes/{n}/lxc/(\d+)(/.*)?", path)
         if m:
             if self.vms[int(m.group(1))].get("type") != "lxc":

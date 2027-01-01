@@ -485,6 +485,7 @@ you rely on them. When something you use lacks a part that is set up on another 
 | [Backups of Proxer itself](#13-backups-and-restore) | Nothing. Optional: a passphrase, a copy on another machine, a notification channel | Works, with less: see the optional parts. |
 | [Folders and shares on the NAS](#20-external-services-truenas) | A connection to TrueNAS 25.10 or newer. Optional: the module `nfs` to mount shares | Proxer creates no folders or shares. Machines can still mount shares you made yourself. |
 | [Warning before a disk is full](#space-check-warn-before-a-disk-is-full) | A job on a schedule (**Switch on** on the page [Checks](#10-checks-and-schedules)). Optional: a notification channel | Nobody is warned when a disk runs full. |
+| [Right size of the machines](#optimization-does-a-machine-have-the-right-size) | The look at the memory of the machines, which is on at first (page [Checks](#10-checks-and-schedules)) | Memory that a VM does not need is not found. |
 | [Energy and costs](#22-energy-what-your-servers-use-and-cost) | A connection to Home Assistant, a device with its plug. Optional: the price of a kWh | Nothing is measured. |
 | [AI mode and chat](#23-ai-mode-and-chat) | Room for the model in Proxer's container: 3 GB of memory, 2 GB of free disk | There is no chat, and the daily summary has no opening sentences. |
 | [Notifications](#notifications) | A channel. Optional: the public URL, for links in the messages | Failures are only visible in Proxer. |
@@ -1817,6 +1818,41 @@ account may not see are left out. When you remove a machine or a module, the que
    Proxer stops the VM and deletes it including its disks.
 
 To keep the VM but stop managing it, remove the `proxer` tag in Proxmox before step 2.
+
+### Optimization: does a machine have the right size?
+
+**Machines > Optimization** compares what every VM and container has with what it used in the last 30 days, and suggests
+a better size where there is one. The small charts show the highest load over that time; their full height is what the
+machine has today, the dashed line is the suggested size.
+
+Tick what you want and press **Take over**. That saves the new sizes in one commit. They count after the next rollout,
+and a VM needs a restart for it. A container takes a new size while it runs.
+
+**Where the numbers come from**
+
+- **CPU:** from the history Proxmox keeps anyway, so it is there at once.
+- **Memory of a VM:** Proxmox counts the file cache of the guest as used memory, and a VM that reads many files looks
+  full although it is not. So Proxer asks each VM itself every 15 minutes over SSH how much it really needs
+  (`MemAvailable`) and keeps the highest value of every six hours for a month. Until there is a week of these values,
+  a VM only gets a suggestion for its memory when the number of Proxmox is low even with the cache.
+- **Memory of a container:** Proxmox leaves the cache out there, so its history is good enough.
+
+**When something is suggested**
+
+| Suggestion | When |
+|---|---|
+| Less memory | The highest use in 30 days plus 30% and 256 MB is at most three quarters of what it has, and 512 MB or more become free |
+| More memory | It was over 90% full more than once, or a program was ended because the memory was full |
+| Fewer CPU | The highest minutes need fewer cores, with a fifth to spare. Never below 2: cores that idle cost next to nothing |
+| More CPU | The cores are over 80% busy for a tenth of the time. Never more than the node has |
+
+Nothing becomes smaller before a week of running time. An app or a module that asks for a minimum (the size its
+template names, for example) is never given less, and the page says so. When a program was ended for want of memory,
+the memory is not reduced.
+
+An appliance has no login for Proxer, so only the number of Proxmox counts there. Physical hosts are not on the page.
+On Proxmox VE 8 the history is coarser (steps of 12 hours instead of 30 minutes), which makes the suggestions for the CPU
+more careful. What a machine needs only once a year is not in the last 30 days: you know that better than Proxer.
 
 ### Updates: packages and containers
 
@@ -3321,6 +3357,7 @@ last ran, what it found, and which notification channels are told. A change ther
 | Service checks | The interval (`service_check_interval_min`) | every 5 minutes |
 | Proxer itself | The interval (`release_check_hours`): is there a [new release](#new-releases)? | every day |
 | External services | The interval (`connection_check_interval_min`), see [below](#external-services-do-they-answer) | every 5 minutes |
+| Load of the machines | The interval (`sizing_interval_min`): how much memory does every machine need, for [Optimization](#optimization-does-a-machine-have-the-right-size) | every 15 minutes |
 | Disk space | A job with the step *Space check*. **Switch on** creates `disk-space` | off |
 | Certificates | Nothing: it runs every night while there is a certificate that renews itself | automatic |
 | Backups | A job with the step *Backup*. The [setup](#21-backups-of-the-machines) creates it | off |
@@ -3632,7 +3669,7 @@ route of the API that is not on the short list below.
 | Runs | `start_job`, `get_job`, `get_job_output`, `list_jobs`, `cancel_job`, `rerun_job` |
 | Deletions that wait for a person | `list_deletions`, `get_deletion` |
 | Job definitions and schedules | `list_job_defs`, `get_job_def`, `save_job_def`, `change_job_step`, `delete_job_def`, `run_job_def`, `preview_hosts`, `list_checks`, `get_summary`, `send_message`, `list_schedules`, `cron_preview` |
-| Updates and services | `get_updates`, `get_vm_updates`, `preview_image_update`, `save_image_update`, `get_vulnerabilities`, `get_service_checks`, `get_space` |
+| Updates and services | `get_updates`, `get_vm_updates`, `preview_image_update`, `save_image_update`, `get_vulnerabilities`, `get_service_checks`, `get_space`, `get_sizing`, `set_sizes` |
 | Connections | `list_integrations`, `list_integration_types`, `get_integration`, `save_integration`, `delete_integration`, `test_integration`, `add_dns_record`, `add_dns_machines`, `move_dns_to_job`, `adopt_dns_record`, `get_proxy`, `get_proxy_options`, `add_proxy_host`, `move_proxy_to_job`, `adopt_proxy_host`, `list_proxy_import`, `preview_proxy_import`, `import_proxy_hosts`, `get_nas`, `get_nas_overview`, `adopt_nas_item`, `list_nas_shares`, `share_nas_folder`, `add_nas_folder`, `move_nas_to_job`, `list_nas_updates` |
 | Energy | `get_energy`, `get_energy_history`, `get_energy_config`, `save_energy_config`, `list_energy_sensors` |
 | Backups of Proxer itself | `get_own_backup`, `run_own_backup`, `set_own_backup_target` |

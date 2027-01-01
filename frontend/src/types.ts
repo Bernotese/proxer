@@ -252,6 +252,7 @@ export type Settings = {
   /** how often the service checks of the modules are asked; 0 = only in runs */
   service_check_interval_min: number
   connection_check_interval_min: number
+  sizing_interval_min: number
   /** on how many machines a run that only reads works at once, 1 to 16; 1 = one after the other */
   parallel_machines: number
   /** How many runs go at once when they cannot meet; 1 = one at a time. */
@@ -1398,3 +1399,18 @@ export type ChatCard = {
 export type ChatEntry = { role: 'user' | 'assistant' | 'error'; text: string; at: number; cards: ChatCard[]; tables?: ChatTable[]; docs?: { title: string; text: string; href: string }[] }
 /** `busy`: what the model is doing, null when it waits for a question. */
 export type Chat = { busy: string | null; since: number | null; entries: ChatEntry[] }
+
+/** The page Optimization (GET /api/sizing). `memory.exact` false: the file cache of the VM is counted too. */
+export type SizingMachine = {
+  name: string; type: 'vm' | 'container'; node: string | null; state: 'smaller' | 'larger' | 'mixed' | 'fits' | 'early' | 'unknown'; cores: number; memory_mb: number
+  suggested: { cores: number | null; memory_mb: number | null } | null; reasons: string[]; days: number
+  cpu: { mean: number; high: number; busy: number } | null
+  memory: { mean: number; high: number; exact: boolean; days: number } | null; memory_open: boolean
+  measured: { at: number | null; error: string | null } | null; problem: string | null
+  /** [start, cores used in the mean, at the most, memory GB at the most] */
+  history: [number, number | null, number | null, number | null][]
+}
+export type SizingReport = {
+  error: string | null; window_days: number; min_days: number; interval_min: number; machines: SizingMachine[]
+  free: { memory_mb: number; cores: number }; more: { memory_mb: number; cores: number }
+}

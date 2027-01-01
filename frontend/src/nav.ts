@@ -26,6 +26,7 @@ const AREAS: NavArea[] = [
     page('machines', 'Machines', 'machines'),
     page('rollout', 'Rollout', 'play'),
     page('updates', 'Updates', 'updates'),
+    page('sizing', 'Optimization', 'gauge'),
     page('images', 'Images', 'image'),
   ] },
   { id: 'network', label: 'Network', icon: 'network', pages: [
@@ -90,6 +91,7 @@ export const pageOf = (route: string[]) => PART_OF[route[0]] ?? route[0] ?? ''
 const ALSO: Record<string, string> = {
   '': 'start home', dashboard: 'services links tiles start homepage homarr dashy kiosk bookmarks', map: 'topology diagram dependencies graph live status systems', energy: 'power watts kwh electricity consumption cost price smart plug home assistant', requirements: 'needs missing setup', documentation: 'docs obsidian markdown notes wiki export zip', machines: 'vms containers lxc hosts hardware inventory',
   rollout: 'deploy apply plan roll out',
+  sizing: 'rightsizing size cpu ram memory load usage waste resources optimize optimise',
   updates: 'apt upgrade packages container images', images: 'templates cloud image build',
   subnets: 'subnet ipam ip address network range', dns: 'records names zone', proxy: 'nginx proxy manager hosts reverse',
   certificates: 'tls ssl lets encrypt acme', backups: 'pbs vzdump restore test', storage: 'nas truenas nfs smb datasets',

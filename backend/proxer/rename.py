@@ -420,6 +420,7 @@ class Renamer:
         self.engine.open.renamed(old, new)
         self.engine.service_state.rename(old, new)
         self.engine.space_state.rename(old, new)
+        self.engine.sizing_state.rename(old, new)
         self.engine.restores.rename(old, new)
         if self.notes:
             self.notes.renamed(old, new)

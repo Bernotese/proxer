@@ -1,5 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
-import type { AiState, Chat, EnergyConfig, EnergyHistory, EnergyReport, EnergySensor, EnergySpan } from './types'
+import type { AiState, Chat, EnergyConfig, EnergyHistory, EnergyReport, SizingReport, EnergySensor, EnergySpan } from './types'
 import type { Draft, StepOutput, Documentation, NotesFolder, NotesFolderStatus, NotesPlace, NotesFolderTest, RestorePreview, RestoreResult } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
@@ -478,6 +478,8 @@ export const api = {
       r.readAsDataURL(blob)
     })
   },
+  sizing: () => req<SizingReport>('GET', '/api/sizing'),
+  setSizes: (machines: Record<string, { cores?: number; memory_mb?: number }>) => req<{ changed: string[] }>('POST', '/api/sizing', { machines }),
   energy: () => req<EnergyReport>('GET', '/api/energy'),
   energyHistory: (period: EnergySpan) => req<EnergyHistory>('GET', `/api/energy/history?period=${period}`),
   energyConfig: () => req<{ config: EnergyConfig; error: string | null }>('GET', '/api/energy/config'),

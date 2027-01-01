@@ -68,7 +68,8 @@ def test_a_limited_account_sees_its_machines_only(team):
     group(c, ["test01"], "read")
     assert olga.get("/api/auth/me").json()["machines"] == {"test01": ["read"]}
     for path in ("vms", "hosts", "status", "plan", "rollout", "open-changes", "drift", "updates", "vulns", "jobs",
-                 "job-defs", "service-checks", "space", "modules", "modules/timezone", "images", "settings", "baseline",
+                 "job-defs", "service-checks", "space", "sizing", "modules", "modules/timezone",
+                 "images", "settings", "baseline",
                  "secrets", "secrets/usage", "secret-approvals", "nodes"):
         r = olga.get(f"/api/{path}")
         assert r.status_code == 200, (path, r.text)
@@ -122,6 +123,10 @@ def test_read_run_and_delete_are_separate(team):
     group(c, ["test01"], "read")
     assert olga.put("/api/vms/test01", json=body).status_code == 403
     assert start(olga, "check", "test01").status_code == 403
+    size = {"machines": {"test01": {"cores": 2}}}
+    assert [m["name"] for m in olga.get("/api/sizing").json()["machines"]] == ["test01"]
+    assert olga.post("/api/sizing", json=size).status_code == 403
+    assert olga.post("/api/sizing", json={"machines": {"prod01": {"cores": 2}}}).status_code == 403
     group(c, ["test01"], "run")
     assert olga.put("/api/vms/test01", json=body).status_code == 200
     j = done(olga, start(olga, "deploy", "test01"))
@@ -363,7 +368,8 @@ def test_every_route_is_open_filtered_or_closed_on_purpose(env):  # noqa: F811
         GET vms/{name}/login-script|GET hosts
         GET hosts/{name}|PUT hosts/{name}|DELETE hosts/{name}|GET hosts/{name}/analysis|POST hosts/{name}/preview
         POST hosts/{name}/check|POST hosts/{name}/analyze|GET status|GET plan|GET rollout|GET open-changes|GET drift
-        GET states|GET updates|GET vulns|GET service-checks|GET space|GET what-runs|GET map|GET dashboard|GET needs
+        GET states|GET updates|GET vulns|GET service-checks|GET space|GET sizing|POST sizing
+        GET what-runs|GET map|GET dashboard|GET needs
         GET dashboard/logos/{name}
         GET backups
         GET restore-tests|GET restore-tests/{test_id}
