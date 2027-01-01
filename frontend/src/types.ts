@@ -1375,6 +1375,8 @@ export const emptyAddress = (): AppAddress => ({ name: '', dns: '', proxy: '', t
 export type AiState = {
   enabled: boolean; machine: string | null; state: 'off' | 'stopping' | 'starting' | 'ready' | 'failed' | 'on'
   error: string; step: string; run: string | null; old_machine: string | null; blocked: { text: string; command: string } | null
+  /** the model stays in memory when nobody asks; `slow`: with more cores it would answer faster, and the command for that */
+  keep_loaded: boolean; slow: { text: string; command: string } | null
 }
 export type ChatLink = { text: string; href: string }
 export type ChatCell = string | number | null | ChatLink

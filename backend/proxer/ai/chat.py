@@ -1,5 +1,6 @@
 """The chat: one question is up to five rounds with the model. It reads through the tools, and what it wants to change
-it proposes; the proposals become cards only when every one of them passes guard.py and cards.py.
+it proposes; the proposals become cards only when every one of them passes guard.py and cards.py. A simple question is
+answered from what was read, without another round (direct.py).
 
 A conversation belongs to one account and lives in memory: it is gone after a restart, after a day without a question,
 or when somebody starts a new one. Nothing of it is logged.
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import guard
+from . import direct, guard
 from .cards import Card, Refused
 from .contract import SYSTEM, TOOLS
 from .contract import system as system_prompt
@@ -44,7 +45,8 @@ NOT_IN_THE_MANUAL = ("The user guide has nothing about this.", "Dazu steht nicht
 # No word that is an English one as well, such as "was" and "die"
 IS_GERMAN = re.compile(r"\b(ich|ist|sind|der|das|dem|und|nicht|ein|eine|einen|wie|welche|wo|mir|mein|bitte|vom|"
                        r"zum|auf|für|mit|gib|gibt|steht|kein|keine|mach|starte|stoppe|erstelle|zeig|alle|"
-                       r"alles)\b|[äöüß]", re.I)
+                       r"alles|hat|wann|wurde|wieviel|zuletzt|verbraucht|braucht|fehler|probleme|kerne|strom)\b|"
+                       r"[äöüß]", re.I)
 HOW = re.compile(r"\b(wie|wo|how|where|kann ich|can i)\b", re.I)
 STEPS = {
     "get_machine": "Looks at the machine",
@@ -152,6 +154,7 @@ async def respond(
     turn: list[dict] = [{"role": "user", "content": text}]
     reply = Reply()
     tried: list[Any] = []
+    read: list[tuple[str, dict[str, Any], Any]] = []  # what was read so far
     for _ in range(ROUNDS):
         async with turn_at_model or nullcontext():
             message = await asyncio.to_thread(ask, [*before, *turn], tools=TOOLS)
@@ -202,6 +205,7 @@ async def respond(
                 if name == "search_docs":  # the model asks with one word, the person said more
                     args = {"query": f"{text} {args.get('query') or ''}"}
                 answer = await reads.call(name, args)
+                read.append((name, args, answer))
                 if name == "search_docs":
                     found = [str(s.get("title")) for s in answer] if isinstance(answer, list) else []
             turn.append({"role": "tool", "tool_call_id": call.get("id") or "x", "content": _told(answer)})
@@ -211,6 +215,11 @@ async def respond(
             # the sections are shown as they are; the model would retell them, and get them wrong
             reply.text = "" if found else said_in(text, NOT_IN_THE_MANUAL)
             turn.append({"role": "assistant", "content": ", ".join(found) or reply.text})
+            return reply, turn
+        if len(read) == len(reply.calls) and (
+                short := direct.sentence(view, text, bool(IS_GERMAN.search(text)), read)):
+            reply.text = short
+            turn.append({"role": "assistant", "content": guard.completed(view, text, reply.calls, short)})
             return reply, turn
         if again:
             break  # the same proposal with the same mistake: it would go on like that
@@ -274,7 +283,8 @@ class Chats:
         self.ask, self.clock = ask, clock
         self._talks: dict[str, Talk] = {}
         self._tasks: set[asyncio.Task] = set()
-        self._model = asyncio.Lock()  # who waits for it holds no thread, and no time to answer runs out meanwhile
+        # at the model: who waits for it holds no thread, and no time to answer runs out meanwhile
+        self.turn = asyncio.Lock()
 
     def of(self, who: str) -> Talk:
         now = self.clock()
@@ -300,6 +310,25 @@ class Chats:
         task.add_done_callback(self._tasks.discard)
         return talk
 
+    def warm(self, who: str, prepare: Callable[[], Awaitable[tuple[View, Any, Any]]]) -> None:
+        """Somebody opened the chat: have the model loaded, and have it read what is in front of every question, which
+        takes longer than an answer. Nothing to do while it is asked something, or does this already."""
+        if self.turn.locked() or self.of(who).busy:
+            return
+        task = asyncio.get_running_loop().create_task(self._warm(self.of(who), prepare))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _warm(self, talk: Talk, prepare: Callable[[], Awaitable[tuple[View, Any, Any]]]) -> None:
+        try:
+            async with self.turn:  # a question that comes meanwhile waits, and finds the work done
+                view = (await prepare())[0]
+                await asyncio.to_thread(self.ask, [
+                    {"role": "system", "content": inventory(view, "")}, *recent(talk.turns),
+                    {"role": "user", "content": "."}], tools=TOOLS, max_tokens=1)
+        except Exception as e:  # noqa: BLE001 - nobody waits for it; the next question says what is wrong
+            log.debug("the model was not loaded ahead: %s", type(e).__name__)
+
     async def _answer(self, talk: Talk, text: str, prepare: Callable[[], Awaitable[tuple[View, Any, Any]]]) -> None:
         def step(what: str) -> None:
             talk.busy = what
@@ -307,7 +336,7 @@ class Chats:
         try:
             view, reader, cards = await prepare()
             reply, turn = await respond(self.ask, view, reader, cards.make, talk.turns, text, step, talk.waiting,
-                                        self._model)
+                                        self.turn)
             if not (reply.text or reply.cards or reader.shown or reader.docs):
                 reply.text = said_in(text, NO_ANSWER)  # it said nothing at all
             talk.turns = [*talk.turns, turn][-TURNS:]

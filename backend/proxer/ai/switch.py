@@ -35,8 +35,8 @@ class Switch:
         self._seen: tuple[float, str] | None = None  # when it was asked last, and what was wrong
         self._lock = threading.Lock()
 
-    def _save(self, request: Any, ai: AiMode) -> None:
-        with self.store.lock, self.commit(request, f"proxer: AI mode {'on' if ai.enabled else 'off'}"):
+    def _save(self, request: Any, ai: AiMode, message: str = "") -> None:
+        with self.store.lock, self.commit(request, message or f"proxer: AI mode {'on' if ai.enabled else 'off'}"):
             s = self.store.load_settings()
             s.ai = ai
             self.store.save_settings(s, commit=False)
@@ -50,10 +50,10 @@ class Switch:
         old = next((n for n in (ai.machine, ai.old_machine) if n and self.store.try_vm(n)), None)
         stop = old is not None and await self._stopped(api, old)
         try:
-            await asyncio.to_thread(self.here.on)
+            await asyncio.to_thread(self.here.on, ai.keep_loaded)
         except OSError as e:
             raise CannotRun(f"The model could not be started ({type(e).__name__}).") from e
-        await asyncio.to_thread(self._save, request, AiMode(enabled=True, old_machine=old))
+        await asyncio.to_thread(self._save, request, AiMode(enabled=True, keep_loaded=ai.keep_loaded, old_machine=old))
         if stop:
             await self._roll_out(api, old)
 
@@ -63,6 +63,20 @@ class Switch:
         await asyncio.to_thread(self.here.off)
         if ai.machine and self.store.try_vm(ai.machine) and await self._stopped(api, ai.machine):
             await self._roll_out(api, ai.machine)
+
+    async def keep(self, request: Any, loaded: bool) -> None:
+        """Whether the model stays in memory when nobody asks. It is started anew for that, which takes seconds."""
+        ai = self.store.load_settings().ai
+        if not ai.enabled or ai.machine:
+            raise CannotRun("The model does not run in Proxer's own container.")
+        if ai.keep_loaded == loaded:
+            return
+        await asyncio.to_thread(self._save, request, ai.model_copy(update={"keep_loaded": loaded}),
+                                f"proxer: the model {'stays' if loaded else 'does not stay'} in memory")
+        try:
+            await asyncio.to_thread(self.here.on, loaded)
+        except OSError as e:
+            raise CannotRun(f"The model could not be started ({type(e).__name__}).") from e
 
     async def _stopped(self, api: Api, name: str) -> bool:
         """Saves that the machine is off. False when it was already."""
@@ -100,10 +114,12 @@ class Switch:
             return self._seen[1]
 
     def status(self, check: bool = True) -> dict[str, Any]:
-        """``state``: off, stopping, starting, ready or failed, with ``error`` and, while it starts, ``step``."""
+        """``state``: off, stopping, starting, ready or failed, with ``error`` and, while it starts, ``step``.
+        ``slow``: how it would answer faster, once it is ready."""
         ai = self.store.load_settings().ai
         out = {"enabled": ai.enabled, "machine": ai.machine, "old_machine": ai.old_machine, "error": "", "step": "",
-               "state": "on" if ai.enabled else "off", "run": None, "blocked": None}
+               "state": "on" if ai.enabled else "off", "run": None, "blocked": None,
+               "keep_loaded": ai.keep_loaded, "slow": None}
         if not check:
             return out
         job = self.runner.jobs.get(str(self.store._json(FILE, {}).get("run") or ""))  # type: ignore[union-attr]
@@ -120,4 +136,4 @@ class Switch:
                 return {**out, "state": state, "error": text, "blocked": self.here.blocked()}
         if wrong := self._wrong():
             return {**out, "state": "failed", "error": wrong}
-        return {**out, "state": "ready"}
+        return {**out, "state": "ready", "slow": None if ai.machine else self.here.slow()}

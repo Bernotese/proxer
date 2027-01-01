@@ -26,6 +26,11 @@ class SayIn(BaseModel):
     text: str = Field(min_length=1, max_length=QUESTION)
 
 
+class KeepIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keep: bool
+
+
 class CardIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     values: dict[str, Any] = Field(default_factory=dict, description="Fields of the card the person changed.")
@@ -53,6 +58,11 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
         if not switch.store.load_settings().ai.enabled:
             raise HTTPException(409, "the AI mode is off; an admin switches it on in the settings")
 
+    async def prepare(mine: Api) -> tuple[View, Reader, Cards]:
+        view, offers = await look(mine)
+        reader = Reader(mine, view, offers)
+        return view, reader, Cards(mine, view, reader)
+
     def shown(talk: Talk) -> dict[str, Any]:
         for card in talk.cards.values():
             if card.state == "running" and (job := runner.jobs.get(card.run or "")) is not None:
@@ -68,8 +78,9 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
         """The AI mode: ``enabled``, ``state`` (off, starting, ready, failed, stopping), ``step`` (what it does while it
         starts), ``error``, and ``blocked``: why it cannot be switched on, ``text`` and ``command``, or null. The model
         is in Proxer's own container; ``machine``: it is still on this one, which 0.33 made; ``old_machine``: that one
-        is not needed any more; ``run``: the run that stops it. ``check=false`` does not ask whether the model
-        answers: ``state`` is then only off or on."""
+        is not needed any more; ``run``: the run that stops it; ``keep_loaded``: the model stays in memory; ``slow``:
+        more cores would make it faster, ``text`` and ``command``, or null. ``check=false`` does not ask whether the
+        model answers: ``state`` is then only off or on."""
         return switch.status(check)
 
     @app.post("/api/ai/on")
@@ -97,6 +108,18 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
         chats.clear()
         return await asyncio.to_thread(switch.status)
 
+    @app.post("/api/ai/keep")
+    async def ai_keep(body: KeepIn, request: Request) -> dict[str, Any]:
+        """Whether the model stays in memory (1.7 GB) when nobody asks, instead of leaving it after five minutes. It
+        starts anew for that. 409 while it is not in Proxer's own container."""
+        who(request)
+        try:
+            async with chats.turn:  # not in the middle of an answer
+                await switch.keep(request, body.keep)
+        except CannotRun as e:
+            raise HTTPException(409, str(e)) from None
+        return await asyncio.to_thread(switch.status)
+
     @app.get("/api/ai/chat")
     async def get_chat(request: Request) -> dict[str, Any]:
         """The own conversation: ``entries`` ({role: user, assistant or error, text, tables, docs, cards}) and ``busy``,
@@ -114,13 +137,16 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
             raise HTTPException(409, "the last question is not answered yet")
         if not body.text.strip():
             raise HTTPException(422, "text: a question")
-        mine = api(request)
+        return shown(chats.say(me, body.text.strip(), lambda: prepare(api(request))))
 
-        async def prepare() -> tuple[View, Reader, Cards]:
-            view, offers = await look(mine)
-            reader = Reader(mine, view, offers)
-            return view, reader, Cards(mine, view, reader)
-        return shown(chats.say(me, body.text.strip(), prepare))
+    @app.post("/api/ai/chat/warm")
+    async def warm(request: Request) -> dict[str, Any]:
+        """Somebody is about to ask: loads the model into memory if it is not there, and has it read the list of the
+        machines, in the background. The first answer then comes as fast as the next ones."""
+        me = who(request)
+        enabled()
+        chats.warm(me, lambda: prepare(api(request)))
+        return {}
 
     @app.post("/api/ai/chat/new")
     async def new_chat(request: Request) -> dict[str, Any]:

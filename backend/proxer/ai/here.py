@@ -22,6 +22,9 @@ MIB, GIB = 1 << 20, 1 << 30
 MEMORY_MB = 1750
 MEMORY_FOR_ALL_MB = 3072  # what the container should have with the model in it
 DISK = 2 * GIB  # the model and the program take 1.3 GB, and an update of Proxer needs room as well
+CORES = 4  # the model uses no more (install/proxer-ai.py)
+KEEP = "-keep"  # the end of a mark: the model stays in memory (install/proxer-ai.py)
+LOOK_AGAIN = 60.0  # seconds until Proxmox is asked again for the own container, when it did not say
 ANSWER_SECONDS = 60  # systemd starts the program at once
 
 
@@ -39,6 +42,7 @@ class Here:
     container: Callable[[], int | None] = lambda: None  # the ID of Proxer's own container, when Proxmox says it
     spots: Spots = field(default_factory=Spots)
     _id: int | None = None
+    _asked: float | None = None
 
     @property
     def _file(self) -> Path:
@@ -67,7 +71,9 @@ class Here:
             return 0, 0
 
     def _pct(self, command: str) -> str:
-        if self._id is None:
+        now = time.monotonic()
+        if self._id is None and (self._asked is None or now - self._asked > LOOK_AGAIN):
+            self._asked = now
             self._id = self.container()
         return f"pct {command}".replace("ID", str(self._id or "ID"), 1)
 
@@ -95,18 +101,27 @@ class Here:
                     "command": self._pct("resize ID rootfs +4G")}
         return None
 
+    def slow(self) -> dict[str, str] | None:
+        """With more cores it would answer faster: ``text`` and the ``command``, or None."""
+        cores = len(os.sched_getaffinity(0))
+        if cores >= CORES:
+            return None
+        return {"text": f"Proxer's container has {cores} core{'' if cores == 1 else 's'}. The model can use {CORES} "
+                        "and then answers faster. Run this on the Proxmox host; it counts at once, without a restart:",
+                "command": self._pct(f"set ID --cores {CORES}")}
+
     # --- the switch ---------------------------------------------------------------------------
-    def on(self) -> None:
-        """Wanted, or wanted anew after it failed."""
+    def on(self, keep: bool = False) -> None:
+        """Wanted, or wanted anew after it failed. ``keep``: it stays in memory, also when nobody asks."""
         new = self.spots.run / "on.new"
-        new.write_text(secrets.token_hex(8) + "\n")
+        new.write_text(secrets.token_hex(8) + (KEEP if keep else "") + "\n")
         new.chmod(0o644)  # read by another user
         os.replace(new, self._file)
 
     def off(self) -> None:
         self._file.unlink(missing_ok=True)
 
-    def start(self, wanted: bool) -> None:
+    def start(self, wanted: bool, keep: bool = False) -> None:
         """When Proxer starts: after a restart of the container the file is gone."""
         try:
             if not wanted:
@@ -115,7 +130,9 @@ class Here:
                 if why := self.blocked():
                     log.warning("the model of the AI mode is not started: %s", why["text"])
                 else:
-                    self.on()
+                    self.on(keep)
+            elif self._mark().endswith(KEEP) != keep:  # proxer.yaml was changed, or put back
+                self.on(keep)
         except OSError as e:
             log.warning("the model of the AI mode could not be started or stopped: %s", e)
 

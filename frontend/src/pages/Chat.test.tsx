@@ -5,21 +5,21 @@ import type { AiState, Chat as ChatT, ChatCard } from '../types'
 import AiCard from '../components/AiCard'
 import Chat from './Chat'
 
-const at = vi.hoisted(() => ({ ai: null as unknown, chat: null as unknown, calls: [] as unknown[][], writes: true }))
+const at = vi.hoisted(() => ({ ai: null as unknown, chat: null as unknown, calls: [] as unknown[][], warms: 0, writes: true }))
 vi.mock('../api', () => {
   const note = (name: string, answer: () => unknown) => (...a: unknown[]) => { at.calls.push([name, ...a]); return Promise.resolve(answer()) }
   return {
     ApiError: class extends Error { status = 0 }, AI_SWITCH: '/api/ai?check=false',
     api: {
       ai: () => Promise.resolve(at.ai), aiSwitch: () => Promise.resolve(at.ai), chat: () => Promise.resolve(at.chat), subnets: () => Promise.resolve({ subnets: [{ id: 'lan', name: 'Home' }] }),
-      chatSay: note('say', () => at.chat), chatConfirm: note('confirm', () => at.chat), chatDismiss: note('dismiss', () => at.chat), chatNew: note('new', () => at.chat),
+      chatWarm: () => { at.warms++; return Promise.resolve({}) }, chatSay: note('say', () => at.chat), chatConfirm: note('confirm', () => at.chat), chatDismiss: note('dismiss', () => at.chat), chatNew: note('new', () => at.chat),
       aiOn: note('on', () => ({ ...(at.ai as AiState), enabled: true, state: 'starting', step: 'Downloading the model, 3 %' })), aiOff: note('off', () => at.ai),
     },
   }
 })
 vi.mock('../me', () => ({ useRole: () => ({ admin: at.writes, writes: at.writes, canWrite: at.writes }) }))
 
-const AI: AiState = { enabled: true, machine: null, old_machine: null, state: 'ready', error: '', step: '', run: null, blocked: null }
+const AI: AiState = { enabled: true, machine: null, old_machine: null, state: 'ready', error: '', step: '', run: null, blocked: null, keep_loaded: false, slow: null }
 const CARD: ChatCard = {
   id: 'c1', kind: 'create', title: 'Create a container', action: 'Create', machine: 'web02', notes: [], warnings: [], links: [], danger: false, form: true, only_form: false, state: 'open', error: '', run: null, href: '', after: null,
   fields: [{ key: 'memory', label: 'Memory', value: 2, by: 'you', kind: 'number', options: [], editable: true, was: null, unit: 'GB' }, { key: 'name', label: 'Name', value: 'web02', by: 'proxer', kind: 'text', options: [], editable: true, was: null, unit: '' }],
@@ -37,7 +37,7 @@ const show = (el = <Chat />) => act(async () => root.render(el))
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  Object.assign(at, { ai: AI, chat: { busy: null, since: null, entries: [] }, calls: [], writes: true })
+  Object.assign(at, { ai: AI, chat: { busy: null, since: null, entries: [] }, calls: [], warms: 0, writes: true })
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
@@ -45,6 +45,22 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 const later = <T,>() => { let resolve!: (v: T) => void; return { promise: new Promise<T>((r) => { resolve = r }), resolve: (v: T) => resolve(v) } }
 
 describe('Chat', () => {
+  it('has the model loaded when it is opened, and again when it was idle', async () => {
+    at.ai = { ...AI, state: 'starting' }
+    await show()
+    expect(at.warms).toBe(0)
+    await act(async () => root.unmount())
+    root = createRoot(host); at.ai = AI
+    await show()
+    expect(at.warms).toBe(1)
+    await type(host.querySelector('textarea')!, 'hi')
+    expect(at.warms).toBe(1)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 60_000)
+    await type(host.querySelector('textarea')!, 'hi there')
+    expect(at.warms).toBe(2)
+    now.mockRestore()
+  })
+
   it('sends a question once, and keeps what is typed meanwhile', async () => {
     const wait = later<void>(), { api } = await import('../api')
     const say = vi.spyOn(api, 'chatSay').mockImplementation(async () => { await wait.promise; return at.chat as ChatT })

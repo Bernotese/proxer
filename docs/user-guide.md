@@ -5465,16 +5465,15 @@ shows how far it is:
 | | |
 |---|---|
 | Downloads | The program [llama.cpp](https://github.com/ggml-org/llama.cpp) and the model, 1.3 GB, from GitHub. Both have a fixed version and are checked against their SHA-256 |
-| Memory | At least 1.7 GB free in Proxer's container when it is switched on. After five minutes without a question the model leaves the memory; the next answer then takes some seconds longer |
+| Memory | At least 1.7 GB free in Proxer's container when it is switched on. After five minutes without a question the model leaves the memory |
 | Disk | At least 2 GB free in Proxer's container |
 | Processor | 64-bit Intel or AMD. A graphics card is not needed. The model uses up to 4 cores and has low priority, so the web UI goes first |
 
-When the card says *Ready*, **Chat** is in the side bar for everybody who can log in. An answer takes about 3 to 10 seconds
-on a usual home server with 4 cores. With 2 it is slower, and the first answer can take a minute.
+When the card says *Ready*, **Chat** is in the side bar for everybody who can log in.
 
 **The container is too small.** Proxer has no right to change its own container, so the card shows the command for the Proxmox
 host instead, for example `pct set 120 --memory 3072`. It counts at once, without a restart, and the button can then be
-used. `pct set 120 --cores 4` makes the answers faster. Installations from before 0.34 have 2 GB of memory unless you chose more.
+used. Installations from before 0.34 have 2 GB of memory unless you chose more.
 
 The model is a service of its own (`proxer-ai.service`) with its own user, who cannot read Proxer's data or secrets. When the
 container runs out of memory, the model ends first and Proxer stays up. **Switch off** ends the conversations and deletes
@@ -5483,6 +5482,25 @@ the model again. A backup of Proxer's container on Proxmox holds the model too; 
 **From Proxer 0.33.** That version made a container, `proxer-ai`, for the model. It goes on working after the update. **Move
 into Proxer** on the card loads the model into Proxer's own container and stops the other one. Proxer does not delete it: do
 that on its page.
+
+### How fast it answers
+
+| | 2 cores | 4 cores |
+|---|---|---|
+| A question about your machines, the model is loaded | 1 to 5 seconds | 1 to 3 seconds |
+| Loading the model and reading the list of your machines | about 25 seconds | about 15 seconds |
+
+Measured on two and four cores of an Intel Core i9-12900H with 10 machines. Older processors and more machines take longer.
+
+- **Loading happens when you open the chat**, while you still type. A question you send before it is done waits for the rest.
+- **Keep the model in memory** (Settings > AI mode) leaves the model loaded when nobody asks. That takes 1.7 GB of memory all the
+  time. Proxer reads the list of your machines when somebody opens the chat, so the very first answer can still take a moment.
+- **More cores.** With fewer than 4, the card shows the command for the Proxmox host, for example `pct set 120 --cores 4`. It
+  counts at once: the model notices and starts anew. Proxer cannot do this itself, because it has no right to change its own
+  container. An update of Proxer does not change it either.
+
+Simple questions, such as "Are updates open?" or "How much memory does web01 have?", are answered by Proxer in a fixed
+sentence as soon as the model has chosen what to look up.
 
 ### Ask
 

@@ -606,7 +606,8 @@ from the last report and lets a thread make the next. Faked in `tests/fakehass.p
 chat and by the daily summary on 127.0.0.1. The web service has no right to install or start anything, so `here.py` only writes a
 file with a random mark, `/run/proxer-ai/on`. `proxer-ai.path` sees it and starts `install/proxer-ai.py` as the user `proxer-ai`: it
 downloads the program and the model (fixed versions, SHA-256), runs them, writes how it goes into `/var/lib/proxer-ai/status.json`,
-and deletes everything when the file is gone. `here.py` also says before that whether memory and disk are enough; the
+and deletes everything when the file is gone. A mark that ends with `-keep` (`ai.keep_loaded`) has the model stay in memory. It starts
+the model anew when the container got more cores. `here.py` also says before that whether memory and disk are enough; the
 token has no right to change Proxer's own container, so the page shows the `pct` command. Under memory pressure the kernel ends the
 model first (`OOMScoreAdjust`). An update of Proxer stops the model while the web UI is built.
 
@@ -618,6 +619,7 @@ model, stops that machine and keeps its name in `ai.old_machine`, until somebody
  question -> view.look()      the homelab, through the API as the person who asks
           -> chat.respond()   up to five rounds: the model calls a tool of contract.py
                reading tool   -> view.Reader: an API request; the page gets the same data as a list
+                                 simple question -> direct.py: one sentence from it, no further round
                propose_...    -> guard.py (is it there, did the person say it) -> cards.py (names, sizes, plan/preview) -> a card
  confirm  -> cards.confirm()  the values of the card, never the model again -> the same API requests the forms make -> a run
 ```
@@ -626,7 +628,10 @@ model, stops that machine and keeps its name in `ai.old_machine`, until somebody
 these texts, and a change there needs a new measurement. The model never gets a secret, a log or a shell. All its requests to Proxer
 go through `mcp.asgi_call` with the cookie of the person, so role, machine groups, commits and audit log (`via: chat`) are the usual
 ones. Conversations live in memory (`Chats`), are never logged, and only the last turn goes back to the model. For a question about the
-manual the sections themselves are shown (`manual.py`), the model does not retell them. `intro.py` writes the first sentences of the
+manual the sections themselves are shown (`manual.py`), the model does not retell them. For a simple question whose every part was
+read, `direct.py` writes the sentence; a word it does not know for certain sends the question on to the model.
+`POST /api/ai/chat/warm` (the page sends it when it is opened) has the model loaded and the prompt with the inventory read ahead: that is
+most of the time of a first answer. `intro.py` writes the first sentences of the
 daily summary and drops them when they break a rule.
 
 ### Rename
@@ -980,9 +985,11 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/energy/history?period=hour\|day\|month` | The kWh per meter of the last 48 hours, 31 days or 12 months (null = nothing measured, `running` = not over) |
 | GET, PUT | `/api/energy/config` | `energy.yaml`: `price`, `currency`, `meters` (`id`, `name`, `connection`, `power`, `energy`, `measures`) |
 | GET | `/api/integrations/{id}/energy/sensors` | The power and energy sensors of a connection, read now |
-| GET | `/api/ai` | The AI mode: `enabled`, `state` (off, stopping, starting, ready, failed), `step`, `error`, `blocked` (`text`, `command`: why the model cannot run here), `machine` and `old_machine` (the container 0.33 made), `run`. `?check=false` does not ask the model: `state` is off or on |
+| GET | `/api/ai` | The AI mode: `enabled`, `state` (off, stopping, starting, ready, failed), `step`, `error`, `blocked` (`text`, `command`: why the model cannot run here), `machine` and `old_machine` (the container 0.33 made), `run`, `keep_loaded`, `slow` (`text`, `command`: more cores would help). `?check=false` does not ask the model: `state` is off or on |
 | POST | `/api/ai/on`, `/api/ai/off` | Switch it, without a body. On loads the model into Proxer's own container, 409 when there is no room; off deletes it (admin, no token) |
+| POST | `/api/ai/keep` | `{keep}`: whether the model stays in memory when nobody asks (admin, no token) |
 | GET, POST | `/api/ai/chat` | The own conversation (`entries`, `busy`), and a question `{text}`. The answer comes later in the GET (no token) |
+| POST | `/api/ai/chat/warm` | Somebody is about to ask: load the model and have it read the list of the machines, in the background (no token) |
 | POST | `/api/ai/chat/new` | Start over; 409 while a question is being answered |
 | POST | `/api/ai/chat/cards/{id}/confirm`, `.../form`, `.../dismiss` | Do what a card shows, with changed `values` and for a deletion the `name`; go on in the form (`href`); drop it |
 | GET | `/api/usage/{kind}/{id}` | What refers to a `machine`, `module` or `job` (`used_by`) and what it refers to (`uses`): `{kind, id, how, missing}`. Worked out on every call; hidden machines, jobs and connections are left out, secrets appear by name only |

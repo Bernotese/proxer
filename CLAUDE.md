@@ -65,7 +65,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/ai/             The AI mode: a small language model in Proxer's own container (here.py), the chat and the opening of the
                          daily summary. contract.py, guard.py and the prompt in intro.py belong to the trained model: change them only with a
                          new measurement. view.py: what it reads; cards.py: from a proposal to a card, and what a confirmed one
-                         does (a new kind = `_propose_<x>` and `_do_<kind>`); manual.py: sections of the user guide; switch.py, api.py
+                         does (a new kind = `_propose_<x>` and `_do_<kind>`); direct.py: a simple question answered from what was
+                         read, without a second round (when in doubt: ""); manual.py: sections of the user guide; switch.py, api.py
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again
   proxer/connectionchecks.py  Do the external services behind the connections answer, are they as wanted, has the NAS an alert: the
                          thread that asks, what is known (`health` in integrations.json) and what is news. Reads only
