@@ -1398,6 +1398,10 @@ NOT_TOOLS: dict[str, str] = {
         "PUT /api/secret-envs/{env_id}", "DELETE /api/secret-envs/{env_id}",
         "POST /api/job-defs/{job_id}/token", "DELETE /api/job-defs/{job_id}/token",
         "GET /api/dashboard/link", "POST /api/dashboard/link", "DELETE /api/dashboard/link")},
+    **{r: "The chat of the web UI with its small model on the own machine: an agent has these tools instead" for r in (
+        "GET /api/ai", "POST /api/ai/on", "POST /api/ai/off", "GET /api/ai/chat", "POST /api/ai/chat",
+        "POST /api/ai/chat/new", "POST /api/ai/chat/cards/{card_id}/confirm",
+        "POST /api/ai/chat/cards/{card_id}/form", "POST /api/ai/chat/cards/{card_id}/dismiss")},
     **{r: _SESSION for r in (
         "GET /api/auth/status", "POST /api/auth/login", "POST /api/auth/logout", "POST /api/auth/password",
         "GET /api/auth/oidc/login", "GET /api/auth/oidc/callback")},

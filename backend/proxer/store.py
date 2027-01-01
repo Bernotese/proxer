@@ -39,7 +39,16 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from . import yamlcache
 from .engine import appsets, appupdate
 from .engine.appsets import AppSetError, LoadedSet, load_set, secret_name
-from .engine.modules import OWN_USERS, SECRET_REF, SEMVER_RE, USERS_MODULE, Module, load_modules, version_tuple
+from .engine.modules import (
+    AI_MODULE,
+    OWN_USERS,
+    SECRET_REF,
+    SEMVER_RE,
+    USERS_MODULE,
+    Module,
+    load_modules,
+    version_tuple,
+)
 from .engine.space import SpaceState
 from .grants import Grants
 from .models import (
@@ -466,6 +475,8 @@ class Store:
         users = [] if vm.users is None else [_users(OWN_USERS, "own", "vm", vm.users, [
             u.name for u in (b.users or [] if gets else []) if u.name not in mine])]
         own = users + [(m.key, m.inputs, "vm") for m in vm.modules]
+        if vm.name == self.load_settings().ai.machine:
+            own.append((AI_MODULE, {}, "vm"))
         taken = {m.key for m in vm.modules}
         for app in self.list_apps(vm.name):
             try:

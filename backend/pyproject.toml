@@ -35,7 +35,7 @@ build-backend = "setuptools.build_meta"
 include = ["proxer*"]
 
 [tool.setuptools.package-data]
-proxer = ["engine/bootstrap.sh", "engine/restore-net.sh", "AGENTS.workspace.md", "builtin/**/*", "static/**/*", "hub_snapshot/**/*"]
+proxer = ["engine/bootstrap.sh", "engine/restore-net.sh", "AGENTS.workspace.md", "builtin/**/*", "ai/user-guide.md", "static/**/*", "hub_snapshot/**/*"]
 
 [tool.ruff]
 line-length = 120
@@ -48,3 +48,7 @@ select = ["E", "F", "W", "I", "B", "UP", "BLE", "RUF100"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff.lint.per-file-ignores]
+# word for word what the model was trained with
+"proxer/ai/contract.py" = ["E", "I", "UP"]

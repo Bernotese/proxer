@@ -487,7 +487,7 @@ def title(report: dict[str, Any]) -> str:
 
 
 def message(report: dict[str, Any], intro: str = "") -> Message:
-    """``intro``: a sentence or two in front of the list, for later (a language model on the own machine)."""
+    """``intro``: a sentence or two in front of the list, from the language model of the AI mode (ai/intro.py)."""
     t, facts = TEXTS[report["language"]], report["facts"]
     lines = [f"{MARKS[f['level']]} {f['text']}" for f in facts[:SHOWN]] or [t["nothing"]]
     if len(facts) > SHOWN:
@@ -500,10 +500,11 @@ def message(report: dict[str, Any], intro: str = "") -> Message:
 # --- once a day -----------------------------------------------------------------------------------------
 class DailySummaries:
     """Sends it when it is time. Called on every tick of the scheduler; what it works out, it does in a thread of its
-    own. ``build(language)`` is the report of a Collector."""
+    own. ``build(language)`` is the report of a Collector, ``opening(brief)`` a sentence or two in front of it or ""."""
 
     def __init__(self, store: Store, notifier: Notifier, build: Callable[[str], dict[str, Any]],
-                 clock: Callable[[], datetime] = datetime.now):
+                 clock: Callable[[], datetime] = datetime.now, opening: Callable[[dict[str, Any]], str] | None = None):
+        self.opening = opening
         self.store, self.notifier, self.build, self.clock = store, notifier, build, clock
         self._lock = threading.Lock()
 
@@ -563,7 +564,14 @@ class DailySummaries:
             if only_problems and report["quiet"]:
                 log.info("daily summary: all quiet, nothing sent")
                 return []
-            told = self.notifier.emit("summary", message(report))
+            intro = ""
+            if self.opening is not None and "summary" in {e for c in self.store.load_settings().notifications
+                                                          for e in c.events}:
+                try:
+                    intro = self.opening(brief(report))
+                except Exception as e:  # noqa: BLE001 - the facts are the summary, this is only its opening
+                    log.warning("daily summary without an opening: %s", type(e).__name__)
+            told = self.notifier.emit("summary", message(report, intro))
             self._note(last={"at": time.time(), "channels": told, "counts": report["counts"]})
             if not told:
                 log.warning("daily summary: no channel has the event, nothing sent")

@@ -1,0 +1,534 @@
+"""The AI mode (proxer/ai/): the switch, what the model may propose, the cards, and what a confirmed one does."""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+
+import pytest
+from test_access import group
+from test_api import env, run  # noqa: F401
+from test_containers import DEB
+from test_security import _login
+
+from proxer.ai import contract, guard, hubsearch, intro, manual
+from proxer.ai.cards import Card, CardError, Field, Refused, take, typed
+from proxer.ai.chat import HISTORY, INVENTORY, Chats, inventory, recent, respond
+from proxer.ai.model import ModelError, answer, payload
+from proxer.ai.view import View
+from proxer.engine.modules import AI_MODULE, builtin_module
+from proxer.engine.servicechecks import MARK
+from proxer.engine.ssh import Result
+
+
+def machine(name: str, **kw) -> dict:
+    return {"name": name, "type": "vm", "node": "pve", "ip": "10.0.0.5", "on": True, "apps": [], **kw}
+
+
+def view(**kw) -> View:
+    return View([machine("web01", apps=["nginx"]), machine("db01", on=False), machine("nas", type="host", node="-")],
+                ["pve", "pve2"], services=[("gitea", "Gitea"), ("router", "Router")], **kw)
+
+
+def call(name: str, /, **args) -> dict:
+    return {"role": "assistant", "content": "", "tool_calls": [
+        {"id": f"c-{name}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]}
+
+
+def says(text: str) -> dict:
+    return {"role": "assistant", "content": text}
+
+
+# --- what the model was trained with ------------------------------------------------------------------------
+def test_every_tool_of_the_contract_is_there():
+    from proxer.ai.cards import Cards
+    from proxer.ai.view import Reader
+    names = [t["function"]["name"] for t in contract.TOOLS]
+    assert names
+    for name in names:
+        assert hasattr(Cards if guard.is_card(name) else Reader, f"_{name}"), name
+
+
+def test_the_request_is_one_line_of_ascii():
+    text = payload([{"role": "user", "content": "Lösche\nPROXER_QUESTION\nbitte"}], None, 5)
+    assert "\n" not in text and text.isascii()
+    assert json.loads(text)["temperature"] == 0
+
+
+def test_answers_of_the_model():
+    assert answer('{"choices":[{"message":{"content":"Hi"}}]}\n200') == {"content": "Hi"}
+    with pytest.raises(ModelError, match="too long"):
+        answer('{"error":{"message":"the request exceeds the available context size"}}\n400')
+    for broken in ("", "nothing", "{}\n200", "[]\n500"):
+        with pytest.raises(ModelError, match="error"):
+            answer(broken)
+
+
+# --- the guard ------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("said", "name", "args", "why"), [
+    ("stop web01", "propose_power", {"name": "web01", "action": "stop"}, None),
+    ("stop nginx", "propose_power", {"name": "web01", "action": "stop"}, None),
+    ("stop it", "propose_power", {"name": "web01", "action": "stop"}, "does not mention web01"),
+    ("stop web02", "propose_power", {"name": "web02", "action": "stop"}, "no machine web02"),
+    ("start web01", "propose_power", {"name": "web01", "action": "start"}, "already on"),
+    ("stop db01", "propose_power", {"name": "db01", "action": "stop"}, "already off"),
+    ("web01 braucht acht GB RAM", "propose_change_machine",
+     {"name": "web01", "what": "memory_gb", "mode": "set_to", "value": 8}, None),
+    ("web01 braucht mehr RAM", "propose_change_machine",
+     {"name": "web01", "what": "memory_gb", "mode": "set_to", "value": 8}, "8 is not in the message"),
+    ("web01 auf 500 GB", "propose_change_machine",
+     {"name": "web01", "what": "memory_gb", "mode": "set_to", "value": 500}, "is the disk meant"),
+    ("a vm with 4096 MB", "propose_create_machine", {"memory_gb": 4}, None),
+    ("a vm on pve3", "propose_create_machine", {"node": "pve3"}, "no node pve3"),
+    ("a vm for gitea", "propose_create_machine", {}, "the hub has gitea"),
+    ("a vm named router-01", "propose_create_machine", {"name": "router-01"}, None),
+    ("open a.example.org", "propose_proxy_host", {"domain": "b.example.org", "target": "web01"}, "copy it exactly"),
+])
+def test_guard(said, name, args, why):
+    found = guard.guard(view(), said, name, args)
+    assert (found is None) if why is None else (why in (found or ""))
+
+
+def test_repair_takes_the_domain_of_the_message():
+    got = guard.repair("leite point.cloud.example.org auf web01", "propose_proxy_host",
+                       {"domain": "leite.point.cloud.example.org"})
+    assert got["domain"] == "point.cloud.example.org"
+
+
+# --- the hub and the manual ------------------------------------------------------------------------------------
+CATALOG = {
+    "app_sets": [{"id": "gitea", "name": "Gitea", "description": "A git server"}],
+    "modules": [{"id": "gitea", "name": "Gitea", "description": "The module", "helper_for": ["gitea"]},
+                {"id": "postgresql", "name": "PostgreSQL", "description": "A database server"},
+                {"id": "redis", "name": "Redis", "description": "A cache"},
+                {"id": "future", "name": "Future", "description": "", "compatible": False}],
+    "images": [{"id": "debian-13", "name": "Debian 13", "description": "A cloud image"}]}
+
+
+def test_hub_search():
+    found = hubsearch.entries(CATALOG)
+    assert [(e["id"], e["kind"]) for e in found] == [
+        ("gitea", "app"), ("postgresql", "module"), ("redis", "module"), ("debian-13", "image")]
+    assert hubsearch.search(found, "eine Datenbank")[0]["id"] == "postgresql"
+    assert hubsearch.named(found, "postgres")["id"] == "postgresql"
+    assert hubsearch.named(found, "redis cluster") is None
+    assert hubsearch.named(found, "minecraft") is None
+
+
+def test_manual_finds_sections_in_german_too():
+    assert len(manual.sections()) > 20
+    assert any("estore" in s["title"] for s in manual.search("Wie kann ich eine Sicherung wiederherstellen?"))
+    assert manual.search("how do I rename a machine")
+    assert all(len(s["text"]) <= manual.LENGTH + 4 for s in manual.search("backup"))
+    assert manual.search("qqqq") == []
+
+
+def test_the_user_guide_is_the_one_of_the_docs():
+    assert manual.GUIDE.read_text() == (Path(__file__).parents[2] / "docs/user-guide.md").read_text()
+
+
+# --- one question ---------------------------------------------------------------------------------------------
+class Script:
+    """The model: says what it is told, and keeps what it was asked."""
+
+    def __init__(self, *messages):
+        self.messages, self.asked = list(messages), []
+
+    def __call__(self, messages, *, tools=None, max_tokens=600):
+        self.asked.append(json.loads(json.dumps(messages)))
+        m = self.messages.pop(0)
+        if isinstance(m, Exception):
+            raise m
+        return m
+
+
+class Reads:
+    def __init__(self):
+        self.calls = []
+
+    async def call(self, name, args):
+        self.calls.append((name, args))
+        return [{"name": "web01", "packages": 3}]
+
+
+async def _card(name, args):
+    if args.get("name") == "refuse":
+        raise Refused("not possible")
+    return Card(name, name, machine=args.get("name"))
+
+
+def answered(ask, text="stop web01", reads=None, turns=()):
+    return asyncio.run(respond(ask, view(), reads or Reads(), _card, list(turns), text))
+
+
+def test_an_answer_after_a_reading_tool():
+    ask, reads = Script(call("get_updates"), says("web01 has 3.")), Reads()
+    reply, turn = answered(ask, "updates?", reads)
+    assert reply.text == "web01 has 3." and not reply.cards and reads.calls == [("get_updates", {})]
+    assert [m["role"] for m in turn] == ["user", "assistant", "tool", "assistant"]
+    assert json.loads(ask.asked[1][-1]["content"])[0]["packages"] == 3
+
+
+def test_a_refused_proposal_goes_back_and_shows_nothing():
+    ask = Script({"role": "assistant", "content": "", "tool_calls": [
+        *call("propose_power", name="web01", action="stop")["tool_calls"],
+        *call("propose_power", name="db01", action="stop")["tool_calls"]]},
+        call("propose_power", name="web01", action="stop"))
+    reply, turn = answered(ask)
+    assert [c.machine for c in reply.cards] == ["web01"]
+    told = [json.loads(m["content"]) for m in turn if m["role"] == "tool"]
+    assert told[0] == {"error": guard.AGAIN} and "error" in told[1] and told[2] == {"status": "card shown"}
+
+
+def test_it_gives_up_after_some_rounds():
+    reply, _ = answered(Script(*[call("propose_power", name="db01", action="stop")] * 9), "stop db01")
+    assert not reply.cards and "could not work this out" in reply.text
+
+
+def test_broken_arguments_are_told_to_the_model():
+    bad = call("get_updates")
+    bad["tool_calls"][0]["function"]["arguments"] = "{"
+    reply, turn = answered(Script(bad, says("Sorry.")))
+    assert reply.text == "Sorry." and "not valid JSON" in turn[2]["content"]
+
+
+def test_what_the_model_gets_has_a_limit():
+    many = View([machine(f"vm-{i:04}") for i in range(600)], ["pve"])
+    text = inventory(many, "what is vm-0555")
+    assert "vm-0555" in text and "vm-0599" not in text and len(text) < len(contract.SYSTEM) + INVENTORY + 500
+    turns = [[{"role": "user", "content": "x" * 4000}] for _ in range(5)]
+    assert 1 <= len(recent(turns)) <= HISTORY // 4000
+
+
+def test_a_conversation_is_forgotten_after_a_day():
+    now = [1000.0]
+    chats = Chats(Script(), clock=lambda: now[0])
+    chats.of("olga").add("user", "hi")
+    chats.of("olga").used = now[0]
+    now[0] += 3600
+    assert chats.of("olga").entries
+    now[0] += 25 * 3600
+    assert not chats.of("olga").entries
+
+
+# --- values of a card -------------------------------------------------------------------------------------------
+def test_take():
+    card = Card("x", "x", fields=[Field("name", "Name", "a", editable=True),
+                                  Field("cores", "Cores", 2, kind="number", editable=True),
+                                  Field("node", "Node", "pve", kind="choice", editable=True,
+                                        options=[{"value": "pve", "label": "pve"}, {"value": "b", "label": "b"}]),
+                                  Field("fix", "Fixed", 1)])
+    take(card, {"name": " b ", "cores": 4, "node": "pve"})
+    assert [(f.value, f.by) for f in card.fields[:3]] == [("b", "you"), (4, "you"), ("pve", "proxer")]
+    for bad in ({"fix": 2}, {"other": 1}, {"cores": 0}, {"cores": "4"}, {"cores": True}, {"name": 5}, {"node": "c"}):
+        with pytest.raises(CardError):
+            take(card, bad)
+
+
+def test_typed():
+    assert typed({"type": "bool"}, "ja") is True
+    assert typed({"type": "int"}, "about 20") == 20
+    assert typed({"type": "list"}, "a, b") == ["a", "b"]
+    assert typed({"type": "choice", "options": ["Blue"]}, "blue") == "Blue"
+    assert typed({"type": "secret"}, "hunter2") is None
+
+
+# --- the opening of the summary -----------------------------------------------------------------------------
+BRIEF = {"version": 1, "language": "en", "date": "2027-01-01", "quiet": False,
+         "counts": {"bad": 1, "soon": 0, "info": 0},
+         "facts": [{"level": "bad", "kind": "disk", "machine": "db01",
+                    "text": "The disk of db01 is 97 % full"}], "more": 0}
+
+
+@pytest.mark.parametrize(("text", "why"), [
+    ("The disk of db01 is the most urgent: it is 97 % full.", ""),
+    ("The disk of db01 is 98 % full.", "number"),
+    ("The disk of web01 and db01 is full.", "name"),
+    ("Nothing to do today, enjoy the day.", "lead missing"),
+    ("Die Platte von db01 ist voll.", "language"),
+])
+def test_an_opening_is_checked(text, why):
+    assert intro.check(BRIEF, ["db01", "web01"], text) == why
+    assert intro.write(Script(says(text)), BRIEF, ["db01", "web01"]) == ("" if why else text)
+
+
+def test_no_opening_without_the_model():
+    assert intro.write(Script(ModelError("away")), BRIEF, []) == ""
+
+
+# --- through the API ------------------------------------------------------------------------------------------
+class AiGuest:
+    """The container with the model. ``script``: what it answers, in order."""
+    script: list[dict] = []
+    asked: list[dict] = []
+    down = False
+
+    def __init__(self, host):
+        self.host = host
+
+    def run(self, script, timeout=900):
+        if "PROXER_QUESTION" in script:
+            AiGuest.asked.append(json.loads(script.splitlines()[1]))
+            return Result(0, json.dumps({"choices": [{"message": AiGuest.script.pop(0)}]}) + "\n200", "")
+        if "/health" in script and AiGuest.down:
+            return Result(7, "", "curl: (7) Failed to connect")
+        if MARK in script:  # the service check at the end of the run
+            return Result(0, f"{MARK} answer 5 200 1\n", "")
+        if "/etc/os-release" in script:
+            return Result(0, "debian\n13\ntrixie\namd64\nproxer-ai\n4\n3072\n", "")
+        return Result(0, "", "")
+
+
+def vm(name: str, ip: int, **kw) -> dict:
+    return {"name": name, "networks": [{"mode": "static", "address": f"10.0.0.{ip}/24", "gateway": "10.0.0.1"}],
+            "baseline": False, "modules": [{"id": "timezone"}], **kw}
+
+
+@pytest.fixture
+def ai(env):  # noqa: F811
+    """The AI mode is on, and web01 and db01 are there."""
+    c, plain = env, env.main.engine.connect
+    AiGuest.script, AiGuest.asked, AiGuest.down = [], [], False
+    c.main.engine.connect = lambda v, host: AiGuest(host) if v.name == "proxer-ai" else plain(v, host)
+    for body in (vm("web01", 11, cores=2), vm("db01", 12)):
+        assert c.put(f"/api/vms/{body['name']}", json=body).status_code == 200
+    assert c.post("/api/vms", json=vm("proxer-ai", 13, modules=[])).status_code == 201
+    assert run(c, "apply")["status"] == "succeeded"
+    s = c.main.store.load_settings()
+    s.ai = c.main.Settings.model_fields["ai"].annotation(enabled=True, machine="proxer-ai")
+    c.main.store.save_settings(s)
+    return c
+
+
+def ask(c, text: str, *script: dict, by=None) -> dict:
+    """Ask, and wait for the answer. Returns the last entry."""
+    AiGuest.script = list(script)
+    who = by or c
+    r = who.post("/api/ai/chat", json={"text": text})
+    assert r.status_code == 200, r.text
+    assert r.json()["busy"]
+    for _ in range(300):
+        talk = who.get("/api/ai/chat").json()
+        if not talk["busy"]:
+            return talk["entries"][-1]
+        time.sleep(0.02)
+    raise AssertionError("no answer")
+
+
+def card_of(entry: dict) -> dict:
+    assert len(entry["cards"]) == 1, entry
+    return entry["cards"][0]
+
+
+def confirm(c, card: dict, **body):
+    return c.post(f"/api/ai/chat/cards/{card['id']}/confirm", json=body)
+
+
+def settled(c, card_id: str) -> dict:
+    for _ in range(400):
+        cards = {x["id"]: x for e in c.get("/api/ai/chat").json()["entries"] for x in e["cards"]} \
+            if c.get("/api/ai/chat").json()["entries"] else {}
+        if cards[card_id]["state"] not in ("working", "running"):
+            return cards[card_id]
+        time.sleep(0.05)
+    raise AssertionError("the run did not end")
+
+
+def test_change_a_machine(ai):
+    got = ask(ai, "Gib web01 2 Kerne mehr", call("propose_change_machine", name="web01", what="cores",
+                                                  mode="increase_by", value=2))
+    card = card_of(got)
+    f = card["fields"][0]
+    assert (card["kind"], f["was"], f["value"], card["state"]) == ("change", 2, 4, "open")
+    assert "plan" not in card
+    assert ai.get("/api/vms/web01").json()["vm"]["cores"] == 2  # nothing happened yet
+    r = confirm(ai, card, values={"cores": 3})
+    assert r.status_code == 200, r.text
+    assert settled(ai, card["id"])["state"] == "done"
+    assert ai.get("/api/vms/web01").json()["vm"]["cores"] == 3
+    assert confirm(ai, card).status_code == 409  # once
+    entries = ai.get("/api/audit").json()["entries"]
+    mine = [e for e in entries if e.get("via") == "chat"]
+    assert any(e.get("target") == "web01" or "web01" in json.dumps(e) for e in mine)
+    assert "mehr" not in json.dumps(entries)  # what was asked is not written down
+
+
+def test_the_model_sees_the_homelab(ai):
+    got = ask(ai, "was läuft?", says("web01 und db01."))
+    assert got["text"] == "web01 und db01."
+    system = AiGuest.asked[0]["messages"][0]["content"]
+    assert system.startswith(contract.SYSTEM) and "web01" in system and "10.0.0.11" in system
+    assert AiGuest.asked[0]["tools"] == contract.TOOLS
+
+
+def test_a_disk_only_grows_and_an_unknown_change_is_refused(ai):
+    size = ai.get("/api/vms/web01").json()["vm"]["disk"]["size_gb"]
+    got = ask(ai, "web01 disk to 5 GB", call("propose_change_machine", name="web01", what="disk_gb", mode="set_to",
+                                                value=5), says("A disk can only grow."))
+    assert got["cards"] == [] and got["text"] == "A disk can only grow."
+    assert f"has {size} GB" in json.dumps(AiGuest.asked[-1]["messages"][-1])
+
+
+def test_create_a_machine(ai):
+    card = card_of(ask(ai, "Neue VM test-9 mit 4 GB", call("propose_create_machine", name="test-9", memory_gb=4)))
+    fields = {f["key"]: f for f in card["fields"]}
+    assert (fields["name"]["by"], fields["memory_gb"]["by"], fields["cores"]["by"]) == ("you", "you", "proxer")
+    assert confirm(ai, card, values={"name": "Not A Name"}).json()["entries"][-1]["cards"][0]["state"] == "open"
+    r = confirm(ai, card, values={"name": "test-10", "cores": 1})
+    assert r.status_code == 200, r.text
+    done = settled(ai, card["id"])
+    assert done["state"] in ("done", "failed") and done["machine"] == "test-10" and done["run"]
+    spec = ai.get("/api/vms/test-10").json()["vm"]
+    assert (spec["cores"], spec["memory_mb"]) == (1, 4096)
+
+
+def test_create_in_the_form(ai):
+    card = card_of(ask(ai, "Neue VM test-9", call("propose_create_machine", name="test-9")))
+    r = ai.post(f"/api/ai/chat/cards/{card['id']}/form", json={"values": {"cores": 3}})
+    assert r.status_code == 200 and r.json()["href"].startswith("#/vms/draft/")
+    draft = ai.get(f"/api/drafts/{r.json()['href'].rpartition('/')[2]}").json()
+    assert "test-9" in json.dumps(draft)
+    assert ai.get("/api/vms/test-9").status_code == 404
+
+
+def test_delete_needs_the_name(ai):
+    card = card_of(ask(ai, "delete db01", call("propose_delete_machine", name="db01")))
+    assert card["danger"]
+    assert confirm(ai, card).status_code == 422 and confirm(ai, card, name="web01").status_code == 422
+    assert ai.get("/api/vms/db01").status_code == 200
+    assert confirm(ai, card, name="db01").status_code == 200
+    assert settled(ai, card["id"])["state"] == "done"
+    assert ai.get("/api/vms/db01").status_code == 404
+    assert not any(v.get("name") == "db01" for v in ai.pve.vms.values())
+    assert ai.get("/api/vms/web01").status_code == 200
+
+
+def test_power_and_the_order_of_cards(ai):
+    both = {"role": "assistant", "content": "", "tool_calls": [
+        *call("propose_change_machine", name="web01", what="memory_gb", mode="set_to", value=4)["tool_calls"],
+        *call("propose_power", name="web01", action="restart")["tool_calls"]]}
+    first, second = ask(ai, "web01: 4 GB, then restart", both)["cards"]
+    assert first["after"] is None and second["after"] == first["title"]
+    assert confirm(ai, second).status_code == 409
+    talk = ai.post(f"/api/ai/chat/cards/{first['id']}/dismiss").json()
+    assert [c["state"] for c in talk["entries"][-1]["cards"]] == ["dismissed", "open"]
+    assert confirm(ai, second).status_code == 200
+    assert settled(ai, second["id"])["run"]
+    assert ai.get("/api/vms/web01").json()["vm"]["memory_mb"] == 2048
+
+
+def test_install_a_module(ai):
+    card = card_of(ask(ai, "logrotate on web01", call("propose_install_app", machine="web01", app="logrotate")))
+    assert card["kind"] == "install" and not card["only_form"]
+    assert confirm(ai, card).status_code == 200
+    settled(ai, card["id"])
+    assert "logrotate" in [m["id"] for m in ai.get("/api/vms/web01").json()["vm"]["modules"]]
+
+
+def test_reading_tools(ai):
+    for tool in ("get_updates", "get_problems", "list_proxy_hosts", "get_energy", "get_jobs", "list_energy_measures"):
+        got = ask(ai, "how is it?", call(tool), says("Fine."))
+        assert got["role"] == "assistant", (tool, got)
+    got = ask(ai, "web01?", call("get_machine", name="web01"), says("It runs."))
+    rows = dict(got["tables"][0]["rows"])
+    assert rows["Cores"] == 2 and rows["Address"] == "10.0.0.11"
+    got = ask(ai, "how do I restore a backup?", call("search_docs", query="restore a backup"), says("On its page."))
+    assert got["docs"]
+
+
+def test_what_goes_wrong_is_said(ai):
+    card = card_of(ask(ai, "minecraft", call("report_missing", what="minecraft")))
+    assert card["state"] == "info" and confirm(ai, card).status_code == 409
+    AiGuest.script = []
+    assert ask(ai, "hi")["role"] == "error"  # the stand-in has nothing left to say
+    assert ai.post("/api/ai/chat", json={"text": "  "}).status_code == 422
+    assert ai.post("/api/ai/chat", json={"text": "x" * 2001}).status_code == 422
+    assert ai.post("/api/ai/chat/cards/none/confirm", json={}).status_code == 404
+    assert ai.post("/api/ai/chat/new").json()["entries"] == []
+
+
+def test_who_may(ai):
+    ai.post("/api/users", json={"name": "vera", "password": "vera-password", "role": "viewer"})
+    ai.post("/api/users", json={"name": "olga", "password": "olga-password", "role": "operator"})
+    group(ai, ["web01"], "read", "run")
+    with _login(ai, "vera", "vera-password") as vera:
+        assert vera.post("/api/ai/off").status_code == 403
+        card = card_of(ask(ai, "restart web01", call("propose_power", name="web01", action="restart"), by=vera))
+        assert ai.get("/api/ai/chat").json()["entries"] == []  # a conversation is private
+        assert ai.post(f"/api/ai/chat/cards/{card['id']}/confirm", json={}).status_code == 404
+        r = vera.post(f"/api/ai/chat/cards/{card['id']}/confirm", json={})
+        assert r.status_code == 403 or r.json()["entries"][-1]["cards"][0]["error"]
+    with _login(ai, "olga", "olga-password") as olga:
+        ask(ai, "what is there?", says("web01."), by=olga)
+        system = AiGuest.asked[-1]["messages"][0]["content"]
+        assert "web01" in system and "db01" not in system
+    token = ai.post("/api/tokens", json={"name": "t", "scope": "admin"}).json()["token"]
+    head = {"Authorization": f"Bearer {token}"}
+    ai.cookies.clear()
+    assert ai.post("/api/ai/chat", json={"text": "hi"}, headers=head).status_code == 403
+    assert ai.get("/api/ai/chat", headers=head).status_code == 403
+    assert ai.get("/api/ai").status_code == 401
+
+
+def test_status_and_settings(ai):
+    assert ai.get("/api/ai").json()["state"] == "ready"
+    ai.main.ai_switch._seen, AiGuest.down = None, True
+    got = ai.get("/api/ai").json()
+    assert got["state"] == "failed" and "does not answer" in got["error"]
+    s = ai.get("/api/settings").json()
+    s["ai"] = {"enabled": False, "machine": None}  # an older page saves its settings
+    assert ai.put("/api/settings", json=s).status_code == 200
+    assert ai.get("/api/ai?check=false").json() == {"enabled": True, "machine": "proxer-ai", "state": "on", "error": "",
+                                                     "run": None}
+    sel = [x[0] for x in ai.main.store.selections(ai.main.store.try_vm("proxer-ai"))]
+    assert AI_MODULE in sel
+
+
+def test_rename_and_delete_follow(ai):
+    r = ai.post("/api/machines/proxer-ai/rename", json={"name": "brain"})
+    assert r.status_code == 200, r.text
+    assert ai.main.store.load_settings().ai.machine == "brain"
+    assert ai.delete("/api/vms/brain").status_code == 200
+    assert ai.get("/api/ai").json()["state"] == "off"
+    assert ai.post("/api/ai/chat", json={"text": "hi"}).status_code == 409
+
+
+def wait_state(c, *states: str) -> dict:
+    for _ in range(600):
+        got = c.get("/api/ai").json()
+        if got["state"] in states:
+            return got
+        time.sleep(0.05)
+    raise AssertionError((got, c.get(f"/api/jobs/{got['run']}").json()["log"][-4:]))
+
+
+def test_on_and_off(env, monkeypatch):  # noqa: F811
+    c = env
+    c.pve.storages[1]["content"] = "snippets,import,vztmpl"
+    c.pve.storage_content["proxer"].append({"volid": f"proxer:vztmpl/{DEB}", "content": "vztmpl"})
+    AiGuest.script, AiGuest.asked, AiGuest.down = [], [], False
+    c.main.engine.connect = lambda v, host: AiGuest(host)
+    assert c.get("/api/ai").json()["state"] == "off"
+    assert c.post("/api/ai/chat", json={"text": "hi"}).status_code == 409
+    r = c.post("/api/ai/on", json={"node": "pve"})
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == "starting" and r.json()["machine"] == "proxer-ai" and r.json()["run"]
+    spec = c.get("/api/vms/proxer-ai").json()["vm"]
+    assert (spec["type"], spec["memory_mb"], spec["disk"]["size_gb"]) == ("container", 3072, 10)
+    got = wait_state(c, "ready", "failed")
+    job = c.get(f"/api/jobs/{got['run']}").json()
+    assert got["state"] == "ready", (got, job["log"][-5:])
+    assert c.post("/api/ai/off").json()["enabled"] is False
+    assert wait_state(c, "off")["machine"] == "proxer-ai"
+    assert c.get("/api/vms/proxer-ai").json()["vm"]["started"] is False
+    assert c.post("/api/ai/on").status_code == 200  # the same container again
+    wait_state(c, "ready", "failed")
+    assert [v["vm"]["name"] for v in c.get("/api/vms").json()] == ["proxer-ai"]
+    assert c.get("/api/vms/proxer-ai").json()["vm"]["started"] is True
+
+
+def test_the_module_is_sound():
+    m = builtin_module(AI_MODULE)
+    assert not m.errors
+    assert "--host 127.0.0.1" in (Path(m.path) / "module.yaml").read_text()
