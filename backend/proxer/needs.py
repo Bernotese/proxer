@@ -133,6 +133,12 @@ FEATURES: dict[str, Feature] = {
         "of Proxmox on a schedule.", "#/storage", "Nobody is warned when a disk runs full.",
         ("Network shares are not counted.",),
         "automation/checks/#the-space-check"),
+    "sizing": Feature(
+        "Right size of the machines", "Machines", "Compares what your machines have with what they use, and suggests a "
+        "better size.", "#/sizing", "Memory that a VM does not need is not found.",
+        ("It takes a week of values before anything is suggested.",
+         "Proxer cannot look into an appliance. There only the load that Proxmox sees counts."),
+        "machines/create/"),
     "energy": Feature(
         "Energy and costs", "Overview", "Shows what your servers use and cost, measured by smart plugs.", "#/energy",
         "Nothing is measured.",
@@ -471,6 +477,11 @@ class Checker:
         return [need(bool(jobs), "A job that checks on a schedule", ", ".join(j.name or j.id for j in jobs),
                      "#/checks", action="Switch it on"),
                 self.told("space_low", "run_failed", jobs=jobs, what="when a disk is almost full")], False
+
+    def needs_sizing(self) -> tuple[list, bool]:
+        every = self.settings.sizing_interval_min
+        return [need(bool(every), "A look at the memory every few minutes", f"every {every} minutes" if every else
+                     "switched off", "#/checks", action="Switch it on")], bool(self.machines)
 
     def needs_energy(self) -> tuple[list, bool]:
         conf, error = load_energy(self.store)

@@ -4,7 +4,7 @@
  * draw. Nothing is kept over a write: what is on the screen after a save is always asked after it.
  */
 const KEPT = new Set(['status', 'vms', 'hosts', 'nodes', 'jobs', 'job-defs', 'updates', 'vulns', 'drift', 'certificates',
-  'service-checks?history=true', 'space', 'map', 'dashboard', 'energy', 'energy/history?period=hour', 'energy/history?period=day', 'energy/history?period=month', 'what-runs', 'documentation?text=true', 'needs', 'checks', 'schedules', 'backups', 'restore-tests', 'apps', 'app-sets', 'modules', 'images', 'hub',
+  'service-checks?history=true', 'space', 'sizing', 'map', 'dashboard', 'energy', 'energy/history?period=hour', 'energy/history?period=day', 'energy/history?period=month', 'what-runs', 'documentation?text=true', 'needs', 'checks', 'schedules', 'backups', 'restore-tests', 'apps', 'app-sets', 'modules', 'images', 'hub',
   'ai', 'ai?check=false', 'ai/chat', 'secrets', 'secret-envs', 'integrations', 'integrations?uses=true', 'integrations/types', 'subnets', 'history'].map((u) => `/api/${u}`))
 const KEPT_FOR = 10 * 60_000
 const last = new Map<string, { text: string; data: unknown; at: number }>()

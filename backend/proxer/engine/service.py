@@ -34,7 +34,7 @@ from ..proxmox import ProxmoxClient, ProxmoxError, StatusService
 from ..restoretests import RestoreTests
 from ..servicechecks import ServiceChecks
 from ..store import BASELINE_SECRETS, JOB_SECRETS, Store, input_secret_name
-from . import EngineError, Reporter, appupdate, cancelled, cut_short, imageversions, publish, space
+from . import EngineError, Reporter, appupdate, cancelled, cut_short, imageversions, publish, sizing, space
 from .appsets import APP_SECRETS, AppSetError, Derived, Placed, with_requires
 from .backups import Scheduled
 from .containers import CONTAINER_TAG, ensure_login
@@ -106,6 +106,7 @@ class Engine:
         # The service checks of every machine and what they said last (proxer/servicechecks.py)
         self.service_state = ServiceChecks(store.state_dir / "service-checks")
         self.space_state = space.SpaceState(store.state_dir / "space.json")
+        self.sizing_state = sizing.SizingState(store.state_dir / "sizing.json")
         # The reports of the restore tests, and the copies they made (engine/restoretest.py)
         self.restores = RestoreTests(store.state_dir / "restore-tests")
         self.restores.remove = self._remove_copy
@@ -230,6 +231,7 @@ class Engine:
                 self.forget_host_key(name, vmid)
                 self.service_state.forget(name)  # nothing of what was checked is installed there yet
                 self.space_state.forget(name)
+                self.sizing_state.forget(name)
                 self.open.created(name, vmid, getattr(r, "id", None))
                 self.store.record_address(name, vmid, [])
                 self.store.set_vmid(name, vmid)
@@ -276,6 +278,7 @@ class Engine:
                         self.forget_host_key(name, vmid)
                         self.service_state.forget(name)
                         self.space_state.forget(name)
+                        self.sizing_state.forget(name)
                         self.open.orphan_gone(name, vmid)
                         if (out.get(name) or {}).get("vm_id") in (vmid, str(vmid)):
                             out.pop(name, None)
@@ -409,6 +412,7 @@ class Engine:
                     self.forget_host_key(vp.vm.name, vp.vmid)
                     self.service_state.forget(vp.vm.name)
                     self.space_state.forget(vp.vm.name)
+                    self.sizing_state.forget(vp.vm.name)
                     self.open.destroyed(vp.vm.name)
                     with self.store.lock:
                         out = self.store.load_outputs()

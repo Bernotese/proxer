@@ -85,6 +85,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "DELETE /api/vms/{name}": ("machine", "Removed machine from the spec:"),
     "POST /api/machines/{name}/rename": ("machine", "Renamed machine"),
     "POST /api/machines/tags": ("machine", "Changed the tags of"),
+    "POST /api/sizing": ("machine", "Changed the size of"),
     "POST /api/vms/{name}/manage": ("machine", "Took over machine"),
     "POST /api/guests/{vmid}/appliance": ("machine", "Linked as an appliance:"),
     "POST /api/import/vms": ("machine", "Imported machines from Proxmox:"),

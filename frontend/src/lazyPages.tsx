@@ -15,6 +15,7 @@ const files = {
   Requirements: () => import('./pages/Requirements'),
   Apps: () => import('./pages/Apps'),
   AppForm: () => import('./pages/AppForm'),
+  Sizing: () => import('./pages/Sizing'),
   VmList: () => import('./pages/VmList'),
   LabMap: () => import('./pages/LabMap'),
   Chat: () => import('./pages/Chat'),
@@ -91,6 +92,7 @@ export const Apps = page(files.Apps, (m) => m.default)
 export const AppPage = page(files.Apps, (m) => m.AppPage)
 export const AppForm = page(files.AppForm, (m) => m.default)
 export const PickSet = page(files.AppForm, (m) => m.PickSet)
+export const Sizing = page(files.Sizing, (m) => m.default)
 export const VmList = page(files.VmList, (m) => m.default)
 export const LabMap = page(files.LabMap, (m) => m.default)
 export const WhatRuns = page(files.WhatRuns, (m) => m.default)

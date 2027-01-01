@@ -58,6 +58,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          /api/plan/preview and /api/rollout, they stop nothing
   proxer/openchanges.py  What is saved but not rolled out (GET /api/open-changes, the bar on every page): the note
                          .proxer/rolled-out.json, kept by runs, plans and guest checks
+  proxer/sizing.py       The page Optimization (/api/sizing): load of 30 days and a better size; the thread that asks the machines for their
+                         real memory (Proxmox counts the file cache of a VM as used)
   proxer/states.py       The one state of every machine and app, with the reason and the next step (GET /api/states); src/states.ts has the
                          words. Every page takes it from there
   proxer/ai/             The AI mode: a small language model on a container (builtin module proxer-ai), the chat and the opening of the
@@ -201,6 +203,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
     certs.py             Let's Encrypt: Certbot run (DNS-01 with hooks), renewal timing, vault entry, deploy job
     dnscheck.py          Minimal DNS client: is a TXT record on the zone's authoritative name servers
     space.py             Space check: disks of the machines (df) and storages of Proxmox, the last result, and trends from its history
+    sizing.py            What counts as too large or too small, the probe of the memory, its history (.proxer/sizing.json)
     servicechecks.py     Service checks of a module (http, tcp, service, command): lint, script, asking
     bundle.py            The checks of a module in few SSH calls; a step's questions beyond the first: `Step.more()`
     parallel.py          Several machines at once (`each`), only for what reads; `Settings.parallel_machines`
@@ -244,7 +247,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/login.ts           useLoginForm(): state of the login page and of the "session expired" dialog
   src/me.ts              Who is logged in; useRole() gives canWrite / admin / can(machine, right) for hiding
                          write actions
-  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, Documentation, VmList (`#/machines`: VMs, containers and hosts), LabMap + WhatRuns (`#/map`, `#/map/list`), Energy + EnergyDevices (`#/energy`, helpers in src/energy.ts), VmEditor, HostEditor (+ Host*), Rollout + Drift + Deletions, Checks + Schedules,
+  src/pages/*.tsx        One page per area: Dashboard (start page, `#/`), Requirements, Documentation, VmList (`#/machines`: VMs, containers and hosts), LabMap + WhatRuns (`#/map`, `#/map/list`), Energy + EnergyDevices (`#/energy`, helpers in src/energy.ts), VmEditor, HostEditor (+ Host*), Rollout + Drift + Deletions, Sizing (`#/sizing`, "Optimization", helpers in src/sizing.ts), Checks + Schedules,
                          Images, Updates + Vulns, Jobs + JobEditor, ImportVms, Apps (`#/apps`: list and the page of an app) + AppForm (add and change; the helpers and the chain are in src/apps.ts), the network area (Subnets = Addresses, Dns, Proxy, Certificates; ConnectionPage), Storage (Proxmox storages, NAS) + Backups + RestoreTests, Runs, Modules + ModuleEditor + Hub, Secrets,
                          Integrations (= External services) + PickService + IntegrationEditor, Variables, CodeBrowser,
                          HistoryPage (the switch over History and Audit), Logs, Users, Account, Service (`#/service`: the service itself), Settings + Notifications (one file, settingsDraft.ts), ProxerUpdate, Login

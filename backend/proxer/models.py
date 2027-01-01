@@ -2722,6 +2722,8 @@ class Settings(BaseModel):
     # Ask every connection (DNS server, proxy, NAS, backup server) again whether it answers, every N minutes, and
     # compare it once an hour with what is wanted there. 0 = only in runs and connection tests.
     connection_check_interval_min: int = Field(5, ge=0, le=1440)
+    # Ask every running VM and container how much memory it needs, every N minutes, for the page Optimization. 0 = off.
+    sizing_interval_min: int = Field(15, ge=0, le=1440)
     # On how many machines a run that only reads (check, drift, updates, service and space check) works at the same
     # time. 1 = one after the other. Runs that change something always take one machine after the other.
     parallel_machines: int = Field(4, ge=1, le=16)

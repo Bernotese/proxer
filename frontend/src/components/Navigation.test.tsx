@@ -21,7 +21,7 @@ describe('navigation', () => {
     const { home, areas, settings } = navFor({ admin: true, limited: false })
     const paths = [home, ...areas, settings].flatMap((a) => a.pages.map((p) => p.path))
     expect([...paths].sort()).toEqual(['', 'account', 'apps', 'backups', 'certificates', 'checks', 'code', 'dashboard', 'dns', 'documentation', 'energy', 'history', 'images', 'integrations', 'jobs', 'logs', 'machines', 'map',
-      'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
+      'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'secrets', 'service', 'settings', 'sizing', 'storage', 'subnets', 'updates', 'users', 'variables'])
   })
 
   it('has the chat only while the AI mode is on', () => {
@@ -43,7 +43,7 @@ describe('navigation', () => {
 
   it('shows the pages of the open area as tabs and marks both', async () => {
     await show(['updates'])
-    expect(tabs()).toEqual(['Machines', 'Rollout', 'Updates', 'Images'])
+    expect(tabs()).toEqual(['Machines', 'Rollout', 'Updates', 'Optimization', 'Images'])
     expect(host.querySelector('.area-tabs [aria-current="page"]')?.textContent).toBe('Updates')
     expect(marked()?.textContent).toBe('Machines')
     expect(marked()?.getAttribute('aria-current')).toBe('true')
