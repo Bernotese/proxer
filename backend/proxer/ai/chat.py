@@ -42,8 +42,8 @@ TYPES: dict[str, Any] = {"string": str, "integer": (int, float), "boolean": bool
 ASKS = {t["function"]["name"]: t["function"]["parameters"]["properties"] for t in TOOLS}
 NOT_IN_THE_MANUAL = ("The user guide has nothing about this.", "Dazu steht nichts im Handbuch.")
 # No word that is an English one as well, such as "was" and "die"
-IS_GERMAN = re.compile(r"\b(ich|ist|sind|der|das|dem|und|nicht|ein|eine|einen|wie|welche|wo|mir|mein|bitte|im|vom|"
-                       r"zum|hat|auf|für|mit|gib|gibt|steht|kein|keine|mach|starte|stoppe|erstelle|zeig|alle|"
+IS_GERMAN = re.compile(r"\b(ich|ist|sind|der|das|dem|und|nicht|ein|eine|einen|wie|welche|wo|mir|mein|bitte|vom|"
+                       r"zum|auf|für|mit|gib|gibt|steht|kein|keine|mach|starte|stoppe|erstelle|zeig|alle|"
                        r"alles)\b|[äöüß]", re.I)
 HOW = re.compile(r"\b(wie|wo|how|where|kann ich|can i)\b", re.I)
 STEPS = {
