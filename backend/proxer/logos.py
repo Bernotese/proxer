@@ -36,6 +36,7 @@ SOURCE = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons"
 MAX_LOGO, MAX_PAGE, MAX_INDEX = 512 * 1024, 512 * 1024, 4 * 2**20
 KEEP = 30 * 86400.0  # a logo is fetched again after this, and the list too
 RETRY, RETRY_INDEX = 86400.0, 3600.0  # after nothing was found, and after the list could not be loaded
+RETRY_PICKER = 60.0  # when somebody is looking at it
 TYPES = {"svg": "image/svg+xml", "png": "image/png", "webp": "image/webp", "ico": "image/x-icon", "gif": "image/gif",
          "jpg": "image/jpeg"}
 HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
@@ -276,7 +277,9 @@ class Logos:
 
     def fetch(self, name: str) -> None:
         """Get one of the collection now, for a picker. Nothing else is asked for."""
-        if name not in self._missed and self.file(name) is None and (kinds := self.names()[0].get(name)):
+        if time.time() - self._missed.get(name, 0) < RETRY_PICKER or self.file(name) is not None:
+            return
+        if kinds := self.names()[0].get(name):
             self._save(name, [f"{SOURCE}/{kind}/{name}.{kind}" for kind in kinds])
 
     def _from_collection(self, name: str) -> dict[str, Any] | None:

@@ -2818,8 +2818,12 @@ def list_files() -> list[str]:
 
 @app.get("/api/files/content")
 def file_content(path: str) -> dict:
-    p = (WORKSPACE / path).resolve()
-    if WORKSPACE not in p.parents or not p.is_file() or p.name == "secrets.yml" or ".git" in p.parts \
+    try:
+        p = (WORKSPACE / path).resolve()
+        known = WORKSPACE in p.parents and p.is_file()
+    except (ValueError, OSError):  # a zero byte, or a name no file can have
+        known = False
+    if not known or p.name == "secrets.yml" or ".git" in p.parts \
             or ".proxer" in p.parts:
         raise HTTPException(404, "file not found")
     return {"path": path, "content": p.read_text(errors="replace")}
@@ -3799,8 +3803,10 @@ register_ai(app, switch=ai_switch, chats=Chats(ask_model), runner=runner)
 
 def _opening(facts: dict) -> str:
     """The first sentences of the daily summary, while the AI mode is on."""
-    return intro.write(ask_model, facts, [m.name for m in store.list_machines()]) if store.load_settings().ai.enabled \
-        else ""
+    # nobody waits for it longer than for a cold start: the summary goes out without an opening then
+    if not store.load_settings().ai.enabled:
+        return ""
+    return intro.write(Model(engine, within=90), facts, [m.name for m in store.list_machines()])
 
 
 daily_summary = DailySummaries(store, notifier, _summary, opening=_opening)

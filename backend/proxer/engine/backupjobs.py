@@ -11,7 +11,8 @@ command on the host (``rights_command``): Sys.Modify on ``/`` alone, not on anyt
 the storage. That is what Proxmox asks for to write a backup job.
 
 Of the jobs in Proxmox only Proxer's own are touched: those it created, known by the state file
-``.proxer/backup-jobs.json`` or by their comment. Of these only the fields in ``FIELDS`` are kept as wanted, so who
+``.proxer/backup-jobs.json`` or by their comment. One that only its comment gives away is brought up to date but never
+deleted: it may belong to another Proxer. Of these only the fields in ``FIELDS`` are kept as wanted, so who
 gets the mail or a bandwidth limit can be set in Proxmox.
 """
 from __future__ import annotations
@@ -301,7 +302,7 @@ class BackupJobs:
                 if w.id not in have:
                     if not w.enabled:
                         continue
-                    c.post("/cluster/backup", id=w.id, **w.fields, **packed(c, self._node(c), w.fields["storage"]),
+                    c.post("/cluster/backup", id=w.id, **w.fields, **self._packed(c, w.fields["storage"]),
                            **{"notes-template": "{{guestname}}"})
                     log.info("backup job %s created in Proxmox", w.id)
                 elif w.id not in mine:
@@ -327,8 +328,10 @@ class BackupJobs:
             new["state"] = "none"
 
     @staticmethod
-    def _node(c: ProxmoxClient) -> str:
-        return next((str(n["node"]) for n in c.get("/nodes") or [] if n.get("status") in (None, "online")), "")
+    def _packed(c: ProxmoxClient, storage: str) -> dict[str, str]:
+        """In a cluster not every node has every storage: the first one that knows it says what it is."""
+        nodes = [str(n["node"]) for n in c.get("/nodes") or [] if n.get("status") in (None, "online")]
+        return next((p for n in nodes if (p := packed(c, n, storage))), {})
 
     def view(self, token: str | None) -> dict[str, Any]:
         """For GET /api/backups: the state with names instead of VM IDs, and the command that gives the rights."""

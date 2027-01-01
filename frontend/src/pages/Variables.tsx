@@ -148,7 +148,7 @@ export default function Variables({ view: initial }: { view?: string }) {
             ))}
           </div>
           {view !== 'context' && <>
-            <input className="search" placeholder="Search key, value, machine…" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input className="search" aria-label="Search the variables" placeholder="Search key, value, machine…" value={query} onChange={(e) => setQuery(e.target.value)} />
             <div className="chips">
               {SOURCES.filter((s) => counts[s] > 0 || sources.has(s)).map((s) => (
                 <button key={s} title={SOURCE_HELP[s]} aria-pressed={sources.has(s)} className={sources.has(s) ? 'pill active' : 'pill'} onClick={() => toggleSource(s)}>

@@ -90,6 +90,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "backup_bad": "{m}: the newest backup did not pass its verification.",
         "backup_bads": "The newest backup of {n} machines did not pass its verification: {names}.",
         "overdue_1": "{m}: the last backup is 1 day old.", "overdue": "{m}: the last backup is {n} days old.",
+        "overdue_h": "{m}: the last backup is less than a day old, but older than it should be.",
         "overdues": "The backups of {n} machines are too old: {names}.",
         "missing": "{m} has no backup yet.", "missings": "{n} machines have no backup yet: {names}.",
         "no_backup": "{m} is not backed up.", "no_backups": "{n} machines are not backed up: {names}.",
@@ -151,6 +152,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "backup_bad": "{m}: Das neueste Backup hat die Prüfung nicht bestanden.",
         "backup_bads": "Das neueste Backup von {n} Maschinen hat die Prüfung nicht bestanden: {names}.",
         "overdue_1": "{m}: Das letzte Backup ist 1 Tag alt.", "overdue": "{m}: Das letzte Backup ist {n} Tage alt.",
+        "overdue_h": "{m}: Das letzte Backup ist keinen Tag alt, aber älter als vorgesehen.",
         "overdues": "Die Backups von {n} Maschinen sind zu alt: {names}.",
         "missing": "{m} hat noch kein Backup.", "missings": "{n} Maschinen haben noch kein Backup: {names}.",
         "no_backup": "{m} wird nicht gesichert.", "no_backups": "{n} Maschinen werden nicht gesichert: {names}.",
@@ -328,7 +330,7 @@ class Collector:
         late = {m["name"]: int((self.now - m["last"]["time"]) // DAY) for m in those("overdue")}
         if len(late) <= EACH:
             for m, days in sorted(late.items()):
-                self.add("soon", "backup", m, self.say("overdue", days, m=m), "#/backups")
+                self.add("soon", "backup", m, self.say("overdue" if days else "overdue_h", days, m=m), "#/backups")
         else:  # the sum of their days says nothing
             self.each("soon", "backup", "overdue", dict.fromkeys(late), "#/backups")
         self.each("soon", "backup", "missing", {m["name"]: None for m in those("missing", True)}, "#/backups")
@@ -526,26 +528,30 @@ class DailySummaries:
         at = self._at(now, conf.time)
         return (at if at > now else at + timedelta(days=1)).timestamp()
 
-    def due(self) -> bool:
+    def due(self) -> str | None:
+        """The day a summary is missing for (YYYY-MM-DD), None while there is none."""
         conf, now = self.store.load_settings().summary, self.clock()
         state = self._load()
         plan = state.get("plan") or {}
         if not conf.enabled:
             if plan:
                 self._note(plan=None)
-            return False
+            return None
         if plan.get("time") != conf.time:  # switched on, or another time: not for a time that is over
             plan = {"time": conf.time, "since": now.timestamp()}
             self._note(plan=plan)
-        at = self._at(now, conf.time)
-        today = now.strftime("%Y-%m-%d")
-        return state.get("day") != today and at <= now and (now - at).total_seconds() < LATE and \
-            plan["since"] <= at.timestamp() + 60
+        # of today, or the one of yesterday evening when Proxer was off around midnight
+        for at in (self._at(now, conf.time), self._at(now - timedelta(days=1), conf.time)):
+            day = at.strftime("%Y-%m-%d")
+            if state.get("day") != day and at <= now and (now - at).total_seconds() < LATE and \
+                    plan["since"] <= at.timestamp() + 60:
+                return day
+        return None
 
     def tick(self, wait: bool = False) -> None:
-        if self._lock.locked() or not self.due():
+        if self._lock.locked() or not (day := self.due()):
             return
-        self._note(day=self.clock().strftime("%Y-%m-%d"))  # first: one that fails is not tried every few seconds
+        self._note(day=day)  # first: one that fails is not tried every few seconds
         if wait:
             self._run()
         else:

@@ -158,7 +158,7 @@ export default function Secrets({ selected }: { selected?: string }) {
       {tab === 'audit' ? <AuditLog /> : tab === 'approvals' ? <SecretApprovals onOpen={setOpen} /> : (
         <>
           <div className="toolbar">
-            <input className="search" placeholder="Filter by name, description, tag" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input className="search" aria-label="Filter the secrets" placeholder="Filter by name, description, tag" value={query} onChange={(e) => setQuery(e.target.value)} />
             {(Object.keys(counts).length > 1 || kind !== 'all') && <div className="segmented">
               <button className={kind === 'all' ? 'active' : ''} onClick={() => setKind('all')}>All</button>
               {KINDS.filter((k) => counts[k]).map((k) => (

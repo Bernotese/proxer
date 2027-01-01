@@ -618,7 +618,7 @@ function ParamsCard({ jd, set }: CardProps) {
         </div>
       ))}
       <div className="row gap center">
-        <input placeholder="name, e.g. version" value={newName} onChange={(e) => setNewName(e.target.value.toLowerCase())} />
+        <input aria-label="Name of the new parameter" placeholder="name, e.g. version" value={newName} onChange={(e) => setNewName(e.target.value.toLowerCase())} />
         <button className="small" disabled={!/^[a-z_][a-z0-9_]*$/.test(newName) || newName in jd.params} onClick={() => { put({ ...jd.params, [newName]: { description: '', default: '' } }); setNewName('') }}>+ Add</button>
       </div>
     </Card>

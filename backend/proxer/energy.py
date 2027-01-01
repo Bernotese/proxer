@@ -125,7 +125,9 @@ class Energy:
             now = self.clock()
 
             def due(at: float, wait: float) -> bool:
-                return not 0 <= now - at < (FRESH if fresh else wait)
+                if fresh:  # on purpose, but a refused token is not sent every few seconds
+                    wait = RETRY if wait == REFUSED_RETRY else FRESH
+                return not 0 <= now - at < wait
 
             live = due(book.live_at, book.live_wait)
             # the statistics of an hour are there soon after it: do not wait for the ten minutes then

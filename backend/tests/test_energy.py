@@ -291,6 +291,11 @@ def test_a_refused_token_is_not_tried_again_and_again(c, hass):
     c.now += 600
     report(c)
     assert len(hass.requests) == asked
+    report(c, fresh="true")
+    asked = len(hass.requests)
+    c.now += 30
+    report(c, fresh="true")  # somebody who asks on purpose, every few seconds
+    assert len(hass.requests) == asked
     c.put("/api/secrets/ha/token", json={"value": hass.TOKEN})  # a new value is tried at once
     assert report(c)["by"]["server"]["watts"] == 74.5
 

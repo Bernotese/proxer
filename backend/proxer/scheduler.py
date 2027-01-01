@@ -163,10 +163,13 @@ class Scheduler:
 
     def _loop(self) -> None:
         while not self._stop.wait(self.tick):
+            self.beat()
+
+    def beat(self) -> None:
+        """One tick. Each part for itself: what fails again and again must not keep the others from their turn."""
+        for do in (lambda: self.run_due(datetime.now()), *self.idle_hooks):
             try:
-                self.run_due(datetime.now())
-                for hook in self.idle_hooks:
-                    hook()
+                do()
             except Exception:  # the scheduler must keep going
                 log.exception("scheduler tick failed")
 

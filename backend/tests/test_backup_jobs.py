@@ -285,3 +285,14 @@ def test_only_admins_write(lab):
     with _login(c, "olga", "olga-password") as olga:
         assert olga.post("/api/backups/proxmox-jobs", json={}).status_code == 403
         assert olga.get("/api/backups").json()["proxmox_jobs"]["state"] == "none"
+
+
+def test_the_kind_of_a_storage_only_the_second_node_has():
+    class Cluster:
+        def get(self, path, **_):
+            return {"/nodes": [{"node": "a", "status": "online"}, {"node": "b", "status": "online"},
+                               {"node": "c", "status": "offline"}],
+                    "/nodes/a/storage": [{"storage": "local", "type": "dir"}],
+                    "/nodes/b/storage": [{"storage": "big", "type": "nfs"}, {"storage": "pbs", "type": "pbs"}]}[path]
+    packed = backupjobs.BackupJobs._packed
+    assert packed(Cluster(), "big") == {"compress": "zstd"} and packed(Cluster(), "pbs") == {}

@@ -151,7 +151,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
             {SEV.map((s) => <option key={s} value={s}>{s === 'unknown' ? 'all' : `${s}+`}</option>)}
           </select>
           <label className="check small"><input type="checkbox" checked={onlyFix} onChange={(e) => setOnlyFix(e.target.checked)} /> fixable only</label>
-          <input className="log-filter" placeholder="CVE, package, machine…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="log-filter" aria-label="Filter the vulnerabilities" placeholder="CVE, package, machine…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       }>
         {rows.length === 0 ? <p className="muted">Nothing matches.</p> : (

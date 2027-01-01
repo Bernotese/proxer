@@ -217,6 +217,14 @@ def test_when_it_is_sent(lab):  # noqa: F811
     assert sink[0][2]["title"] == "Tägliche Zusammenfassung: alles ruhig"
     assert at(3, 9) == 2  # Proxer was off at 07:30
     assert at(4, 20) == 2  # for too long
+    save(c, {**NTFY, "events": ["summary"]}, summary={"enabled": True, "time": "22:00"})
+    assert at(4, 21) == 2 and at(4, 22) == 3
+    assert at(5, 1) == 3  # the one of yesterday evening is out
+    assert at(6, 0, 30) == 4 and at(6, 1) == 4  # Proxer was off around midnight
+    assert at(6, 22) == 5
+    clock[0] = datetime(2027, 1, 4, 20)
+    d._note(day="2027-01-04")
+    del sink[2:]
     save(c, {**NTFY, "events": ["summary"]}, summary={"enabled": True, "time": "07:30", "only_problems": True})
     assert at(5, 8) == 2
     d.build = lambda lang: report(("soon", "drift", "a", "a"))

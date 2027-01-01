@@ -613,3 +613,12 @@ def test_sse_multiline_framing(env):  # noqa: F811
     with c.stream("GET", "/api/jobs/multi/stream") as s:
         body = "".join(s.iter_text())
     assert "data: first\ndata: second\ndata: third\n\n" in body and "event: done" in body
+
+
+def test_a_hook_that_fails_does_not_stop_the_others(env):  # noqa: F811
+    from proxer.scheduler import Scheduler
+    sch, done = Scheduler(env.main.store, env.main.runner), []
+    sch.run_due = lambda now: 1 / 0
+    sch.idle_hooks = [lambda: done.append(1), lambda: 1 / 0, lambda: done.append(2)]
+    sch.beat()
+    assert done == [1, 2]

@@ -209,7 +209,7 @@ export default function SettingsPage({ section }: { section?: string }) {
             </tbody>
           </table></div>
           <div className="row gap" style={{ marginTop: 12 }}>
-            <input placeholder="new-template-key" value={newKey} onChange={(e) => setNewKey(e.target.value.toLowerCase())} />
+            <input aria-label="Key of the new template" placeholder="new-template-key" value={newKey} onChange={(e) => setNewKey(e.target.value.toLowerCase())} />
             <button disabled={!newKey || newKey in s.templates} onClick={() => { setTpl(newKey, { label: newKey, vmid: 9000 }); setNewKey('') }}>Add template</button>
           </div>
             </div>
