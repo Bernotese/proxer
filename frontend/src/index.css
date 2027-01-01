@@ -1885,6 +1885,7 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
 .chat-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .chat-links { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 #s-ai > p { margin: 0 0 14px; }
+.ai-blocked { margin-top: 12px; }
 .ai-actions { flex-wrap: wrap; margin-top: 14px; }
 @media (max-width: 900px) { .chat-ask { bottom: calc(70px + env(safe-area-inset-bottom)); } .chat-end { scroll-margin-bottom: 150px; } }
 @media (max-width: 480px) { .chat-you { max-width: 92%; } .chat-card, .chat-table { padding: 14px; } }
