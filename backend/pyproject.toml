@@ -19,6 +19,8 @@ dependencies = [
   "joserfc>=1.1",
   # Issues and renews Let's Encrypt certificates (engine/certs.py runs it as a subprocess, DNS-01 with hooks)
   "certbot>=5.11",
+  # 1Password as the secret store (onepassword.py). A 0.x version may break what it offers
+  "onepassword-sdk>=0.5,<0.6",
 ]
 
 [project.optional-dependencies]

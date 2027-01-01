@@ -583,6 +583,12 @@ class Notifier:
             f"Reason: {kind.replace('_', ' ')}", "The workspace is not mirrored until a push works again."],
             "settings", "bad", data={"reason": kind}))
 
+    def onepassword_failed(self, reason: str) -> None:
+        """The first time 1Password cannot be read or written (onepassword.Sync.on_failure)."""
+        self.emit("onepassword_failed", Message("1Password: the secrets are not in step", [
+            f"Reason: {reason}", "Proxer works with its copy and tries again by itself."],
+            "secrets", "bad", data={"reason": reason}))
+
     def documentation_failed(self, machine: str, reason: str) -> None:
         """The first time the documentation cannot be written to its folder (NotesFolderWriter.on_failure).
         ``machine``: or the address of the git repository."""

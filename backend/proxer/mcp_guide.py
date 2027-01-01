@@ -512,6 +512,12 @@ A token with scope `secrets` reaches only the secret store.
   the task needs the value itself: to use a secret in a module, reference it instead.
 - delete_secret(name): get_usage and secrets_usage first.
 
+Two vaults: when list_secrets shows `shared` on its entries, the secrets are in two 1Password vaults. shared = true:
+you may read and change it, for debugging for example. shared = false (access `put`): you may create it and give it
+a new value, nothing else; no scope changes that. You may refer to it in a spec only when its value came from you.
+Need one that is not shared? Say which one and why; a person shares it on the page Secrets or adds the reference.
+put_secret with shared = true makes a new one you can read later; without it, the choice of its environment counts.
+
 References in specs: `vault:<name>` as a secret input, `${secret:name}`, `${secret:name#field}` or
 `${secret:name|generate,length=24,env=apps}` in any module input or job param. Saving a spec with a new
 reference needs read access to that secret (write access to the environment for `|generate`).

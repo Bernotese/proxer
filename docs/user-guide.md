@@ -899,6 +899,7 @@ only their names. For a self-signed certificate paste its CA under **TLS certifi
 | Restore test failed | A [restore test](#restore-test-does-the-backup-really-work) found something wrong, or could not be carried out |
 | Schedule missed | A scheduled job waited more than 30 minutes for another run (only with one run at a time or a full queue), or could not start. The same schedule is reported at most every 12 hours; a drift check that had to wait is not reported |
 | Git mirror failed | The first background push to the [git remote](#git-remote) that fails, until one works again |
+| 1Password not in step | The first time Proxer cannot reach [1Password](#keep-the-secrets-in-1password) or write to it, until it works again. A reached request limit is not reported |
 | Documentation not written | The first time the [folder of the documentation](#keep-the-notes-in-a-vault-on-a-machine) cannot be written, until it works again. A machine that is switched off on purpose is not reported |
 | Login locked | An address was locked out after five failed logins; at most one message in 15 minutes |
 | Deletion waits for approval | An API token asked to delete something and [a person has to decide](#deletions-that-need-your-approval). Sent once per request |
@@ -2497,8 +2498,83 @@ and their rules are in the same encrypted file. The key is `/etc/proxer/vault.ke
 the secrets cannot be read: it is part of every backup (which is why backups are encrypted with
 their own passphrase, see [section 13](#13-backups-and-restore)).
 
+To keep the secrets in 1Password instead, see [below](#keep-the-secrets-in-1password).
+
 Note: the MariaDB, MySQL and PostgreSQL modules create the user once. Changing the password afterwards
 does not change it in the database yet.
+
+#### Keep the secrets in 1Password
+
+Optional. All secrets then live in a vault of your 1Password account: you see and change them there, and what you change there
+reaches Proxer. Only admins can set this up.
+
+1. In 1Password make a vault that is only for Proxer, or two (see [below](#one-vault-or-two)).
+2. Create a [service account](https://developer.1password.com/docs/service-accounts/get-started/) with the rights to **read
+   and write** in these vaults. 1Password does not let you change its vaults or rights afterwards: for another vault you need
+   a new service account. It cannot reach your personal vault.
+3. **Secrets > 1Password > Set up**: paste the token, **Connect**, choose the vault, **Move the secrets to 1Password**. Proxer
+   first creates, reads and deletes a small item to see that it may.
+
+The secrets you have are transferred in the background; the card counts them. From then on:
+
+- **Proxer keeps an encrypted working copy** (`vault.enc`, as before). Runs, schedules and restarts need it when 1Password cannot
+  be reached or its request limit is used up. It is not a store of its own: 1Password is what counts.
+- **A change in Proxer** is in 1Password a few seconds later. **A change in 1Password** is in Proxer after 10 minutes at most, or at
+  once with **Sync now**. When both changed in between, the one from Proxer wins; 1Password keeps the other in the item's history.
+- **A new item in 1Password** becomes a secret when its title is a valid name such as `apps/db` (lowercase). Others are listed
+  under *Items Proxer does not use* and stay as they are. Do not rename an item that belongs to Proxer: the title is set back.
+- **An item deleted or archived in 1Password** is not deleted in Proxer, because runs may need it. It is listed under *Gone in
+  1Password*: **Put back** or **Delete here too**. A secret you delete in Proxer is deleted in 1Password as well.
+- **Passwords a run generates**, secret inputs of modules and certificates go there too. The token of the service account, the
+  Proxmox token and the SSH key do not.
+- **Limits.** 1Password counts requests per hour and day; personal and family accounts have the smallest limits. Proxer
+  asks with one request every 10 minutes, and waits an hour when a limit is reached. Secrets you save meanwhile are
+  transferred afterwards.
+- **Switch off** brings back Proxer's own store with all secrets. The items in 1Password stay and can be deleted there.
+
+Backups of Proxer hold the working copy and the token of the service account. If a backup gets lost, revoke the token in 1Password.
+
+##### One vault or two
+
+**One vault.** Access stays as it is: the environments say who may read what, and a token with the scope *admin* reads everything.
+
+**Two vaults.** One holds the secrets that AI agents may read, for example to debug something. In the other they can only create secrets
+and set new values. An agent is every API token, also over the [MCP server](#mcp-server-for-ai-agents); people who log
+in are not affected.
+
+| | Shared with agents | Not shared |
+|---|---|---|
+| Names and descriptions | yes | yes |
+| Read the value | yes | **no**, not even with the scope *admin* |
+| Create, set a new value | yes | yes |
+| Move, delete | yes | no |
+| Add it to a machine, app, job or connection | yes | only when the agent set the present value itself |
+
+This is for tokens with the scope *write*, *secrets* or *admin*. A token with the scope *read*, or one limited to a machine group, gets
+what an environment grants it, and never more than this table.
+
+Nothing is shared until you choose it, per deployment or one by one:
+
+- **An app or a machine:** *Agents may read the secrets of this app* (or machine) on its page, and in the form of a new app. It counts
+  for all passwords that belong to it, also later ones.
+- **A secret:** the same switch on the secret. It goes before the one of the app or machine.
+- **An environment:** in its dialog, for every secret in it that has no choice of its own.
+
+Sharing an app, a machine or an environment leaves a secret alone that you kept from agents one by one. Taking it away from agents
+also takes the secrets in it that were shared one by one.
+
+A change moves the item to the other vault. Taking a secret away from agents does not make them forget it: set a new value.
+
+Only people can change what is shared and the connection to 1Password. While two vaults are in use, a token also cannot
+manage users and the login provider, or change the sources of the hub, since each of these would lead to the secrets.
+
+**What this does not do.** An agent that may change machines can run things on them, and a password that is in use is in some
+file there. If that matters, give the agent a token with the scope *secrets* or *read*, or a
+[machine group](#machine-groups).
+
+For an agent that should read from 1Password directly, without Proxer, create a second service account with access to the shared
+vault only. Never give it the one Proxer uses. 1Password itself has no right to write without reading, so the rule
+for the second vault holds only for what goes through Proxer.
 
 ### Certificates
 
@@ -3445,7 +3521,8 @@ Every token has a **scope** and can **expire**:
 | `secrets` | Only the secret store (`/api/secrets*`, `/api/secret-envs`, `/api/secret-approvals`), within the environments the token is granted; for agents and CI that only fetch secrets |
 
 In the secret store every scope is further limited by the environments' access rules
-([Secrets: the secret store](#secrets-the-secret-store)).
+([Secrets: the secret store](#secrets-the-secret-store)). With [two vaults in 1Password](#one-vault-or-two) no scope
+reads a secret that is not shared with agents, not even `admin`.
 
 **Changed after 0.24.0:** up to that version, a token with scope `read` could change and delete secrets where an environment
 granted it *write*. That now needs the scope `write`, `secrets` or `admin`, and so does approving or withdrawing
@@ -4151,7 +4228,9 @@ Proxer is built for a trusted home network. Know these points:
   The Proxmox token and the SSH key are stored unencrypted with mode 600. All of them are in
   every backup (see the backup point below). Who may list, reveal or change a secret is decided per environment: a user or a
   token reveals a value only with read access to the entry's environment, whatever the role or
-  scope; admins have access everywhere. Every reveal is written to the audit trail.
+  scope; admins have access everywhere. Every reveal is written to the audit trail. With
+  [1Password](#keep-the-secrets-in-1password) as the store, this file stays as Proxer's working copy, and the token of the
+  service account is in it.
 - **A reference needs the author's own read access.** A run reads secrets with the job's rights, so
   the check happens when a spec is saved: whoever saves a machine, the baseline, a job or a module
   may only add a reference (`${secret:...}`, `vault:<name>`, `secret('name')`, a Discord webhook)

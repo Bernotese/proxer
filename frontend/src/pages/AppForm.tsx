@@ -11,6 +11,7 @@ import { Icon } from '../components/icons'
 import { InputField } from '../components/ModuleInputs'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led } from '../components/ui'
 import NewMachineFields, { machineFor } from '../components/NewMachineFields'
+import { useOnePassword } from '../onepassword'
 import WillCreate from '../components/WillCreate'
 import { useDraft } from '../drafts'
 import { useHub } from '../hub'
@@ -264,10 +265,15 @@ export default function AppForm({ set: setId, id, version, draft: draftId }: { s
     setLooking(true); setError(null)
     try { await api.survey(null); setRound((r) => r + 1) } catch (e) { setError((e as Error).message) } finally { setLooking(false) }
   }
+  const [store] = useOnePassword()
+  const two = isNew && store?.mode === 'two'
+  const [agents, setAgents] = useState(false)
   const save = async (install: boolean) => {
     if (!spec) return
     setSaving(true); setError(null)
     try {
+      // before the first secret of the app is made, so that it never is in the other vault
+      if (two && agents !== !!store?.sharing.owners[`_app.${spec.id}`]) await api.shareSecrets('owner', `_app.${spec.id}`, agents)
       const r = await api.saveApp(spec, isNew, takeOver, takes && { drop: takes.confirm }, vm)
       if (isNew) void draft.drop()
       leave(); setDirty(false)
@@ -323,6 +329,7 @@ export default function AppForm({ set: setId, id, version, draft: draftId }: { s
               }} /></Field>
               {isNew && <Field label="ID" hint={taken.includes(spec.id) ? 'An app has this ID already.' : 'Names its folder and passwords. Fixed after saving.'}>
                 <input className="mono" value={spec.id} maxLength={32} aria-invalid={taken.includes(spec.id)} onChange={(e) => { touched.current.id = true; change({ id: e.target.value.toLowerCase() }) }} /></Field>}
+              {two && <label className="check"><input type="checkbox" checked={agents} onChange={(e) => setAgents(e.target.checked)} /> Agents may read the secrets of this app</label>}
               {!isNew ? <p className="muted small">Runs on <strong>{spec.machine}</strong>. This cannot be changed.</p> : <>
                 {offers && (offers.machines.length > 0 || canWrite) && <Choices legend="Machine" picked={(m: string) => (vm ? m === NEW : m === spec.machine)}
                   onPick={(m) => {

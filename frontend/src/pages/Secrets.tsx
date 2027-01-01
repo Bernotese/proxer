@@ -4,13 +4,15 @@ import { seen } from '../answers'
 import { api } from '../api'
 import { go } from '../router'
 import { Badge, Card, ErrorBox, Field, Modal } from '../components/ui'
+import { AgentsMayRead, OnePasswordCard } from '../components/OnePassword'
 import { SecretApprovals } from '../components/SecretApprovals'
 import { CopyCode } from '../components/CopyCode'
 import DocsLink from '../components/DocsLink'
 import { Icon } from '../components/icons'
 import { machineHref } from '../machines'
 import { useMe } from '../me'
-import type { EnvGrant, EnvLevel, EnvSubjects, SecretAudit, SecretEnv, SecretIn, SecretKind, SecretMeta, SecretUse } from '../types'
+import { useOnePassword } from '../onepassword'
+import type { EnvGrant, EnvLevel, EnvSubjects, OnePasswordStatus, SecretAudit, SecretEnv, SecretIn, SecretKind, SecretMeta, SecretUse } from '../types'
 import { stampOf } from '../time'
 
 const KINDS: SecretKind[] = ['password', 'token', 'certificate', 'ssh-key', 'text', 'url']
@@ -72,7 +74,7 @@ export default function Secrets({ selected }: { selected?: string }) {
   const [fresh, setFresh] = useState({ items: false, envs: false })
   const [envError, setEnvError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState<'entries' | 'approvals' | 'audit'>('entries')
+  const [tab, setTab] = useState<'entries' | 'approvals' | 'audit' | 'store'>('entries')
   const [open, setOpen] = useState(0)
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<SecretKind | 'all'>('all')
@@ -80,22 +82,29 @@ export default function Secrets({ selected }: { selected?: string }) {
   const [env, setEnv] = useState<string>('all')
   const [editing, setEditing] = useState<SecretMeta | 'new' | null>(null)
   const [envEditing, setEnvEditing] = useState<SecretEnv | 'new' | null>(null)
+  const [store, setStore] = useOnePassword()
+  const two = store?.mode === 'two' ? store : null
+  const [agents, setAgents] = useState(false)
 
   const load = () => {
     api.secrets().then((x) => { setItems(x); setError(null); setFresh((f) => ({ ...f, items: true })) }).catch((e) => setError(e.message))
     api.secretApprovals().then((x) => setOpen(x.filter((a) => a.state !== 'approved').length)).catch(() => {})  // the tab itself says why
     api.secretEnvs().then((x) => { setEnvs(x); setEnvError(null); setFresh((f) => ({ ...f, envs: true })) }).catch((e) => setEnvError(e.message))
   }
-  useEffect(() => { load() }, [])
+  const looked = store?.on ? store.last_sync : null  // what the last look brought along
+  useEffect(() => { load() }, [looked])
+  const [opened, setOpened] = useState(selected)
+  if (opened !== selected) { setOpened(selected); if (selected) setTab('entries') }  // a link to a secret, from any tab
   const envById = useMemo(() => Object.fromEntries(envs.map((e) => [e.id, e])), [envs])
   const writable = envs.filter((e) => e.level === 'write')
 
   const shown = useMemo(() => (items ?? []).filter((m) =>
     (env === 'all' || m.env === env)
     && (kind === 'all' || m.kind === kind)
+    && (!agents || m.shared)
     && (creator === 'all' || creatorOf(m.created_by) === creator)
     && (!query || m.name.includes(query.toLowerCase()) || m.description.toLowerCase().includes(query.toLowerCase())
-      || m.tags.some((t) => t.includes(query.toLowerCase())))), [items, env, kind, creator, query])
+      || m.tags.some((t) => t.includes(query.toLowerCase())))), [items, env, kind, creator, query, agents])
   const current = items?.find((m) => m.name === selected) ?? null
   const counts = useMemo(() => {
     const c: Record<string, number> = {}
@@ -115,7 +124,7 @@ export default function Secrets({ selected }: { selected?: string }) {
       <header className="page-head">
         <div>
           <h1>Secrets</h1>
-          <p className="muted">Stored encrypted. An environment says who may use them. <DocsLink to="secrets" /></p>
+          <p className="muted">{store?.on ? `Kept in 1Password, in the vault${two ? 's' : ''} ${[store.vault, store.shared].map((v) => v?.title).filter(Boolean).join(' and ')}.` : 'Stored encrypted.'} An environment says who may use them. <DocsLink to="secrets" /></p>
         </div>
         <div className="row gap">
           {me?.admin && <button onClick={() => setEnvEditing('new')}><Icon name="plus" />Environment</button>}
@@ -154,8 +163,9 @@ export default function Secrets({ selected }: { selected?: string }) {
         <button className={tab === 'entries' ? 'tab active' : 'tab'} onClick={() => setTab('entries')}>Entries{items ? ` (${shown.length})` : ''}</button>
         <button className={tab === 'approvals' ? 'tab active' : 'tab'} onClick={() => setTab('approvals')}>Approvals{open > 0 && <> <Badge tone="bad" title="Uses of secrets that need a decision">{open}</Badge></>}</button>
         <button className={tab === 'audit' ? 'tab active' : 'tab'} onClick={() => setTab('audit')}>Access log</button>
+        {store && <button className={tab === 'store' ? 'tab active' : 'tab'} onClick={() => setTab('store')}>1Password{store.on && (store.last_error || !!store.missing?.length || !!store.failed?.length) && <> <Badge tone="bad" title="Needs a look">!</Badge></>}</button>}
       </div>
-      {tab === 'audit' ? <AuditLog /> : tab === 'approvals' ? <SecretApprovals onOpen={setOpen} /> : (
+      {tab === 'store' && store ? <OnePasswordCard status={store} onStatus={(s) => { setStore(s); load() }} /> : tab === 'audit' ? <AuditLog /> : tab === 'approvals' ? <SecretApprovals onOpen={setOpen} /> : (
         <>
           <div className="toolbar">
             <input className="search" placeholder="Filter by name, description, tag" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -172,20 +182,21 @@ export default function Secrets({ selected }: { selected?: string }) {
                 </button>
               ))}
             </div>}
+            {items?.some((m) => m.shared) && <label className="check"><input type="checkbox" checked={agents} onChange={(e) => setAgents(e.target.checked)} /> Only those agents may read</label>}
           </div>
           <div className="vault-layout">
             <Card>
               {items === null ? <p className="muted">Loading…</p>
                 : shown.length === 0 ? <p className="muted empty">{items.length ? 'Nothing matches the filter.' : envs.length ? 'No secrets you may see yet.' : 'No secrets yet.'}</p>
-                  : <SecretTree items={shown} selected={selected} open={!!query || kind !== 'all' || creator !== 'all' || env !== 'all'} envs={envById} />}
+                  : <SecretTree items={shown} selected={selected} open={!!query || agents || kind !== 'all' || creator !== 'all' || env !== 'all'} envs={envById} />}
             </Card>
             <div>
               {editing ? (
                 <SecretForm key={editing === 'new' ? 'new' : editing.name} initial={editing === 'new' ? null : editing}
-                  envs={writable} defaultEnv={env !== 'all' && envById[env]?.level === 'write' ? env : writable[0]?.id ?? 'default'}
+                  envs={writable} sharing={two?.sharing ?? null} defaultEnv={env !== 'all' && envById[env]?.level === 'write' ? env : writable[0]?.id ?? 'default'}
                   existing={new Set((items ?? []).map((m) => m.name))} onSaved={saved} onCancel={() => setEditing(null)} />
               ) : current ? (
-                <SecretDetail key={`${current.name}-${current.version}-${current.updated}-${current.env}`} meta={current} env={envById[current.env]}
+                <SecretDetail key={`${current.name}-${current.version}-${current.updated}-${current.env}`} meta={current} env={envById[current.env]} sharing={two?.sharing ?? null} onShared={(s) => { setStore(s); load() }}
                   onEdit={fresh.items && fresh.envs ? () => setEditing(current) : undefined}
                   onDeleted={() => { go('/secrets'); load() }} />
               ) : (
@@ -195,7 +206,7 @@ export default function Secrets({ selected }: { selected?: string }) {
           </div>
         </>
       )}
-      {envEditing && <EnvEditor initial={envEditing === 'new' ? null : envEditing} onClose={() => setEnvEditing(null)}
+      {envEditing && <EnvEditor two={two} initial={envEditing === 'new' ? null : envEditing} onClose={() => setEnvEditing(null)}
         onSaved={() => { setEnvEditing(null); load() }} />}
     </>
   )
@@ -255,6 +266,7 @@ function TreeLevel({ node, prefix, selected, open, depth, envs }: { node: Node; 
               <span className="grow ellipsis mono">{m.name.slice(prefix.length)}</span>
               {!!m.used_by?.length && <span className="muted small" title={`Used by ${m.used_by.map((u) => u.id).join(', ')}`}>{m.used_by.length}×</span>}
               {exp && exp.tone !== 'ok' && <Badge tone={exp.tone}>{exp.text}</Badge>}
+              {m.shared && <Badge title="Agents may read it">agents</Badge>}
               <KindBadge kind={m.kind} />
             </a>
             <CreatorBadge by={m.created_by} />
@@ -331,7 +343,8 @@ const USE_LINK: Record<SecretUse['kind'], (id: string) => string> = {
   integration: (id) => `#/integrations/${id}`, settings: () => '#/notifications', app: (id) => `#/apps/${id}`,
 }
 
-function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?: SecretEnv; onEdit?: () => void; onDeleted: () => void }) {
+function SecretDetail({ meta, env, sharing, onShared, onEdit, onDeleted }: {
+  meta: SecretMeta; env?: SecretEnv; sharing: OnePasswordStatus['sharing'] | null; onShared: (s: OnePasswordStatus) => void; onEdit?: () => void; onDeleted: () => void }) {
   const level = meta.access ?? 'write'
   const canRead = level === 'read' || level === 'write'
   const canWrite = level === 'write'
@@ -380,6 +393,9 @@ function SecretDetail({ meta, env, onEdit, onDeleted }: { meta: SecretMeta; env?
               : <>Secret module input of {input[1] === '_baseline' ? <a href="#/modules">the baseline</a> : <>machine <a href={machineHref(input[1], meta.used_by?.some((u) => u.kind === 'host' && u.id === input[1]) ? 'host' : 'vm')}>{input[1]}</a></>}</>}.
           </p>
         )}
+        {sharing && (input
+          ? <AgentsMayRead kind="owner" id={input[1]} on={!!meta.shared} what="all secrets of this machine, app or job" onSaved={onShared} />
+          : <AgentsMayRead kind="secret" id={meta.name} on={!!meta.shared} what="this secret" onSaved={onShared} />)}
         {canRead ? (
           <>
             <SecretValueRow label={meta.kind === 'certificate' ? 'Certificate' : meta.kind === 'ssh-key' ? 'Private key' : 'Value'}
@@ -470,8 +486,8 @@ function Generator({ onValue, kind }: { onValue: (v: string, fields?: Record<str
   )
 }
 
-function SecretForm({ initial, existing, envs, defaultEnv, onSaved, onCancel }: {
-  initial: SecretMeta | null; existing: Set<string>; envs: SecretEnv[]; defaultEnv: string; onSaved: (m: SecretMeta) => void; onCancel: () => void
+function SecretForm({ initial, existing, envs, defaultEnv, sharing, onSaved, onCancel }: {
+  initial: SecretMeta | null; existing: Set<string>; envs: SecretEnv[]; defaultEnv: string; sharing: OnePasswordStatus['sharing'] | null; onSaved: (m: SecretMeta) => void; onCancel: () => void
 }) {
   const [envId, setEnvId] = useState(initial?.env ?? defaultEnv)
   const [name, setName] = useState(initial?.name ?? '')
@@ -484,6 +500,8 @@ function SecretForm({ initial, existing, envs, defaultEnv, onSaved, onCancel }: 
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const edit = initial !== null
+  const [agents, setAgents] = useState<boolean | null>(null)  // null: what the environment says
+  const shared = agents ?? !!sharing?.envs[envId]
 
   const nameError = !edit && name && (!NAME_RE.test(name) || name.includes('//') || name.endsWith('/'))
     ? 'Lowercase letters, digits and . _ / - ; "/" makes folders.'
@@ -499,6 +517,7 @@ function SecretForm({ initial, existing, envs, defaultEnv, onSaved, onCancel }: 
       kind, description, tags: tags.split(',').map((t) => t.trim()).filter(Boolean), env: envId,
       value: value === '' ? null : value,
       fields: Object.keys(cleanFields).length ? cleanFields : null,  // merged with the stored fields
+      ...(!edit && sharing && agents !== null ? { shared: agents } : {}),
     }
     try {
       if (!edit && body.value === null) throw new Error('Enter a value or generate one.')
@@ -558,6 +577,7 @@ function SecretForm({ initial, existing, envs, defaultEnv, onSaved, onCancel }: 
         )}
         <Field label="Description"><input value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
         <Field label="Tags" hint="Comma separated."><input value={tags} onChange={(e) => setTags(e.target.value)} /></Field>
+        {!edit && sharing && <label className="check"><input type="checkbox" checked={shared} onChange={(e) => setAgents(e.target.checked)} /> Agents may read this secret</label>}
         <div className="row gap">
           <button className="primary" disabled={busy || !!nameError || !name} onClick={save}>{edit ? 'Save' : 'Create'}</button>
           <button onClick={onCancel}>Cancel</button>
@@ -604,12 +624,14 @@ function AuditLog() {
 const SUBJECT_LABEL = (s: string) => s.startsWith('role:') ? `every ${s.slice(5)}` : s.startsWith('user:') ? `user ${s.slice(5)}` : `token ${s.slice(6)}`
 
 /** Create or change an environment: name, colour, whether jobs may use it, and who may list, read or write. */
-export function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | null; onClose: () => void; onSaved: () => void }) {
+export function EnvEditor({ initial, two, onClose, onSaved }: { two?: OnePasswordStatus | null; initial: SecretEnv | null; onClose: () => void; onSaved: () => void }) {
   const [id, setId] = useState(initial?.id ?? '')
   const [name, setName] = useState(initial?.name ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
   const [color, setColor] = useState(initial?.color ?? 'blue')
   const [jobs, setJobs] = useState(initial?.jobs ?? true)
+  const sharedNow = !!(initial && two?.sharing.envs[initial.id])
+  const [agents, setAgents] = useState(sharedNow)
   const [access, setAccess] = useState<EnvGrant[]>(initial?.access ?? [])
   const [subjects, setSubjects] = useState<EnvSubjects | null>(null)
   const [pick, setPick] = useState('')
@@ -627,6 +649,7 @@ export function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | 
     try {
       if (initial) await api.saveEnv(initial.id, body)
       else await api.createEnv(body)
+      if (two && agents !== sharedNow) await api.shareSecrets('env', id, agents)
       onSaved()
     } catch (e) { setError((e as Error).message) }
   }
@@ -659,6 +682,8 @@ export function EnvEditor({ initial, onClose, onSaved }: { initial: SecretEnv | 
         </Field>
         <label className="check"><input type="checkbox" checked={jobs} onChange={(e) => setJobs(e.target.checked)} /> Jobs may use these secrets (module inputs, pipelines, <code>|generate</code>)</label>
         {jobs && <p className="muted small">Everyone who may edit machines, modules or jobs can then learn these secrets through a run, even without read access here.</p>}
+        {two && <label className="check"><input type="checkbox" checked={agents} onChange={(e) => setAgents(e.target.checked)} /> Agents may read these secrets</label>}
+        {two && agents !== sharedNow && <p className="muted small">Counts for every secret here, also where you chose differently before. Secrets of a machine, an app or a job with a choice of its own keep it.</p>}
         <div>
           <span className="field-label">Access</span>
           <p className="muted small">Admins have full access. <strong>list</strong> sees names, <strong>read</strong> also the values, <strong>write</strong> may also change and delete. <DocsLink to="environments" /></p>

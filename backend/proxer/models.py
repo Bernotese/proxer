@@ -2354,6 +2354,8 @@ NOTIFY_EVENTS: dict[str, EventInfo] = {
     "schedule_missed": EventInfo("Schedule missed", "A scheduled job that waited too long for another run, or could "
                                  "not start"),
     "git_failed": EventInfo("Git mirror failed", "The first push that fails, until one works again"),
+    "onepassword_failed": EventInfo("1Password not in step", "The first time the secrets cannot be fetched from or "
+                                    "written to 1Password, until it works again"),
     "documentation_failed": EventInfo("Documentation not written", "The first time the folder on a machine cannot be "
                                       "written, until it works again"),
     "deletion_waiting": EventInfo("Deletion waits for approval", "An API token wants to delete something and may not "

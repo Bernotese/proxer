@@ -34,6 +34,9 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/gitsync.py      Mirror of the workspace in a private git repository: own SSH key, push after every commit
                          (background thread), status; gitsync_api.py: its routes (/api/git-remote)
   proxer/vault.py        Secret store: .proxer/vault.enc (AES-256-GCM), environments, access levels, audit
+  proxer/onepassword.py  1Password as the secret store (optional): vault.enc stays the working copy, a thread keeps both the same;
+                         with two vaults API tokens read only what is shared (`vault.is_shared`, `Levels` in main.py), a new route that
+                         could lead a token to a secret needs a look there; onepassword_api.py: its routes (/api/onepassword)
   proxer/grants.py       Approvals: which module (in which version) may use which secret where; asked by every run
   proxer/proxmox.py      httpx client for the Proxmox REST API
   proxer/jobs.py         JobRunner: the runs, several at once when they cannot meet, a queue for those that wait (`queue`), log + structured events, the last ones kept (`keep_runs`; successful scheduled runs: 10 per schedule), SSE
@@ -207,7 +210,7 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          hub012/ = the modules and images Proxer 0.12 carried, as fixtures: hub012.py installs
                          from it, conftest.py fills every workspace a test creates (`@pytest.mark.empty_workspace`: not);
                          fakedns.py = fakes of the DNS products' APIs, fakenpm.py = Nginx Proxy Manager,
-                         fakepbs.py = Proxmox Backup Server, faketruenas.py = TrueNAS (a real WebSocket server), fakedeployz.py = deployz, fakehass.py = Home Assistant, fakenfs.py = an NFSv3 server;
+                         fakepbs.py = Proxmox Backup Server, faketruenas.py = TrueNAS (a real WebSocket server), fakedeployz.py = deployz, fakehass.py = Home Assistant, fakeonepassword.py = 1Password, fakenfs.py = an NFSv3 server;
                          fakehub.py = a hub published from tests/hub/,
                          fakesmtp.py = a mail server; workspace012/ = a workspace as 0.12 left it (migration test)
 frontend/                React 19 + TypeScript + Vite; builds into backend/proxer/static/

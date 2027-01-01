@@ -67,6 +67,11 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "DELETE /api/dashboard/link": ("account", "Switched off the lasting link to the dashboard"),
     "POST /api/git-remote/sync": ("settings", "Pushed the workspace to the git remote"),
     "POST /api/git-remote/key": ("settings", "Replaced the key of the git remote"),
+    "PUT /api/onepassword": ("secret", "Made 1Password the secret store:"),
+    "DELETE /api/onepassword": ("secret", "Switched 1Password off as the secret store"),
+    "POST /api/onepassword/sync": ("secret", "Brought the secrets in step with 1Password"),
+    "POST /api/onepassword/resolve": ("secret", "Decided about a secret that is gone in 1Password:"),
+    "PUT /api/onepassword/sharing": ("secret", "Changed what agents may read:"),
     "PUT /api/documentation/folder": ("settings", "Set the folder of the documentation"),
     "POST /api/documentation/folder/key": ("settings", "Replaced the key for the repository of the documentation"),
     "DELETE /api/documentation/folder/host-keys": (
@@ -178,7 +183,7 @@ NOT_RECORDED: dict[str, str] = {
     **{r: _READS for r in (
         "POST /api/survey", "POST /api/apps/offers", "POST /api/app-sets/running", "POST /api/hub/refresh",
         "POST /api/subnets/{subnet_id}/scan", "POST /api/integrations/{integration_id}/test",
-        "POST /api/git-remote/test", "POST /api/documentation/folder/test",
+        "POST /api/git-remote/test", "POST /api/onepassword/check", "POST /api/documentation/folder/test",
         "POST /api/oidc/test", "POST /api/discord/test",
         "POST /api/notifications/test", "POST /api/notifications/telegram/chats",
         "POST /api/restore-tests/{test_id}/look")},
