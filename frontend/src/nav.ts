@@ -6,8 +6,8 @@
 /** One page: its path (#/<path>), its label and its icon. */
 export type NavPage = { path: string; label: string; icon: string }
 export type NavArea = { id: string; label: string; icon: string; pages: NavPage[] }
-/** What decides which pages an account sees. `limited`: it reaches only some machines (access.py). */
-export type NavAccess = { admin: boolean; limited: boolean }
+/** What decides which pages an account sees. `limited`: it reaches only some machines (access.py). `chat`: the AI mode is on. */
+export type NavAccess = { admin: boolean; limited: boolean; chat?: boolean }
 
 const page = (path: string, label: string, icon: string): NavPage => ({ path, label, icon })
 
@@ -51,6 +51,7 @@ const AREAS: NavArea[] = [
     page('secrets', 'Secrets', 'key'),
     page('code', 'Code', 'code'),
   ] },
+  { id: 'chat', label: 'Chat', icon: 'chat', pages: [page('chat', 'Chat', 'chat')] },
 ]
 const SETTINGS: NavArea = { id: 'settings', label: 'Settings', icon: 'settings', pages: [
   page('settings', 'Settings', 'settings'),
@@ -68,9 +69,9 @@ const ADMIN_PAGES = new Set(['users', 'logs', 'service'])
 const WHOLE_PAGES = new Set(['energy', 'documentation', 'variables', 'checks', 'code', 'history', 'integrations', 'certificates', 'subnets', 'dns', 'proxy', 'storage', 'settings', 'notifications', 'proxer-update'])
 
 /** What this account sees: pages it cannot use are left out, and an area without a page as well. */
-export function navFor({ admin, limited }: NavAccess): { home: NavArea; areas: NavArea[]; settings: NavArea } {
+export function navFor({ admin, limited, chat }: NavAccess): { home: NavArea; areas: NavArea[]; settings: NavArea } {
   const open = (a: NavArea): NavArea => ({ ...a, pages: a.pages.filter((p) => (admin || !ADMIN_PAGES.has(p.path)) && !(limited && WHOLE_PAGES.has(p.path))) })
-  return { home: open(HOME), areas: AREAS.map(open).filter((a) => a.pages.length > 0), settings: open(SETTINGS) }
+  return { home: open(HOME), areas: AREAS.filter((a) => chat || a.id !== 'chat').map(open).filter((a) => a.pages.length > 0), settings: open(SETTINGS) }
 }
 
 /** Where an area's entry leads: its first page. */
@@ -96,6 +97,7 @@ const ALSO: Record<string, string> = {
   history: 'git commits changes',
   modules: 'baseline hub software', variables: 'inputs values', secrets: 'vault password token key environment',
   code: 'yaml files workspace git', settings: 'proxmox defaults log level public url hub', service: 'port certificate restart https',
+  chat: 'ai assistant ask question model llm talk',
   integrations: 'integration connections pihole adguard technitium unifi cloudflare npm truenas pbs home assistant',
   notifications: 'discord telegram ntfy mail smtp webhook channel daily summary', users: 'accounts roles groups api tokens oidc sso login',
   account: 'password', 'proxer-update': 'version release upgrade', logs: 'log journal debug',
@@ -117,6 +119,7 @@ const INSIDE: { label: string; hint: string; icon: string; path: string; page: s
   { label: 'Connect a service', hint: 'External services', icon: 'plus', path: '/integrations/new', page: 'integrations', also: 'add new connections integration dns proxy nas watch monitor url port nfs' },
   { label: 'Proxmox connection', hint: 'Settings', icon: 'settings', path: '/settings/proxmox', page: 'settings', also: 'endpoint address token tls' },
   { label: 'Defaults for new machines', hint: 'Settings', icon: 'settings', path: '/settings/defaults', page: 'settings', also: 'node storage bridge user ssh key image disk' },
+  { label: 'AI mode', hint: 'Settings', icon: 'chat', path: '/settings/ai', page: 'settings', also: 'chat assistant model llm switch on' },
   { label: 'Runs', hint: 'Settings', icon: 'settings', path: '/settings/runs', page: 'settings', also: 'parallel at once backup before replace engine' },
   { label: 'This Proxer', hint: 'Settings', icon: 'settings', path: '/settings/proxer', page: 'settings', also: 'log level public url acme e-mail' },
   { label: 'Git remote', hint: 'Settings', icon: 'settings', path: '/settings/git', page: 'settings', also: 'mirror push repository ssh' },

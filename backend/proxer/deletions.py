@@ -133,7 +133,7 @@ KEEPS = {
     "POST /api/history/{commit}/restore",  # an older version as a save of today: it removes no file
     # these refuse every token themselves
     "PUT /api/own-config", "POST /api/own-config/certificate", "POST /api/own-config/restart",
-    "POST /api/update/start",
+    "POST /api/update/start", "POST /api/ai/on", "POST /api/ai/off",
 }
 
 # The actions of a run. With `delete: false` or without allow_destroy and allow_replace the ones in RUN_MAY_DELETE

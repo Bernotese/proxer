@@ -140,6 +140,12 @@ FEATURES: dict[str, Feature] = {
          "Proxer reads the plugs and never switches them. The token of Home Assistant could: lock the plugs of servers "
          "if they can be locked."),
         "setup/connections/"),
+    "ai": Feature(
+        "AI mode and chat", "Overview", "Answers questions about your machines and changes them in your own words.",
+        "#/settings/ai", "There is no chat, and the daily summary has no opening sentences.",
+        ("The model runs on a container of its own on your Proxmox: 4 cores, 3 GB of memory, 10 GB of disk.",
+         "It is a small model and can misunderstand you. Nothing changes before you confirm it."),
+        "reference/settings/"),
     "notifications": Feature(
         "Notifications", "Activity", "Tells you about failed runs, services that do not answer and more.",
         "#/notifications", "Failures are only visible in Proxer.",
@@ -474,6 +480,9 @@ class Checker:
                 need(conf.price is not None, "The price of a kWh, for the costs", "" if conf.price is None else
                      f"{conf.price} {conf.currency}", "#/energy/devices", optional=True, action="Enter it")
                 ], bool(conf.meters)
+
+    def needs_ai(self) -> tuple[list, bool]:
+        return self.needs_containers()[0], self.settings.ai.enabled
 
     def needs_notifications(self) -> tuple[list, bool]:
         rows = self.settings.notifications

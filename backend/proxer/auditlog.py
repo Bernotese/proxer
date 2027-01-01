@@ -35,7 +35,7 @@ SAME_REFUSAL_S = 60  # a client that repeats a refused request gets one line per
 # What the entries are about, for the filter of the page.
 AREAS = ("run", "machine", "app", "module", "image", "job", "network", "connection", "secret", "backup",
          "settings", "account", "login")
-VIAS = ("ui", "api", "mcp", "cli", "hook", "schedule", "system")
+VIAS = ("ui", "chat", "api", "mcp", "cli", "hook", "schedule", "system")
 
 # Route -> (area, what happened). "GET" only for the way back from the login provider.
 ACTIONS: dict[str, tuple[str, str]] = {
@@ -58,6 +58,8 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "POST /api/update/start": ("settings", "Started an update of Proxer"),
     "POST /api/summary/send": ("settings", "Sent the daily summary"),
     "POST /api/messages": ("settings", "Sent a message to the notification channels"),
+    "POST /api/ai/on": ("settings", "Switched the AI mode on"),
+    "POST /api/ai/off": ("settings", "Switched the AI mode off"),
     "PUT /api/baseline": ("settings", "Saved the baseline"),
     "PUT /api/energy/config": ("settings", "Saved the energy settings"),
     "PUT /api/dashboard": ("settings", "Saved the dashboard"),
@@ -182,6 +184,9 @@ NOT_RECORDED: dict[str, str] = {
         "POST /api/restore-tests/{test_id}/look")},
     **{r: "What a form holds and nobody saved yet" for r in (
         "PUT /api/drafts/{draft_id}", "DELETE /api/drafts/{draft_id}")},
+    **{r: "What a confirmed card does is recorded as the requests it makes" for r in (
+        "POST /api/ai/chat", "POST /api/ai/chat/new", "POST /api/ai/chat/cards/{card_id}/confirm",
+        "POST /api/ai/chat/cards/{card_id}/form", "POST /api/ai/chat/cards/{card_id}/dismiss")},
     "POST /api/mcp": "Each tool call is recorded as the REST request it makes",
     "POST /api/hooks/jobs/{job_id}": "The run it starts is recorded",
 }

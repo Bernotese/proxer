@@ -1,0 +1,116 @@
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AiState, Chat as ChatT, ChatCard } from '../types'
+import AiCard from '../components/AiCard'
+import Chat from './Chat'
+
+const at = vi.hoisted(() => ({ ai: null as unknown, chat: null as unknown, calls: [] as unknown[][], writes: true }))
+vi.mock('../api', () => {
+  const note = (name: string, answer: () => unknown) => (...a: unknown[]) => { at.calls.push([name, ...a]); return Promise.resolve(answer()) }
+  return {
+    ApiError: class extends Error { status = 0 }, AI_SWITCH: '/api/ai?check=false',
+    api: {
+      ai: () => Promise.resolve(at.ai), aiSwitch: () => Promise.resolve(at.ai), chat: () => Promise.resolve(at.chat), subnets: () => Promise.resolve({ subnets: [{ id: 'lan', name: 'Home' }] }),
+      chatSay: note('say', () => at.chat), chatConfirm: note('confirm', () => at.chat), chatDismiss: note('dismiss', () => at.chat), chatNew: note('new', () => at.chat),
+      aiOn: note('on', () => ({ ...(at.ai as AiState), enabled: true, state: 'starting', machine: 'proxer-ai', run: 'r1' })), aiOff: note('off', () => at.ai),
+    },
+  }
+})
+vi.mock('../me', () => ({ useRole: () => ({ admin: at.writes, writes: at.writes, canWrite: at.writes }) }))
+
+const AI: AiState = { enabled: true, machine: 'proxer-ai', state: 'ready', error: '', run: null }
+const CARD: ChatCard = {
+  id: 'c1', kind: 'create', title: 'Create a container', action: 'Create', machine: 'web02', notes: [], warnings: [], links: [], danger: false, form: true, only_form: false, state: 'open', error: '', run: null, href: '', after: null,
+  fields: [{ key: 'memory', label: 'Memory', value: 2, by: 'you', kind: 'number', options: [], editable: true, was: null, unit: 'GB' }, { key: 'name', label: 'Name', value: 'web02', by: 'proxer', kind: 'text', options: [], editable: true, was: null, unit: '' }],
+}
+const chatWith = (...cards: ChatCard[]): ChatT => ({ busy: null, since: null, entries: [{ role: 'user', text: 'a container', at: 1, cards: [] }, { role: 'assistant', text: '', at: 2, cards }] })
+
+let root: Root, host: HTMLDivElement
+const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label)
+const type = (el: HTMLInputElement | HTMLTextAreaElement, v: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, v)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+})
+const click = (label: string) => act(async () => { button(label)!.click() })
+const show = (el = <Chat />) => act(async () => root.render(el))
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  Object.assign(at, { ai: AI, chat: { busy: null, since: null, entries: [] }, calls: [], writes: true })
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+})
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
+
+describe('Chat', () => {
+  it('sends a question with Enter, a line break with Shift', async () => {
+    await show()
+    const box = host.querySelector('textarea')!
+    await type(box, ' which updates are open? ')
+    const enter = (shiftKey: boolean) => act(async () => { box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey, bubbles: true, cancelable: true })) })
+    await enter(true)
+    expect(at.calls).toEqual([])
+    await enter(false)
+    expect(at.calls).toEqual([['say', 'which updates are open?']])
+    expect(box.value).toBe('')
+  })
+
+  it('confirms a card with what was changed on it', async () => {
+    at.chat = chatWith(CARD)
+    await show()
+    expect([...host.querySelectorAll('.chat-by')].map((x) => x.textContent)).toEqual(['from you', 'from Proxer'])
+    await type(host.querySelector<HTMLInputElement>('.chat-fields input')!, '4')
+    await click('Create')
+    expect(at.calls).toEqual([['confirm', 'c1', { memory: 4 }, '']])
+  })
+
+  it('deletes only after the name was typed', async () => {
+    at.chat = chatWith({ ...CARD, kind: 'delete', action: 'Delete', danger: true, form: false, fields: [] })
+    await show()
+    expect(button('Delete')!.disabled).toBe(true)
+    await type(host.querySelector<HTMLInputElement>('.chat-typed input')!, 'web02')
+    await click('Delete')
+    expect(at.calls).toEqual([['confirm', 'c1', {}, 'web02']])
+  })
+
+  it('has one filled button, and a card that waits for another cannot be confirmed', async () => {
+    at.chat = chatWith(CARD, { ...CARD, id: 'c2', action: 'Restart', after: 'Create a container' })
+    await show()
+    expect([...host.querySelectorAll('.chat-card .primary')].map((b) => b.textContent)).toEqual(['Create'])
+    expect(button('Restart')!.disabled).toBe(true)
+    expect(host.textContent).toContain('Waits for “Create a container”.')
+  })
+
+  it('shows a reader the card without its buttons', async () => {
+    at.writes = false; at.chat = chatWith(CARD)
+    await show()
+    expect(button('Create')).toBeUndefined()
+    expect(host.querySelector('.chat-fields input')).toBeNull()
+    expect(host.textContent).toContain('Your role can look')
+  })
+
+  it('says how to switch it on', async () => {
+    at.ai = { ...AI, enabled: false, machine: null, state: 'off' }
+    await show()
+    expect(host.textContent).toContain('The AI mode is off')
+    expect(button('Open the settings')).toBeDefined()
+  })
+})
+
+describe('the switch in the settings', () => {
+  const card = (admin = true) => <AiCard admin={admin} nodes={['pve']} storages={['local-lvm']} defaults={{ default_node: 'pve', default_storage: 'local-lvm' }} />
+  it('sends only what was chosen, and follows the run', async () => {
+    at.ai = { ...AI, enabled: false, machine: null, state: 'off' }
+    await show(card())
+    await click('Switch on')
+    expect(at.calls).toEqual([['on', {}]])
+    expect(host.textContent).toContain('Setting up')
+    expect(host.querySelector('a[href="#/jobs/r1"]')).not.toBeNull()
+  })
+
+  it('is for admins', async () => {
+    await show(card(false))
+    expect(host.textContent).toContain('Ready')
+    expect(button('Switch off')).toBeUndefined()
+  })
+})

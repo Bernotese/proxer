@@ -91,6 +91,7 @@ _OPEN_PATHS: list[tuple[str, re.Pattern[str]]] = [(m, re.compile(rf"^/api/{p}\Z"
     ("GET", f"usage/{_NAME}/{_NAME}"),
     ("(GET|POST|PUT|DELETE)", "secrets(/.+)?"),
     ("(GET|POST)", "mcp"),
+    ("(GET|POST)", f"ai(/chat(/new|/cards/{_NAME}/(confirm|form|dismiss))?)?"),
 )]
 
 

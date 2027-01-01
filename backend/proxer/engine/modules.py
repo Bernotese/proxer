@@ -594,7 +594,8 @@ def load_module(folder: Path, source: str) -> Module:
 BUILTIN = Path(__file__).resolve().parent.parent / "builtin"
 USERS_MODULE = "proxer-users"  # the area Users of the baseline and of a machine (Store.selections)
 OWN_USERS = f"{USERS_MODULE}{COPY_SEP}own"
-BUILTIN_IDS = (USERS_MODULE,)
+AI_MODULE = "proxer-ai"  # the model of the AI mode, on the machine Settings.ai names (Store.selections)
+BUILTIN_IDS = (USERS_MODULE, AI_MODULE)
 
 
 @functools.cache

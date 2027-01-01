@@ -10,7 +10,7 @@ const AREA: Record<AuditArea, string> = {
   run: 'Runs', machine: 'Machines', app: 'Apps', module: 'Modules', image: 'Images', job: 'Jobs', network: 'Network', connection: 'Connections', secret: 'Secrets', backup: 'Backups',
   settings: 'Settings', account: 'Accounts and tokens', login: 'Logins',
 }
-const VIA: Record<AuditVia, string> = { ui: 'web UI', api: 'API', mcp: 'MCP', cli: '', hook: '', schedule: '', system: '' }
+const VIA: Record<AuditVia, string> = { ui: 'web UI', chat: 'chat', api: 'API', mcp: 'MCP', cli: '', hook: '', schedule: '', system: '' }
 const NOBODY: Record<string, string> = { scheduler: 'schedule', hook: 'trigger token', cli: 'command line', system: 'Proxer', unknown: 'unknown account' }
 const OUTCOME = { refused: 'warn', failed: 'bad', running: 'busy', cancelled: 'warn', waiting: 'warn', unknown: 'warn' } as const
 

@@ -27,6 +27,11 @@ from starlette.requests import ClientDisconnect
 from . import __version__, auditlog, connectionchecks, deployedapps, labmap, logs
 from .access import Access, AccessDenied, Machines, changed_fields, check_request, check_run, need, run_machines
 from .access_api import register as register_access
+from .ai import intro
+from .ai.api import register as register_ai
+from .ai.chat import Chats
+from .ai.model import Model
+from .ai.switch import Switch as AiSwitch
 from .apps_api import AppIn
 from .apps_api import register as register_apps
 from .audit_api import register as register_audit
@@ -431,7 +436,7 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # POSTs that change nothing: a read-only token may use them.
 READ_ONLY_POSTS = {"/api/preview", "/api/plan/preview", "/api/secrets/generate", "/api/job-defs/preview-hosts",
                    "/api/cron/preview", "/api/images/preview", "/api/hub/refresh", "/api/apps/preview",
-                   "/api/app-sets/check", "/api/image-updates/preview"}
+                   "/api/app-sets/check", "/api/image-updates/preview", "/api/ai/chat", "/api/ai/chat/new"}
 # Authenticated by the job's own trigger token, not a session (see hook_job).
 HOOKS = "/api/hooks/"
 KIOSK_LOGOS = "/api/kiosk/logos/"  # they check the key of the lasting link, like /api/kiosk
@@ -451,7 +456,7 @@ def _admin_only(method: str, path: str) -> bool:
     # it can be changed, stopped and destroyed through Proxer.
     return path.startswith(("/api/tokens", "/api/users", "/api/logs", "/api/audit", "/api/notifications",
                             "/api/machine-groups", "/api/oidc", "/api/own-config", "/api/update/",
-                            "/api/dashboard/link")) or \
+                            "/api/dashboard/link", "/api/ai/on", "/api/ai/off")) or \
         (path.startswith("/api/vms/") and path.endswith("/manage") and path.count("/") == 4) or \
         (path == "/api/settings" and method not in SAFE_METHODS) or \
         (path.startswith(("/api/git-remote", "/api/documentation/folder")) and method not in SAFE_METHODS) or \
@@ -595,8 +600,8 @@ async def log_requests(request: Request, call_next):
     outer = auditlog.origin.get()
     if (sent := approved.get()) is not None:
         o = auditlog.Origin(sent.via, outer.client if outer else None, approved=f"approved by {sent.by}")
-    elif outer is not None and outer.via == "mcp":  # a tool call: the request of the MCP server's client
-        o = auditlog.Origin("mcp", outer.client)
+    elif outer is not None and outer.via in ("mcp", "chat"):  # a tool call, or a card of the chat
+        o = auditlog.Origin(outer.via, outer.client)
     else:
         via = "hook" if request.url.path.startswith(HOOKS) else "api" if _bearer(request) is not None else "ui"
         o = auditlog.Origin(via, request.client.host if request.client else None)
@@ -1358,6 +1363,7 @@ def put_settings(s: Settings, request: Request) -> Settings:
         s.summary = cur.summary
     if "proxmox_backup_jobs" not in s.model_fields_set:
         s.proxmox_backup_jobs = cur.proxmox_backup_jobs
+    s.ai = cur.ai  # it has a switch of its own (/api/ai), and an open settings form must not turn it back
     if s.storage_mount != cur.storage_mount:
         raise HTTPException(422, "storage_mount is set by the installer (the container's bind mount); change it in "
                                  "proxer.yaml from the shell")
@@ -1630,6 +1636,7 @@ def delete_vm(name: str, request: Request) -> dict:
     with _commit(request, f"proxer: remove vm {name}"), _approvals(request, name):
         if not store.delete_vm(name, actor=_actor(request)):
             raise HTTPException(404, "VM not found")
+        ai_switch.forget(name)
     _forget_machine(name)
     note = (f"VM {known} still exists on Proxmox until a rollout that may destroy it "
             "(“Allow destroying”, allow_destroy).") if known else ""
@@ -3784,7 +3791,19 @@ def _holds_secret(text: str) -> bool:
         raise HTTPException(503, "the secret store cannot be read, so the text cannot be checked against it") from e
 
 
-daily_summary = DailySummaries(store, notifier, _summary)
+# --- the AI mode: a small language model on a container of its own, and the chat (proxer/ai/) ----
+ask_model = Model(engine)
+ai_switch = AiSwitch(store, runner, ask_model, _commit)
+register_ai(app, switch=ai_switch, chats=Chats(ask_model), runner=runner)
+
+
+def _opening(facts: dict) -> str:
+    """The first sentences of the daily summary, while the AI mode is on."""
+    return intro.write(ask_model, facts, [m.name for m in store.list_machines()]) if store.load_settings().ai.enabled \
+        else ""
+
+
+daily_summary = DailySummaries(store, notifier, _summary, opening=_opening)
 scheduler.idle_hooks.append(daily_summary.tick)
 register_summary(app, daily=daily_summary, notifier=notifier, actor=_actor, holds_secret=_holds_secret)
 

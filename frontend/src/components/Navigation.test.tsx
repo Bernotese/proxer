@@ -24,6 +24,13 @@ describe('navigation', () => {
       'modules', 'notifications', 'proxer-update', 'proxy', 'requirements', 'rollout', 'runs', 'secrets', 'service', 'settings', 'storage', 'subnets', 'updates', 'users', 'variables'])
   })
 
+  it('has the chat only while the AI mode is on', () => {
+    const ids = (chat: boolean, limited = false) => navFor({ admin: false, limited, chat }).areas.map((a) => a.id)
+    expect(ids(false)).not.toContain('chat')
+    expect(ids(true).at(-1)).toBe('chat')
+    expect(ids(true, true)).toContain('chat')  // it shows a limited account its own machines
+  })
+
   it('finds the pages that became a part of another one, and knows their old addresses', () => {
     const found = (access: NavAccess) => searchPages(navFor(access), access.admin, access.limited).map((p) => p.path)
     const parts = ['/map/list', '/rollout/~drift', '/rollout/~deletions', '/checks/schedules']

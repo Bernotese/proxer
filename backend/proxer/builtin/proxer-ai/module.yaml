@@ -1,0 +1,98 @@
+id: proxer-ai
+name: AI mode
+description: The language model behind the chat of Proxer. Part of Proxer, not a module of the workspace.
+category: AI
+icon: box
+version: 1.0.0
+order: 900
+inputs:
+  port: {type: int, default: 9001, min: 1024, max: 65535, label: Port}
+# Two downloads, both of a fixed version with its checksum: the program (llama.cpp, MIT) and the model (Apache-2.0).
+# The program listens on this machine only. Proxer asks it over its own SSH connection.
+steps:
+  - name: The program runs on 64-bit Intel and AMD processors only
+    when: facts.arch != 'amd64'
+    command:
+      cmd: |
+        echo "AI mode needs an amd64 machine, this one is {{ facts.arch }}" >&2
+        exit 1
+      unless: "false"
+  - name: Prerequisites
+    package: {name: [ca-certificates, curl, tar, libgomp1]}
+  - name: User proxer-ai
+    command:
+      cmd: useradd --system --user-group --no-create-home --home-dir /var/lib/proxer-ai --shell /usr/sbin/nologin proxer-ai
+      unless: getent passwd proxer-ai >/dev/null
+  - name: Folder of the model
+    directory: {path: /var/lib/proxer-ai}
+  - name: Program (llama.cpp b13876)
+    command:
+      creates: /opt/proxer-ai/llama-b13876/llama-server
+      cmd: |
+        set -eu
+        install -d /opt/proxer-ai
+        tmp="$(mktemp -d /opt/proxer-ai/.new.XXXXXX)"; trap 'rm -rf "$tmp"' EXIT
+        curl -fsSL --retry 3 -o "$tmp/a.tar.gz" https://github.com/ggml-org/llama.cpp/releases/download/b13876/llama-b13876-bin-ubuntu-x64.tar.gz
+        echo "c6d9e1fc078b2e0de8321f014c93356b2495ccc4522482e255e5f45b161c4fe5  $tmp/a.tar.gz" | sha256sum -c --quiet -
+        tar -xzf "$tmp/a.tar.gz" -C "$tmp" --no-same-owner
+        test -x "$tmp/llama-b13876/llama-server"
+        chmod -R go+rX "$tmp/llama-b13876"
+        rm -rf /opt/proxer-ai/llama-*
+        mv "$tmp/llama-b13876" /opt/proxer-ai/llama-b13876
+    notify: restart
+  - name: Model (1.3 GB)
+    # one step may take 15 minutes at most: on a slow line the next round goes on where this one stopped
+    loop: [1, 2, 3, 4, 5, 6]
+    command:
+      creates: /var/lib/proxer-ai/proxer-chat-1-Q4_K_M.gguf
+      cmd: |
+        set -eu
+        cd /var/lib/proxer-ai
+        part=proxer-chat-1-Q4_K_M.gguf.part
+        sum=b5ff63a37a6577b4f581b4a8ea139169d4e96b21bbdc03e43a632acc63049cbe
+        rc=0
+        curl -fsSL -C - --retry 3 --max-time 800 -o "$part" \
+          https://github.com/Bernotese/proxer/releases/download/chat-model-1/proxer-chat-1-Q4_K_M.gguf || rc=$?
+        size="$(stat -c %s "$part" 2>/dev/null || echo 0)"
+        if [ "$size" -lt 1285213152 ]; then
+          if [ "$rc" = 28 ] && [ {{ item }} -lt 6 ]; then echo "$size of 1285213152 bytes so far"; exit 0; fi
+          echo "the model could not be loaded (curl ended with $rc after $size bytes)" >&2; exit 1
+        fi
+        if ! echo "$sum  $part" | sha256sum -c --quiet -; then
+          rm -f "$part"; echo "the model that was loaded is not the one Proxer expects" >&2; exit 1
+        fi
+        find . -maxdepth 1 -name '*.gguf' -delete
+        chmod 0644 "$part"; mv "$part" proxer-chat-1-Q4_K_M.gguf
+    notify: restart
+  - name: Service
+    file:
+      dest: /etc/systemd/system/proxer-ai.service
+      content: |
+        # Managed by Proxer (AI mode)
+        [Unit]
+        Description=Language model of the chat of Proxer
+        After=network.target
+        [Service]
+        User=proxer-ai
+        Group=proxer-ai
+        WorkingDirectory=/var/lib/proxer-ai
+        # After five minutes without a question the model leaves the memory; the next question loads it again
+        ExecStart=/opt/proxer-ai/llama-b13876/llama-server -m /var/lib/proxer-ai/proxer-chat-1-Q4_K_M.gguf --jinja -c 8192 -np 1 -t {{ [facts.cpus, 4] | min }} --cache-ram 256 --no-ui --offline --host 127.0.0.1 --port {{ inputs.port }} --sleep-idle-seconds 300
+        Nice=10
+        CPUWeight=20
+        Restart=always
+        RestartSec=5
+        NoNewPrivileges=true
+        ProtectSystem=full
+        ProtectHome=true
+        PrivateTmp=true
+        [Install]
+        WantedBy=multi-user.target
+    notify: restart
+  - name: The model is there when the machine starts
+    service: {name: proxer-ai, state: started, enabled: true, daemon_reload: true}
+handlers:
+  restart:
+    service: {name: proxer-ai, state: restarted, daemon_reload: true}
+checks:
+  - {name: The model answers, http: "http://127.0.0.1:{{ inputs.port }}/health", wait: 180}

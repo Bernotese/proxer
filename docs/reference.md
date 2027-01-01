@@ -278,6 +278,8 @@ is given. It is made for a small model: finished sentences, nothing to calculate
 
 `GET /api/summary` has all facts, each with `href` (its page in the web UI), and `title`, `at`, `next`, `last` and `channels`.
 
+With the [AI mode](user-guide.md#23-ai-mode-and-chat) on, Proxer's own model gets this form and writes the opening of the summary.
+
 ## Environment variables
 
 They are in `/etc/proxer/proxer.env`, which systemd reads at every start of the service. Admins change four of them in the

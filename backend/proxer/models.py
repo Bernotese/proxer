@@ -2683,6 +2683,19 @@ class NotesFolder(BaseModel):
         return (self.url, f"{self.branch}:{self.path}") if self.url else (self.machine or "", self.path)
 
 
+class AiMode(BaseModel):
+    """The AI mode (proxer/ai/): a small language model on a container of its own, and the chat that asks it."""
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = False
+    # The container with the model. It stays when the AI mode is switched off, stopped.
+    machine: str | None = None
+
+    @field_validator("machine")
+    @classmethod
+    def _machine(cls, v: str | None) -> str | None:
+        return _match(NAME_RE, "machine name", v) if v else None
+
+
 class Settings(BaseModel):
     proxmox_endpoint: str = "https://proxmox.local:8006/"
     # Skip TLS verification. Only used while no CA is configured (PROXMOX_VE_CA / pve-ca.pem next to
@@ -2757,6 +2770,8 @@ class Settings(BaseModel):
     own_backup: OwnBackup = Field(default_factory=OwnBackup)
     # Keep the documentation of the homelab in an Obsidian vault on a machine.
     documentation: NotesFolder = Field(default_factory=NotesFolder)
+    # The chat and its language model. Switched with POST /api/ai/on and /off; a save of the settings leaves it alone.
+    ai: AiMode = Field(default_factory=AiMode)
     # Templates that already exist on Proxmox. A VM's `image` may name one of these.
     templates: dict[str, Template] = Field(default_factory=dict)
 

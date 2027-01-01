@@ -102,6 +102,7 @@ def rewrite(rel: str, data: Any, old: str, new: str) -> Any:
         _set(data, "exclude", old, new)
     elif rel == "proxer.yaml":
         _set(data.get("documentation"), "machine", old, new)
+        _set(data.get("ai"), "machine", old, new)
     elif rel == "energy.yaml":
         for meter in _dicts(data.get("meters")):
             measures = meter.get("measures")

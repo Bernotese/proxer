@@ -1,0 +1,43 @@
+import { useEffect, useState } from 'react'
+import { onAnswer } from './answers'
+import { AI_SWITCH, api } from './api'
+import type { AiState, ChatCard, ChatField } from './types'
+
+/** The page in the user guide: what the chat can do, and where its limits are. */
+export const AI_DOCS = { href: 'https://github.com/Bernotese/proxer/blob/main/docs/user-guide.md#23-ai-mode-and-chat', about: 'AI mode and the chat' }
+
+/** Whether the AI mode is on, for the side bar. It follows every answer about the switch: the card in the settings asks after it was used. */
+export function useAiMode(): boolean {
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    const off = onAnswer<AiState>(AI_SWITCH, (a) => setOn(a.enabled))
+    api.aiSwitch().catch(() => {})
+    return off
+  }, [])
+  return on
+}
+
+/** What somebody typed on a card: only the fields that differ from what it shows. A number that is none stays a text, the server says so. */
+export function changedValues(card: ChatCard, typed: Record<string, string>): Record<string, string | number> {
+  const out: Record<string, string | number> = {}
+  for (const f of card.fields) {
+    const v = typed[f.key]
+    if (!f.editable || v === undefined || v === String(f.value ?? '')) continue
+    out[f.key] = f.kind === 'number' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v
+  }
+  return out
+}
+
+/** A value as it reads on a card. */
+export function valueText(f: ChatField, value: string | number | null = f.value): string {
+  if (value === null || value === '') return f.options.find((o) => o.value === '')?.label ?? '–'
+  const label = f.options.find((o) => o.value === String(value))?.label ?? String(value)
+  return f.unit ? `${label} ${f.unit}` : label
+}
+
+/** Whether the page has to ask again on its own, and how soon: an answer is on its way, or a run of a card is going. */
+export function nextLook(chat: { busy: string | null; entries: { cards: ChatCard[] }[] } | null): number | null {
+  if (!chat) return null
+  if (chat.busy) return 1000
+  return chat.entries.some((e) => e.cards.some((c) => c.state === 'working' || c.state === 'running')) ? 2500 : null
+}
