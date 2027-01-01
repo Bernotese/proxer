@@ -321,8 +321,8 @@ many there are. The page changes nothing itself; every part opens the page behin
   backup of that machine. Without an app this part is not there.
 - **Machines:** VMs, containers and hardware with their state, the answers of their services in the last 24 hours, load,
   last backup, drift and pending updates. What needs a look comes first.
-- **Where there is room:** the memory each Proxmox node has given to Proxer's machines, what everything else on it uses
-  and what is free, and the free space of the storages that hold their disks.
+- **Where there is room:** what the memory of each Proxmox node is used for and how much of it is free, and the
+  free space of the storages that hold their disks.
 - **Today:** what is still scheduled, and what ran since midnight. The same check with the same result is one line with
   its number.
 
@@ -1118,8 +1118,11 @@ the parts of the memory bar have the same colours. The small marks beside the nu
 Colours like these only tell things apart. How something is doing is always a dot with a word. Some modules and systems
 show the logo of their project; whose logos these are is listed under **Settings > Logos**.
 
-The bar at the top of a node shows how its memory is given out: one part per machine that Proxer manages, grey while
-it is stopped. The text beside it says how much the node has free right now, with everything else that runs on it. An
+The bar at the top of a node shows what its memory is used for right now: one part per running machine that Proxer
+manages, a hatched one for everything else, and an empty one for what is free. **Everything else** is what the node
+reports as in use minus what Proxer's machines report: Proxmox itself, the ZFS cache, machines Proxer does not manage,
+and memory a VM has freed but the node still holds. The text above the bar also says how much your machines **may take**
+at most, which is the memory set for them, stopped ones included. It is orange when that is more than the node has. An
 account that sees only some machines does not get the bar.
 
 The **three dots** at the end of a row hold what you can do with it: edit, review the rollout (while it has open

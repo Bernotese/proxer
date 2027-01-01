@@ -309,13 +309,15 @@ describe('Machines: one list for everything', () => {
     expect(document.activeElement).toBe(row('gateway').querySelector('.row-menu > button'))
   })
 
-  it('shows how the memory of a node is given out, but not to somebody who sees only some machines', async () => {
+  it('shows what the memory of a node is used for, but not to somebody who sees only some machines', async () => {
     const GB = 1024 ** 3
     vi.spyOn(api, 'nodes').mockResolvedValue({ ok: true, nodes: [{ node: 'pve', status: 'online', maxmem: 32 * GB, mem: 12 * GB }] })
     vi.spyOn(api, 'status').mockResolvedValue({ ...LIVE, vms: { gateway: { ...running(101), maxmem: 8 * GB, mem: 3 * GB }, 'web-02': { ...running(104, 'stopped'), maxmem: 4 * GB } } } as unknown as StatusReport)
     await render()
-    expect(box.querySelector('.mem-text')!.textContent).toBe("12 GB of 32 GB memory given to Proxer's machines, everything else uses 9.0 GB, 20 GB free right now")
-    expect([...box.querySelectorAll('.mem-part')].map((x) => x.className)).toEqual(['mem-part c-blue', 'mem-part c-blue off', 'mem-part other'])
+    expect(box.querySelector('.mem-text')!.textContent).toBe("20 GB of 32 GB memory free. Proxer's machines use 3.0 GB and may take up to 12 GB, everything else uses 9.0 GB.")
+    // parts of what is in use and free; the stopped machine uses nothing and has none
+    expect([...box.querySelectorAll<HTMLElement>('.mem-part')].map((x) => [x.className, x.style.flexBasis])).toEqual(
+      [['mem-part c-blue', '9.375%'], ['mem-part other', '28.125%'], ['mem-part free', '62.5%']])
     await act(async () => root.unmount()); root = createRoot(box)
     await render({ ...viewer, machines: { gateway: ['read'] } })
     expect(box.querySelector('.mem')).toBeNull()

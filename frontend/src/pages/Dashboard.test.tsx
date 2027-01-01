@@ -105,7 +105,7 @@ describe('Dashboard', () => {
     const node = box.querySelector('.dash-node')?.textContent
     expect(node).toContain('pve')
     expect(node).toContain('CPU at 50%')
-    expect(node).toContain("memory given to Proxer's machines")
+    expect(node).toContain("8 B of 16 B memory free. Proxer's machines use 1 B and may take up to 8 B")
     // only what holds the disks of machines says whether another one fits
     expect([...box.querySelectorAll('.over-disks strong')].map((s) => s.textContent)).toEqual(['local-lvm'])
   })
