@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import traceback
 from collections.abc import Awaitable, Callable
@@ -27,11 +28,18 @@ log = logging.getLogger(__name__)
 ROUNDS = 5
 QUESTION = 2000  # characters
 RESULT = 3500  # characters of one tool's answer
-HISTORY = 9000  # characters of older questions and answers the model still gets
+HISTORY = 6000  # characters of older questions and answers the model still gets
+TURNS = 1  # and how many of them: it was trained on one question and a follow-up, and more only confuse it
 INVENTORY = 7500  # characters of machines
 KEEP = 24 * 3600.0
 MAX_ENTRIES = 200
-NO_ANSWER = "I could not work this out. Please say it in other words, or ask for one thing at a time."
+# What Proxer says instead of the model, in English and German: the languages it was trained in
+NO_ANSWER = ("I could not work this out. Please say it in other words, or ask for one thing at a time.",
+             "Das habe ich nicht verstanden. Sag es bitte anders, oder frag nach einer Sache auf einmal.")
+NOT_IN_THE_MANUAL = ("The user guide has nothing about this.", "Dazu steht nichts im Handbuch.")
+IS_GERMAN = re.compile(r"\b(ich|ist|sind|der|die|das|den|dem|und|nicht|ein|eine|einen|wie|was|welche|wo|mir|mein|bitte|"
+                       r"auf|für|mit|gib|mach|starte|erstelle|zeig|alles)\b|[äöüß]", re.I)
+HOW = re.compile(r"\b(wie|wo|how|where|kann ich|can i)\b", re.I)
 STEPS = {
     "get_machine": "Looks at the machine",
     "list_backups": "Looks at the backups",
@@ -75,7 +83,7 @@ def inventory(view: View, text: str) -> str:
 def recent(turns: list[list[dict]], limit: int = HISTORY) -> list[dict]:
     """The last turns as far as they fit, whole ones only."""
     out: list[dict] = []
-    for turn in reversed(turns):
+    for turn in reversed(turns[-TURNS:]):
         limit -= len(json.dumps(turn, ensure_ascii=False))
         if limit < 0:
             break
@@ -91,6 +99,11 @@ def _arguments(call: dict) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
+def said_in(question: str, both: tuple[str, str]) -> str:
+    """A fixed text in the language of the question."""
+    return both[bool(IS_GERMAN.search(question))]
+
+
 def _told(answer: Any) -> str:
     text = json.dumps(answer, ensure_ascii=False)
     return text if len(text) <= RESULT else text[:RESULT] + " ... (cut)"
@@ -104,11 +117,14 @@ async def respond(
     turns: list[list[dict]],
     text: str,
     step: Callable[[str], None] = lambda _: None,
+    waiting: Callable[[str, dict], bool] = lambda *_: False,
 ) -> tuple[Reply, list[dict]]:
-    """Answer one question. Returns the reply, and the turn as the model gets it with the next question."""
+    """Answer one question. Returns the reply, and the turn as the model gets it with the next question. ``waiting``:
+    whether a card for exactly this proposal is already there, not confirmed."""
     before = [{"role": "system", "content": inventory(view, text)}, *recent(turns)]
     turn: list[dict] = [{"role": "user", "content": text}]
     reply = Reply()
+    tried: list[Any] = []
     for _ in range(ROUNDS):
         message = await asyncio.to_thread(ask, [*before, *turn], tools=TOOLS)
         wanted = message.get("tool_calls") or []
@@ -126,13 +142,18 @@ async def respond(
             else:
                 args = guard.repair(said, name, args)
                 why = guard.guard(view, said, name, args)
+                if why is None and waiting(name, args):
+                    why = "this card is shown already; do what the last message of the user asks"
                 if why is None and guard.is_card(name):
                     try:
                         card = await make(name, args)
                     except Refused as e:
                         why = str(e)
             parsed.append((call, name, args, why, card))
+        found: list[str] | None = None
         refused = any(why for *_, why, _ in parsed)
+        again = refused and (now := [(name, args) for _, name, args, *_ in parsed]) in tried
+        tried += [now] if refused and not again else []
         for call, name, args, why, card in parsed:
             reply.calls.append((name, args))
             if guard.is_card(name):
@@ -145,13 +166,26 @@ async def respond(
                 answer = {"error": why}
             else:
                 step(STEPS.get(name, "Thinks"))
+                if name == "search_docs":  # the model asks with one word, the person said more
+                    args = {"query": f"{text} {args.get('query') or ''}"}
                 answer = await reads.call(name, args)
+                if name == "search_docs":
+                    found = [str(s.get("title")) for s in answer] if isinstance(answer, list) else []
             turn.append({"role": "tool", "tool_call_id": call.get("id") or "x", "content": _told(answer)})
         if reply.cards:
             return reply, turn
+        if found is not None:
+            # the sections are shown as they are; the model would retell them, and get them wrong
+            reply.text = "" if found else said_in(text, NOT_IN_THE_MANUAL)
+            turn.append({"role": "assistant", "content": ", ".join(found) or reply.text})
+            return reply, turn
+        if again:
+            break  # the same proposal with the same mistake: it would go on like that
         step("Thinks")
-    reply.text = NO_ANSWER
-    turn.append({"role": "assistant", "content": NO_ANSWER})
+    if HOW.search(text):
+        await reads.call("search_docs", {"query": text})
+    reply.text = said_in(text, NO_ANSWER)
+    turn.append({"role": "assistant", "content": reply.text})
     return reply, turn
 
 
@@ -169,6 +203,9 @@ class Talk:
         entry = {"role": role, "text": text, "at": time.time(), **more}
         self.entries = [*self.entries, entry][-MAX_ENTRIES:]
         return entry
+
+    def waiting(self, name: str, args: dict[str, Any]) -> bool:
+        return any(c.state == "open" and c.plan.get("asked") == (name, args) for c in self.cards.values())
 
     def before(self, card: Card) -> Card | None:
         """The card that has to be settled first: an earlier one of the same answer for the same machine."""
@@ -235,8 +272,8 @@ class Chats:
 
         try:
             view, reader, cards = await prepare()
-            reply, turn = await respond(self.ask, view, reader, cards.make, talk.turns, text, step)
-            talk.turns = [*talk.turns, turn][-20:]
+            reply, turn = await respond(self.ask, view, reader, cards.make, talk.turns, text, step, talk.waiting)
+            talk.turns = [*talk.turns, turn][-TURNS:]
             talk.cards |= {c.id: c for c in reply.cards}
             talk.add("assistant", reply.text, cards=[c.id for c in reply.cards],
                      tables=[] if reply.cards else list(reader.shown.values()),

@@ -4,13 +4,14 @@ import { Card, ErrorBox, Field, FormArea, ListInput } from '../components/ui'
 import { DataDisksEditor } from '../components/DiskLayout'
 import DocsLink from '../components/DocsLink'
 import { LOGOS } from '../components/looks'
+import AiCard from '../components/AiCard'
 import { GitRemoteCard } from '../components/GitRemoteCard'
 import { SettingsBar, SettingsSave } from '../components/SettingsSave'
 import { openSection, useSection, useSettingsDraft } from '../settingsDraft'
 import type { Check, Connection, ImageOut, Info, NodesInfo, Settings } from '../types'
 
 const SECTIONS = [
-  ['ready', 'Ready to roll out?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults for new machines'], ['runs', 'Runs'],
+  ['ready', 'Ready to roll out?'], ['proxmox', 'Proxmox connection'], ['defaults', 'Defaults for new machines'], ['ai', 'AI mode'], ['runs', 'Runs'],
   ['proxer', 'This Proxer'], ['git', 'Git remote'], ['hub', 'Hub'], ['resources', 'Proxmox resources'], ['logos', 'Logos'],
 ] as const
 
@@ -124,6 +125,7 @@ export default function SettingsPage({ section }: { section?: string }) {
             )}
           </div></FormArea>
         </Card>
+        <AiCard admin={admin} nodes={nodeNames(pve) ?? []} storages={otherNode ? [] : diskStorages(pve) ?? []} defaults={s} />
         <Card id="s-runs" title="Runs">
           <FormArea readOnly={!admin}><div className="form">
             <div className="row gap">

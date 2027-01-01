@@ -15,3 +15,11 @@ their owners do not endorse Proxer:
   (https://restic.net)
 - Zsh: logo by Justin Dorfman and contributors, CC BY-SA 4.0
   (https://www.zsh.org)
+
+The AI mode downloads two works to a container of the user. They are not part
+of this repository:
+
+- llama.cpp: copyright 2023-2026 The ggml authors, MIT License
+  (https://github.com/ggml-org/llama.cpp)
+- The language model: Qwen3.5-2B by Alibaba Cloud, Apache License 2.0, trained
+  further for Proxer (https://github.com/Bernotese/proxer/releases/tag/chat-model-1)

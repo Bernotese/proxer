@@ -1,5 +1,5 @@
 import { age, forget, keep, kept, shared } from './answers'
-import type { EnergyConfig, EnergyHistory, EnergyReport, EnergySensor, EnergySpan } from './types'
+import type { AiPlace, AiState, Chat, EnergyConfig, EnergyHistory, EnergyReport, EnergySensor, EnergySpan } from './types'
 import type { Draft, StepOutput, Documentation, NotesFolder, NotesFolderStatus, NotesPlace, NotesFolderTest, RestorePreview, RestoreResult } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
@@ -18,6 +18,9 @@ import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, 
   HubAppSetPreview, HubCatalog, HubImageAdded, HubImageDetail, HubInstallResult, HubPreview, HubUpdateResult, HubUpdates,
 } from './types'
 import type { Deletion, GitRemoteStatus, GitRemoteTest, OpenChanges, OwnConfig, States, WebCertInfo } from './types'
+
+/** Only whether the AI mode is on: the side bar follows this answer, whoever asked. */
+export const AI_SWITCH = '/api/ai?check=false'
 
 export type ModuleBody = { spec?: ModuleSpec; yaml?: string; templates?: Record<string, string>; files?: Record<string, string> }
 
@@ -475,6 +478,16 @@ export const api = {
   energySensors: (id: string) => req<{ id: string; sensors: EnergySensor[] }>('GET', `/api/integrations/${encodeURIComponent(id)}/energy/sensors`),
   whatRuns: (machine?: string) => req<WhatRuns>('GET', `/api/what-runs${machine ? `?machine=${encodeURIComponent(machine)}` : ''}`),
   needs: (fresh = false) => req<NeedsReport>('GET', `/api/needs${fresh ? '?fresh=true' : ''}`),
+  ai: () => req<AiState>('GET', '/api/ai'),
+  aiSwitch: () => req<AiState>('GET', AI_SWITCH),
+  aiOn: (place: AiPlace) => req<AiState>('POST', '/api/ai/on', place),
+  aiOff: () => req<AiState>('POST', '/api/ai/off'),
+  chat: () => req<Chat>('GET', '/api/ai/chat'),
+  chatSay: (text: string) => req<Chat>('POST', '/api/ai/chat', { text }),
+  chatNew: () => req<Chat>('POST', '/api/ai/chat/new'),
+  chatConfirm: (id: string, values: Record<string, string | number>, name = '') => req<Chat>('POST', `/api/ai/chat/cards/${id}/confirm`, { values, name }),
+  chatForm: (id: string, values: Record<string, string | number>) => req<{ href: string }>('POST', `/api/ai/chat/cards/${id}/form`, { values }),
+  chatDismiss: (id: string) => req<Chat>('POST', `/api/ai/chat/cards/${id}/dismiss`),
   nodes: () => req<NodesInfo>('GET', '/api/nodes'),
   containerTemplates: (node?: string | null) => req<ContainerTemplates>('GET', `/api/container-templates${node ? `?node=${encodeURIComponent(node)}` : ''}`),
   updates: () => req<{ vms: Record<string, UpdateReport> }>('GET', '/api/updates'),

@@ -138,7 +138,7 @@ class Reader:
     def __init__(self, api: Api, view: View, offers: list[dict[str, Any]]):
         self.api, self.view, self.offers = api, view, offers
         self.shown: dict[str, dict[str, Any]] = {}
-        self.docs: list[str] = []  # the sections of the user guide an answer is from
+        self.docs: list[dict[str, str]] = []  # the sections of the user guide that were found
 
     async def call(self, name: str, args: dict[str, Any]) -> Any:
         tool = getattr(self, f"_{name}", None)
@@ -301,7 +301,7 @@ class Reader:
 
     async def _search_docs(self, a: dict) -> Any:
         found = await asyncio.to_thread(manual.search, str(a.get("query") or ""))
-        self.docs = list(dict.fromkeys([*self.docs, *(s["title"] for s in found)]))
+        self.docs += [s for s in found if s not in self.docs]
         return found
 
 

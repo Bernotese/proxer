@@ -14,7 +14,7 @@ from test_security import _login
 
 from proxer.ai import contract, guard, hubsearch, intro, manual
 from proxer.ai.cards import Card, CardError, Field, Refused, take, typed
-from proxer.ai.chat import HISTORY, INVENTORY, Chats, inventory, recent, respond
+from proxer.ai.chat import HISTORY, INVENTORY, TURNS, Chats, inventory, recent, respond
 from proxer.ai.model import ModelError, answer, payload
 from proxer.ai.view import View
 from proxer.engine.modules import AI_MODULE, builtin_module
@@ -124,6 +124,23 @@ def test_manual_finds_sections_in_german_too():
     assert manual.search("qqqq") == []
 
 
+@pytest.mark.parametrize(("question", "title"), [
+    ("How do I restore a machine?", "Restore a machine"),
+    ("Wie importiere ich eine VM?", "Import VMs that already exist on Proxmox"),
+    ("Wie lege ich einen Benutzer an?", "Users and roles"),
+    ("Wie benenne ich eine Maschine um?", "Rename a machine"),
+    ("Was ist Drift?", "Drift: adopt, revert, fix"),
+])
+def test_questions_about_the_manual(question, title):
+    assert manual.search(question)[0]["title"] == title
+
+
+def test_links_into_the_manual():
+    links = [s.anchor for s in manual.sections()]
+    assert len(links) == len(set(links))
+    assert manual.search("Was ist Drift?")[0]["href"].endswith("/docs/user-guide.md#8-drift-adopt-revert-fix")
+
+
 def test_the_user_guide_is_the_one_of_the_docs():
     assert manual.GUIDE.read_text() == (Path(__file__).parents[2] / "docs/user-guide.md").read_text()
 
@@ -181,9 +198,33 @@ def test_a_refused_proposal_goes_back_and_shows_nothing():
     assert told[0] == {"error": guard.AGAIN} and "error" in told[1] and told[2] == {"status": "card shown"}
 
 
-def test_it_gives_up_after_some_rounds():
-    reply, _ = answered(Script(*[call("propose_power", name="db01", action="stop")] * 9), "stop db01")
+def test_it_gives_up():
+    ask = Script(*[call("propose_power", name="db01", action="stop")] * 9)
+    reply, _ = answered(ask, "stop db01")
     assert not reply.cards and "could not work this out" in reply.text
+    assert len(ask.asked) == 2  # the same mistake again: it stays with it
+    ask = Script(*[call("propose_power", name=f"vm{i}", action="stop") for i in range(9)])
+    reply, _ = answered(ask, "stoppe das bitte")
+    assert "nicht verstanden" in reply.text and len(ask.asked) == 5
+
+
+def test_the_manual_is_shown_and_not_retold():
+    class Manual(Reads):
+        async def call(self, name, args):
+            await super().call(name, args)
+            return manual.search(args["query"])
+    reads, ask = Manual(), Script(call("search_docs", query="rename"))
+    reply, turn = answered(ask, "how do I rename a machine?", reads)
+    assert reply.text == "" and "Rename a machine" in turn[-1]["content"] and len(ask.asked) == 1
+    assert reads.calls == [("search_docs", {"query": "how do I rename a machine? rename"})]
+    reply, _ = answered(Script(call("search_docs", query="qqqq")), "qqqq", Manual())
+    assert "nothing about this" in reply.text
+
+
+def test_the_same_card_is_not_shown_twice():
+    ask = Script(call("propose_power", name="web01", action="stop"), says("It waits above."))
+    reply, _ = asyncio.run(respond(ask, view(), Reads(), _card, [], "stop web01", waiting=lambda name, args: True))
+    assert not reply.cards and reply.text == "It waits above."
 
 
 def test_broken_arguments_are_told_to_the_model():
@@ -198,7 +239,8 @@ def test_what_the_model_gets_has_a_limit():
     text = inventory(many, "what is vm-0555")
     assert "vm-0555" in text and "vm-0599" not in text and len(text) < len(contract.SYSTEM) + INVENTORY + 500
     turns = [[{"role": "user", "content": "x" * 4000}] for _ in range(5)]
-    assert 1 <= len(recent(turns)) <= HISTORY // 4000
+    assert len(recent(turns)) == TURNS
+    assert recent([[{"role": "user", "content": "x" * (HISTORY + 1)}]]) == []
 
 
 def test_a_conversation_is_forgotten_after_a_day():
@@ -435,6 +477,25 @@ def test_reading_tools(ai):
     assert rows["Cores"] == 2 and rows["Address"] == "10.0.0.11"
     got = ask(ai, "how do I restore a backup?", call("search_docs", query="restore a backup"), says("On its page."))
     assert got["docs"]
+
+
+def test_software_the_hub_does_not_have(ai):
+    card = card_of(ask(ai, "a vm with minecraft", call("propose_create_machine", software=["minecraft"])))
+    assert card["kind"] == "missing" and "minecraft" in card["title"]
+
+
+def test_an_open_card_is_not_repeated(ai):
+    same = call("propose_power", name="web01", action="restart")
+    card = card_of(ask(ai, "restart web01", same))
+    assert ask(ai, "and now?", same, says("Confirm it above."))["text"] == "Confirm it above."
+    ai.post(f"/api/ai/chat/cards/{card['id']}/dismiss")
+    assert card_of(ask(ai, "restart web01", same))["state"] == "open"
+
+
+def test_a_proxy_host(ai):
+    assert "no reverse proxy is connected" in json.dumps([
+        ask(ai, "open shop.example.org on web01", call("propose_proxy_host", domain="shop.example.org", target="web01"),
+            says("No.")), AiGuest.asked[-1]])
 
 
 def test_what_goes_wrong_is_said(ai):

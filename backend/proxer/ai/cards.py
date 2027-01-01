@@ -134,9 +134,11 @@ class Cards:
         if maker is None:
             raise Refused("unknown tool")
         try:
-            return await maker(args)
+            card = await maker(args)
         except ApiError as e:
             raise Refused(str(e)[:200]) from e
+        card.plan["asked"] = (name, args)
+        return card
 
     def _machine(self, name: Any, virtual: str = "") -> dict[str, Any]:
         """``virtual``: what a physical host cannot do, so it is refused."""
@@ -187,6 +189,8 @@ class Cards:
                 notes.append(f"{hit['name']} is an app of its own. Add it after the machine is there.")
             else:
                 modules.append((hit, {}))
+        if wanted and not modules and recipe is None:
+            return await self._report_missing({"what": ", ".join(wanted)})
         if recipe and recipe["kind"] == "app":
             return await self._app(recipe, a, None, a.get("answers") or {}, settings)
         if recipe and recipe["kind"] == "module":
@@ -459,7 +463,7 @@ class Cards:
                     what,
                     labels[what][0],
                     new,
-                    BY_YOU if mode == "set_to" else BY_PROXER,
+                    BY_YOU,
                     "number",
                     editable=True,
                     was=now,
@@ -537,8 +541,8 @@ class Cards:
         disks = [spec["disk"]["size_gb"], *(d["size_gb"] for d in spec.get("disks") or [])]
         usage = await self.api.maybe(f"/api/usage/machine/{quote(m['name'])}")
         users = [f"{u['kind']} {u['id']}" for u in usage.get("used_by") or []
-                 if u["kind"] in ("app", "certificate") or u["kind"] == "integration"
-                 or u["kind"] == "job" and "every machine" not in (u.get("how") or [])]
+                 if u["kind"] in ("app", "certificate", "integration", "job")
+                 and not {"every machine", "DNS record"} & set(u.get("how") or [])]  # what follows by itself
         last = when((mine.get("last") or {}).get("time"))
         card = Card("delete", f"Delete {m['name']}", "Delete for good", m["name"], [
             Field("vmid", "VM ID", spec["vmid"] or "not on Proxmox"),
@@ -631,7 +635,7 @@ class Cards:
                 ipaddress.ip_address(target)
             except ValueError:
                 raise Refused(f"no machine {target}, and it is no IP address") from None
-        port = a.get("port") or (await self._port(m) if m else None)
+        port = a.get("port") or (await self._port(m, domain) if m else None)
         certs = [c for c in (await self.api.maybe("/api/secrets", kind="certificate")) or [] if isinstance(c, dict)]
         offered = {"": "none (http)"} | {c["name"]: c["name"] for c in certs}
         best = await self._certificate(domain, set(offered))
@@ -650,15 +654,18 @@ class Cards:
             card.notes.insert(0, "Proxer does not know the port. Enter it.")
         return card
 
-    async def _port(self, m: dict[str, Any]) -> int | None:
-        """The port of what runs there: its web address, an entry on the proxy, or the one port its modules open."""
+    async def _port(self, m: dict[str, Any], domain: str) -> int | None:
+        """The port of what runs there: of the application the domain is named after, its web address, an entry on the
+        proxy, or the one port its modules open."""
+        opens = {app: {p["port"] for p in (await self.api.maybe(f"/api/modules/{app}")).get("ports") or []}
+                 for app in m["apps"]}
+        if len(same := next((p for app, p in opens.items() if app in domain), set())) == 1:
+            return same.pop()
         if m["type"] != "host" and (p := port_of((await self._spec(m["name"])).get("web"))):
             return p
         if known := next((h["port"] for h in await self.reader.proxy_hosts() if h["machine"] == m["name"]), None):
             return known
-        ports = {
-            p["port"] for app in m["apps"] for p in (await self.api.maybe(f"/api/modules/{app}")).get("ports") or []
-        }
+        ports = set().union(*opens.values())
         return ports.pop() if len(ports) == 1 else None
 
     async def _certificate(self, domain: str, there: set[str]) -> str:

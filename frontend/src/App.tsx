@@ -21,6 +21,7 @@ import { PendingCommitBar } from './components/SaveNote'
 import OpenChangesBar from './components/OpenChangesBar'
 import { useOpenChangesWatch } from './openChanges'
 import { useActiveRuns } from './runs'
+import { useAiMode } from './aiMode'
 import { isAway } from './reconnect'
 import { useNewRelease, useReleaseWatch } from './proxerUpdate'
 import Setup from './components/Setup'
@@ -95,7 +96,7 @@ function SignedIn() {
 const SHORTCUTS: [string[], string][] = [
   [[`${MOD} K`, '/'], 'Search and jump to a page, app, machine, host, image or module'],
   [['D'], 'Open the overview'],
-  [['1', '…', '8'], 'Open an area of the side bar, in its order'],
+  [['1', '…', '9'], 'Open an area of the side bar, in its order'],
   [[','], 'Open the settings'],
   [['T'], 'Switch between light and dark'],
   [['?'], 'Show this overview'],
@@ -138,7 +139,8 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
   }, [])
   useEffect(() => { api.settings().then((s) => setNode(s.default_node ?? '')).catch(() => {}) }, [])
   const kiosk = route[0] === 'dashboard' && route[1] === 'kiosk'  // the dashboard alone: nothing around it, and no key leads away
-  const access = useMemo(() => ({ admin: !!me?.admin, limited: !!me?.machines }), [me])
+  const chat = useAiMode()
+  const access = useMemo(() => ({ admin: !!me?.admin, limited: !!me?.machines, chat }), [me, chat])
   const nav = useMemo(() => navFor(access), [access])
   // keyboard: Ctrl/Cmd+K and "/" search, D the overview, digits jump to the areas, "," settings, T theme, ? the overview
   const keys = useRef({ toggleTheme, nav, kiosk })
@@ -192,6 +194,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       else if (route[1] === 'new') page = route[2] ? <P.AppForm key={`new-${route[2]}`} set={route[2]} /> : <P.PickSet />
       else page = route[2] === 'edit' ? <P.AppForm key={`edit-${route[1]}`} id={route[1]} version={route[3]} /> : <P.AppPage key={route[1]} id={route[1]} />
       break
+    case 'chat': page = <P.Chat />; break
     case 'map': page = route[1] === 'list' ? <P.WhatRuns /> : <P.LabMap />; break
     case 'energy': page = route[1] === 'devices' ? <P.EnergyDevices /> : <P.Energy />; break
     case 'dashboard': page = <P.ServiceDashboard />; break

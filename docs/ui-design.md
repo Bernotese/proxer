@@ -157,7 +157,7 @@ everything.
 - Pages that belong together are one tab with a switch in the head (`components/Views.tsx`: map and list, rollout and drift and
   deletions, checks and schedules). A page that moves keeps its old address: a line in `MOVED` (`nav.ts`).
 - A page an account cannot use has no tab, and an area without a page has no entry (`navFor`).
-- Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`8` the areas, `,` settings, `T` light/dark,
+- Keys: `Ctrl/Cmd+K` or `/` search, `D` the overview, `1`-`9` the areas, `,` settings, `T` light/dark,
   `?` the list of keys. They do nothing while typing in a field or while a dialog is open. A text that names the key
   uses `MOD` (`shortcuts.ts`): the command key on a Mac, Ctrl elsewhere. A click beside a `<Modal>` closes it only
   while nothing was entered in it.

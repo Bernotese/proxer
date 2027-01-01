@@ -284,6 +284,8 @@ export type Settings = {
   own_backup?: OwnBackupTarget
   /** the folder of a vault on a machine the documentation is written to (set on the page Documentation) */
   documentation?: NotesFolder
+  /** the AI mode; switched with its own routes, a save of the settings leaves it alone */
+  ai?: { enabled: boolean; machine: string | null }
   /** where modules and images are installed from (Settings > Hub) */
   hub?: HubSettings
   templates: Record<string, Template>
@@ -345,7 +347,7 @@ export interface LogLine { seq: number; t: number; level: LogLevel; logger: stri
 export interface Logs { level: LogLevel; levels: LogLevel[]; size: number; lines: LogLine[] }
 
 export type AuditArea = 'run' | 'machine' | 'app' | 'module' | 'image' | 'job' | 'network' | 'connection' | 'secret' | 'backup' | 'settings' | 'account' | 'login'
-export type AuditVia = 'ui' | 'api' | 'mcp' | 'cli' | 'hook' | 'schedule' | 'system'
+export type AuditVia = 'ui' | 'chat' | 'api' | 'mcp' | 'cli' | 'hook' | 'schedule' | 'system'
 /** One line of the audit log: `what` and `target` together are a sentence. `actor`: user:<name>, token:<name>, scheduler, hook, cli, unknown */
 export interface AuditEntry {
   id: string; t: number; actor: string; via: AuditVia; area: AuditArea; what: string; target: string
@@ -1355,3 +1357,34 @@ export type AppOffers = {
   } | null
 }
 export const emptyAddress = (): AppAddress => ({ name: '', dns: '', proxy: '', target: '', certificate: '', access_list: null })
+
+/** The AI mode: the container with the language model, and whether it answers. `on`: only the switch was asked for. */
+export type AiState = {
+  enabled: boolean; machine: string | null; state: 'off' | 'stopping' | 'starting' | 'ready' | 'failed' | 'on'
+  error: string; run: string | null
+}
+/** Where a new container of the AI mode goes; what is left out is a default. Without `subnet` it uses DHCP. */
+export type AiPlace = { node?: string; storage?: string; subnet?: string }
+export type ChatLink = { text: string; href: string }
+export type ChatCell = string | number | null | ChatLink
+/** A list from Proxer next to an answer. Without `columns` the rows are label and value. */
+export type ChatTable = { title: string; columns: string[]; rows: ChatCell[][]; href: string; note: string }
+export type ChatField = {
+  key: string; label: string; value: string | number | null; by: 'you' | 'proxer'; kind: 'text' | 'number' | 'choice'
+  options: { value: string; label: string }[]; editable: boolean; was: string | number | null; unit: string
+}
+export type ChatCard = {
+  id: string; kind: string; title: string; action: string; machine: string | null; fields: ChatField[]
+  notes: string[]; warnings: string[]; links: { label: string; href?: string; doc?: string }[]
+  /** the name of the machine has to be typed */
+  danger: boolean
+  /** it can go on in the form of the machine or the app, and (`only_form`) it has to */
+  form: boolean; only_form: boolean
+  state: 'open' | 'working' | 'running' | 'done' | 'failed' | 'dismissed' | 'info'
+  error: string; run: string | null; href: string
+  /** the title of the card that has to be settled first */
+  after: string | null
+}
+export type ChatEntry = { role: 'user' | 'assistant' | 'error'; text: string; at: number; cards: ChatCard[]; tables?: ChatTable[]; docs?: { title: string; text: string; href: string }[] }
+/** `busy`: what the model is doing, null when it waits for a question. */
+export type Chat = { busy: string | null; since: number | null; entries: ChatEntry[] }

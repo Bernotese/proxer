@@ -32,6 +32,7 @@ enough. The module format is described in [modules.md](modules.md), and the inte
 20. [External services: TrueNAS](#20-external-services-truenas)
 21. [Backups of the machines](#21-backups-of-the-machines)
 22. [Energy: what your servers use and cost](#22-energy-what-your-servers-use-and-cost)
+23. [AI mode and chat](#23-ai-mode-and-chat)
 
 ---
 
@@ -485,6 +486,7 @@ you rely on them. When something you use lacks a part that is set up on another 
 | [Folders and shares on the NAS](#20-external-services-truenas) | A connection to TrueNAS 25.10 or newer. Optional: the module `nfs` to mount shares | Proxer creates no folders or shares. Machines can still mount shares you made yourself. |
 | [Warning before a disk is full](#space-check-warn-before-a-disk-is-full) | A job on a schedule (**Switch on** on the page [Checks](#10-checks-and-schedules)). Optional: a notification channel | Nobody is warned when a disk runs full. |
 | [Energy and costs](#22-energy-what-your-servers-use-and-cost) | A connection to Home Assistant, a device with its plug. Optional: the price of a kWh | Nothing is measured. |
+| [AI mode and chat](#23-ai-mode-and-chat) | Proxmox connected, a storage that holds container templates | There is no chat, and the daily summary has no opening sentences. |
 | [Notifications](#notifications) | A channel. Optional: the public URL, for links in the messages | Failures are only visible in Proxer. |
 | [Daily summary](#daily-summary) | A channel with the event Daily summary. Optional: the update check and the space check on a schedule | No summary is sent. |
 | [Drift checks](#8-drift-adopt-revert-fix) | A check on a schedule (on by default). Optional: a notification channel | Changes made by hand are found only when you start a check yourself. |
@@ -718,7 +720,7 @@ The settings area has these pages:
 
 | Page | What is there |
 |---|---|
-| Settings | The readiness checks, the Proxmox connection, defaults of new machines, the runs, Proxer's own address and log level, the git remote, the hub, the Proxmox resources with the static templates, whose logos are shown. `#/settings/runs` opens a section directly |
+| Settings | The readiness checks, the Proxmox connection, defaults of new machines, the [AI mode](#23-ai-mode-and-chat), the runs, Proxer's own address and log level, the git remote, the hub, the Proxmox resources with the static templates, whose logos are shown. `#/settings/runs` opens a section directly |
 | Proxer service (admins) | How the service in the container runs, the certificate of the web UI, and the button to restart Proxer: [below](#proxer-service) |
 | Notifications | The channels, and the automatic check for updates and vulnerabilities with its alerts |
 | Users (admins) | Accounts, API tokens, the login provider, machine groups |
@@ -926,7 +928,9 @@ Once a day Proxer can send one message that says how the homelab is. Switch it o
 summary*: the time (local time of the Proxer container), the language (English or German) and the channels.
 **Show it now** displays today's text without sending anything, **Send now** sends it with the saved settings.
 
-Fixed rules decide what goes where. No language model is involved.
+Fixed rules decide what goes where. While the [AI mode](#23-ai-mode-and-chat) is on, its model writes one or two sentences
+in front of the list. Proxer checks them against the facts and leaves them out when a number, a name or the most urgent
+point is wrong. The list itself never comes from a model.
 
 | | What |
 |---|---|
@@ -5328,3 +5332,76 @@ curl -s -H "$H" -X PUT $P/api/energy/config -d '{"price": 0.32, "currency": "EUR
 ```
 
 `null` means *not known*. For agents there is the tool `get_energy`.
+
+## 23. AI mode and chat
+
+The AI mode is a chat with a small language model that runs on your own Proxmox. You ask about your machines, or say what
+to change, in English or German. Nothing leaves your network: the questions go to a container Proxer makes for it.
+
+### Switch it on
+
+**Settings > AI mode > Switch on** (admins). Choose the storage and the address of the container first, and the node when
+there are several. Proxer then makes the container `proxer-ai` and a run installs the model on it:
+
+| | |
+|---|---|
+| Container | Debian 13, 4 cores (fewer when the node has fewer), 3 GB of memory, 10 GB of disk |
+| Downloads | The program [llama.cpp](https://github.com/ggml-org/llama.cpp) and the model, 1.3 GB, from GitHub. Both have a fixed version and are checked against their SHA-256 |
+| Processor | 64-bit Intel or AMD. A graphics card is not needed. The model has low priority, so your other services go first |
+| Memory | About 2.1 GB while it works. After five minutes without a question it leaves the memory; the next answer then takes some seconds longer |
+
+When the card says *Ready*, **Chat** is in the side bar for everybody who can log in. An answer takes about 3 to 10 seconds
+on a usual home server.
+
+The container is a machine like any other: it is on the page Machines, gets updates, and your backup jobs cover it. It
+holds nothing of yours. **Switch off** ends the conversations and stops it. Delete it on its page to get its disk back; the
+next **Switch on** makes a new one.
+
+### Ask
+
+The model reads the same things you see: the machines with their addresses and software, open updates, current problems,
+backups, proxy hosts, runs, energy and the hub. Lists and numbers below an answer come from Proxer itself and never went
+through the model. When the two differ, the list is right.
+
+For a question on how something is done the chat shows the sections of this guide that fit, in English.
+
+Ask for one thing at a time, and name the machine. It remembers your last question and its answer, so "and restart it" works.
+**New chat** starts over. A conversation is yours alone, lives in memory and is gone after a day or a restart of Proxer.
+
+### Change something
+
+What you want to change comes as a card. Nothing happens before you press its button.
+
+| You say | What the button does |
+|---|---|
+| "New container test-1 with 2 GB" | Creates the machine, with software from the hub if you named some |
+| "Install Paperless on docs-1" | Installs a module at once. An app opens its form, filled in as far as possible |
+| "Give photos 2 more cores", "make the disk of db-1 64 GB" | Changes cores, memory or disk. A disk only grows |
+| "Restart gateway", "stop test-1" | Starts, shuts down or restarts the machine |
+| "Back up db-1", "update all machines" | Starts the backup or the update |
+| "Open cloud.example.org on web-1" | Adds a proxy host on your proxy connection |
+| "Delete test-1" | Deletes the machine and its disks. You type its name first |
+
+- Each value says whether it is **from you** or **from Proxer**, and you can change it on the card. A change shows the old value
+  and the new one.
+- Two steps for one machine come as two cards, and the second waits for the first.
+- The button starts a normal run, with a link to it. The change is a commit in the history, and the audit log says `chat`.
+- Something the hub does not have gets a card that says so. The small model cannot write a module; an
+  [agent over MCP](#mcp-server-for-ai-agents) can.
+
+### What it may do
+
+The chat does what the person who is logged in may do. A viewer gets answers, but no buttons. An account that is limited to
+some [machines](#machine-groups) hears about those only. API tokens cannot use the chat: agents have the MCP server.
+
+Before a card is shown, Proxer checks the proposal: a machine has to exist and be named in your message, a number has to
+be in it, and a machine is never built anew. What does not pass goes back to the model, and you see nothing of it.
+
+It is a small model. It can misunderstand you, so read the card before you press the button. It does not know your
+passwords, never sees a secret, and cannot run commands.
+
+### When it does not answer
+
+The card in the settings says why, with the run. **Set up again** repeats the installation; what is there already is kept.
+On the container, `systemctl status proxer-ai` and `journalctl -u proxer-ai` show the program. It listens on `127.0.0.1:9001`
+only, and Proxer reaches it over its own SSH connection.
