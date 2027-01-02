@@ -642,7 +642,9 @@ read, `direct.py` writes the sentence; a word it does not know for certain sends
 `POST /api/ai/chat/warm` (the page sends it when it is opened) has the model loaded and the prompt with the inventory read ahead: that is
 most of the time of a first answer. The search (`CommandPalette.tsx`) asks with `alone: true`: the question joins the same conversation,
 but the model and `guard.py` get nothing of what was said before, and a new card replaces an open one for the same proposal. Nothing is
-loaded ahead there. `conversation.ts` is the one place in the UI that talks to the chat. `intro.py` writes the first sentences of the
+loaded ahead there. `conversation.ts` is the one place in the UI that talks to the chat.
+`wish.py` writes the prompt on the card *Not in the hub* (`prompt` of a card), which a person copies into a large model. It is fixed text that
+leaves the network: `public()` takes addresses and passwords out of the words of the person, and a new field in it needs that question asked. `intro.py` writes the first sentences of the
 daily summary and drops them when they break a rule.
 
 ### Rename

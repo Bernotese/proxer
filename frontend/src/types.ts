@@ -1404,6 +1404,8 @@ export type ChatCard = {
   form: boolean; only_form: boolean
   state: 'open' | 'working' | 'running' | 'done' | 'failed' | 'dismissed' | 'info'
   error: string; run: string | null; href: string
+  /** a text for a large model, to copy: what this one cannot do */
+  prompt: string
   /** the title of the card that has to be settled first */
   after: string | null
 }

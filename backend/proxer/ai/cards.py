@@ -19,7 +19,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from ..models import DEFAULT_CONTAINER_GB, DEFAULT_CONTAINER_TEMPLATE, DEFAULT_IMAGE, NAME_RE
-from . import hubsearch
+from . import guard, hubsearch, wish
 from .view import Api, ApiError, Reader, View, gb, machine_href, port_of, when
 
 State = Literal["open", "working", "running", "done", "failed", "dismissed", "info"]
@@ -64,6 +64,7 @@ class Card:
     error: str = ""
     run: str | None = None
     href: str = ""  # where the result is
+    prompt: str = ""  # for a large model, to copy: what this one cannot do (wish.py)
     id: str = field(default_factory=lambda: secrets.token_hex(6))
     plan: dict[str, Any] = field(default_factory=dict)  # what the card does with its values; not shown
 
@@ -128,8 +129,8 @@ def typed(question: dict[str, Any], value: Any) -> Any:
 class Cards:
     """Makes the cards of one question and carries out the ones that are confirmed."""
 
-    def __init__(self, api: Api, view: View, reader: Reader):
-        self.api, self.view, self.reader = api, view, reader
+    def __init__(self, api: Api, view: View, reader: Reader, question: str = ""):
+        self.api, self.view, self.reader, self.question = api, view, reader, question
 
     async def make(self, name: str, args: dict[str, Any]) -> Card:
         maker = getattr(self, f"_{name}", None)
@@ -192,7 +193,8 @@ class Cards:
             else:
                 modules.append((hit, {}))
         if wanted and not modules and recipe is None:
-            return await self._report_missing({"what": ", ".join(wanted)})
+            return await self._report_missing({"what": ", ".join(wanted)}, wish.Place(
+                "", "container" if a.get("type") == "container" else "virtual machine", str(a.get("os") or "")))
         if recipe and recipe["kind"] == "app":
             return await self._app(recipe, a, None, a.get("answers") or {}, settings)
         if recipe and recipe["kind"] == "module":
@@ -698,20 +700,43 @@ class Cards:
     async def _propose_energy_measure(self, a: dict[str, Any]) -> Card:
         raise Refused("Proxer knows no energy saving measures for this homelab yet")
 
-    async def _report_missing(self, a: dict[str, Any]) -> Card:
+    async def _report_missing(self, a: dict[str, Any], new: wish.Place | None = None) -> Card:
+        """``new``: the machine that was to be made for it."""
+        what = str(a.get("what") or "this")[:120]
+        said = self.question.lower()
+        named = [m for m in self.view.machines if guard.has(said, m["name"])][:3]
+        places = [await self._place(m) for m in named] or ([new] if new else [])
+        blocks = [b for b in wish.BLOCKS if any(e["id"] == b for e in self.reader.offers)]
+        near = hubsearch.search([e for e in self.reader.offers if e["id"] not in blocks], what, 4, 2)
         return Card(
             "missing",
-            f"Not in the hub: {str(a.get('what') or 'this')[:120]}",
+            f"Not in the hub: {what}",
             state="info",
             notes=[
-                "This small model only uses what is there. A large model can build a module for it: connect Claude, "
-                "Codex or Hermes to Proxer through MCP and ask there."
+                "This small model only uses what is there. A large model can write it: copy this text into Claude or "
+                "Codex. That works best when they are connected to Proxer through MCP."
             ],
             links=[
                 {"label": "Connect an agent", "doc": "agents"},
                 {"label": "Write a module", "href": "#/modules/new"},
             ],
+            prompt=wish.prompt(what, self.question, places, near, blocks),
         )
+
+    async def _place(self, m: dict[str, Any]) -> wish.Place:
+        """A machine as somebody has to know it who writes a module for it."""
+        host = m["type"] == "host"
+        data = await self.api.maybe(f"/api/{'hosts' if host else 'vms'}/{quote(m['name'])}")
+        vm = data.get("vm") or {}
+        if host:
+            system = ((data.get("connection") or {}).get("facts") or {}).get("os_name")
+        else:  # what the last look at its updates found there, before what it was made from
+            seen = ((await self.api.maybe("/api/updates")).get("vms") or {}).get(m["name"]) or {}
+            system = seen.get("os") or (None if vm.get("imported") else vm.get("image"))
+        offered = {e["id"] for e in self.reader.offers}
+        kind = {"host": "physical machine", "container": "container"}.get(m["type"], "virtual machine")
+        return wish.Place(m["name"], kind, str(system or ""), [x for x in m["apps"] if x in offered],
+                          bool(vm.get("appliance")))
 
     # --- doing it ---------------------------------------------------------------------------------------------
     async def _start(self, card: Card, action: str, target: str | None, options: dict | None = None) -> None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -12,7 +13,8 @@ from test_access import group
 from test_api import env, run  # noqa: F401
 from test_security import _login
 
-from proxer.ai import contract, direct, guard, hubsearch, intro, manual
+from proxer import mcp, mcp_guide
+from proxer.ai import contract, direct, guard, hubsearch, intro, manual, wish
 from proxer.ai.cards import Card, CardError, Cards, Field, Refused, take, typed
 from proxer.ai.chat import HISTORY, INVENTORY, NO_ANSWER, TURNS, Chats, fitted, inventory, recent, respond, said_in
 from proxer.ai.model import ModelError, answer, payload
@@ -604,6 +606,58 @@ def test_reading_tools(ai):
 def test_software_the_hub_does_not_have(ai):
     card = card_of(ask(ai, "a vm with minecraft", call("propose_create_machine", software=["minecraft"])))
     assert card["kind"] == "missing" and "minecraft" in card["title"]
+
+
+def test_what_the_hub_lacks_gets_a_prompt_for_a_large_model(ai):
+    card = card_of(ask(ai, "I want minecraft on web01 at 10.0.0.99, the password is hunter2",
+                       call("search_hub", query="minecraft"), call("report_missing", what="minecraft server")))
+    text = card["prompt"]
+    assert "\nminecraft server\n" in text and "I want minecraft on web01 at [address]" in text
+    assert "`web01`, a virtual machine, ubuntu-24.04" in text, text
+    for private in ("hunter2", "10.0.0", "db01", "gateway"):
+        assert private not in text
+    assert card_of(ask(ai, "restart web01", call("propose_power", name="web01", action="restart")))["prompt"] == ""
+
+
+def test_the_prompt_knows_a_new_machine(ai):
+    card = card_of(ask(ai, "a Debian 13 container with minecraft", call(
+        "propose_create_machine", type="container", os="Debian 13", software=["minecraft"])))
+    assert "- A new container, Debian 13." in card["prompt"]
+
+
+def test_the_prompt_names_what_is_there():
+    """Every tool and topic it sends an agent to exists, and so does every page of the documentation."""
+    text = wish.prompt("x", "", [], [{"id": "near", "kind": "app", "about": "Nearly\nit."}], ["docker"])
+    assert "Not decided yet" in text and "- `near` (app): Nearly it." in text and "To build on: `docker`." in text
+    assert "In my own words" not in text
+    tools = {t.name for t in mcp.TOOLS}
+    named = {w for w in re.findall(r"`([a-z]+(?:_[a-z]+)+)`", text)}
+    assert len(named) >= 5 and named <= tools
+    assert {"software", "apps"} <= set(mcp_guide.TOPICS)
+    pages = re.findall(rf"{re.escape(wish.DOCS)}/(\S+)", text)
+    assert pages and all((Path(__file__).parents[2] / "docs" / p).is_file() for p in pages)
+    appliance = wish.prompt("x", "", [wish.Place("ha", "virtual machine", "", ["docker"], True)], [], [])
+    assert "It is an appliance" in appliance and "its system is not known" in appliance
+    assert "has: docker" not in appliance
+
+
+@pytest.mark.parametrize("said, sent", [
+    ("install x with password hunter2", "install x with password [left out]"),
+    ("Passwort: geheim für wiki", "Passwort: [left out] für wiki"),
+    ("the api key is abc", "the api key is [left out]"),
+    ("token ghp_abcDEF123456789012345", "token [left out]"),
+    ("with 3f2504e0-4f89-11d3-9a0c-0305e82c3301", "with [left out]"),
+    ("proxy to 10.0.0.5:8080, 10.0.0.0/24 and fd00::1", "proxy to [address]:8080, [address] and [address]"),
+    ("the card 52:54:00:12:34:56", "the card [address]"),
+    ("nas.home.lan and mail to a@b.de", "[name in my network] and mail to [e-mail]"),
+    ("https://me:pw@github.com/foo/bar", "https://github.com/foo/bar"),
+    # what only looks like it stays, because the wish is in it
+    ("a password manager and a token server", "a password manager and a token server"),
+    ("minecraft 1.21.4 at 12:30:15 with 4 GB", "minecraft 1.21.4 at 12:30:15 with 4 GB"),
+    ("my-very-long-application-name-2027", "my-very-long-application-name-2027"),
+])
+def test_what_leaves_the_network(said, sent):
+    assert wish.public(said) == sent
 
 
 def test_an_open_card_is_not_repeated(ai):
