@@ -63,7 +63,8 @@ export function OnePasswordCard({ status, onStatus }: { status: OnePasswordStatu
                 <div><span className="muted">{status.mode === 'two' ? 'Not for agents' : 'Vault'}</span><span>{status.vault?.title}</span></div>
                 {status.shared && <div><span className="muted">Agents may read</span><span>{status.shared.title}</span></div>}
                 <div><span className="muted">Last look</span><span>{status.last_sync ? stampOf(status.last_sync) : 'none yet'}</span></div>
-                <div><span className="muted">Not written yet</span><span>{status.pending || status.waiting_deletes ? `${(status.pending ?? 0) + (status.waiting_deletes ?? 0)}` : 'nothing'}{status.syncing ? ' · on its way…' : ''}</span></div>
+                <div><span className="muted">Not written yet</span><span>{status.pending || 'nothing'}{status.syncing ? ' · on its way…' : ''}</span></div>
+                {!!status.waiting_deletes && <div><span className="muted">Old items to remove</span><span>{status.waiting_deletes}</span></div>}
                 {status.last_error && <div><span className="muted">Last error</span><span className="bad-text">{stampOf(status.last_error.at)}: {status.last_error.message}</span></div>}
               </div>
               <div className="row gap center wrap">
@@ -89,7 +90,14 @@ export function OnePasswordCard({ status, onStatus }: { status: OnePasswordStatu
       )}
       {!!status.failed?.length && (
         <Card title="Only in Proxer">
+          <p className="muted small">1Password did not take these. Proxer has the values, so runs go on. <b>Sync now</b> tries again at once.</p>
           <ul className="plain-list">{status.failed.map((f) => <li key={f.name}><a className="mono" href={`#/secrets/${f.name}`}>{f.name}</a> <span className="muted small">{f.why}</span></li>)}</ul>
+        </Card>
+      )}
+      {!!status.leftover?.length && (
+        <Card title="Old items still in 1Password">
+          <p className="muted small">Not used any more, but 1Password did not let Proxer remove them. Delete them there, or try again with <b>Sync now</b>.</p>
+          <ul className="plain-list">{status.leftover.map((i, n) => <li key={n}>{i.title} <span className="muted small">in {i.vault}: {i.why}</span></li>)}</ul>
         </Card>
       )}
       {!!status.ignored?.length && (

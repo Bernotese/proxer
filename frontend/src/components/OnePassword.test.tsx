@@ -57,6 +57,15 @@ describe('1Password', () => {
     expect(got).toHaveBeenCalledWith(ON)
   })
 
+  it('lists what 1Password does not let go, apart from what is not written yet', async () => {
+    const left = { ...ON, leftover: [{ title: 'Shop – Admin', vault: 'Main', why: 'a reason' }], waiting_deletes: 2 }
+    await show(<OnePasswordCard status={left} onStatus={vi.fn()} />)
+    expect(storeState(left)).toEqual({ tone: 'warn', label: 'needs a look' })
+    expect(host.textContent).toContain('Not written yetnothing')
+    expect(host.textContent).toContain('Old items to remove2')
+    expect(host.textContent).toContain('Shop – Admin in Main: a reason')
+  })
+
   it('asks before a secret that is gone there goes here too', async () => {
     await show(<OnePasswordCard status={{ ...ON, missing: ['db/main'] }} onStatus={() => {}} />)
     calls.yes = false

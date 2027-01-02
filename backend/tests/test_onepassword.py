@@ -614,3 +614,132 @@ def test_the_notes_are_private_and_errors_say_what_they_are(fake, sync, tmp_path
     assert (tmp_path / ".proxer" / "onepassword.json").stat().st_mode & 0o777 == 0o600
     bad = Exception("deserialization failed")
     assert explain(bad, login=True).kind == "token" and explain(bad).kind == "error"
+
+
+# --- one item never stops the others ------------------------------------------------------------------
+def stuck(vault, sync):
+    """The state 0.35 and 0.36 got into: the items a person had deleted were put back, and every pass after that ended
+    with the request to delete the old ones once more."""
+    with vault.edit_state(quiet=True) as state:
+        state["onepassword"]["trash"] = [{"vault": "main", "item": f"dead{i}"} for i in range(3)]
+    message = "1Password answered with an error (Exception)"
+    sync._note(last_error={"at": time.time(), "kind": "error", "message": message}, retry=3, versions={})
+
+
+@pytest.mark.parametrize("action", ["restore", "delete"])
+@pytest.mark.parametrize("archived", [True, False])
+def test_deleted_there_and_decided_here(fake, vault, sync, action, archived):
+    on(sync)
+    old = {n: fake.item("main", n) for n in ("db/main", "api/token")}
+    for n, item in old.items():
+        fake.remove("main", n)
+        if archived:
+            fake.archived[item.id] = item
+    assert sync.sync()["missing"] == ["api/token", "db/main"]
+    for n in old:
+        sync.resolve(n, action, "user:admin")
+    vault.put("new/one", "brand-new-1", "password")
+    st = sync.sync()
+    assert (st["last_error"], st["pending"], st["waiting_deletes"], st["leftover"]) == (None, 0, 0, [])
+    assert len(fake.names("main")) == (6 if action == "restore" else 4) == len(set(fake.names("main")))
+    assert len(fake.archived) == (2 if archived else 0)  # what a person archived stays in the archive
+
+
+def test_a_stuck_installation_goes_on_after_the_update(fake, vault, sync):
+    on(sync)
+    stuck(vault, sync)
+    before = values(vault)
+    assert sync.due(False)  # not after an hour
+    st = sync.sync()
+    assert (st["last_error"], st["waiting_deletes"], st["leftover"]) == (None, 0, []) and values(vault) == before
+    assert len(fake.names("main")) == 5 and not sync.due(False)
+
+
+def test_a_new_value_for_a_secret_whose_item_is_gone(fake, vault, sync):
+    on(sync)
+    fake.remove("main", "db/main")
+    vault.put("db/main", "another-secret", "password")
+    st = sync.sync()
+    assert st["last_error"] is None and st["missing"] == [] and fake.names("main").count("db/main") == 1
+    assert fakeonepassword.field(fake.item("main", "db/main"), "password") == "another-secret"
+
+
+def test_an_item_it_does_not_delete_is_listed(fake, vault, sync):
+    on(sync)
+    item = fake.item("main", "db/main")
+    vault.delete("db/main")
+    vault.delete("api/token")
+    fake.broken[item.id] = "cannot delete: abcdefghijklmnopqrstuvwxyz of input-secret"
+    vault.put("new/one", "brand-new-1", "password")
+    st = sync.sync()
+    assert st["last_error"] is None and "new/one" in fake.names("main") and len(st["leftover"]) == 1
+    assert "asked to delete items: cannot delete: … of ••••" in st["leftover"][0]["why"]
+    assert st["waiting_deletes"] == 0 and not sync.due(True)  # again in an hour
+    fake.broken.clear()
+    assert sync.sync(force=True)["leftover"] == [] and len(fake.names("main")) == 4
+
+
+def test_one_unreadable_item_does_not_stop_the_rest(fake, vault, sync):
+    on(sync)
+    bad = fake.make("main", "bad/one", password="whatever-1")
+    fake.make("main", "good/one", password="whatever-2")
+    fake.broken[bad.id] = "broken item"
+    st = sync.sync()
+    assert st["last_error"] is None and vault.get("good/one") == "whatever-2"
+    assert [i["title"] for i in st["ignored"]] == ["bad/one"]
+    fake.broken.clear()
+    fake.touch("main", bad)
+    assert sync.sync()["ignored"] == [] and vault.exists("bad/one")
+
+
+def test_an_error_although_it_was_written_makes_no_second_item(fake, vault, sync):
+    real, failed = fakeonepassword._Items.create_all, []
+
+    async def create(self, vault_id, params):
+        out = await real(self, vault_id, params)
+        if len(params) > 1 and not failed:
+            failed.append(1)
+            raise Exception("internal error")
+        return out
+
+    sync.turn_on(fakeonepassword.TOKEN, "main", None, "user:admin")
+    fakeonepassword._Items.create_all = create
+    try:
+        st = sync.sync()
+    finally:
+        fakeonepassword._Items.create_all = real
+    assert failed and st["pending"] == 0 and not st["failed"] and len(fake.names("main")) == 5
+
+
+def test_many_refused_in_a_row_do_not_stop_the_others_for_good(fake, vault, sync):
+    on(sync)
+    for i in range(9):
+        vault.put(f"a{i}/x", "some-value-1", "password")
+    vault.put("z/last", "some-value-2", "password")
+    sync.sync()
+    for i in range(9):
+        fake.refuse[fake.item("main", f"a{i}/x").title] = "conflict"
+        vault.put(f"a{i}/x", "other-value-1", "password")
+    vault.put("z/last", "other-value-2", "password")
+    with pytest.raises(OnePasswordError):
+        sync.sync()
+    st = sync.sync()
+    assert len(st["failed"]) == 9 and st["last_error"] is None
+    assert fakeonepassword.field(fake.item("main", "z/last"), "password") == "other-value-2"
+
+
+def test_the_error_says_what_and_why_and_no_secret(fake, vault, sync, caplog):
+    on(sync)
+    fake.fail = Exception("bad request for db \"quoted-thing\": hunter2-secret aHVudGVyMi1zZWNyZXQ= "
+                          "abcdefghijklmnopqrstuvwxyz me@example.com https://x.example.com/v1 broken")
+    with pytest.raises(OnePasswordError) as e:
+        sync.sync()
+    assert "when it was asked to list the vaults: bad request" in e.value.message
+    for text in (e.value.message, caplog.text):
+        assert not any(x in text for x in ("hunter2", "aHVud", "quoted-thing", "abcdefghijkl", "me@", "x.example"))
+    assert "broken" in caplog.text
+    vault.put("pin/x", "42", "text")
+    fake.fail = Exception("code 42 is wrong")
+    with pytest.raises(OnePasswordError) as e:
+        sync.sync()
+    assert "42" not in e.value.message and e.value.message.endswith(": Exception")

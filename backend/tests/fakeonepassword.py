@@ -64,6 +64,9 @@ class FakeOnePassword:
         self.archived: dict[str, Item] = {}
         self.flatten = False  # line breaks get lost
         self.before = lambda call: None
+        # requests that fail as a whole when one of their items is not there (1Password says nothing about it)
+        self.whole = {"items.delete_all"}
+        self.broken: dict[str, str] = {}  # an item no request can be about: id -> what 1Password says then
         for v in ("main", "agents"):
             self.add_vault(v)
 
@@ -117,7 +120,7 @@ class _Api:
     def __init__(self, fake: FakeOnePassword, token: str):
         self.fake, self.token = fake, token
 
-    def _call(self, name: str, vid: str | None = None) -> dict:
+    def _call(self, name: str, vid: str | None = None, ids: list[str] | tuple = ()) -> dict:
         self.fake.calls.append(name)
         self.fake.before(name)
         if self.fake.fail:
@@ -126,7 +129,13 @@ class _Api:
             raise Exception("authentication error: you are not authenticated")
         if vid is not None and vid not in self.fake.tokens[self.token]:
             raise Exception("vault not found")
-        return self.fake.vaults[vid] if vid else {}
+        v = self.fake.vaults[vid] if vid else {}
+        for i in ids:
+            if i in self.fake.broken:
+                raise Exception(self.fake.broken[i])
+        if name in self.fake.whole and any(i not in v["items"] for i in ids):
+            raise Exception("item not found")
+        return v
 
 
 class _Vaults(_Api):
@@ -147,7 +156,7 @@ class _Items(_Api):
                              state=ItemState.ACTIVE) for i in v["items"].values()]
 
     async def get_all(self, vault_id, item_ids):
-        v = self._call("items.get_all", vault_id)
+        v = self._call("items.get_all", vault_id, item_ids)
         assert len(item_ids) <= 50
         return ItemsGetAllResponse.model_validate({"individual_responses": [
             {"content": v["items"][i].model_dump(by_alias=True)} if i in v["items"]
@@ -190,7 +199,7 @@ class _Items(_Api):
         v["version"] += 1
 
     async def delete_all(self, vault_id, item_ids):
-        v = self._call("items.delete_all", vault_id)
+        v = self._call("items.delete_all", vault_id, item_ids)
         v["version"] += 1
         return ItemsDeleteAllResponse.model_validate({"individual_responses": {
             i: {} if v["items"].pop(i, None) else {"error": {"type": "itemNotFound"}} for i in item_ids}})
