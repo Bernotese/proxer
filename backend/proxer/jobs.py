@@ -809,8 +809,9 @@ class JobRunner:
                 reps = e.updates_check(job, names, vulns=o.get("vulns", True) is not False)
                 ok = not any(rep.get("error") for rep in reps)
             elif job.action == "upgrade":
-                if not job.target and not o.get("all"):
-                    raise JobFailed("upgrade needs a target VM (or options.all = true for every VM)")
+                if not names and not o.get("all"):
+                    raise JobFailed("upgrade needs a target VM (or options.machines, or options.all = true for every "
+                                    "VM)")
                 ok = e.update(job, names, o)
             elif job.action in ("dns-check", "dns-apply"):
                 ok = e.dns(job, names, apply=job.action == "dns-apply", delete=o.get("delete", True) is not False)

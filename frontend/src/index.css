@@ -660,8 +660,15 @@ button.commit-hash:hover { text-decoration: underline; }
 .upd-table td { vertical-align: top; }
 .upd-row { cursor: pointer; }
 .upd-caret { width: 18px; padding-right: 0; }
-@media (max-width: 720px) { .table.fold > tbody > tr > td.upd-caret { position: absolute; top: 8px; right: 0; width: auto; } 
+/* on a phone the caret stands beside the menu of the row */
+@media (max-width: 720px) { .table.fold > tbody > tr > td.upd-caret { position: absolute; top: 4px; right: 42px; width: auto; }
+  .table.fold.upd-machines > tbody > tr { padding-right: 90px; }
+  .table.fold.upd-machines > tbody > tr > td.fold-end { margin-right: -90px; }
   .table.fold > tbody > tr.upd-detail { padding-right: 0; } }
+@media (min-width: 721px) { .upd-machines > tbody > tr > td.upd-caret { padding-left: 0; } }
+@media (min-width: 721px) and (max-width: 900px) { .upd-machines > :is(thead, tbody) > tr > :is(th, td) { padding-left: 7px; padding-right: 7px; } }
+@media (min-width: 1200px) { .upd-machines .vm-actions { flex-wrap: nowrap; } }
+.upd-reboots { margin: 0; } .upd-reboots li { overflow-wrap: anywhere; }
 .upd-detail > td { background: var(--panel-2); }
 .upd-details { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
 .upd-details h3:first-child { margin-top: 4px; }
