@@ -3,9 +3,9 @@ import { seen } from '../answers'
 import { api, type ApiError } from '../api'
 import DocsLink from '../components/DocsLink'
 import GoodToKnow from '../components/GoodToKnow'
-import { show } from '../components/PlanTable'
+import DiffView from '../components/DiffView'
+import FieldDiff, { FieldName } from '../components/FieldDiff'
 import RunButtons from '../components/RunButtons'
-import { DiffView } from '../components/HubBits'
 import { StateFacts } from '../components/StateList'
 import { useStateList } from '../stateList'
 import { Badge, Card, ErrorBox, Led } from '../components/ui'
@@ -13,15 +13,12 @@ import { RolloutViews } from '../components/Views'
 import { hrefOf } from '../machines'
 import { useRole } from '../me'
 import { go } from '../router'
+import { splitDiff } from '../textDiff'
 import type { Drift, MachineRef } from '../types'
-import { when } from './jobUtils'
+import { DRIFT_LEVEL, when } from './jobUtils'
 
 /** Drift rows that are not a setting to put back: a VM without a spec, or a spec without its VM. */
 const ORPHAN = ['destroy', 'missing']
-/** Where a difference is, in the words of the other pages. */
-const LEVEL: Record<Drift['items'][number]['level'], string> = { infra: 'Proxmox', guest: 'software' }
-/** "content differs", and the diff of the file below it. */
-const splitDiff = (note = '') => { const at = note.search(/^--- /m); return at < 0 ? [note, ''] : [note.slice(0, at).trim(), note.slice(at)] }
 /** What the API never adopts, and what to do about it instead. */
 const NOT_ADOPTED: Record<string, string> = {
   sshkeys: 'Proxer cannot adopt keys. To keep one, add it to “SSH public keys” of the machine; revert takes it off.',
@@ -87,10 +84,10 @@ export default function DriftPage({ only }: { only?: string }) {
               <tbody>
                 {list.rows.map((it, i) => { const [note, diff] = splitDiff(it.note); return (
                   <tr key={i}>
-                    <td className="token">{machines.some((m) => m.name === it.vm) ? <a href={hrefOf(machines, it.vm)}><strong>{it.vm}</strong></a> : <strong>{it.vm}</strong>}</td>
-                    <td><Badge tone="drift">{LEVEL[it.level]}</Badge>{!['update', 'drift'].includes(it.kind) && <> <span className="muted small">{it.kind}</span></>}</td>
-                    <td className="small">{it.level === 'guest' ? `${it.module} / ${it.step}` : it.spec_field ?? ''}{note && <div className="muted small" style={{ whiteSpace: 'pre-wrap' }}>{note}</div>}{diff && <details className="ro-fold"><summary>What differs</summary><DiffView diff={diff} /></details>}{it.level === 'infra' && it.field && NOT_ADOPTED[it.field] && <div className="muted small">{NOT_ADOPTED[it.field]}</div>}</td>
-                    <td className="small mono token">{it.field ? <><strong>{show(it.current)}</strong> → {show(it.desired)}</> : ''}</td>
+                    <td className="token drift-name">{machines.some((m) => m.name === it.vm) ? <a href={hrefOf(machines, it.vm)}><strong>{it.vm}</strong></a> : <strong>{it.vm}</strong>}</td>
+                    <td><Badge tone="drift">{DRIFT_LEVEL[it.level]}</Badge>{!['update', 'drift'].includes(it.kind) && <> <span className="muted small">{it.kind}</span></>}</td>
+                    <td className="small">{it.level === 'guest' ? `${it.module} / ${it.step}` : it.field && <FieldName field={it.spec_field ?? it.field} />}{note && <div className="muted small" style={{ whiteSpace: 'pre-wrap' }}>{note}</div>}{diff && <details className="ro-fold"><summary>What differs</summary><DiffView diff={diff} legend={['on the machine now', 'wanted']} /></details>}{it.level === 'infra' && it.field && NOT_ADOPTED[it.field] && <div className="muted small">{NOT_ADOPTED[it.field]}</div>}</td>
+                    <td className="small token">{it.level === 'infra' && it.field && <FieldDiff field={it.spec_field ?? it.field} from={it.current} to={it.desired} />}</td>
                     <td className="fold-end">
                       <div className="vm-actions">
                         {can(it.vm) && it.level === 'infra' && it.field && !NOT_ADOPTED[it.field] && <button title="Adopt: write what Proxmox has into the spec (one commit)" onClick={() => adopt(it.vm, it.field!, it.current)}>Adopt</button>}

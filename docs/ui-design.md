@@ -54,6 +54,23 @@ mark in a box) in `components/ui.tsx`; the
 job-result words use `.status-<word>` classes. Load bars (`<Meter>`) are 6px, round, filled in the
 accent and amber above 80%.
 
+## Changes and diffs
+
+A change looks the same on every page and needs no colour to be read.
+
+- **A setting** is `<FieldName field=… />` and `<FieldDiff field=… from=… to=… />` (`components/FieldDiff.tsx`):
+  "Memory 2 → 8 GB", the old value muted, the new one bold. What came to a list has a **+**, what left it a **−**. In a
+  sentence use `fieldWord()` and `changeValue()`.
+- **The words are in one place**, `src/changes.ts`: a new field that can show up in a plan, a drift report or a check is a
+  line in `LABELS` and, with a unit, in `UNIT`. A field that is not there keeps its own name; the name in the files is always
+  the tooltip. Values are never rounded: 2047 and 2048 MB must not look the same.
+- **Lines of a file** are `<DiffView diff=… legend={['before', 'after']} />`; two texts without a diff are `<TextDiff>`
+  (`components/DiffView.tsx`, `src/textDiff.ts`): line number, a column for the sign, a background for the whole line, the changed words
+  marked, long equal parts folded. Long lines wrap, the page never scrolls sideways.
+- The backend masks secrets before a diff leaves it; the page shows what it gets. A single value that is named like a secret
+  reads "hidden".
+- What a change costs (replaced, deleted, a reboot) stands beside the change as its own text or badge, never only inside the diff.
+
 ## The hub
 
 Modules, apps and images come from the hub ([hub.md](hub.md)). There are **modules** and **apps**, no "sets": the
@@ -66,7 +83,7 @@ word stays in files, routes and tools. The word in the UI is always **hub**
 | from the hub, changed here | violet lamp **modified** | `<HubStateBadge state="modified" />` |
 | written here | hollow ring **own module** / **own image** | `<HubStateBadge state="own" what=… />` |
 | a newer version in the hub | amber lamp **update x.y.z** | `<HubUpdateBadge version=… />` |
-| a unified diff | code block, added lines green, removed lines red | `<DiffView diff=… />` |
+| a unified diff | the lines with number and sign, see [Changes and diffs](#changes-and-diffs) | `<DiffView diff=… />` |
 
 - Nothing from the hub is written without a preview: `<HubModuleDialog>` (`pages/Hub.tsx`) shows what
   the module changes on a machine, its steps, the commands on guests and the files or the diff, and holds the one primary button

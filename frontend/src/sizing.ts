@@ -1,4 +1,5 @@
 /** The page Optimization without its looks: sizes in words, and the lines of its small charts. */
+import { shared, sizes } from './changes'
 import type { SizingMachine } from './types'
 
 const GB = 1024 ** 3
@@ -7,12 +8,15 @@ const GB = 1024 ** 3
 export const memoryText = (mb: number) => (mb >= 1024 ? `${Number((mb / 1024).toFixed(1))} GB` : `${Math.round(mb)} MB`)
 export const coresText = (n: number) => `${Number(n.toFixed(1))} CPU`
 
+/** Two sizes next to each other are written in full: rounded they could look the same. */
+const both = (a: number, b: number) => shared(...sizes('MB', [a, b]) as [string, string])
+
 /** What a suggestion changes, each as [what, now, then]. */
 export function steps(m: SizingMachine): { what: string; from: string; to: string; more: boolean }[] {
   const s = m.suggested
   return [
     ...(s?.cores ? [{ what: 'CPU', from: String(m.cores), to: String(s.cores), more: s.cores > m.cores }] : []),
-    ...(s?.memory_mb ? [{ what: 'Memory', from: memoryText(m.memory_mb), to: memoryText(s.memory_mb), more: s.memory_mb > m.memory_mb }] : []),
+    ...(s?.memory_mb ? [{ what: 'Memory', from: both(m.memory_mb, s.memory_mb)[0], to: both(m.memory_mb, s.memory_mb)[1], more: s.memory_mb > m.memory_mb }] : []),
   ]
 }
 

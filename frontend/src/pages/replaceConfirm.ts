@@ -1,6 +1,7 @@
 // What the person confirms before VMs are replaced, and what the run gets to compare with its own plan
 // (options.replace_vms, models.ReplaceConfirm). The server plans again when the run starts: a VM, a
 // reason or a disk that is not in here stops the run before it changes anything.
+import { changeValue, fieldLabel } from '../changes'
 import type { Change } from '../types'
 
 export interface ReplaceConfirm {
@@ -29,7 +30,7 @@ export function replaceLines(changes: Change[]): string[] {
   for (const c of changes) {
     if (c.kind !== 'replace') continue
     const who = `${c.vm}${c.vmid ? ` (#${c.vmid})` : ''}`
-    out.push(`• ${who}: ${c.spec_field ?? c.field} ${text(c.current) ?? '–'} → ${text(c.desired) ?? '–'}`)
+    out.push(`• ${who}: ${fieldLabel(c.spec_field ?? c.field ?? '')} ${changeValue(c.spec_field ?? c.field ?? '', c.current, c.desired)}`)
     if (!seen.has(who)) out.push(...lost(c))
     if (!seen.has(who) && c.backup) out.push(`   last backup: ${c.backup.text}`)
     seen.add(who)

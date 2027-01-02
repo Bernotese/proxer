@@ -4,7 +4,8 @@ import NeedsModule from '../components/NeedsModule'
 import { api, ApiError } from '../api'
 import { Card, CodeBlock, ErrorBox, Field, FormArea, Led, ListInput, ReadOnlyNote, type Tone } from '../components/ui'
 import FitWarnings from '../components/FitWarnings'
-import PlanTable, { show } from '../components/PlanTable'
+import { changeValue, fieldLabel, fieldWord } from '../changes'
+import PlanTable from '../components/PlanTable'
 import { Icon } from '../components/icons'
 import RunButtons from '../components/RunButtons'
 import RenameMachine from '../components/RenameMachine'
@@ -255,7 +256,7 @@ export default function VmEditor({ name, from, draft: draftId, addModule, module
   const appliance = isAppliance(vm, images)
   const steps = stepsFor(appliance)
   const source = ct ? 'template' : 'image'
-  const replaceText = (cs: PlanPreview['replace']) => cs.map((c) => `${c.spec_field ?? c.field} ${show(c.current)} → ${show(c.desired)}`).join(', ')
+  const replaceText = (cs: PlanPreview['replace']) => cs.map((c) => `${fieldWord(c.spec_field ?? c.field ?? '')} ${changeValue(c.spec_field ?? c.field ?? '', c.current, c.desired)}`).join(', ')
   const save = async (then?: 'rollout') => {
     if (busy.current) return  // a second Ctrl+Enter while the first save is still running
     busy.current = true
@@ -399,7 +400,7 @@ export default function VmEditor({ name, from, draft: draftId, addModule, module
         <div className="error" role="alert">
           <Icon name="alert" />
           <span>
-            <strong>{dirty ? 'Saving this change puts an error into the plan' : 'The plan for this machine has an error'}: {planErrors.map((c) => `${c.spec_field ?? c.field ?? ''} ${c.note ?? ''}`.trim()).join('; ')}.</strong>{' '}
+            <strong>{dirty ? 'Saving this change puts an error into the plan' : 'The plan for this machine has an error'}: {planErrors.map((c) => `${fieldLabel(c.spec_field ?? c.field ?? '')} ${c.note ?? ''}`.trim()).join('; ')}.</strong>{' '}
             While it is there, no rollout to Proxmox starts, for this machine or for all of them. {dirty ? 'Set the value back before saving.' : 'Set the value back and save.'}
           </span>
         </div>

@@ -1,3 +1,4 @@
+import { fieldLabel } from '../changes'
 import { plural } from '../hub'
 import { stepLabel } from '../runWords'
 import type { JobEvent, PipelineState } from '../types'
@@ -26,7 +27,7 @@ function parts(e: JobEvent): Pick<RunStep, 'vm' | 'group' | 'name' | 'detail'> |
     case 'task': case 'doing': return { vm, group: str(e.module), name: str(e.step), detail: str(e.detail) }
     case 'upgrade': return { vm, group: 'upgrade', name: e.part === 'stack' ? `stack ${str(e.stack)}` : str(e.part), detail: str(e.error) || str(e.note) }
     case 'command': return { vm, group: 'command', name: 'commands', detail: e.exit ? `exit code ${str(e.exit)}` : '' }
-    case 'change': return { vm, group: 'Proxmox', name: [str(e.kind), str(e.spec_field)].filter(Boolean).join(' · '), detail: str(e.error) || str(e.note) }
+    case 'change': return { vm, group: 'Proxmox', name: [str(e.kind), fieldLabel(str(e.spec_field))].filter(Boolean).join(' · '), detail: str(e.error) || str(e.note) }
     case 'vm': return { vm, group: 'Proxmox', name: e.status === 'unchanged' ? 'already as in the spec' : 'machine', detail: str(e.error) }
     case 'host': return { vm, group: 'login', name: e.status === 'skipped' ? 'left alone' : e.status === 'unreachable' ? 'SSH' : 'software', detail: str(e.error) || str(e.note) }
     case 'image': return { vm: str(e.image), group: 'image', name: str(e.step), detail: e.vmid ? `VM ${str(e.vmid)}` : '' }

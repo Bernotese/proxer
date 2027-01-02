@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { ask } from '../components/Confirm'
 import { plural } from '../hub'
 import { api, type ApiError } from '../api'
+import { fieldWord } from '../changes'
+import FieldDiff, { FieldName } from '../components/FieldDiff'
 import { Badge, Card, Empty, ErrorBox, Led, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
 import { MoveToJob } from '../components/MoveToJob'
@@ -34,7 +36,6 @@ const STATUS: Record<RowStatus, { tone: Tone | 'none'; word: string; help: strin
 /** The states of the hosts that are Proxer's. */
 const STATES: RowStatus[] = ['conflict', 'error', 'create', 'update', 'delete', 'unchecked', 'ok']
 const ORDER: RowStatus[] = [...STATES, 'foreign']
-const show = (v: unknown) => (v == null || v === '' ? '—' : Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
 
 /** "3 ok · 1 missing · 1 conflict": the counts of the last proxy check as badges. */
 export function ProxySummary({ counts }: { counts: ProxyCounts | null }) {
@@ -117,7 +118,7 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
   const adopt = async (it: ProxyItem) => {
     if (it.id == null) return
     const theirs = it.note.includes('belong') ? ' It holds only some of the wanted domains: the next apply changes its domains too.' : ''
-    if (!await ask(`Take over the proxy host #${it.id} for ${it.key}? Proxer may change it from then on: the next apply sets ${it.changes.map((c) => c.field).join(', ') || 'the wanted settings'}.${theirs} Nothing changes right now.`, { action: 'Take over' })) return
+    if (!await ask(`Take over the proxy host #${it.id} for ${it.key}? Proxer may change it from then on: the next apply sets ${it.changes.map((c) => fieldWord(c.field)).join(', ') || 'the wanted settings'}.${theirs} Nothing changes right now.`, { action: 'Take over' })) return
     setError(null)
     try {
       const have = it.changes.find((c) => c.field === 'domains')?.have
@@ -174,7 +175,7 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
           {!r.problem && it?.note && <div className={it.status === 'error' || it.status === 'conflict' ? 'small bad-text' : 'small muted'}>{it.note}</div>}
           {it && it.changes.length > 0 && (
             <ul className="integ-notes small">
-              {it.changes.map((c) => <li key={c.field}><span className="mono">{c.field}</span>: is {show(c.have)}, wanted {show(c.want)}</li>)}
+              {it.changes.map((c) => <li key={c.field}><FieldName field={c.field} /> <FieldDiff field={c.field} from={c.have} to={c.want} /></li>)}
             </ul>
           )}
           {it && it.unmapped.length > 0 && <div className="small muted" title="Settings on the proxy that Proxer does not manage. They stay as they are.">not managed: {it.unmapped.join('; ')}</div>}

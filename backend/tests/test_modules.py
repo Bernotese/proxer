@@ -403,6 +403,32 @@ def test_an_unquoted_mode_is_the_mode_that_was_written(tmp_path):
     assert yaml.safe_load(dump_module(mod.spec()))["steps"][0]["file"]["mode"] == "0644"
 
 
+def test_the_lines_of_a_changed_file_come_last_in_what_differs(tmp_path):
+    """What followed them would read as one more line of the file."""
+    folder = tmp_path / "demo"
+    folder.mkdir()
+    plain, private = tmp_path / "plain.conf", tmp_path / "private.conf"
+    for path in (plain, private):
+        path.write_text("size=4\n")
+        path.chmod(0o600)
+    own = f"owner: {ME}, group: {MYGROUP}"
+    (folder / "module.yaml").write_text(textwrap.dedent(f"""\
+        id: demo
+        name: Demo
+        steps:
+          - file: {{dest: {plain}, content: "size=8\\n", {own}, mode: "0644"}}
+          - file: {{dest: {private}, content: "size=8\\n", {own}, mode: "0644", sensitive: true}}
+    """))
+    mod = load_module(folder, "workspace")
+    assert mod.errors == []
+    results = run_modules(LocalWithFacts(), {"name": "t"}, [("demo", {})], {"demo": mod}, {}, NullReporter(),
+                          check_only=True)
+    first, second = (r.detail for r in results.results)
+    assert first.startswith("content differs; mode 600 → 644\n--- ")
+    assert first.rstrip().endswith("-size=4\n+size=8")
+    assert second == "content differs; mode 600 → 644"
+
+
 def test_dump_module_round_trip():
     mods = hub_modules()
     for mod in mods.values():

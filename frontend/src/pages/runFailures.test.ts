@@ -57,7 +57,7 @@ describe('what failed in a run', () => {
     expect(failures([
       ev('change', { vm: 'web01', kind: 'update', spec_field: 'memory_mb', status: 'failed', note: 'the node has 8 GiB' }),
       ev('change', { vm: 'db01', kind: 'update', spec_field: 'cores', status: 'skipped', note: 'not its turn' }),
-    ], null)).toEqual([{ where: 'web01', what: 'on Proxmox · update · memory_mb', why: 'the node has 8 GiB' }])
+    ], null)).toEqual([{ where: 'web01', what: 'on Proxmox · update · Memory', why: 'the node has 8 GiB' }])
   })
 
   it('says the same failure once', () => {

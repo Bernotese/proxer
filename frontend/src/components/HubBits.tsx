@@ -1,4 +1,4 @@
-import { HUB_STATES, diffLineClass } from '../hub'
+import { HUB_STATES } from '../hub'
 import type { HubState } from '../types'
 import { Badge } from './ui'
 
@@ -13,10 +13,4 @@ export function HubUpdateBadge({ version, href }: { version: string; href?: stri
   const title = `Version ${version} is in the hub`
   return href ? <a className="badge upd-avail" href={href} title={title}>update {version}</a>
     : <span className="badge upd-avail" title={title}>update {version}</span>
-}
-
-/** A unified diff: added lines green, removed lines red, on the console surface. */
-export function DiffView({ diff }: { diff: string }) {
-  const lines = diff.replace(/\n$/, '').split('\n')
-  return <pre className="code diff"><code>{lines.map((l, i) => <span key={i} className={diffLineClass(l)}>{l}{'\n'}</span>)}</code></pre>
 }

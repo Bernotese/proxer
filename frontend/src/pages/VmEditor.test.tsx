@@ -550,7 +550,7 @@ describe('the preview', () => {
     await click(button('Save & commit'))
     await settle()
     expect(box.querySelector('.form table')).toBeNull()
-    expect(line()).toBe('Saved, not rolled out yet: cores 2 → 4.')
+    expect(line()).toBe('Saved, not rolled out yet: CPU cores 2 → 4.')
     await click(button('Open the rollout'))
     expect(window.location.hash).toBe('#/rollout/web01')
   })

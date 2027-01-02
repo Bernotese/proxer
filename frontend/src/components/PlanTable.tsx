@@ -1,16 +1,9 @@
 import type { Change } from '../types'
+import FieldDiff, { FieldName } from './FieldDiff'
 import { Badge } from './ui'
 
 const KIND_TONE: Record<string, 'ok' | 'bad' | 'busy' | 'neutral'> = {
   create: 'ok', update: 'busy', resize: 'busy', start: 'ok', stop: 'busy', replace: 'bad', destroy: 'bad', error: 'bad', missing: 'bad', unmanaged: 'neutral',
-}
-
-export const show = (v: unknown): string => {
-  if (v === null || v === undefined || v === '') return '—'
-  if (Array.isArray(v)) return v.map(show).join(', ') || '—'
-  if (typeof v === 'object') return JSON.stringify(v)
-  const s = String(v)
-  return s.length > 60 ? `${s.slice(0, 57)}…` : s
 }
 
 /** The list of typed changes a plan (or a drift check) found. */
@@ -24,8 +17,8 @@ export default function PlanTable({ changes, empty = 'Nothing to change.' }: { c
           <tr key={i}>
             <td><Badge tone={KIND_TONE[c.kind] ?? 'neutral'}>{c.kind}</Badge>{c.status && <span className="muted small"> {c.status}</span>}</td>
             <td><code>{c.vm}</code>{c.vmid ? <span className="muted small"> #{c.vmid}</span> : null}</td>
-            <td>{c.spec_field ?? ''}</td>
-            <td className="small">{c.field ? <>{show(c.current)} → <strong>{show(c.desired)}</strong></> : ''}</td>
+            <td>{c.field && <FieldName field={c.spec_field ?? c.field} />}</td>
+            <td className="small">{c.field && <FieldDiff field={c.spec_field ?? c.field} from={c.current} to={c.desired} />}</td>
             <td className="muted small">{c.note}</td>
           </tr>
         ))}

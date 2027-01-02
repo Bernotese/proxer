@@ -210,15 +210,16 @@ class File(Step):
         if st is None:
             return f"{self.p('dest')} missing"
         user, group, mode, digest = st
-        issues = []
+        issues, lines = [], ""  # the lines of the file come last: what follows them would read as one of them
         data = self.content()
         if digest != hashlib.sha256(data).hexdigest():
-            issues.append("content differs" + ("" if self.sensitive() else self._diff(conn, data)))
+            issues.append("content differs")
+            lines = "" if self.sensitive() else self._diff(conn, data)
         if user != self.p("owner", "root") or group != self.p("group", "root"):
             issues.append(f"owner {user}:{group} → {self.p('owner', 'root')}:{self.p('group', 'root')}")
         if mode != _mode(self.p("mode"), "0644"):
             issues.append(f"mode {mode:o} → {_mode(self.p('mode'), '0644'):o}")
-        return "; ".join(issues) or None
+        return "; ".join(issues) + lines or None
 
     def sensitive(self) -> bool:
         """No diff in logs for secrets: ``sensitive: true`` or a mode private to the owner (0600, 0400)."""

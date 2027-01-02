@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { api } from './api'
+import { changeValue, fieldWord } from './changes'
 import { onSave } from './saveState'
 import type { OpenChange, OpenChanges, OpenMachine } from './types'
 
@@ -38,21 +39,13 @@ export function useOpenChangesWatch(runs: string) {
   }, [])
 }
 
-const FIELDS: Record<string, string> = {
-  memory_mb: 'memory', 'disk.size_gb': 'disk', on_boot: 'start on boot', ssh_keys: 'SSH keys', started: 'power', user: 'login',
-}
 const GUEST: Record<string, string> = { inputs: 'settings', module: 'new version', secret: 'new secret' }
-const value = (v: unknown) => (v === true ? 'on' : v === false ? 'off' : v == null || v === '' ? 'none' : String(v))
 
-/** One change in a few words: "cores 2 → 4", "nginx settings". */
+/** One change in a few words: "memory 2 → 4 GB", "nginx settings". */
 export function changeText(c: OpenChange): string {
   if (c.area === 'guest' && c.module.startsWith('proxer-users')) return 'users'
   if (c.area === 'guest') return c.what === 'added' ? `add ${c.module}` : `${c.module} ${GUEST[c.what]}`
-  const field = c.field.replace(/^networks\[(\d+)\].*/, (_, i) => `network card ${Number(i) + 1}`)
-    .replace(/^disks\[(\d+)\].*/, (_, i) => `data disk ${Number(i) + 1}`)
-    .replace(/^container\.volumes\[(.+)\].*/, 'volume $1')
-  const name = FIELDS[c.field] ?? field
-  return 'to' in c ? `${name} ${value(c.from)} → ${value(c.to)}` : name
+  return 'to' in c ? `${fieldWord(c.field)} ${changeValue(c.field, c.from, c.to)}` : fieldWord(c.field)
 }
 
 const MAX = 3

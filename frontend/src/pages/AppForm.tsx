@@ -3,6 +3,7 @@ import { api } from '../api'
 import { appHref, freeId, mountPath, suggestAddress } from '../apps'
 import { AppIcon } from '../components/AppParts'
 import { ConnectInstead, useConnectable } from '../components/ConnectInstead'
+import FieldDiff from '../components/FieldDiff'
 import DocsLink from '../components/DocsLink'
 import { discard, DraftNote, LeftOut } from '../components/Drafts'
 import { AppLook } from '../components/HubApps'
@@ -81,7 +82,6 @@ export function PickSet() {
 }
 
 /** A value of a module, short enough for one line. */
-const shortly = (v: unknown) => (v === '' || v == null || (Array.isArray(v) && !v.length) ? 'empty' : v === true ? 'on' : v === false ? 'off' : Array.isArray(v) ? v.join(', ') : String(v))
 const PASSWORD = {
   kept: 'The app keeps using the stored password.',
   new: 'No password is stored, so Proxer generates one. If the software keeps its old one, enter that in the secret store.',
@@ -93,7 +93,7 @@ export function TakeOver({ from, names, on, agreed, onChange }: { from: AppTakeO
   const name = (m: string) => names[m] ?? m
   const what = [...new Set(from.modules.map((m) => name(m.module)))].join(' and '), where = [...new Set(from.modules.map((m) => m.machine))].join(' and ')
   const mark = (row: AppTakeOver['changes'][number]) => (
-    <>{name(row.module)}: {row.label}, {row.secret ? 'a stored secret' : <><span className="mono break">{shortly(row.old)}</span> becomes <span className="mono break">{shortly(row.new)}</span></>}</>
+    <>{name(row.module)}: {row.label}{row.secret ? ', a stored secret' : <> <FieldDiff field={`input:${row.input}`} from={row.old} to={row.new} /></>}</>
   )
   return (
     <Card title="Already on this machine">

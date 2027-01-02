@@ -321,7 +321,7 @@ describe('the form', () => {
     await show(<AppForm set="paperless" />)
     await wait(1500)
     expect(text()).toContain('Git is in the module list of docker01.')
-    expect(text()).toContain('Registry, https://reg.lab becomes empty')
+    expect(text()).toContain('Registry https://reg.lab → becomes not set')
     expect(text()).toContain('keeps using the stored password')
     expect(document.querySelector<HTMLInputElement>('input[type=number]')!.value).toBe('8080')  // what the machine has is filled in
     const tick = (label: string) => act(async () => { [...document.querySelectorAll('label')].find((l) => l.textContent?.includes(label))!.querySelector('input')!.click() })
