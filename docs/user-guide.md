@@ -4645,7 +4645,8 @@ the connection, empty means every enabled DNS connection).
 One broken connection does not stop the others: each connection reports for itself, and the run
 fails at the end if any had an error. The page shows the wanted
 records of every connection with the state of the last check. With several connections, a switch shows one alone
-(`#/dns/<id>`):
+(`#/dns/<id>`). The numbers above the list are filters, and when something is open, the records that are as wanted are
+folded below it. The proxy hosts and the folders of a NAS work the same way.
 
 | State | Meaning | An apply |
 |---|---|---|

@@ -1511,6 +1511,8 @@ button.starting .icon { animation: led-pulse 1.4s ease-in-out infinite; }
 .needs-module { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; padding: 8px 12px; border-radius: var(--r-2); background: var(--panel-2); border: 1px solid color-mix(in srgb, var(--led-warn) 40%, var(--rule)); font-size: var(--fs-sm); }
 .needs-module.ok-text { border-color: color-mix(in srgb, var(--led-ok) 40%, var(--rule)); }
 .field > .needs-module { margin: 6px 0; }
+.move-note { margin: 0 0 12px; }
+.stack > .move-note { margin: 0; }
 .needs-module > a.accent { text-decoration: underline; text-underline-offset: 3px; }
 
 /* --- what a function needs and what is good to know (components/GoodToKnow.tsx, pages/Requirements.tsx) --- */

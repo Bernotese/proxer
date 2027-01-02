@@ -122,12 +122,22 @@ describe('restore', () => {
 })
 
 describe('machines', () => {
+  it('folds what is backed up, but not without a job or after a failed test', async () => {
+    calls.backups = async () => overview([...['a', 'b', 'c', 'd'].map((name) => machine({ name })), machine({ name: 'nojob', jobs: [] }), machine({ name: 'broken' }), machine({ name: 'late', state: 'overdue' })])
+    calls.restoreTests = async () => ({ network: null, command: null, tests: [{ id: 't', machine: 'broken', state: 'done', result: 'failed', summary: '', started: 1, finished: 2 }] })
+    await show()
+    const names = () => [...document.querySelectorAll('td.token strong')].map((e) => e.textContent)
+    expect(names().slice(0, 3)).toEqual(['late', 'broken', 'nojob'])
+    expect(names()).not.toContain('a')
+    await act(async () => document.querySelector<HTMLButtonElement>('.fold-row button')!.click())
+    expect(names()).toEqual(expect.arrayContaining(['a', 'b', 'c', 'd']))
+  })
   it('says how good the backups are and starts one', async () => {
     calls.backups = async () => overview([machine({}), machine({ name: 'db', vmid: 102, state: 'missing', last: null, count: 0, backups: [], jobs: [] }), machine({ name: 'pbs', state: 'none', server: true, last: null, count: 0, backups: [], jobs: [] })])
     await show()
     expect(text()).toContain('backed up')
     expect(text()).toContain('2 h ago, 4.0 GB · verified')
-    expect(text()).toContain('1 without a good backup')
+    expect(text()).toContain('1 no backup')
     expect(text()).toContain('the backup server itself')
     expect(button('Actions for pbs')).toBeUndefined()
     await pick('db', 'Back up now')
@@ -327,7 +337,7 @@ describe('the way without a backup server', () => {
     const input = details.querySelector('input')!
     state = 'overdue'
     await click('Refresh')
-    expect(text()).toContain('1 without a good backup')
+    expect(text()).toContain('1 overdue')
     expect(input.isConnected).toBe(true)
   })
 })
