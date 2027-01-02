@@ -11,7 +11,11 @@ import { useRole } from '../me'
 import { DiffView, HubStateBadge, HubUpdateBadge } from '../components/HubBits'
 import { sourceLabel } from '../hub'
 import type { HubCatalog, HubImage, HubImageDetail, Image, ImageFile, ImageOut, Module, VMOut } from '../types'
+import RowMenu from '../components/RowMenu'
+import { plural } from '../hub'
+import { machineHref } from '../machines'
 import { HubSources } from './Hub'
+import { describeCron } from './jobUtils'
 
 const blank = (): Image => ({ id: '', name: '', url: '', checksum_url: '', os: 'ubuntu', packages: ['qemu-guest-agent'], upgrade: true, schedule: '' })
 const ID_RE = /^[a-z0-9]([a-z0-9.-]{0,40}[a-z0-9])?$/
@@ -45,6 +49,13 @@ function custom(img: Image): string[] {
   if (img.remove_packages?.length) out.push(`removes ${img.remove_packages.join(', ')}`)
   if (img.cloud_config && Object.keys(img.cloud_config).length) out.push('extra cloud-config')
   return out
+}
+
+/** The machines an image is for. A long list is behind its number. */
+function UsedBy({ names }: { names: string[] }) {
+  if (!names.length) return <>no machine</>
+  const links = names.map((n, i) => <span key={n}>{i > 0 && ', '}<a href={machineHref(n)}>{n}</a></span>)
+  return names.length <= 4 ? <>{links}</> : <details className="img-used"><summary>{plural(names.length, 'machine')}</summary>{links}</details>
 }
 
 /** The element id of an image's card. */
@@ -136,8 +147,9 @@ export default function Images({ focus }: { focus?: string }) {
               {h?.update && <button onClick={() => setUpdating(img.id)} title="Shows what changes in the definition before anything is written"><Icon name="download" />Update to {h.update}…</button>}
               <button title="Replaces the template once the new one is ready. Machines made from it are not touched" onClick={() => build(img.id)}><Icon name="play" />Build now</button>
               <button disabled={!fresh} onClick={() => { setEditing(clean(img)); setIsNew(false) }}><Icon name="edit" />Edit</button>
-              <button disabled={!fresh} onClick={() => startNew(img, '-custom')} title="A new image with these settings"><Icon name="copy" />Duplicate</button>
-              <button className="danger" onClick={() => remove(img.id)}><Icon name="trash" />Remove</button>
+              <RowMenu of={img.name || img.id} entries={[
+                { label: 'Duplicate', icon: 'copy', note: 'A new image with these settings.', disabled: !fresh, onPick: () => startNew(img, '-custom') },
+                { label: 'Remove…', icon: 'trash', note: 'Templates already built stay on Proxmox.', onPick: () => remove(img.id) }]} />
             </>
           }>
             {img.description && <p className="muted small img-desc">{img.description}</p>}
@@ -145,11 +157,11 @@ export default function Images({ focus }: { focus?: string }) {
               <div><dt>ID</dt><dd>{img.id}</dd></div>
               {h && h.state !== 'own' && h.version && <div><dt>Hub version</dt><dd>{h.version} <span className="muted">from {sourceLabel(h.source, hub?.sources)}</span></dd></div>}
               <div><dt>OS</dt><dd>{img.os}</dd></div>
-              <div><dt>Rebuild</dt><dd>{img.schedule || 'manual only'}</dd></div>
+              <div><dt>Rebuild</dt><dd title={img.schedule ?? undefined}>{img.schedule ? describeCron(img.schedule) : 'manual only'}</dd></div>
               {img.appliance ? <div><dt>Configuration</dt><dd>none by Proxer, in its own web interface</dd></div>
                 : <div><dt>Packages baked in</dt><dd>{img.packages.join(', ') || 'none'}</dd></div>}
               {(img.node || img.storage) && <div><dt>Placement</dt><dd>{img.node ?? 'default node'} / {img.storage ?? 'default storage'}</dd></div>}
-              <div><dt>Used by</dt><dd>{usedBy(img.id).join(', ') || 'no machine'}</dd></div>
+              <div><dt>Used by</dt><dd><UsedBy names={usedBy(img.id)} /></dd></div>
             </dl>
             {custom(img).length > 0 && <div className="chips">{custom(img).map((c) => <span key={c} className="chip">{c}</span>)}{img.tags?.map((t) => <span key={t} className="chip tag">{t}</span>)}</div>}
             <div className="img-url" title="Image URL">{img.url}</div>

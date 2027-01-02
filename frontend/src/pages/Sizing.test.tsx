@@ -77,3 +77,13 @@ it('draws gaps where nothing is known', () => {
   expect(area([0.5, null], 10, 20)).toBe('M0.0 20v-10h5.0V20z')
   expect(sumText([])).toBe('')
 })
+
+it('folds the machines that fit, and keeps in sight what is not known', async () => {
+  api.sizing.mockResolvedValue(report([big, machine('calm'), machine('calm2'), machine('young', { state: 'early', days: 3 })]))
+  await show()
+  const fold = box.querySelector<HTMLDetailsElement>('details.card-fold')!
+  expect(fold.open).toBe(false)
+  expect(fold.querySelector('summary')!.textContent).toContain('2 machines')
+  expect(fold.contains(row('calm'))).toBe(true)
+  expect(fold.contains(row('young'))).toBe(false)
+})

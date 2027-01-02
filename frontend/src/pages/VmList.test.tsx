@@ -85,6 +85,17 @@ describe('Machines: the one state', () => {
     await click(row('gateway').querySelector<HTMLButtonElement>('.mrow-status button')!)
     expect(start).toHaveBeenCalledWith('deploy', 'gateway', {})
   })
+  it('says once that a restart is needed', async () => {
+    const waits = { summary: { packages: 0, security: 0, images_outdated: 0, reboot: true } } as UpdateReport
+    vi.mocked(api.updates).mockResolvedValue({ vms: { gateway: waits, 'db-01': waits } })
+    vi.mocked(api.states).mockResolvedValue({ proxmox: true, apps: [], machines: [own('gateway', { state: 'restart', next: 'restart' }), own('db-01', { state: 'incomplete' })] })
+    await render()
+    const badges = (name: string) => [...row(name).querySelectorAll('.badge')].map((b) => b.textContent)
+    expect(row('gateway').textContent).toContain('Restart needed')
+    expect(badges('gateway')).not.toContain('reboot')
+    // another state does not say it, so the badge stays
+    expect(row('db-01').textContent).toContain('reboot')
+  })
   it('has no next step for somebody who only looks', async () => {
     vi.mocked(api.states).mockResolvedValue({ proxmox: true, apps: [], machines: [own('gateway', { state: 'incomplete', next: 'continue' })] })
     await render(viewer)

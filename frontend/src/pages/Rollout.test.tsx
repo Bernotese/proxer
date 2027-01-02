@@ -460,3 +460,16 @@ describe('starting the run', () => {
     expect(button('Starting')).toBeDefined()
   })
 })
+
+it('keeps the machines with something special in sight and folds the rest of many', async () => {
+  const guest = (vm: string, more = {}) => ({ vm, kind: 'vm', runs: true, reason: '', new: false, drift: 0, modules: [], warnings: [], ...more })
+  const p = plan([])
+  p.guests.vms = [guest('db01', { drift: 1 }), guest('off01', { runs: false, reason: 'stopped' }), guest('warn01', { warnings: ['no address'] }),
+    ...[1, 2, 3, 4, 5].map((i) => guest(`calm0${i}`))] as unknown as Rollout['guests']['vms']
+  rollout.mockResolvedValue(p)
+  await render()
+  const stage = host.querySelector('#ro-guests')!
+  const fold = [...stage.querySelectorAll('details')].find((d) => d.textContent!.includes('no drift known'))!
+  expect(fold.querySelector('summary')!.textContent).toBe('5 more machines, no drift known')
+  expect([...stage.querySelectorAll('.ro-guest')].filter((g) => !fold.contains(g)).map((g) => g.querySelector('strong')!.textContent)).toEqual(['db01', 'off01', 'warn01'])
+})

@@ -14,7 +14,7 @@ import { stamp } from '../time'
 import { plural } from '../hub'
 import { baseId, moduleLabel } from '../modules'
 import { useRole } from '../me'
-import type { Change, Job, JobAction, JobEvent, Rollout, RolloutStage } from '../types'
+import type { Change, Job, JobAction, JobEvent, Rollout, RolloutGuest, RolloutStage } from '../types'
 import { ago, runTitle, when } from './jobUtils'
 import { destroyLines, replaceConfirms, replaceLines, destroyConfirms, NOT_READ } from './replaceConfirm'
 import { driftReach, rollLabel, skipHints, takeRemoval } from './rolloutHints'
@@ -455,8 +455,45 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
   )
 }
 
+const FEW_GUESTS = 6
+
+/** One machine of the third stage, with the modules a run goes through. */
+function GuestBox({ v }: { v: RolloutGuest }) {
+  return (
+    <div className={`ro-guest${v.runs ? '' : ' dim'}`}>
+      <div className="ro-vm-head">
+        <Led tone={!v.runs ? 'none' : v.drift ? 'drift' : v.new ? 'busy' : 'ok'} />
+        <a className="mono" href={machineHref(v.vm, v.kind)}><strong>{v.vm}</strong></a>
+        {v.kind === 'host' && <Badge>host</Badge>}{v.kind === 'container' && <Badge>container</Badge>}
+        {v.new && <Badge tone="busy">new</Badge>}
+        {v.drift > 0 && <Badge tone="drift">{v.drift} drift</Badge>}
+        {!v.runs && <span className="muted small">skipped: {v.reason}</span>}
+        {v.runs && v.reason && <span className="muted small">{v.reason}</span>}
+      </div>
+      {v.modules.length > 0 && (
+        <details className="ro-fold" open={v.modules.some((mod) => mod.error) || undefined}>
+        <summary>{plural(v.modules.length, 'module')}</summary>
+        <ol className="ro-mods">
+          {v.modules.map((mod) => (
+            <li key={mod.id} className={mod.error ? 'bad' : ''} title={mod.error ?? plural(mod.steps, 'step')}>
+              <a href={`#/modules/${encodeURIComponent(baseId(mod.id))}`}>{moduleLabel(mod.id, mod.name)}</a>
+              <span className="muted small">{mod.steps} steps{mod.source === 'baseline' ? ' · baseline' : ''}</span>
+            </li>
+          ))}
+        </ol>
+        </details>
+      )}
+      {v.warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
+    </div>
+  )
+}
+
 function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean }) {
   const g = r.guests
+  // in sight is what is special about a machine; a few machines are all in sight
+  const special = (v: RolloutGuest) => v.new || v.drift > 0 || !v.runs || !!v.reason || v.warnings.length > 0 || v.modules.some((m) => m.error)
+  const folds = g.vms.length > FEW_GUESTS
+  const shown = folds ? g.vms.filter(special) : g.vms, calm = folds ? g.vms.filter((v) => !special(v)) : []
   return (
     <StageCard id="guests" n={3} title="Guests: software" on={on}>
       <p className="muted small">
@@ -464,35 +501,11 @@ function GuestStage({ r, on, check }: { r: Rollout; on: boolean; check: boolean 
         {g.last_configure && <> Last run: <a href={`#/jobs/${g.last_configure.id}`}>{runWord(g.last_configure.action)}</a> {ago(g.last_configure.finished)}.</>}
       </p>
       {g.vms.length === 0 && <p className="muted">No machines in the spec.</p>}
-      <div className="ro-guests">
-        {g.vms.map((v) => (
-          <div key={v.vm} className={`ro-guest${v.runs ? '' : ' dim'}`}>
-            <div className="ro-vm-head">
-              <Led tone={!v.runs ? 'none' : v.drift ? 'drift' : v.new ? 'busy' : 'ok'} />
-              <a className="mono" href={machineHref(v.vm, v.kind)}><strong>{v.vm}</strong></a>
-              {v.kind === 'host' && <Badge>host</Badge>}{v.kind === 'container' && <Badge>container</Badge>}
-              {v.new && <Badge tone="busy">new</Badge>}
-              {v.drift > 0 && <Badge tone="drift">{v.drift} drift</Badge>}
-              {!v.runs && <span className="muted small">skipped: {v.reason}</span>}
-              {v.runs && v.reason && <span className="muted small">{v.reason}</span>}
-            </div>
-            {v.modules.length > 0 && (
-              <details className="ro-fold" open={v.modules.some((mod) => mod.error) || undefined}>
-              <summary>{plural(v.modules.length, 'module')}</summary>
-              <ol className="ro-mods">
-                {v.modules.map((mod) => (
-                  <li key={mod.id} className={mod.error ? 'bad' : ''} title={mod.error ?? plural(mod.steps, 'step')}>
-                    <a href={`#/modules/${encodeURIComponent(baseId(mod.id))}`}>{moduleLabel(mod.id, mod.name)}</a>
-                    <span className="muted small">{mod.steps} steps{mod.source === 'baseline' ? ' · baseline' : ''}</span>
-                  </li>
-                ))}
-              </ol>
-              </details>
-            )}
-            {v.warnings.map((w) => <div key={w} className="warn small">{w}</div>)}
-          </div>
-        ))}
-      </div>
+      {shown.length > 0 && <div className="ro-guests">{shown.map((v) => <GuestBox key={v.vm} v={v} />)}</div>}
+      {calm.length > 0 && (
+        <details className="ro-fold"><summary>{plural(calm.length, `${shown.length ? 'more ' : ''}machine`)}, no drift known</summary>
+          <div className="ro-guests">{calm.map((v) => <GuestBox key={v.vm} v={v} />)}</div></details>
+      )}
     </StageCard>
   )
 }

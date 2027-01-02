@@ -103,7 +103,7 @@ describe('drift', () => {
   it('offers what fits each difference and leads to the machine', async () => {
     await show(<DriftPage />)
     expect(rows().map((r) => [r.querySelector('a')?.getAttribute('href'), [...r.querySelectorAll('button')].map((b) => b.textContent)])).toEqual([
-      ['#/vms/web', ['Adopt', 'Revert…']], ['#/hosts/pi', ['Fix']], [undefined, ['Open rollout']]])
+      [undefined, ['Open rollout']], ['#/hosts/pi', ['Fix']], ['#/vms/web', ['Adopt', 'Revert…']]])  // by machine
     expect(box.textContent).toContain('3 differences on 3 machines')
     calls.adopt = vi.fn(async () => ({}))
     await click('Adopt')

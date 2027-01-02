@@ -3,6 +3,7 @@ import { plural } from '../hub'
 import { api, type ApiError } from '../api'
 import DocsLink from '../components/DocsLink'
 import { Badge, Card, Empty, ErrorBox, Led, ReadOnlyNote } from '../components/ui'
+import { FoldRow } from '../components/StateList'
 import { Icon } from '../components/icons'
 import { go, setFlash } from '../router'
 import { useRole } from '../me'
@@ -17,6 +18,7 @@ export default function ImportVms({ pick }: { pick?: number }) {
   const [picked, setPicked] = useState<Set<number>>(new Set(pick ? [pick] : []))
   const [names, setNames] = useState<Record<number, string>>({})
   const [preview, setPreview] = useState<ImportEntry[] | null>(null)
+  const [unfolded, setUnfolded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { canWrite, role } = useRole()
@@ -29,6 +31,8 @@ export default function ImportVms({ pick }: { pick?: number }) {
   useEffect(() => { read() }, [])
 
   const importable = useMemo(() => (rows ?? []).filter((r) => r.importable), [rows])
+  // what Proxer has already is not what somebody looks for here
+  const known = (rows ?? []).filter((r) => r.managed_by), others = (rows ?? []).filter((r) => !r.managed_by)
   const toggle = (vmid: number) => setPicked((p) => { const n = new Set(p); if (n.has(vmid)) n.delete(vmid); else n.add(vmid); return n })
   const ids = [...picked].sort((a, b) => a - b)
 
@@ -68,7 +72,7 @@ export default function ImportVms({ pick }: { pick?: number }) {
       {!rows && !error && <p className="muted">Reading Proxmox…</p>}
 
       {rows && !preview && (
-        <Card title="1. Pick the machines" actions={<span className="muted small">{importable.length} importable · {rows.length - importable.length} not</span>}>
+        <Card title="1. Pick the machines" actions={<span className="muted small">{importable.length} to import</span>}>
           <p className="muted small">One is missing? <a href="#/machines">Machines</a> says what Proxmox shows to Proxer. A machine Proxer shall change belongs into its pool (Datacenter &gt; Pools &gt; proxer &gt; Members).</p>
           {rows.length === 0
             ? <Empty title="Nothing found">Proxmox shows no VM or container to Proxer’s API token.</Empty>
@@ -76,7 +80,8 @@ export default function ImportVms({ pick }: { pick?: number }) {
               <div className="table-wrap"><table className="table">
                 <thead><tr><th><span className="sr-only">Select or open</span></th><th>ID</th><th>Type</th><th>Name on Proxmox</th><th>Node</th><th>State</th><th>CPU / memory</th><th>Tags</th><th>In the spec</th></tr></thead>
                 <tbody>
-                  {rows.map((r) => (
+                  {[...others, ...(unfolded ? [null, ...known] : known.length ? [null] : [])].map((r) => r === null
+                    ? <FoldRow key="known" cols={9} open={unfolded} onToggle={() => setUnfolded(!unfolded)}>{known.length} in Proxer already</FoldRow> : (
                     <tr key={r.vmid} className={r.importable ? undefined : 'muted'}>
                       <td><input type="checkbox" aria-label={`Import ${r.type === 'lxc' ? 'container' : 'VM'} ${r.vmid} ${r.name}`} disabled={!r.importable || !canWrite} checked={picked.has(r.vmid)} onChange={() => toggle(r.vmid)} /></td>
                       <td className="mono">{r.vmid}</td>
