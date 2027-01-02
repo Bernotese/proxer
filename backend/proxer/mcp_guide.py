@@ -281,8 +281,13 @@ UPDATES = """\
    `fix: fixable` means an apt update fixes it now.
 3. Install: start_job('upgrade', name, options). Options: apt, docker, stacks, prune, reboot, and
    packages = [names] to upgrade only these apt packages.
-   Several machines: options.all: true, and options.pilot = a machine name stages it: that machine first, a
-   health check (health_timeout seconds), then the others one by one; the first failure stops the run.
+   Only a reboot: target = the machine, options = {apt: false, docker: false, force_reboot: true}. `reboot`
+   restarts a machine only when it asks for it, force_reboot in any case (one machine, as the target).
+   A physical host reboots only as the target, never with options.all, machines or pilot: everything on it
+   goes down, and Proxer too when it runs there.
+   Several machines: options.all: true or options.machines = [names]. options.pilot = a machine name stages it:
+   that machine first, a health check (health_timeout seconds), then the others one by one; the first failure
+   stops the run.
 4. A container with a fixed version (`newer` in get_updates) is not touched by an upgrade: preview_image_update
    says where the version is set, save_image_update writes it there, then start its `run`.
 5. start_job('updates') again to confirm.
@@ -571,7 +576,7 @@ Ask the user before
 - manage_imported_vm, the adopt_* tools, import_host_apps, analyze_host, forget_host_key,
 - approve_secret_use, reveal_secret when the value would end up in your answer,
 - delete_* of anything still used (get_usage tells), hub_update with mode replace,
-- upgrade with reboot: true,
+- upgrade with reboot: true or force_reboot: true,
 - save_settings, new_git_remote_key, forget_git_remote_host_keys (admin token only).
 Tools carry MCP annotations: readOnlyHint for tools that change nothing, destructiveHint for those that can
 remove or overwrite.

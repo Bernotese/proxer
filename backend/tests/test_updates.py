@@ -9,9 +9,10 @@ import pytest
 import yaml
 from test_api import env, run  # noqa: F401 - pytest fixture
 
-from proxer.engine import NullReporter
+from proxer.engine import EngineError, NullReporter
 from proxer.engine.ssh import Result
 from proxer.engine.updates import (
+    BOOT_ID,
     CHECK_SCRIPT,
     HEALTH_SCRIPT,
     Health,
@@ -30,7 +31,7 @@ from proxer.engine.updates import (
     upgrade,
     wait_healthy,
 )
-from proxer.models import check_options
+from proxer.models import PipelineStep, check_options
 
 D_OLD = "sha256:" + "a" * 64
 D_NEW = "sha256:" + "b" * 64
@@ -287,6 +288,95 @@ def test_upgrade_selected_stacks_only_and_failures():
     r = NullReporter()
     assert upgrade(g, "web01", r, UpgradeOptions(docker=False, stacks=[]))
     assert not any("docker compose" in s for s in g.scripts)
+
+
+class Rebooting(Guest):
+    """A guest with a kernel and boot IDs. ``asks``: /var/run/reboot-required is there until it rebooted; ``after``:
+    what it answers once the reboot was started, one per question (the last repeats)."""
+
+    def __init__(self, asks=False, kernel="6.12.1-amd64", after=(), start=None):
+        super().__init__()
+        self.asks, self.kernel, self.start = asks, kernel, start or Result(0, "", "")
+        self.after = list(after) or [Result(255, "", "No route to host"), Result(0, "boot-2\n", "")]
+        self.rebooted = 0
+
+    def run(self, script, timeout=900):
+        self.scripts.append(script)
+        if script == CHECK_SCRIPT:
+            return Result(0, check_output(reboot=self.asks and not self.rebooted, docker=False), "")
+        if script == HEALTH_SCRIPT:
+            return Result(0, health_out(), "")
+        if "reboot-required ]" in script:
+            return Result(0, "yes\n" if self.asks and not self.rebooted else "no\n", "")
+        if script == "uname -r":
+            return Result(0, self.kernel + "\n", "")
+        if script == BOOT_ID:
+            if not self.rebooted:
+                return Result(0, "boot-1\n", "")
+            return self.after.pop(0) if len(self.after) > 1 else self.after[0]
+        if "systemctl reboot" in script:
+            self.rebooted += self.start.ok
+            return self.start
+        return Result(0, "", "")
+
+
+ONLY = {"apt": False, "docker": False}
+
+
+def test_reboot_only_when_asked_for_unless_forced():
+    def go(guest, **kw):
+        r, slept = NullReporter(), []
+        ok = upgrade(guest, "web01", r, UpgradeOptions(**ONLY, **{k: v for k, v in kw.items() if k != "old_kernel"}),
+                     sleep=slept.append, old_kernel=kw.get("old_kernel"))
+        return ok, guest.rebooted, "\n".join(r.lines)
+
+    ok, n, log = go(Rebooting(), reboot=True)
+    assert ok and n == 0 and "no reboot required" in log
+    ok, n, log = go(Rebooting(asks=True), reboot=True)
+    assert ok and n == 1 and "reboot required, rebooting" in log and "back after the reboot" in log
+    ok, n, log = go(Rebooting(), force_reboot=True)
+    assert ok and n == 1 and "does not ask for it" in log
+    ok, n, log = go(Rebooting(asks=True), force_reboot=True)
+    assert ok and n == 1 and "reboot required, rebooting" in log
+    # a newer kernel is installed (Debian writes no file for it): only while the old one still runs
+    assert go(Rebooting(), reboot=True, old_kernel="6.12.1-amd64")[:2] == (True, 1)
+    assert go(Rebooting(kernel="6.12.9-amd64"), reboot=True, old_kernel="6.12.1-amd64")[:2] == (True, 0)
+
+
+def test_reboot_counts_only_with_another_boot_id():
+    def go(**kw):
+        r, slept = NullReporter(), []
+        g = Rebooting(**kw)
+        ok = upgrade(g, "web01", r, UpgradeOptions(**ONLY, force_reboot=True), sleep=slept.append)
+        return ok, sum(slept), "\n".join(r.lines), [e["status"] for e in r.events if e.get("part") == "reboot"]
+
+    old, new, gone = Result(0, "boot-1\n", ""), Result(0, "boot-2\n", ""), Result(255, "", "refused")
+    # still shutting down, then away, then back
+    assert go(after=[old, gone, new])[:2] == (True, 40)
+    ok, slept, log, states = go(after=[old])
+    assert not ok and slept == 300 and "did not restart within 5 minutes" in log and states == ["changed", "failed"]
+    ok, _, log, _ = go(after=[gone])
+    assert not ok and "did not come back within 5 minutes" in log
+    ok, slept, log, states = go(start=Result(1, "", "no systemctl"))
+    assert not ok and slept == 0 and "could not be started: no systemctl" in log and states == ["failed"]
+
+
+def test_force_reboot_is_for_one_named_machine():
+    assert check_options("upgrade", {**ONLY, "force_reboot": True})["force_reboot"] is True
+    assert check_options("upgrade", {"machines": ["web01", "web01", "db02"]})["machines"] == ["web01", "db02"]
+    for bad, word in (({"force_reboot": True, "all": True}, "only for one machine"),
+                      ({"force_reboot": True, "pilot": "web01"}, "only for one machine"),
+                      ({"force_reboot": True, "machines": ["web01"]}, "only for one machine"),
+                      ({"force_reboot": True, "reboot": False}, "contradict"),
+                      ({"force_reboot": "true"}, "force_reboot"),
+                      ({"all": True, "machines": ["web01"]}, "give one of them")):
+        with pytest.raises(ValueError, match=word):
+            check_options("upgrade", bad)
+    for options, word in (({"force_reboot": True}, "only when it asks for it"),
+                          ({"force_reboot": "${now}"}, "only when it asks for it"),
+                          ({"machines": ["web01"]}, "host scope")):
+        with pytest.raises(ValueError, match=word):
+            PipelineStep(name="u", action="upgrade", options=options)
 
 
 # --- jobs, API, schedules ------------------------------------------------------------------------
@@ -566,6 +656,80 @@ def test_staged_update_cancel_leaves_the_rest_alone(env):  # noqa: F811
     last = [e for e in r.events if e["type"] == "rollout"][-1]
     assert last["status"] == "paused" and last["problems"] == ["cancelled during the health check"]
     assert last["untouched"] == ["app01", "db02"]
+
+
+@pytest.fixture
+def rebooting(env, monkeypatch):  # noqa: F811
+    """app01, db02, web01 and the physical host pi, connected: (client, {name: guest}, the order they were reached)."""
+    c = env
+    _three(c)
+    assert c.post("/api/hosts", json={"name": "pi", "address": "10.0.0.60"}).status_code == 201
+    monkeypatch.setattr(c.main.store, "host_connected", lambda h: True)
+    made = {n: Rebooting(asks=True) for n in ("app01", "db02", "web01", "pi")}
+    order: list[str] = []
+
+    def connect(vm, host):
+        order.append(vm.name)
+        return made[vm.name]
+
+    c.main.engine.connect = connect
+    return c, made, order
+
+
+def test_a_run_reboots_one_machine_and_checks_it_again(rebooting):
+    c, made, _ = rebooting
+    made["web01"].asks = False
+    assert run(c, "updates", "web01")["status"] == "succeeded"
+    j = run(c, "upgrade", "web01", apt=False, docker=False, force_reboot=True)
+    assert j["status"] == "succeeded", j["log"]
+    assert {n: g.rebooted for n, g in made.items()} == {"app01": 0, "db02": 0, "web01": 1, "pi": 0}
+    assert not any("apt-get $APT_OPTS" in s for s in made["web01"].scripts)
+    # with nobody named nothing happens, also past the options
+    assert run(c, "upgrade", apt=False, docker=False, force_reboot=True)["status"] == "failed"
+    with pytest.raises(EngineError, match="name the one machine"):
+        c.main.engine.update(NullReporter(), ["web01", "db02"], {**ONLY, "force_reboot": True})
+    assert sum(g.rebooted for g in made.values()) == 1
+
+
+def test_the_report_no_longer_asks_after_the_reboot(rebooting):
+    c, made, _ = rebooting
+    assert run(c, "updates")["status"] == "succeeded"
+    assert c.get("/api/updates").json()["vms"]["db02"]["reboot_required"] is True
+    assert run(c, "upgrade", "db02", apt=False, docker=False, force_reboot=True)["status"] == "succeeded"
+    got = c.get("/api/updates").json()["vms"]
+    assert got["db02"]["reboot_required"] is False and got["app01"]["reboot_required"] is True
+
+
+def test_staged_reboot_of_named_machines_takes_only_those_that_need_it(rebooting):
+    c, made, order = rebooting
+    made["app01"].asks = False
+    made["db02"].asks = False  # only its last scan knows that a newer kernel waits
+    c.main.store.save_vulns("db02", {"vm": "db02", "findings": [],
+                                     "kernel": {"running": "6.12.1-amd64", "reboot": True}})
+    order.clear()
+    j = run(c, "upgrade", machines=["app01", "db02", "web01"], pilot="web01", reboot=True, **ONLY)
+    assert j["status"] == "succeeded", j["log"]
+    assert {n: g.rebooted for n, g in made.items()} == {"app01": 0, "db02": 1, "web01": 1, "pi": 0}
+    assert order[0] == "web01" and "pi" not in order
+    assert _hosts(j) == {"web01": "healthy", "app01": "healthy", "db02": "healthy"}
+
+
+@pytest.mark.parametrize("options", [{"all": True, "pilot": "web01"}, {"all": True}, {"machines": ["pi", "web01"]}])
+def test_a_physical_host_is_not_rebooted_together_with_others(rebooting, options):
+    c, made, _ = rebooting
+    j = run(c, "upgrade", reboot=True, **ONLY, **options)
+    assert j["status"] == "succeeded", j["log"]
+    assert made["pi"].rebooted == 0 and made["web01"].rebooted == 1
+    assert any(x.startswith("! pi: a reboot is still due") for x in j["log"])
+
+
+@pytest.mark.parametrize("options", [{"force_reboot": True}, {"reboot": True}])
+def test_a_physical_host_reboots_on_its_own_and_has_more_time(rebooting, options):
+    c, made, _ = rebooting
+    made["pi"].after = [Result(255, "", "refused")] * 60 + [Result(0, "boot-2\n", "")]  # ten minutes
+    j = run(c, "upgrade", "pi", **ONLY, **options)
+    assert j["status"] == "succeeded", j["log"]
+    assert made["pi"].rebooted == 1 and sum(g.rebooted for g in made.values()) == 1
 
 
 def test_staged_upgrade_step_in_a_job(env):  # noqa: F811

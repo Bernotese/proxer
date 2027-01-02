@@ -14,8 +14,12 @@ vi.mock('../api', async (original) => ({
   ...(await original<typeof import('../api')>()),
   api: new Proxy({}, { get: (_, method: string) => (...args: unknown[]) => (calls[method] ? calls[method](...args) : new Promise(() => {})) }),
 }))
-const who = vi.hoisted(() => ({ limited: false, admin: true }))
-vi.mock('../me', () => ({ useRole: () => ({ canWrite: true, can: () => true, role: 'admin', ...who }) }))
+/** `may`: the machines the account may start runs on; null = all */
+const who = vi.hoisted(() => ({ limited: false, admin: true, may: null as string[] | null }))
+vi.mock('../me', () => ({ useRole: () => {
+  const can = (n: string) => !who.may || who.may.includes(n)
+  return { canWrite: !who.may, can, canOn: (all: string[]) => all.length > 0 && all.every(can), role: 'admin', ...who }
+} }))
 
 const run = (status: string) => ({ id: '0a1b2c3d4e5f', action: 'updates', target: null, status }) as unknown as Job
 
@@ -37,7 +41,7 @@ const offline = () => Promise.reject(new TypeError('Failed to fetch'))
 beforeEach(async () => {
   vi.useFakeTimers()
   forget()
-  Object.assign(who, { limited: false, admin: true })
+  Object.assign(who, { limited: false, admin: true, may: null })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   for (const k of Object.keys(calls)) delete calls[k]
   answers = [async () => run('running')]
@@ -286,7 +290,8 @@ describe('staged update of all machines', () => {
 
   it('cannot start before a machine was checked', async () => {
     await open({})
-    expect(button('Update all…').disabled).toBe(true)
+    expect(button('Update all…')).toBeUndefined()
+    expect(box.textContent).toContain('No machine has been checked yet')
   })
 
   it('starts one run with the chosen pilot, the time limit and every other machine behind it', async () => {
@@ -322,6 +327,170 @@ describe('staged update of all machines', () => {
     expect(dialog()!.querySelector('[role="alert"]')!.textContent).toContain('another run is in progress')
     expect(inDialog('Update app01 first').disabled).toBe(false)
     expect(window.location.hash).toBe('')
+  })
+})
+
+describe('what is to do on the Updates page', () => {
+  const summary = { packages: 0, security: 0, reboot: false, images_outdated: 0, images_unknown: 0 }
+  const report = (vm: string, over: object = {}, more: object = {}) => ({ vm, checked: 1, apt_supported: true, summary: { ...summary, ...over }, ...more })
+  const REPORTS = {
+    app01: report('app01', { packages: 3 }), web01: report('web01', { packages: 5, security: 2 }),
+    db02: report('db02', { reboot: true }, { reboot_required: true, reboot_packages: ['linux-base', 'libc6'] }),
+    deb01: report('deb01'), fine01: report('fine01'), lost01: { vm: 'lost01', checked: 1, error: 'unreachable', summary },
+    off01: { ...report('off01', { packages: 9, reboot: true }), skipped: 'not running', skipped_at: 2 },
+    pve9: report('pve9', { reboot: true }), cache1: report('cache1', { images_unknown: 1 }, { docker: true, containers: [] }),
+  }
+  const KERNEL = { running: '6.12.1-amd64', version: '6.12.1-1', newest: '6.12.9-1', installed: [], candidate: null, meta: ['linux-image-amd64'], reboot: true }
+  const VULNS = { deb01: { vm: 'deb01', checked: 1, error: null, os: 'Debian', ecosystem: 'Debian:13', packages_scanned: 1, findings: [], images: [], kernel: KERNEL } }
+  let sent: unknown[][]
+
+  const open = async (reports: Record<string, unknown> = REPORTS, vulns: Record<string, unknown> = VULNS) => {
+    sent = []
+    Object.assign(calls, {
+      machines: async () => Object.keys({ ...reports, new01: 1 }).map((name) => (name === 'pve9'
+        ? { name, kind: 'host', address: '10.0.0.2', kernel: '6.14.8-2-pve' } : { name, kind: 'vm' })),
+      updates: async () => ({ vms: reports }), vulns: async () => ({ vms: vulns }),
+      hubUpdates: async () => ({ modules: [], images: [], checked_at: 1 }), nasUpdates: async () => ({ nas: [] }),
+      startJob: async (...args: unknown[]) => { sent.push(args); return run('queued') },
+    })
+    window.location.hash = ''
+    act(() => root.unmount())
+    root = createRoot(box)
+    await act(async () => root.render(<Updates />))
+    await wait(0)
+  }
+  const fold = (title: string) => [...box.querySelectorAll<HTMLDetailsElement>('details.card-fold')].find((d) => d.querySelector('h2')!.textContent === title)
+  const names = (at: ParentNode) => [...at.querySelectorAll('.upd-machines td.upd-name strong')].map((e) => e.textContent)
+  const todo = () => names([...box.querySelectorAll('section.card')].find((c) => c.querySelector('.upd-machines'))!)
+  const labelled = (label: string, at: ParentNode = box) => at.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
+  const fact = (text: string) => [...box.querySelectorAll<HTMLButtonElement>('.fact-switch')].find((b) => b.textContent!.includes(text))!
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!
+  const press = async (b: HTMLElement) => { await act(async () => { b.click() }); await wait(0) }
+  const go = (text: string) => press([...dialog().querySelectorAll('button')].find((b) => b.querySelector('.swap-label span')?.textContent === text)!)
+
+  it('puts the most urgent first and folds what waits for nobody, with its number', async () => {
+    await open()
+    expect(todo()).toEqual(['lost01', 'web01', 'db02', 'deb01', 'pve9', 'app01', 'cache1'])
+    expect(names(fold('Up to date')!)).toEqual(['fine01'])
+    expect(names(fold('Not checked')!)).toEqual(['new01', 'off01'])
+    expect(fold('Not checked')!.textContent).toContain('2 machines')
+    expect(fold('Not checked')!.textContent).toContain('Skipped: not running')
+    expect(fold('Not checked')!.textContent).toContain('9 updates and a reboot pending')
+    expect([fold('Up to date')!.open, fold('Not checked')!.open]).toEqual([false, false])
+    expect(box.querySelectorAll('.page-head button.primary')).toHaveLength(1)
+  })
+
+  it('filters by the numbers in the head, and shows all again', async () => {
+    await open()
+    expect(fact('needed').textContent).toBe('3 reboots needed')  // not the machine that is off
+    expect(fact('needed').getAttribute('aria-pressed')).toBe('false')
+    await press(fact('needed'))
+    expect(fact('needed').getAttribute('aria-pressed')).toBe('true')
+    expect(todo()).toEqual(['db02', 'deb01', 'pve9'])
+    expect(fold('Up to date')).toBeUndefined()
+    await press(fact('security'))
+    expect(todo()).toEqual(['web01'])
+    await press(fact('packages'))
+    expect(todo()).toEqual(['web01', 'app01'])
+    await press(fact('packages'))
+    expect(todo()).toHaveLength(7)
+  })
+
+  it('offers on a row only what applies to it', async () => {
+    await open()
+    for (const [name, reboot, update] of [['web01', false, true], ['db02', true, false], ['deb01', true, false], ['lost01', false, false], ['off01', false, false], ['fine01', false, false]] as const) {
+      expect([name, !!labelled(`Reboot ${name}…`), !!labelled(`Update ${name}…`)]).toEqual([name, reboot, update])
+    }
+    await press(labelled('Actions for cache1')!)
+    expect([...box.querySelectorAll('[role="menuitem"]')].map((e) => e.textContent!.split(/(?<=updates|…)/)[0])).toEqual(['Check for updates', 'Update…'])
+    await press(box.querySelector<HTMLElement>('[role="menuitem"]')!)
+    expect(sent).toEqual([['updates', 'cache1']])
+  })
+
+  it('reboots one machine with one run that installs nothing, and says why it is needed', async () => {
+    await open()
+    await press(labelled('Reboot db02…')!)
+    expect(dialog().textContent).toContain('Reboot db02?')
+    expect(dialog().textContent).toContain('Asked for by linux-base, libc6.')
+    expect(dialog().textContent).not.toContain('host')
+    await go('Reboot')
+    expect(sent).toEqual([['upgrade', 'db02', { apt: false, docker: false, force_reboot: true }]])
+    expect(window.location.hash).toBe('#/jobs/0a1b2c3d4e5f')
+  })
+
+  it('does the same from the note about the kernel, and keeps the dialog when the run did not start', async () => {
+    await open()
+    const note = box.querySelector('.vul-kernel-note')!
+    await press(labelled('Reboot deb01…', note)!)
+    expect(dialog().textContent).toContain('Kernel 6.12.9-1 is installed, 6.12.1-1 is still running.')
+    calls.startJob = async () => { throw new ApiError('another run is in progress', 409) }
+    await go('Reboot')
+    expect(dialog().querySelector('[role="alert"]')!.textContent).toContain('another run is in progress')
+    expect(window.location.hash).toBe('')
+  })
+
+  it.each([
+    ['the Proxmox host Proxer works with', 'https://10.0.0.2:8006/', 'goes down as well'],
+    ['another Proxmox host', 'https://10.0.0.3:8006/', 'If Proxer itself runs on it'],
+  ])('warns about %s', async (_, proxmox_endpoint, words) => {
+    await open()
+    calls.settings = async () => ({ proxmox_endpoint })
+    await press(labelled('Reboot pve9…')!)
+    const warning = dialog().querySelector('div.warn')!.textContent
+    expect(warning).toContain('every VM and container on it goes down with it')
+    expect(warning).toContain(words)
+    expect(warning).toContain('ends as interrupted')
+  })
+
+  it('reboots several in turn, only those that need it, never a physical host', async () => {
+    await open()
+    await press(button('Reboot all…'))
+    expect([...dialog().querySelectorAll('.upd-reboots strong')].map((e) => e.textContent)).toEqual(['db02', 'deb01'])
+    expect(dialog().textContent).toContain('Not in this run: pve9.')
+    const first = dialog().querySelector('select')!
+    await act(async () => { first.value = 'deb01'; first.dispatchEvent(new Event('change', { bubbles: true })) })
+    await go('Reboot deb01 first')
+    expect(sent).toEqual([['upgrade', null, { apt: false, docker: false, machines: ['db02', 'deb01'], pilot: 'deb01', health_timeout: 120, reboot: true }]])
+  })
+
+  it('does not offer that for one machine and a host', async () => {
+    await open({ db02: REPORTS.db02, pve9: REPORTS.pve9 }, {})
+    expect(labelled('Reboot db02…')).not.toBeNull()
+    expect(button('Reboot all…')).toBeUndefined()
+  })
+
+  it('has no buttons where the account has no right', async () => {
+    who.may = ['db02']
+    await open()
+    expect(labelled('Reboot db02…')).not.toBeNull()
+    for (const label of ['Reboot deb01…', 'Reboot pve9…', 'Update web01…', 'Actions for web01']) expect(labelled(label)).toBeNull()
+    expect(button('Reboot all…')).toBeUndefined()
+    expect(button('Update all…')).toBeUndefined()
+    expect(box.querySelector('.vul-kernel-note button')).toBeNull()
+  })
+
+  it('folds hub and NAS below the machines while nothing is new, and opens them when something is', async () => {
+    const nas = { id: 'nas', name: 'NAS', version: '25.10.1', available: null, url: null, error: null, checked: 1 }
+    const again = async (over: object) => { Object.assign(calls, over); await act(async () => root.render(<Updates key={JSON.stringify(Object.keys(over)) + Math.random()} />)); await wait(0) }
+    await open()
+    await again({ nasUpdates: async () => ({ nas: [nas] }) })
+    expect(fold('Hub')!.parentElement!.id).toBe('hub-updates')
+    expect(fold('Hub')!.open || fold('NAS')!.open).toBe(false)
+    const table = box.querySelector('.upd-machines')!
+    expect(table.compareDocumentPosition(box.querySelector('#hub-updates')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await again({ nasUpdates: async () => ({ nas: [{ ...nas, error: 'no answer' }] }), hubUpdates: offline })
+    expect([fold('Hub'), fold('NAS')]).toEqual([undefined, undefined])
+    expect(box.querySelector('#hub-updates')!.textContent).toContain('could not be read')
+    await again({ nasUpdates: async () => ({ nas: [{ ...nas, available: '25.10.2' }] }),
+      hubUpdates: async () => ({ modules: [{ id: 'nginx', name: 'nginx', installed: '1.0.0', latest: '1.1.0', state: 'hub' }], images: [], checked_at: 1 }) })
+    expect([fold('Hub'), fold('NAS')]).toEqual([undefined, undefined])
+    expect(box.querySelector('#hub-updates')!.textContent).toContain('1.1.0')
+  })
+
+  it('says so when nothing is pending', async () => {
+    await open({ fine01: REPORTS.fine01 }, {})
+    expect(box.textContent).toContain('Nothing is pending on 1 checked machine.')
+    expect(box.querySelector('.page-facts')!.textContent).toContain('nothing pending')
   })
 })
 

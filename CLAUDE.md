@@ -238,6 +238,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
   src/pages/rolloutParts.ts  What is open, by baseline, apps and machines, and the runs a selection takes; components/RolloutParts.tsx
   src/pages/runSteps.ts  The steps and the line per machine of a run, from its events; components/RunResult.tsx, RunSteps.tsx
+  src/updateList.ts      The page Updates without its looks: what is open on a machine, how urgent, why it needs a reboot; components/RebootDialog.tsx
   src/runs.ts            useActiveRuns(): the runs in the side bar, from every answer of the list of runs whoever asked
   src/labmap.ts          The page Map without its looks: what stands where, needs and needed by, what to look at first, the lines
   src/aiMode.ts          The AI mode without its looks: is it on (side bar), values of a card; pages/Chat.tsx, components/ChatCard.tsx, AiCard.tsx (the switch)
