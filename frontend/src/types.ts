@@ -177,8 +177,8 @@ export type VMOut = {
 }
 
 /** One target of modules, updates and job scopes: a VM or a physical host (names are unique across both). */
-/** modules: the ids of what runs on it, baseline included. on_proxmox: it was created there */
-export type MachineRef = { kind: 'vm' | 'host'; name: string; tags: string[]; address: string | null; modules?: string[]; on_proxmox?: boolean }
+/** modules: the ids of what runs on it, baseline included. on_proxmox: it was created there. kernel: of a host, from its connection check */
+export type MachineRef = { kind: 'vm' | 'host'; name: string; tags: string[]; address: string | null; modules?: string[]; on_proxmox?: boolean; kernel?: string }
 
 // --- physical hosts (models.Host, hosts_api.py) ---
 export type Host = {

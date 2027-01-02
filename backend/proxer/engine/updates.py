@@ -15,7 +15,9 @@ Two sources:
 
 ``upgrade`` runs ``apt-get upgrade --with-new-pkgs`` (installs new dependencies, e.g. a new
 kernel, but never removes packages the way ``dist-upgrade`` can), then ``docker compose pull``
-and ``up -d`` per compose stack, an optional ``docker image prune`` and an optional reboot.
+and ``up -d`` per compose stack, an optional ``docker image prune`` and an optional reboot: with ``reboot`` when the
+machine asks for it, with ``force_reboot`` (one named machine only) in any case. It counts as done once the machine
+answers with another boot ID than before.
 
 A staged update (``pilot`` in the options, see ``Engine.update``) asks every machine after its update
 whether its services are up (``wait_healthy``): the system has finished starting, no unit failed that
@@ -41,6 +43,9 @@ from .steplog import recorded
 from .steps import APT_ENV
 
 UNREACHABLE_RC = 255  # what ssh returns when it cannot connect
+BACK_WITHIN = 300.0  # seconds a machine may take to come back after a reboot
+HOST_BACK_WITHIN = 900.0  # the same for a physical host: its firmware is slow, and a Proxmox host ends its guests first
+BOOT_ID = "cat /proc/sys/kernel/random/boot_id 2>/dev/null || true"  # another one after every start, in a container too
 SECTION = re.compile(r"^@@(\S+)(?: (.*))?$")
 INST = re.compile(r"^Inst (\S+) (?:\[([^\]]*)\] )?\((\S+)(.*?)\)(?: \[.*\])?\s*$")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -407,6 +412,7 @@ class UpgradeOptions:
     stacks: list[str] | None = None  # None = every compose stack
     prune: bool = True  # docker image prune -f after the stacks
     reboot: bool = False  # reboot when /var/run/reboot-required exists afterwards
+    force_reboot: bool = False  # reboot in any case
     pilot: str | None = None  # staged: this machine first, the rest only after its health check
     health_timeout: int = 120  # staged: how long a machine may take to report its services as up
 
@@ -421,6 +427,7 @@ class UpgradeOptions:
         targeted = bool(v.get("packages")) and "docker" not in v and not v.get("stacks")
         return cls(apt=v.get("apt", True), packages=v.get("packages"), docker=v.get("docker", not targeted),
                    stacks=v.get("stacks"), prune=v.get("prune", True), reboot=v.get("reboot", False),
+                   force_reboot=v.get("force_reboot", False),
                    pilot=v.get("pilot") or None, health_timeout=v.get("health_timeout", 120))
 
 
@@ -453,7 +460,8 @@ def _tail(r: Result, n: int = 8) -> str:
 
 
 def upgrade(conn: Connection, vm: str, r: Reporter, opts: UpgradeOptions,
-            before: UpdateReport | None = None, sleep: Callable[[float], None] = time.sleep) -> bool:
+            before: UpdateReport | None = None, sleep: Callable[[float], None] = time.sleep,
+            back_within: float = BACK_WITHIN) -> bool:
     """Apply updates on one guest. Returns False when a part failed (the rest still runs)."""
     ok = True
     masks = Masks()  # no secret of Proxer's goes into these commands
@@ -519,30 +527,53 @@ def upgrade(conn: Connection, vm: str, r: Reporter, opts: UpgradeOptions,
         if chosen and opts.prune:
             res = conn.run("docker image prune -f 2>&1 | tail -n 1", timeout=600)
             r.log(f"  {vm}: docker image prune: {res.out.strip() or 'done'}")
-    if opts.reboot:
-        res = conn.run(REBOOT_DUE, timeout=60)
-        if res.out.strip() == "yes":
-            r.log(f"… {vm}: reboot required, rebooting")
-            conn.run("nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 &", timeout=60)
-            r.event("upgrade", vm=vm, part="reboot", status="changed")
-            if not wait_back(conn, sleep):
-                r.log(f"✘ {vm}: did not come back within 5 minutes after the reboot")
-                return False
-            r.log(f"✔ {vm}: back after the reboot")
-        else:
+    if opts.reboot or opts.force_reboot:
+        why = ""
+        if conn.run(REBOOT_DUE, timeout=60).out.strip() == "yes":
+            why = "reboot required"
+        elif opts.force_reboot:
+            why = "the machine does not ask for it, but this run was started to reboot it"
+        if not why:
             r.log(f"  {vm}: no reboot required")
+            return ok
+        return _reboot(conn, vm, r, why, sleep, back_within) and ok
     return ok
 
 
-def wait_back(conn: Connection, sleep: Callable[[float], None] = time.sleep, limit: float = 300) -> bool:
+def _reboot(conn: Connection, vm: str, r: Reporter, why: str, sleep: Callable[[float], None], limit: float) -> bool:
+    boot = conn.run(BOOT_ID, timeout=60).out.strip()
+    r.log(f"… {vm}: {why}, rebooting")
+    res = conn.run("nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 &", timeout=60)
+    if not res.ok:
+        r.log(f"✘ {vm}: the reboot could not be started: {_fail(res)}")
+        r.event("upgrade", vm=vm, part="reboot", status="failed", error=_fail(res))
+        return False
+    r.event("upgrade", vm=vm, part="reboot", status="changed")
+    if problem := wait_back(conn, sleep, limit, boot):
+        r.log(f"✘ {vm}: {problem} within {int(limit / 60)} minutes after the reboot was started")
+        r.event("upgrade", vm=vm, part="reboot", status="failed", error=problem)
+        return False
+    r.log(f"✔ {vm}: back after the reboot")
+    return True
+
+
+def wait_back(conn: Connection, sleep: Callable[[float], None] = time.sleep, limit: float = BACK_WITHIN,
+              boot: str = "") -> str:
+    """Wait until the machine answers again. Returns "" then, otherwise what is wrong. ``boot``: its boot ID from before
+    the reboot; the same one again is the old system that is still shutting down."""
     sleep(20)
-    waited = 20.0
+    waited, problem = 20.0, "did not come back"
     while waited < limit:
-        if conn.run("true", timeout=20).ok:
-            return True
+        res = conn.run(BOOT_ID, timeout=20)
+        if res.ok:
+            if not boot or res.out.strip() != boot:
+                return ""
+            problem = "did not restart"
+        else:
+            problem = "did not come back"
         sleep(10)
         waited += 10
-    return False
+    return problem
 
 
 # --- after a run that took over a newer version ----------------------------------------------------

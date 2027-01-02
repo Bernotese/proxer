@@ -1522,14 +1522,16 @@ class UpdatesOpts(_Several):
 APT_PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.:-]{0,127}\Z")
 
 
-class UpgradeOpts(_Opts):
+class UpgradeOpts(_Several):
     all: StrictBool = False
     apt: StrictBool = True
     packages: list[StrictStr] | None = None  # only these apt packages (apt-get install --only-upgrade)
     docker: StrictBool = True
     stacks: list[StrictStr] | None = None  # None = every compose stack
     prune: StrictBool = True
-    reboot: StrictBool = False
+    reboot: StrictBool = False  # when the machine asks for it
+    force_reboot: StrictBool = Field(False, description=(
+        "Reboot also when the machine does not ask for it. Only for one machine, named as the target."))
     # Staged update: this machine first, then its health check, and only then the other machines one by
     # one. The first machine that fails its update or its health check stops the run.
     pilot: StrictStr | None = None
@@ -1546,6 +1548,14 @@ class UpgradeOpts(_Opts):
     def _staged(self) -> UpgradeOpts:
         if "health_timeout" in self.model_fields_set and not self.pilot:
             raise ValueError("health_timeout: only with pilot (the health check belongs to a staged update)")
+        if self.all and self.machines:
+            raise ValueError("all and machines: give one of them")
+        if self.force_reboot:
+            if self.all or self.machines or self.pilot:
+                raise ValueError("force_reboot: only for one machine, named as the target (not with all, machines or "
+                                 "pilot); reboot restarts those that ask for it")
+            if "reboot" in self.model_fields_set and not self.reboot:
+                raise ValueError("force_reboot and reboot: false contradict each other")
         return self
 
     @field_validator("packages")
@@ -1937,7 +1947,11 @@ class PipelineStep(BaseModel):
             raise ValueError("options: hold_min and backup are for a restore test started by hand")
         if self.modules is not None and {"part", "only", "app"} & set(self.options):
             raise ValueError("options: part, only and app pick from each machine's own modules; this step has a list")
-        if self.action in ("power", "updates", "configure", "check", "deploy", "apply") and "machines" in self.options:
+        if "force_reboot" in self.options:
+            raise ValueError("options: a job reboots a machine only when it asks for it (reboot); force_reboot is for "
+                             "a run of its own. The action power reboots in any case")
+        if self.action in ("power", "updates", "upgrade", "configure", "check", "deploy", "apply") \
+                and "machines" in self.options:
             raise ValueError("options.machines: the host scope picks the machines of a step")
         if self.action == "upgrade" and "all" in self.options:
             raise ValueError("options.all: the host scope picks the machines of a step")

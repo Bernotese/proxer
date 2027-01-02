@@ -153,7 +153,7 @@ export default function Vulnerabilities({ reports, busy, onStarted, rebooter }: 
       {kernels.length > 0 && (
         <Card title="Linux kernel" actions={<span className="muted small">only the running kernel counts</span>}>
           <table className="table fold vul-table">
-            <thead><tr><th><span className="sr-only">Select or open</span></th><th>Kernel</th><th>Machines</th><SevHead /><th>What to do</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            <thead><tr><th><span className="sr-only">Select or open</span></th><th>Kernel</th><th>Machines</th><SevHead /><th>What to do</th></tr></thead>
             <tbody>{kernels.map((g) => <KernelRow key={g.key} g={g} busy={busy} rebooter={rebooter} open={!!open[`kernel|${g.key}`]} onToggle={() => toggle(`kernel|${g.key}`)} />)}</tbody>
           </table>
         </Card>
@@ -225,7 +225,7 @@ function KernelRow({ g, busy, rebooter, open, onToggle }: { g: KernelGroup; busy
   const reboots = kernel.reboot ? machines.map((n) => ({ n, run: rebooter?.(n) })).filter((x) => x.run) : []
   const noMeta = withoutMeta(kernel)
   return (
-    <Row open={open} onToggle={onToggle} of={`kernel ${kernel.running} on ${machines.join(', ')}`} span={8} details={<>
+    <Row open={open} onToggle={onToggle} of={`kernel ${kernel.running} on ${machines.join(', ')}`} span={7} details={<>
       {machines.length > 4 && <p className="small"><Machines names={machines} all /></p>}
       {noMeta && <p className="small">Install <code>{g.os.startsWith('Debian') ? 'linux-image-amd64' : 'linux-image-generic'}</code>: this package brings every new kernel.</p>}
       {findings.length ? <Advisories of={findings} /> : <p className="muted small">No advisory is known for this kernel{todo.label === 'not assessed' ? ', because it was not compared' : ''}.</p>}
@@ -234,8 +234,8 @@ function KernelRow({ g, busy, rebooter, open, onToggle }: { g: KernelGroup; busy
       <td><Machines names={machines} /></td>
       <SevCells of={findings} />
       <td><Badge tone={todo.tone}>{todo.label}</Badge>{todo.note && <div className="muted small">{todo.note}</div>}
-        {noMeta && <div className="warn-text small">No kernel meta package: updates bring no new kernel</div>}</td>
-      <td className="fold-end" onClick={(e) => e.stopPropagation()}>{reboots.length > 0 && <div className="vm-actions vul-reboots">
+        {noMeta && <div className="warn-text small">No kernel meta package: updates bring no new kernel</div>}
+        {reboots.length > 0 && <div className="vm-actions vul-reboots" onClick={(e) => e.stopPropagation()}>
         {reboots.map(({ n, run }) => <button key={n} disabled={busy} aria-label={`Reboot ${n}…`} onClick={run}><Icon name="reboot" />Reboot{machines.length > 1 ? ` ${n}` : ''}…</button>)}</div>}</td>
     </Row>
   )

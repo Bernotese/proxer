@@ -824,7 +824,10 @@ tags not decided locally a second script asks the registry with `docker buildx i
 inspect` (no pull) and compares the digest with the image's `RepoDigests`; registry errors make
 that image `unknown`. The job `upgrade` runs `apt-get upgrade --with-new-pkgs` (no removals),
 `docker compose pull` + `up -d --remove-orphans` per selected stack, `docker image prune -f`, an
-optional reboot when required, and checks again. Results per VM: `.proxer/updates.json`.
+optional reboot when required (`reboot`) or in any case (`force_reboot`, one named machine, never in a job step), and checks
+again. A run that only reboots also counts a newer kernel the last scan found beside the running one. The reboot is done when
+`/proc/sys/kernel/random/boot_id` is another one. A physical host never reboots in a call for several machines: its guests
+could go down in the middle of their own updates. Results per VM: `.proxer/updates.json`.
 
 With the option `pilot` the upgrade is staged (`Engine.update` → `_staged_update`): the pilot
 machine first, then the other machines in spec order, one at a time. After each update

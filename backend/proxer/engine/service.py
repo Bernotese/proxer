@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,8 @@ from .ssh import Connection, SSHConnection
 from .steps import StepError
 from .survey import survey
 from .updates import (
+    BACK_WITHIN,
+    HOST_BACK_WITHIN,
     RUNNING_IMAGES,
     UpdateReport,
     UpgradeOptions,
@@ -115,7 +118,7 @@ class Engine:
         # Called with the service checks whose answer changed in a run: a service that is down or back.
         self.on_services: Callable[[list[dict]], None] | None = None
         self.certbot = None  # tests put a fake runner here (engine/certs.py: Runner)
-        self.health_sleep: Callable[[float], None] = time.sleep  # the pause of a staged update's health check
+        self.health_sleep: Callable[[float], None] = time.sleep  # the pauses of a health check and of a reboot
         # The callbacks above read and write state of their own, and machines and runs can go side by side
         self._telling = threading.Lock()
         self._building = threading.Lock()  # one missing image at a time (_build_missing)
@@ -1535,9 +1538,14 @@ class Engine:
         check (``health_timeout`` seconds at most), and only then the other machines, one by one, each
         with the same check. The first machine whose update or health check fails stops the run: the
         machines after it are not touched and are named in the log and in the ``rollout`` event.
+        A physical host never reboots together with other machines (``all``, ``machines``, staged): it may be a Proxmox
+        host, and all its guests would go down with it in the middle of their updates. Alone it does.
         ``on_host(name, status, note)`` is told about every machine (running, succeeded, failed,
         skipped, cancelled), so a job step can draw one box per machine."""
         opts = UpgradeOptions.from_dict(options)
+        alone = names is not None and len(names) == 1
+        if opts.force_reboot and not alone:
+            raise EngineError("force_reboot: name the one machine to reboot")
         c = self._client_or_none()
         try:
             targets = self._update_targets(r, names, c)
@@ -1545,7 +1553,7 @@ class Engine:
             if c:
                 c.close()
         if opts.pilot:
-            return self._staged_update(r, names, targets, opts, on_host or (lambda *_: None))
+            return self._staged_update(r, names, targets, opts, on_host or (lambda *_: None), alone)
         if not targets:
             r.log("No running machine to update")
             return names is None
@@ -1554,23 +1562,30 @@ class Engine:
             if cancelled(r):
                 r.log("! cancelled: the remaining machines are skipped")
                 return False
-            ok = self._update_one(r, vm, host, opts)[0] and ok
+            ok = self._update_one(r, vm, host, opts, alone=alone)[0] and ok
         return ok
 
     def _update_one(self, r: Reporter, vm: Machine, host: str, opts: UpgradeOptions,
-                    staged: bool = False) -> tuple[bool, list[str], bool]:
-        """Update one machine and check it again. Staged: also wait for its services.
+                    staged: bool = False, alone: bool = True) -> tuple[bool, list[str], bool]:
+        """Update one machine and check it again. Staged: also wait for its services. ``alone``: the run is about this
+        machine only.
         Returns (ok, what is wrong, a reboot is still due)."""
         conn = self.guest(vm, host, r)
+        physical = isinstance(vm, Host)
+        kept_up = physical and not alone and opts.reboot
+        if kept_up:
+            opts = replace(opts, reboot=False)
         before = health(conn) if staged else None
         # The service checks that succeed before the update have to succeed after it.
         checks = [ch for _, _, ch in self.service_state.checks(vm.name)] if staged else []
         if checks:
             checks = [ch for ch, res in zip(checks, ask_all(conn, checks, wait=0), strict=True)
                       if res["status"] == "ok"]
-        what = ", ".join(k for k, v in (("apt", opts.apt), ("docker", opts.docker), ("reboot", opts.reboot)) if v)
+        what = ", ".join(k for k, v in (("apt", opts.apt), ("docker", opts.docker),
+                                        ("reboot", opts.reboot or opts.force_reboot)) if v)
         r.log(f"… {vm.name}: updating ({what or 'nothing selected'}) on {host}")
-        ok = upgrade(conn, vm.name, r, opts)
+        ok = upgrade(conn, vm.name, r, opts, sleep=self.health_sleep,
+                     back_within=HOST_BACK_WITHIN if physical else BACK_WITHIN)
         r.log(f"… {vm.name}: checking again")
         data = self._record(r, self._collect(r, conn, vm.name))
         problems = [] if ok else ["the update failed"]
@@ -1580,6 +1595,9 @@ class Engine:
         elif vm.name in self.store.load_vulns():
             self._vulns(r, conn, vm, data)
         reboot_due = bool(data.get("reboot_required"))
+        if kept_up and reboot_due:
+            r.log(f"! {vm.name}: a reboot is still due. A physical host is not rebooted together with other machines: "
+                  "start its reboot on its own")
         if staged and ok:
             r.log(f"… {vm.name}: health check (at most {opts.health_timeout} s)")
             problems = wait_healthy(conn, vm.name, r, before, opts.health_timeout, sleep=self.health_sleep,
@@ -1593,7 +1611,7 @@ class Engine:
         return ok, problems, reboot_due
 
     def _staged_update(self, r: Reporter, names: list[str] | None, targets: list[tuple[Machine, str]],
-                       opts: UpgradeOptions, on_host: Callable[[str, str, str], None]) -> bool:
+                       opts: UpgradeOptions, on_host: Callable[[str, str, str], None], alone: bool) -> bool:
         pilot = opts.pilot
         ready = [vm.name for vm, _ in targets]
         # Machines the step names that cannot be updated now (stopped, no address): as without staging
@@ -1634,7 +1652,7 @@ class Engine:
             on_host(vm.name, "running", "")
             host_event(vm.name, "running")
             try:
-                ok, problems, reboot_due = self._update_one(r, vm, host, opts, staged=True)
+                ok, problems, reboot_due = self._update_one(r, vm, host, opts, staged=True, alone=alone)
             except (EngineError, ProxmoxError) as e:
                 r.log(f"✘ {vm.name}: {e}")
                 ok, problems, reboot_due = False, [str(e)], False
