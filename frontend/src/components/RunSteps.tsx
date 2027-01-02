@@ -4,6 +4,8 @@ import { plural } from '../hub'
 import { STEP_WORD, stepGroups, type RunStep } from '../pages/runSteps'
 import type { StepOutput } from '../types'
 import { clock, duration, type Sel } from '../pages/jobUtils'
+import { splitDiff } from '../textDiff'
+import DiffView from './DiffView'
 import { Led } from './ui'
 
 const LAMP: Record<RunStep['status'], 'ok' | 'bad' | 'busy' | 'warn' | 'off' | 'none'> = { ok: 'none', changed: 'ok', done: 'ok', failed: 'bad', drift: 'warn', skipped: 'off', running: 'busy' }
@@ -57,9 +59,15 @@ function Step({ run, s }: { run: string; s: RunStep }) {
   if (!s.output && !s.detail) return <div className="rs-step">{head}</div>
   return (
     <Fold open={s.status === 'running' || s.status === 'failed'} className="rs-step" head={head}>
-      {s.output && s.n !== undefined ? <Output run={run} n={s.n} going={s.status === 'running'} detail={s.detail} /> : <pre className="rs-out">{s.detail}</pre>}
+      {s.output && s.n !== undefined ? <Output run={run} n={s.n} going={s.status === 'running'} detail={s.detail} /> : <Detail text={s.detail} />}
     </Fold>
   )
+}
+
+/** What a step said; the diff of a file in it as a diff. */
+function Detail({ text }: { text: string }) {
+  const [said, diff] = splitDiff(text)
+  return <>{said && <pre className="rs-out">{said}</pre>}{diff && <DiffView diff={diff} legend={['on the machine now', 'wanted']} />}</>
 }
 
 function Output({ run, n, going, detail }: { run: string; n: number; going: boolean; detail: string }) {
@@ -81,7 +89,7 @@ function Output({ run, n, going, detail }: { run: string; n: number; going: bool
       {out?.command && <><div className="muted small">Command</div><pre className="rs-out">{out.command}</pre></>}
       {out && <div className="muted small">Output{going ? ' so far' : out.exit !== null ? `, exit code ${out.exit}` : ''}{out.cut && ' · shortened'}</div>}
       {out && <pre ref={box} className="rs-out">{out.output || (going ? 'nothing yet' : 'it printed nothing')}</pre>}
-      {gone && <><p className="muted small">The full output is not kept any more.</p>{detail && <pre className="rs-out">{detail}</pre>}</>}
+      {gone && <><p className="muted small">The full output is not kept any more.</p>{detail && <Detail text={detail} />}</>}
     </div>
   )
 }

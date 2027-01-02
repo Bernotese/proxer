@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NeedsModule from '../components/NeedsModule'
 import Setup, { SETUP_SEEN } from '../components/Setup'
-import { cmpVersion, diffLineClass, moduleUse, sourceLabel } from '../hub'
+import { cmpVersion, moduleUse, sourceLabel } from '../hub'
 import { MeContext } from '../me'
 import type { Me } from '../types'
 import { BaseSetup, HubModuleDialog, HubView, RemoveModuleDialog, UploadDialog } from './Hub'
@@ -83,10 +83,6 @@ describe('hub helpers', () => {
     expect(moduleUse('baseline')).toMatchObject({ kind: 'Baseline', href: '#/modules/~baseline' })
     // a form this UI does not know is shown as it came
     expect(moduleUse('pool:x')).toEqual({ kind: '', name: 'pool:x', icon: 'link' })
-  })
-  it('classes the lines of a unified diff', () => {
-    expect(['--- a', '+++ b', '@@ -1 +1 @@', '+new', '-old', ' same'].map(diffLineClass))
-      .toEqual(['diff-file', 'diff-file', 'diff-hunk', 'diff-add', 'diff-del', undefined])
   })
 })
 
@@ -236,8 +232,8 @@ describe('update of a hub module', () => {
     calls.hubUpdate.mockResolvedValue({ id: 'docker', version: '1.1.0', state: 'hub', commit: 'abc' })
     await show(<HubModuleDialog id="docker" version="1.1.0" onClose={() => {}} onDone={done} />)
     expect(calls.hubModule).toHaveBeenCalledWith('docker', '1.1.0')
-    expect(document.querySelectorAll('.diff-add').length).toBeGreaterThan(0)
-    expect(document.querySelectorAll('.diff-del').length).toBe(1)
+    expect(document.querySelectorAll('.df-row.add').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.df-row.del').length).toBe(1)
     expect(text()).toContain('1 file unchanged: README.md')
     expect(document.querySelector('.hub-choice')).toBeNull()
     await click(button('Update to 1.1.0'))

@@ -8,7 +8,8 @@ import { Badge, Card, CodeBlock, Empty, ErrorBox, Field, Led, ListInput, Modal, 
 import { Icon } from '../components/icons'
 import { go } from '../router'
 import { useRole } from '../me'
-import { DiffView, HubStateBadge, HubUpdateBadge } from '../components/HubBits'
+import DiffView from '../components/DiffView'
+import { HubStateBadge, HubUpdateBadge } from '../components/HubBits'
 import { sourceLabel } from '../hub'
 import type { HubCatalog, HubImage, HubImageDetail, Image, ImageFile, ImageOut, Module, VMOut } from '../types'
 import RowMenu from '../components/RowMenu'
@@ -259,7 +260,7 @@ export function ImageUpdateDialog({ id, onClose, onDone }: { id: string; onClose
       {!d && !error && <p className="muted">Reading the hub…</p>}
       {d && <>
         <p className="muted small">From <code>images/{id}.yaml</code> in the workspace{d.installed ? ` (version ${d.installed.version})` : ''} to the hub's version {d.version}. Node, storage and rebuild schedule stay yours. The template changes with the next build.</p>
-        {d.diff ? <DiffView diff={d.diff} /> : <p className="muted">The definition in the workspace equals the hub's.</p>}
+        {d.diff ? <DiffView diff={d.diff} legend={['in the workspace', `hub ${d.version}`]} /> : <p className="muted">The definition in the workspace equals the hub's.</p>}
         {modified && (
           <fieldset className="hub-choice">
             <legend>You changed this image. What should happen to your version?</legend>

@@ -3003,6 +3003,11 @@ It runs every 15 minutes (change it under Activity > Checks) and on **Check drif
 The list goes machine by machine. The numbers above it ("on Proxmox", "in the software of a machine") show only those
 rows, and **What differs** opens the diff of a changed file.
 
+Settings have the names of the editor ("Memory 2 → 8 GB"): the old value first, then the new one. What was added to a list has a
+**+**, what was removed a **−**. Hold the pointer on a name to see the field in the workspace (`memory_mb`). In the diff of a file
+each line has its number and its sign, the words that changed are marked, and long parts that are equal are folded. The plan, the
+history and the updates from the hub show changes the same way.
+
 For each item you can:
 
 | Button | Effect |

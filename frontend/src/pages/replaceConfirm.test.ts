@@ -40,10 +40,10 @@ describe('replaceLines', () => {
       change({ field: 'storage', spec_field: 'disk.storage', current: 'local-lvm', desired: 'fast', loses: disks, backup }),
     ])
     expect(lines).toEqual([
-      '• web01 (#100): image ubuntu-24.04 → debian-13',
+      '• web01 (#100): Image ubuntu-24.04 → debian-13',
       '   deleted with it: scsi0: 20 GB on local-lvm, scsi10: 50 GB on local-lvm',
       '   last backup: 2026-12-01 03:00 UTC on pbs (19 days old, older than 24 h)',
-      '• web01 (#100): disk.storage local-lvm → fast',
+      '• web01 (#100): Storage local-lvm → fast',
     ])
   })
 

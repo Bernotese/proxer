@@ -482,6 +482,7 @@ a.chip:hover { border-color: var(--accent); }
 
 /* --- engine views (jobs, plans) ---------------------------------------------------------------- */
 .task-row { display: grid; grid-template-columns: 96px 1fr; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--rule); font-size: var(--fs-sm); }
+.task-row > div { min-width: 0; overflow-wrap: anywhere; }
 .task-row > span:first-child { font-weight: 600; font-size: var(--fs-xs); padding-top: 1px; }
 .task-row pre { margin: 4px 0 0; white-space: pre-wrap; font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
 .vm-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
@@ -626,9 +627,6 @@ button.commit-hash:hover { text-decoration: underline; }
 .commit-detail { grid-column: 2 / -1; min-width: 0; display: grid; gap: 12px; padding: 4px 0 8px; }
 .commit-file > summary { cursor: pointer; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .commit-file > summary code { overflow-wrap: anywhere; }
-.diff { margin: 8px 0 0; padding: 10px 12px; background: var(--panel-2); border-radius: var(--r-2); font-family: var(--mono); font-size: var(--fs-sm); overflow-x: auto; white-space: pre; }
-.diff span { display: block; }
-.diff .add { color: var(--ok-ink); } .diff .del { color: var(--crit-ink); } .diff .hunk { color: var(--muted); }
 .commit-meta { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; text-align: right; }
 .day-head { font-weight: 600; font-size: var(--fs-md); color: var(--muted); padding: 14px 0 4px 34px; }
 .day-head:first-child { padding-top: 0; }
@@ -1168,9 +1166,9 @@ select.ro-pick { width: auto; max-width: 240px; }
 .ro-sym.t-ok { color: var(--ok-ink); } .ro-sym.t-busy { color: var(--busy-ink); } .ro-sym.t-bad { color: var(--crit-ink); } .ro-sym.t-warn { color: var(--warn-ink); }
 .ro-backup-warn { color: var(--warn-ink); }
 .ro-fields { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-sm); }
-.ro-fields li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-.ro-field { font-family: var(--mono); }
-.ro-diff { font-family: var(--mono); overflow-wrap: anywhere; }
+.ro-fields li { display: flex; gap: 6px; align-items: baseline; }
+.ro-fields .ro-sym { flex: none; }
+.ro-what { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; min-width: 0; }
 .rp-differs { display: flex; gap: 8px; align-items: baseline; }
 .ro-fold { margin-top: 6px; } .ro-fold > .ro-commits { margin-top: 6px; } .ro-fold summary { cursor: pointer; color: var(--muted); font-size: var(--fs-sm); }
 .ro-mods { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; counter-reset: mod; }
@@ -1486,6 +1484,40 @@ button.starting .icon { animation: led-pulse 1.4s ease-in-out infinite; }
 .skel-summary { height: 330px; }
 
 
+/* --- what changed: a setting from its old to its new value (FieldDiff), a text line by line (DiffView).
+   A sign or a word says what colour says, too ----------------------------------------------------- */
+:root {
+  --add-bg: color-mix(in srgb, var(--led-ok) 11%, transparent); --add-mark: color-mix(in srgb, var(--led-ok) 32%, transparent);
+  --del-bg: color-mix(in srgb, var(--led-crit) 10%, transparent); --del-mark: color-mix(in srgb, var(--led-crit) 30%, transparent);
+}
+.fd-name { font-weight: 500; }
+.fd { display: inline-flex; flex-direction: column; gap: 3px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.fd-row { display: block; }
+.fd-old, .fd-part { color: var(--muted); }
+.fd-entry { display: inline-block; max-width: 100%; margin: 0 6px 2px 0; padding: 0 6px; border-radius: var(--r-1); }
+.fd-entry.added { background: var(--add-bg); } .fd-entry.added > :first-child { color: var(--ok-ink); font-weight: 700; }
+.fd-entry.removed { background: var(--del-bg); } .fd-entry.removed > :first-child { color: var(--crit-ink); font-weight: 700; }
+.fd .df { margin: 0; }
+
+.df { margin: 8px 0 0; padding: 6px 0; background: var(--console); border: 1px solid var(--console-line); border-radius: var(--r-box); font-family: var(--mono); font-size: var(--fs-sm); line-height: 1.6; word-spacing: 0; }
+.df-row { display: grid; grid-template-columns: 46px 20px minmax(0, 1fr); }
+.df-plain .df-row { grid-template-columns: 0 24px minmax(0, 1fr); }
+.df-n::before { content: attr(data-n); display: block; padding-right: 8px; text-align: right; color: var(--muted); font-size: var(--fs-xs); line-height: calc(1.6 * var(--fs-sm)); user-select: none; }
+.df-sign { text-align: center; font-weight: 600; white-space: pre; }
+.df-text { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 12px; min-height: 1.6em; text-decoration: none; }
+.df-row.add { background: var(--add-bg); } .df-row.add .df-sign { color: var(--ok-ink); }
+.df-row.del { background: var(--del-bg); } .df-row.del .df-sign { color: var(--crit-ink); }
+.df-text mark { color: inherit; font-weight: 600; border-radius: 3px; }
+.df-row.add mark { background: var(--add-mark); } .df-row.del mark { background: var(--del-mark); }
+.df-gap, .df-file, .df-note { padding: 2px 12px; font-family: var(--sans); color: var(--muted); overflow-wrap: anywhere; }
+.df-row + .df-gap, .df-note + .df-gap { margin: 6px 0; border-top: 1px dashed var(--rule-strong); padding-top: 6px; }
+.df-file { color: var(--text); font-weight: 600; }
+.df-fold { display: block; width: 100%; min-height: 0; margin: 2px 0; padding: 3px 12px; text-align: left; background: none; border: none; border-radius: 0; color: var(--accent-ink); font-size: var(--fs-sm); font-weight: 400; }
+.df-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 2px 12px 8px; font-family: var(--sans); }
+.drift-name { min-width: 92px; }
+.df-key.del { color: var(--crit-ink); } .df-key.add { color: var(--ok-ink); }
+@media (max-width: 720px) { .df-row { grid-template-columns: 34px 16px minmax(0, 1fr); } .df-n::before { padding-right: 4px; } }
+
 /* --- hub: catalog, preview of a version, diff, sets, the setup step ---------------------------- */
 .tabs a.tab { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; font-weight: 500; }
 .hub-bar { margin: 0 0 14px; }
@@ -1499,12 +1531,7 @@ button.starting .icon { animation: led-pulse 1.4s ease-in-out infinite; }
 .hub-file { border: 1px solid var(--rule); border-radius: var(--r-2); background: var(--panel-2); padding: 8px 12px; }
 .hub-file > summary { cursor: pointer; display: flex; align-items: center; gap: 10px; font-size: var(--fs-sm); }
 .hub-file > summary code { background: none; border: none; padding: 0; }
-.hub-file > .code { margin-top: 8px; max-height: 46vh; }
-.code.diff span { display: block; padding: 0 6px; margin: 0 -6px; min-height: 1.65em; }
-.code.diff .diff-add { color: var(--ok-ink); background: color-mix(in srgb, var(--led-ok) 14%, transparent); }
-.code.diff .diff-del { color: var(--crit-ink); background: color-mix(in srgb, var(--led-crit) 16%, transparent); }
-.code.diff .diff-hunk { color: var(--busy-ink); }
-.code.diff .diff-file { color: var(--console-dim); }
+.hub-file > .df { margin-top: 8px; max-height: 46vh; overflow-y: auto; }
 .hub-choice { border: 1px solid color-mix(in srgb, var(--led-drift) 45%, var(--rule)); border-radius: var(--r-2); padding: 10px 14px 12px; margin: 16px 0 0; display: flex; flex-direction: column; gap: 8px; }
 .hub-choice legend { font-size: var(--fs-sm); font-weight: 600; padding: 0 6px; }
 .hub-choice .check { align-items: baseline; }

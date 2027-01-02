@@ -3,6 +3,7 @@ import { api } from '../api'
 import { go } from '../router'
 import type { RestorePreview, RestoreResult } from '../types'
 import { editorOf } from '../workspacePaths'
+import DiffView from './DiffView'
 import DocsLink from './DocsLink'
 import { ErrorBox, Modal } from './ui'
 
@@ -49,7 +50,6 @@ export default function RestoreVersion({ commit, path, onClose: close, onRestore
       </Modal>
     )
   }
-  const lines = preview?.diff ? preview.diff.split('\n') : []
   const stopped = !!preview && (preview.problems.length > 0 || preview.change === 'same')
   return (
     <Modal className="wide" title={title} stays onClose={() => { if (!busy) close() }}>
@@ -63,13 +63,9 @@ export default function RestoreVersion({ commit, path, onClose: close, onRestore
                 : 'The file goes back to this version as a new commit; nothing is rolled out.'} <DocsLink to="history" /></p>
             <Notes title="This stops it" tone="bad-text" lines={preview.problems} />
             <Notes title="Good to know" tone="warn-text" lines={preview.warnings} />
-            {lines.length > 0 && (
-              <pre className="diff">
-                {lines.map((l, i) => <span key={i} className={l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : undefined}>{l || ' '}</span>)}
-              </pre>
-            )}
+            {preview.diff && <DiffView diff={preview.diff} legend={['now', 'restored']} />}
             {preview.truncated && <p className="muted small">A large change: only the first part is shown.</p>}
-            {lines.length > 0 && <p className="muted small">Red lines go, green lines come back. Values that look like credentials are masked.</p>}
+            {preview.diff && <p className="muted small">Values that look like credentials are masked.</p>}
           </>
         )}
       </div>

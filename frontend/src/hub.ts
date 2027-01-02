@@ -49,9 +49,6 @@ export function moduleUse(entry: string): ModuleUse {
   return known && name ? { kind: known.kind, name, href: known.href(name), icon: known.icon } : { kind: '', name: entry, icon: 'link' }
 }
 
-/** The class of one line of a unified diff. */
-export const diffLineClass = (l: string) =>
-  l.startsWith('+++') || l.startsWith('---') ? 'diff-file' : l.startsWith('@@') ? 'diff-hunk' : l.startsWith('+') ? 'diff-add' : l.startsWith('-') ? 'diff-del' : undefined
 
 export const when = (t?: number | null) => stampOf(t, 'never')
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`

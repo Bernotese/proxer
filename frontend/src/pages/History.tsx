@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
+import DiffView from '../components/DiffView'
 import RestoreVersion from '../components/RestoreVersion'
 import { Badge, Card, Empty, ErrorBox } from '../components/ui'
 import { commitText } from '../runWords'
@@ -24,11 +25,7 @@ function FileDiff({ file, commit, onRestored }: { file: CommitFile; commit: stri
         {!file.binary && <span className="muted small">+{file.added} −{file.deleted}</span>}
       </summary>
       <FileLinks path={file.path} gone={file.status === 'deleted'} commit={commit} onRestored={onRestored} />
-      {lines.length > 0 && (
-        <pre className="diff">
-          {lines.map((l, i) => <span key={i} className={l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : undefined}>{l || ' '}</span>)}
-        </pre>
-      )}
+      {file.diff && <DiffView diff={file.diff} />}
       {why && <p className="muted small">{why}</p>}
     </details>
   )

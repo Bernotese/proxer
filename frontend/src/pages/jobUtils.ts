@@ -1,7 +1,7 @@
 import { moduleKey } from '../modules'
 import { partText, runTitle } from '../runWords'
 import { stampOf } from '../time'
-import type { DnsRecordOpts, HostScope, Job, JobDef, JobEvent, PipelineState, PipelineStep, NasFolder, PbsKeep, ProxyHostOpts } from '../types'
+import type { Drift, DnsRecordOpts, HostScope, Job, JobDef, JobEvent, PipelineState, PipelineStep, NasFolder, PbsKeep, ProxyHostOpts } from '../types'
 
 // --- status helpers --------------------------------------------------------------------------------
 /** Run, stage, step and host states in the status language of docs/ui-design.md (lamp + word). */
@@ -228,3 +228,6 @@ export function stagedUpdates(events: JobEvent[]): StagedState[] {
   }
   return out
 }
+
+/** Where a difference of the drift check is, in the words of the other pages. */
+export const DRIFT_LEVEL: Record<Drift['items'][number]['level'], string> = { infra: 'Proxmox', guest: 'software' }

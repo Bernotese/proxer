@@ -5,7 +5,7 @@ import { api } from '../api'
 import RolloutParts from '../components/RolloutParts'
 import FitWarnings from '../components/FitWarnings'
 import { Icon } from '../components/icons'
-import { show } from '../components/PlanTable'
+import FieldDiff, { FieldName } from '../components/FieldDiff'
 import { Badge, Card, ErrorBox, Led, ReadOnlyNote, type Tone } from '../components/ui'
 import { DeletionsWait, RolloutViews } from '../components/Views'
 import { machineHref } from '../machines'
@@ -438,12 +438,14 @@ function ProxmoxStage({ r, on }: { r: Rollout; on: boolean }) {
                   return (
                     <li key={i}>
                       <span className={`ro-sym small t-${kk.tone}`}>{kk.sym}</span>
-                      {c.field ? <><span className="ro-field">{c.spec_field ?? c.field}</span> <span className="ro-diff"><span className="muted">{show(c.current)}</span> → <strong>{show(c.desired)}</strong></span></>
+                      <div className="ro-what">
+                      {c.field ? <><FieldName field={c.spec_field ?? c.field} /> <FieldDiff field={c.spec_field ?? c.field} from={c.current} to={c.desired} /></>
                         : <span>{kk.word}</span>}
                       {c.note && <span className="muted small"> {c.note}</span>}
                       {(c.kind === 'replace' || c.kind === 'destroy') && !!c.loses?.length && <span className="muted small"> Deleted with it: <span className="mono">{c.loses.join(', ')}</span></span>}
                       {(c.kind === 'replace' || c.kind === 'destroy') && c.loses == null && <span className="small ro-backup-warn"> {NOT_READ[0].toUpperCase() + NOT_READ.slice(1)}.</span>}
                       {(c.kind === 'replace' || c.kind === 'destroy') && c.backup && <span className={`small ${c.backup.state === 'current' ? 'muted' : 'ro-backup-warn'}`}> Last backup: {c.backup.text}</span>}
+                      </div>
                     </li>
                   )
                 })}

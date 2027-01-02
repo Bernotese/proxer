@@ -31,7 +31,7 @@ describe('the parts of a rollout', () => {
     expect(parts.apps.map((a) => [a.id, a.needs])).toEqual([['immich', null], ['wiki', 'new01']])
     // web02 has only changes of the baseline, app01 only those of an app
     expect(parts.machines.map((x) => [x.name, x.kind])).toEqual([['web01', 'changed'], ['db01', 'changed'], ['new01', 'new'], ['old01', 'removed'], ['stuck01', 'incomplete']])
-    expect(parts.machines[0].text).toBe('cores 2 → 4, nginx settings')
+    expect(parts.machines[0].text).toBe('CPU cores 2 → 4, nginx settings')
     expect(parts.machines[4].text).toBe('Docker was not restarted')
   })
 

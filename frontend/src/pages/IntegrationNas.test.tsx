@@ -72,7 +72,7 @@ describe('datasets and shares', () => {
       adoptNasItem: adopt, integration: async () => conn(),
     })
     await render({ smb: [{ name: 'media', path: '/mnt/tank/media', comment: '', readonly: true, browsable: true, purpose: 'default', enabled: true }] })
-    expect(text()).toContain('readonly: is off, wanted on')
+    expect(text()).toContain('Read only Off → becomes On')
     await pick('media', 'Take over')
     expect(adopt).toHaveBeenCalledWith('nas', { kind: 'smb', key: 'Media', id: 7 })
   })

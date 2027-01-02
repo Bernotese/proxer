@@ -3,6 +3,8 @@ import { plural } from '../hub'
 import { api } from '../api'
 import DocsLink from '../components/DocsLink'
 import { Badge, Card, Empty, ErrorBox, Led, Modal } from '../components/ui'
+import DiffView from '../components/DiffView'
+import FieldDiff, { FieldName } from '../components/FieldDiff'
 import { ask } from '../components/Confirm'
 import { Icon } from '../components/icons'
 import UsageCard from '../components/UsageCard'
@@ -11,7 +13,8 @@ import { go } from '../router'
 import { useRole } from '../me'
 import { loadOpenChanges } from '../openChanges'
 import { loadStates } from '../states'
-import type { Change, JobDefOut, JobEvent, JobFull, PipelineState } from '../types'
+import { splitDiff } from '../textDiff'
+import type { Change, Drift, JobDefOut, JobEvent, JobFull, PipelineState } from '../types'
 import JobEditor from './JobEditor'
 import RunResult from '../components/RunResult'
 import RunSteps from '../components/RunSteps'
@@ -19,7 +22,7 @@ import { runSteps } from './runSteps'
 import { RunStages } from './Rollout'
 import { PipelineGraph, RunStrip, StatusPill } from './JobParts'
 import {
-  applyEvent, ago, clock, curlFor, describeCron, duration, graphFromDef, graphFromState, neverStarted, runTitle, stagedUpdates, startedBy, stateWord, tone, when,
+  DRIFT_LEVEL, applyEvent, ago, clock, curlFor, describeCron, duration, graphFromDef, graphFromState, neverStarted, runTitle, stagedUpdates, startedBy, stateWord, tone, when,
   type Sel, type StagedState,
 } from './jobUtils'
 
@@ -521,16 +524,23 @@ export function StagedUpdate({ state }: { state: StagedState }) {
 /** The plan and the drift report a run brought. What it did on the machines is in the result and in the log. */
 function PlanAndDrift({ events }: { events: JobEvent[] }) {
   const plan = [...events].reverse().find((e) => e.type === 'plan') as (JobEvent & { changes: Change[] }) | undefined
-  const drift = [...events].reverse().find((e) => e.type === 'drift') as (JobEvent & { items: { vm: string; note?: string; spec_field?: string; step?: string; level: string }[] }) | undefined
+  const drift = [...events].reverse().find((e) => e.type === 'drift') as (JobEvent & { items: Drift['items'] }) | undefined
   return (
     <>
       {plan && <Card title="Plan"><PlanTable changes={plan.changes} /></Card>}
       {drift && (
         <Card title={`Drift (${drift.items.length})`}>
-          {drift.items.length === 0 ? <p className="muted">Everything matches the spec.</p> : drift.items.map((it, i) => (
-            <div key={i} className="task-row"><span className="status-drift">{it.level}</span>
-              <span><code>{it.vm}</code> · {it.spec_field ?? it.step ?? ''} <span className="muted">{it.note}</span></span></div>
-          ))}
+          {drift.items.length === 0 ? <p className="muted">Everything matches the spec.</p> : drift.items.map((it, i) => {
+            const [note, diff] = splitDiff(it.note)
+            const field = it.spec_field ?? it.field
+            return (
+              <div key={i} className="task-row"><span className="status-drift">{DRIFT_LEVEL[it.level]}</span>
+                <div>
+                  <code>{it.vm}</code> · {field ? <><FieldName field={field} /> <FieldDiff field={field} from={it.current} to={it.desired} /></> : it.step ?? ''} <span className="muted">{note}</span>
+                  {diff && <DiffView diff={diff} legend={['on the machine now', 'wanted']} />}
+                </div></div>
+            )
+          })}
         </Card>
       )}
     </>

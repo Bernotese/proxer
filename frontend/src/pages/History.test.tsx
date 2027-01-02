@@ -85,12 +85,12 @@ it('asks for the files of a commit only when it is opened, and closes it again',
   expect(files.map((f) => f.querySelector('summary code')!.textContent)).toEqual(DETAIL.files.map((f) => f.path))
   expect(files.map((f) => f.querySelector('.badge')!.textContent)).toEqual(['modified', 'deleted', 'added', 'added'])
   // the diff as the server sent it (already masked), one line each, marked by kind
-  const lines = [...files[0].querySelectorAll('.diff span')]
-  expect(lines.map((l) => [l.className, l.textContent])).toEqual([
-    ['hunk', '@@ -3,3 +3,3 @@'], ['', ' name: db01'], ['del', '-cores: 2'], ['add', '+cores: 4'], ['', ' password: ***'],
+  expect([...files[0].querySelectorAll('.df-row, .df-gap')].map((l) => [l.className, l.textContent])).toEqual([
+    ['df-gap', 'Line 3'], ['df-row same', ' name: db01'], ['df-row del', '-cores: 2'], ['df-row add', '+cores: 4'], ['df-row same', ' password: ***'],
   ])
+  expect([...files[0].querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['2', '4'])
   expect(files[1].textContent).toContain('only the first part is shown')
-  expect(files[2].querySelector('.diff')).toBeNull()
+  expect(files[2].querySelector('.df')).toBeNull()
   expect(files[2].textContent).toContain('A binary file')
   expect(files[3].textContent).toContain('too large to show every file')
   expect(box.textContent).toContain('1 more file is on a protected path and not shown.')
@@ -165,8 +165,8 @@ it('shows what a restore changes before it asks, and saves it as a new commit', 
   await openRestore()
   expect(data.previews).toEqual([['abc1234', 'vms/db01.yaml']])
   expect(dialog()!.querySelector('h2')!.textContent).toBe('Restore vms/db01.yaml as of abc1234')
-  expect([...dialog()!.querySelectorAll('.diff span')].map((l) => [l.className, l.textContent])).toEqual([
-    ['hunk', '@@ -3,3 +3,3 @@'], ['', ' name: db01'], ['del', '-cores: 4'], ['add', '+cores: 2'],
+  expect([...dialog()!.querySelectorAll('.df-row, .df-gap')].map((l) => [l.className, l.textContent])).toEqual([
+    ['df-gap', 'Line 3'], ['df-row same', ' name: db01'], ['df-row del', '-cores: 4'], ['df-row add', '+cores: 2'],
   ])
   expect(dialog()!.textContent).toContain('nothing is rolled out')
   expect(dialog()!.textContent).toContain('db01 keeps the VM ID 120.')

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError } from '../api'
 import { Badge, Card, CodeBlock, Empty, ErrorBox, Led, Modal, ReadOnlyNote } from '../components/ui'
-import { DiffView, HubStateBadge, HubUpdateBadge } from '../components/HubBits'
+import DiffView from '../components/DiffView'
+import { HubStateBadge, HubUpdateBadge } from '../components/HubBits'
 import { cmpVersion, moduleUse, plural, sourceLabel, onHubQuery, takeHubQuery, useHub, useHubSources, when } from '../hub'
 import { Icon, categoryLook } from '../components/icons'
 import { useRole } from '../me'
@@ -333,12 +334,12 @@ function FileList({ files, installed }: { files: HubFile[]; installed: boolean }
   return (
     <div className="stack tight">
       <p className="muted small">{installed
-        ? 'From your version to this one: green lines are added, red lines go away.' : 'What this version writes to modules/ in the workspace.'}</p>
+        ? 'What changes from your version to this one.' : 'What this version writes to modules/ in the workspace.'}</p>
       {installed && rest.length === 0 && <p className="muted">No file differs from the module in the workspace.</p>}
       {rest.map((f, i) => (
         <details key={f.path} className="hub-file" open={installed || i === 0}>
           <summary><code>{f.path}</code> <Badge tone={FILE_TONE[f.status]}>{f.status}</Badge></summary>
-          {f.diff ? <DiffView diff={f.diff} /> : <p className="muted small">No text to show (a binary or empty file).</p>}
+          {f.diff ? <DiffView diff={f.diff} legend={installed && f.status === 'changed' ? ['your version', 'this version'] : undefined} /> : <p className="muted small">No text to show (a binary or empty file).</p>}
         </details>
       ))}
       {same.length > 0 && <p className="muted small">{plural(same.length, 'file')} unchanged: {same.map((f) => f.path).join(', ')}</p>}

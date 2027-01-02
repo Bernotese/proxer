@@ -42,7 +42,7 @@ it('says how many changes there are and what they are, and opens the rollout of 
   setOpenChanges(of(cores))
   await render()
   expect(box.querySelector('strong')!.textContent).toBe('1 change not rolled out')
-  expect(box.querySelector('li')!.textContent).toBe('web-01 cores 2 → 4')
+  expect(box.querySelector('li')!.textContent).toBe('web-01 CPU cores 2 → 4')
   await press()
   expect(window.location.hash).toBe('#/rollout/web-01')
 })
@@ -50,7 +50,7 @@ it('says how many changes there are and what they are, and opens the rollout of 
 it('opens the rollout of everything for several machines, and for one that left the spec', async () => {
   setOpenChanges(of(cores, fresh('a'), fresh('b'), fresh('c'), fresh('d')))
   await render()
-  expect([...box.querySelectorAll('li')].map((x) => x.textContent)).toEqual(['web-01 cores 2 → 4', 'a new', 'b new', 'and 2 more machines'])
+  expect([...box.querySelectorAll('li')].map((x) => x.textContent)).toEqual(['web-01 CPU cores 2 → 4', 'a new', 'b new', 'and 2 more machines'])
   await press()
   expect(window.location.hash).toBe('#/rollout')
   window.location.hash = '#/machines'
@@ -62,7 +62,7 @@ it('opens the rollout of everything for several machines, and for one that left 
 it('stays on the page of the machine it is about, where the preview leaves the changes to it', async () => {
   setOpenChanges(of(cores))
   await render(['vms', 'web-01'])
-  expect(box.querySelector('li')!.textContent).toBe('web-01 cores 2 → 4')
+  expect(box.querySelector('li')!.textContent).toBe('web-01 CPU cores 2 → 4')
 })
 
 it('offers a viewer the review only', async () => {
@@ -72,7 +72,8 @@ it('offers a viewer the review only', async () => {
 })
 
 it('names changes in plain words', () => {
-  expect(changeText({ area: 'proxmox', field: 'on_boot', from: true, to: false })).toBe('start on boot on → off')
+  expect(changeText({ area: 'proxmox', field: 'on_boot', from: true, to: false })).toBe('start on boot On → Off')
+  expect(changeText({ area: 'proxmox', field: 'memory_mb', from: 2048, to: 8192 })).toBe('memory 2 → 8 GB')
   expect(changeText({ area: 'proxmox', field: 'networks[0]' })).toBe('network card 1')
   expect(changeText({ area: 'proxmox', field: 'disks[1].size_gb' })).toBe('data disk 2')
   expect(changeText({ area: 'guest', module: 'nginx', what: 'added' })).toBe('add nginx')

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import type { StatusReport, VM, VMStatus } from '../types'
 import { fmtValue } from '../pages/Variables'
 import { fmtBytes, fmtUptime, liveState } from './LiveStatus'
-import { show } from './PlanTable'
 import { textToList } from './ui'
 
 describe('liveState', () => {
@@ -44,12 +43,6 @@ describe('formatting', () => {
     '%d bytes: %s', (n, want) => expect(fmtBytes(n)).toBe(want))
 
   it.each([[0, '–'], [59, '0m'], [3660, '1h 1m'], [90000, '1d 1h']])('%d seconds up: %s', (s, want) => expect(fmtUptime(s)).toBe(want))
-
-  it('a plan value: false and 0 are values, only nothing is a dash', () => {
-    expect([false, 0, '', null, undefined, []].map(show)).toEqual(['false', '0', '—', '—', '—', '—'])
-    expect(show(['a', { b: 1 }])).toBe('a, {"b":1}')
-    expect(show('x'.repeat(61))).toHaveLength(58)
-  })
 
   it('a variable value: false and 0 are values, empty ones stay empty', () => {
     expect([false, 0, '', null, {}, []].map(fmtValue)).toEqual(['false', '0', '', '', '', ''])

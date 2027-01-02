@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ask } from '../components/Confirm'
 import { api } from '../api'
+import { fieldWord } from '../changes'
+import FieldDiff, { FieldName } from '../components/FieldDiff'
 import { NfsFields, SmbFields } from '../components/NasFolder'
 import { Icon } from '../components/icons'
 import { StateFacts, StateRows } from '../components/StateList'
@@ -32,7 +34,6 @@ const STATUS: Record<RowStatus, { tone: Tone | 'none'; word: string; help: strin
 }
 const ORDER: RowStatus[] = [...STATES, 'foreign']
 
-const show = (v: unknown) => (v == null || v === '' ? '—' : Array.isArray(v) ? v.join(', ') || 'everyone' : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 export function NasSummary({ counts }: { counts: NasCounts | null }) {
@@ -232,7 +233,7 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
     const it = r.item
     if (!it) return
     const then = it.status === 'conflict'
-      ? `Proxer may change it from then on: the next apply sets ${it.changes.map((c) => c.field).join(', ')}.`
+      ? `Proxer may change it from then on: the next apply sets ${it.changes.map((c) => fieldWord(c.field)).join(', ')}.`
       : r.kind === 'dataset' && it.type === 'volume' ? 'It is written into this connection as it is now.' : 'It becomes a step of the job nas-shares as it is now.'
     if (!await ask(`Manage ${it.key} with Proxer? ${then} Nothing changes on the NAS right now.`, { action: 'Manage' })) return
     setBusy(true); setError(null)
@@ -384,7 +385,7 @@ function Section({ title, kind, empty, head, rows, cells, editable, busy, onAdd,
         <td className="small fold-mid">
           {r.job && <div className="muted">from the job <a href={`#/jobs/def/${encodeURIComponent(r.job)}`}>{r.job}</a></div>}
           {r.problem ? <div className="bad-text">{r.problem}</div> : it?.note && <div className={['error', 'conflict'].includes(it.status) ? 'bad-text' : 'muted'}>{it.note}</div>}
-          {it && it.changes.length > 0 && <ul className="integ-notes">{it.changes.map((c) => <li key={c.field}><span className="mono">{c.field}</span>: is {show(c.have)}, wanted {show(c.want)}</li>)}</ul>}
+          {it && it.changes.length > 0 && <ul className="integ-notes">{it.changes.map((c) => <li key={c.field}><FieldName field={c.field} /> <FieldDiff field={c.field} from={c.have} to={c.want} /></li>)}</ul>}
           {it && it.unmapped.length > 0 && <div className="muted" title="Settings on the NAS that Proxer does not manage. They stay as they are.">not managed: {it.unmapped.join('; ')}</div>}
           {it?.status === 'ok' && !it.owned && <Badge title="It was there already with these settings. Proxer did not create it and changes it only after you take it over.">not Proxer’s</Badge>}
         </td>

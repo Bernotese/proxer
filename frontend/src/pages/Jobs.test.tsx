@@ -220,3 +220,22 @@ describe('the state of a run that was just started', () => {
     expect([...host.querySelectorAll('.card h2')].map((h) => h.textContent)).not.toContain('Result')
   })
 })
+
+describe('the drift report of a run', () => {
+  it('says settings in words and shows the changed lines of a file as a diff', async () => {
+    job.mockResolvedValue({ ...run('succeeded'), action: 'drift', finished: 2 } as unknown as JobFull)
+    const report = { type: 'drift', t: 2, items: [
+      { level: 'infra', vm: 'web01', kind: 'update', field: 'memory', spec_field: 'memory_mb', current: 2048, desired: 8192, note: 'takes effect after a reboot' },
+      { level: 'guest', vm: 'db01', kind: 'drift', module: 'journald', step: 'Journal settings', note: 'content differs\n--- current\n+++ desired\n@@ -1,2 +1,2 @@\n [Journal]\n-SystemMaxUse=4G\n+SystemMaxUse=300M' },
+    ] }
+    await act(async () => root.render(<Jobs route={['j1']} />))
+    await act(async () => { Stream.last.dispatchEvent(new MessageEvent('ev', { data: JSON.stringify(report) })) })
+    const text = card('Drift (2)').textContent!
+    expect(text).toContain('Memory')
+    expect(text).not.toContain('memory_mb')
+    expect(text).toContain('takes effect after a reboot')
+    expect(card('Drift (2)').querySelector('.fd')!.textContent).toMatch(/2.*8 GB/)
+    expect(text).not.toContain('@@')
+    expect(card('Drift (2)').querySelectorAll('.df-row.add, .df-row.del')).toHaveLength(2)
+  })
+})

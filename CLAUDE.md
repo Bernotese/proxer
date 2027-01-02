@@ -235,6 +235,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
                          (catalog view, preview/update/remove/upload dialogs) and components/Setup.tsx (first login)
   src/jobActions.json    The actions of a job step in groups, one line each; src/jobTemplates.json: the templates of "New job"
                          (backend/tests/test_job_templates.py saves each through the API). A new action = a line in the first
+  src/changes.ts         A changed setting in words: LABELS, units, lists, hidden secrets; components/FieldDiff.tsx draws it. A new field = a line there
+  src/textDiff.ts        The lines of a diff: numbers, marked words, folded parts; components/DiffView.tsx draws it
   src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
   src/pages/rolloutParts.ts  What is open, by baseline, apps and machines, and the runs a selection takes; components/RolloutParts.tsx
   src/pages/runSteps.ts  The steps and the line per machine of a run, from its events; components/RunResult.tsx, RunSteps.tsx

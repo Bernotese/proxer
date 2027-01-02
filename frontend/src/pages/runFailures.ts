@@ -1,3 +1,4 @@
+import { fieldLabel } from '../changes'
 import { stepLabel } from '../runWords'
 import type { JobEvent, PipelineState } from '../types'
 
@@ -26,7 +27,7 @@ function fromEvent(e: JobEvent): Pick<Failure, 'where' | 'what' | 'why'> | null 
     case 'task':
       return status === 'failed' ? { where: vm, what: `${str(e.module)} · ${str(e.step)}`, why: short(str(e.detail)) } : null
     case 'change':  // Proxmox refused the machine, or its spec contradicts itself: the reason is the note
-      return status === 'failed' ? { where: vm, what: ['on Proxmox', str(e.kind), str(e.spec_field)].filter(Boolean).join(' · '), why: str(e.error) || str(e.note) } : null
+      return status === 'failed' ? { where: vm, what: ['on Proxmox', str(e.kind), fieldLabel(str(e.spec_field))].filter(Boolean).join(' · '), why: str(e.error) || str(e.note) } : null
     case 'vm': case 'host':
       return status === 'failed' || status === 'unreachable'
         ? { where: vm, what: status === 'unreachable' ? 'not reachable over SSH' : e.type === 'vm' ? 'on Proxmox' : 'software', why: str(e.error) } : null
