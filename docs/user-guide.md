@@ -2613,7 +2613,8 @@ The secrets you have are transferred in the background; the card counts them. Fr
 - **When 1Password refuses something**, the other secrets go on. What it did not take is listed under *Only in Proxer*, an item it does
   not let go under *Old items still in 1Password*, each with the reason. **Sync now** tries both again at once, otherwise Proxer
   does so every hour. *Last error* is for what stops everything, such as a lost connection: it says what Proxer asked for and what
-  1Password answered, with secrets, ids and addresses taken out.
+  1Password answered, with secrets, ids and addresses taken out. An agent or script with a *read* token sees the same through
+  `get_secret_store_status` or `GET /api/secret-store`, with the names of only those secrets it may list. It cannot change anything there.
 - **Passwords a run generates**, secret inputs of modules and certificates go there too. The token of the service account, the
   Proxmox token and the SSH key do not.
 - **Limits.** 1Password counts requests per hour and day; personal and family accounts have the smallest limits. Proxer
@@ -3771,7 +3772,7 @@ route of the API that is not on the short list below.
 | Restore tests | `list_restore_tests`, `get_restore_test`, `look_at_restore_copy`, `add_restore_note`, `finish_restore_test` |
 | Certificates | `list_certificates`, `get_certificate`, `save_certificate`, `delete_certificate` |
 | Secret store | `list_secrets`, `get_secret`, `reveal_secret`, `put_secret`, `delete_secret`, `generate_secret`, `list_secret_envs`, `secrets_usage`, `secrets_audit`, `list_secret_approvals`, `approve_secret_use`, `revoke_secret_approval`, `list_discord_webhooks`, `test_discord_webhook` |
-| Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `preview_restore`, `restore_file`, `pending_commits`, `get_git_remote`, `get_settings` |
+| Workspace and history | `list_files`, `read_file`, `history`, `get_commit`, `preview_restore`, `restore_file`, `pending_commits`, `get_git_remote`, `get_settings`, `get_secret_store_status` |
 | Admin token only | `save_settings`, `list_notification_events`, `get_logs`, `get_audit_log`, `test_git_remote`, `sync_git_remote`, `new_git_remote_key`, `forget_git_remote_host_keys` |
 
 **How an agent learns to use it.** It needs no knowledge of Proxer in advance:
@@ -3832,6 +3833,7 @@ The tools of the last row need an `admin` token, and so do `manage_imported_vm`,
 | `GET /api/jobs/{id}/output/{n}` | What one step of a run did in full: command, output, exit code. `n` is in the step's event |
 | `POST /api/jobs/{id}/cancel`, `POST /api/jobs/{id}/rerun` | Cancel a run (it stops before its next step, with `{"now": true}` the step in work is ended too; a waiting one never starts); start it again |
 | `GET /api/job-defs`, `PUT /api/job-defs/{id}`, `POST /api/job-defs/{id}/run` | Job definitions; create or change one; start a run of it |
+| `GET /api/secret-store` | How the exchange with 1Password goes: last look, last error, what waits or was refused. A token with the scope *read* is enough; no values, no vault names |
 | `GET /api/secrets`, `POST /api/secrets` | Secret store: metadata of every entry; create one (`{"name": "db/main", "kind": "password", "generate": true}`) |
 | `POST /api/secrets/{name}/reveal` | The value (needs read access to the entry's environment; every reveal is audited) |
 | `GET /api/drift`, `POST /api/drift/adopt` | Drift report; adopt one field: `{"vm": …, "field": …, "expected": <the item's current>}`. 409 with `current` when Proxmox has another value by now |

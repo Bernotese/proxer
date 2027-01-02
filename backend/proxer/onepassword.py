@@ -619,6 +619,29 @@ class Sync:
                                for i in (notes.get("ignored") or {}).values()), key=lambda i: i["title"]),
         }
 
+    def report(self, may_list: Callable[[str], bool]) -> dict[str, Any]:
+        """``status`` for everybody who may read: how it goes, without the vaults and the account. Entries by name only
+        when ``may_list`` says so; the numbers count all of them."""
+        st = self.status()
+        if not st["on"]:
+            return {"on": False}
+        vaults = [v[k] for v in (st["vault"], st["shared"]) if v for k in ("title", "id")]
+
+        def clean(text: str) -> str:
+            for v in sorted(vaults, key=len, reverse=True):
+                text = re.sub(rf"(?<!\w){re.escape(v)}(?!\w)", "…", text)
+            return text
+
+        error = st["last_error"]
+        return {"on": True, "syncing": st["syncing"], "last_sync": st["last_sync"],
+                "last_error": {**error, "message": clean(error["message"])} if error else None,
+                "entries": st["entries"], "pending": st["pending"], "missing": len(st["missing"]),
+                "failed": len(st["failed"]), "waiting_deletes": st["waiting_deletes"], "leftover": len(st["leftover"]),
+                "unused_items": len(st["ignored"]),
+                "missing_names": [n for n in st["missing"] if may_list(n)],
+                "failed_names": [{"name": f["name"], "why": clean(f["why"])} for f in st["failed"]
+                                 if may_list(f["name"])]}
+
     # --- on and off ------------------------------------------------------------------------------------------
     def check(self, token: str | None) -> dict[str, Any]:
         """The vaults a token reaches. Changes nothing."""
