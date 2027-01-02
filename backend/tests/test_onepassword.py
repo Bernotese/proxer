@@ -480,6 +480,43 @@ def test_a_reading_token_and_a_limited_one(two):
     assert limited.get("/api/secrets").json() == []
 
 
+def test_a_reading_token_sees_how_it_goes(two, fake):
+    def ask(c):
+        r = c.post("/api/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                     "params": {"name": "get_secret_store_status", "arguments": {}}})
+        text = r.json()["result"]["content"][0]["text"]
+        assert json.loads(text) == c.get("/api/secret-store").json()
+        return json.loads(text), text
+
+    reader = client(two, name="reader", scope="read")
+    fake.remove("main", "db/main")
+    fake.refuse["Debug – Token"] = "conflict"
+    two.put("/api/secrets/debug/token", json={"kind": "password", "value": "another-value-1"})
+    two.post("/api/onepassword/sync")
+    st, text = ask(reader)
+    assert (st["on"], st["missing"], st["failed"], st["last_error"]) == (True, 1, 1, None) and st["last_sync"]
+    assert st["missing_names"] == st["failed_names"] == []  # its environments do not let it list them
+    full, _ = ask(client(two, name="boss", scope="admin"))
+    assert full["missing_names"] == ["db/main"] and [f["name"] for f in full["failed_names"]] == ["debug/token"]
+    del fake.vaults["agents"]
+    assert two.post("/api/onepassword/sync").status_code == 502
+    st, text = ask(reader)
+    assert st["last_error"]["message"] == "the service account does not reach the vault … any more"
+    for hidden in ("agents", "Agents", "main", "Main", fakeonepassword.TOKEN, "another-value-1"):
+        assert hidden not in text
+    # nothing else opens
+    assert reader.get("/api/onepassword").status_code == 403
+    for path in ("sync", "resolve", "tidy", "check"):
+        assert reader.post(f"/api/onepassword/{path}", json={}).status_code == 403
+    assert reader.post("/api/secret-store").status_code in (403, 405)
+    assert client(two, name="store", scope="secrets").get("/api/secret-store").status_code == 403
+    limited = client(two, name="limited", scope="read")
+    group(two, ["web01"], "read", subject="token:limited")
+    assert limited.get("/api/secret-store").status_code == 403
+    two.request("DELETE", "/api/onepassword")
+    assert reader.get("/api/secret-store").json() == {"on": False}
+
+
 def test_one_vault_changes_nothing_about_access(two):
     two.put("/api/onepassword", json={"vault": "main"})
     agent = client(two, scope="admin", approve_deletes=False)

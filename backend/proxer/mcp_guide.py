@@ -48,6 +48,7 @@ on what, with the state of each part; get_dashboard: the services with their web
 get_documentation: the same as readable pages
 (get_documentation_folder: where they are kept up to date); get_needs: what each function needs, and what is not set
 up yet.
+get_secret_store_status: whether the secrets are in step with 1Password, and why not.
 With an admin token get_logs reads Proxer's own log when something fails outside a run, and get_audit_log says
 who changed or started what.
 

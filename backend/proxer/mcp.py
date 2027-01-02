@@ -1112,6 +1112,11 @@ TOOLS: list[Tool] = [
     Tool("list_notification_events", "The events a notification channel of the settings can subscribe to: id, label, "
                                      "hint, and whether it is on by default. Admin token only.", "GET",
          lambda a: "/api/notifications/events", sample="/api/notifications/events"),
+    Tool("get_secret_store_status", "How the exchange of the secrets with 1Password goes, when it is switched on: last "
+                                    "look, last error and its reason, how many secrets are not written there yet, gone "
+                                    "there or refused (by name those you may list), old items that are still there. "
+                                    "Read only, never values. What to do about it a person decides in the web UI.",
+         "GET", lambda a: "/api/secret-store", sample="/api/secret-store"),
     Tool("get_logs", "Proxer's own service log (admin token only): the newest lines at `level` or above, oldest "
                      "first. after = the seq of the last line you have, q filters by text. Lines never hold secrets.",
          "GET", lambda a: "/api/logs",

@@ -2554,6 +2554,16 @@ def list_secrets(request: Request, prefix: str = "", kind: str | None = None, en
             if (kind is None or m["kind"] == kind) and seen(m["name"]) and allows(levels.of(m), "list")]
 
 
+@app.get("/api/secret-store")
+def secret_store_status(request: Request) -> dict:
+    """How the exchange with 1Password goes, when it is the secret store (``on``): the last look (``last_sync``), the
+    last error, and how many secrets are not written there yet (``pending``), gone there (``missing``) or not taken
+    (``failed``), how many old items are to be removed (``waiting_deletes``) or cannot be (``leftover``), and how many
+    items there Proxer does not use. ``missing_names`` and ``failed_names`` hold those you may list. Never a value, a
+    token, a vault or an account. Changes nothing and asks 1Password nothing."""
+    return _vault_call(onepassword.report, _lists_secret(request))
+
+
 @app.post("/api/secrets")
 def create_secret(body: SecretIn, request: Request) -> dict:
     """Create an entry in ``env`` (default: default): ``value`` (and ``fields``), or ``generate: true``
