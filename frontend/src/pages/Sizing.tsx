@@ -3,6 +3,7 @@ import { seen } from '../answers'
 import { api } from '../api'
 import GoodToKnow from '../components/GoodToKnow'
 import { fmtBytes } from '../components/LiveStatus'
+import { FoldCard } from '../components/StateList'
 import { Card, Empty, ErrorBox, Led, PageSkeleton } from '../components/ui'
 import { plural } from '../hub'
 import { useRole } from '../me'
@@ -55,6 +56,8 @@ export default function Sizing() {
   if (!r) return error ? <><header className="page-head"><h1>Optimization</h1></header><ErrorBox error={error} /></> : <PageSkeleton title="Optimization" />
 
   const moves = r.machines.filter((m) => m.suggested), calm = r.machines.filter((m) => !m.suggested)
+  const fits = (m: SizingMachine) => m.state === 'fits' && !m.memory_open && !m.problem && !(m.measured?.error && r.interval_min > 0)
+  const fine = calm.filter(fits), open = calm.filter((m) => !fits(m)), folds = fine.length > 0 && fine.length < r.machines.length
   const mine = moves.filter((m) => can(m.name)), picked = mine.filter((m) => !left.includes(m.name))
   const take = async () => {
     setBusy(true); setError(null)
@@ -100,30 +103,39 @@ export default function Sizing() {
             </table>
           </Card>
         )}
-        {calm.length > 0 && (
+        {!folds && calm.length > 0 && (
           <Card title={moves.length ? 'No suggestion' : 'Machines'}>
-            {!moves.length && calm.every((m) => m.state === 'fits' && !m.memory_open) && <p className="status-line sz-line"><Led tone="ok" />Every machine has the size it needs.</p>}
-            <table className="table fold sz-table">
-              <thead><tr><th>Machine</th><th>CPU</th><th>Memory</th><th>Result</th></tr></thead>
-              <tbody>
-                {calm.map((m) => (
-                  <tr key={m.name}>
-                    <td className="fold-wide"><strong className="token"><a href={href(m)}>{m.name}</a></strong></td>
-                    <td className="sz-use"><span className="fold-word muted">CPU </span><Cpu m={m} /></td>
-                    <td className="sz-use"><span className="fold-word muted">Memory </span><Memory m={m} /></td>
-                    <td className="fold-wide">
-                      <span className="sz-state"><Led tone={m.state === 'fits' && !m.memory_open ? 'ok' : 'none'} />{calmText(m, r.min_days)}</span>
-                      {(m.problem || m.reasons.length > 0) && <div className="muted small">{m.problem ?? m.reasons.join(' ')}</div>}
-                      {m.measured?.error && r.interval_min > 0 && <div className="warn-text small">Its memory could not be read{m.measured.at ? ` (${stampOf(m.measured.at)})` : ''}: {m.measured.error}</div>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {calm.every(fits) && <p className="status-line sz-line"><Led tone="ok" />Every machine has the size it needs.</p>}
+            <Calm machines={calm} report={r} />
           </Card>
         )}
+        {folds && open.length > 0 && <Card title="No suggestion"><Calm machines={open} report={r} /></Card>}
+        {folds && <FoldCard title="Fits" note={plural(fine.length, 'machine')}><Calm machines={fine} report={r} /></FoldCard>}
         {r.machines.length === 0 && <Card><Empty title="No VM or container yet">Once machines run on Proxmox for a week, their sizes are compared here with what they use.</Empty></Card>}
       </div>
     </>
+  )
+}
+
+/** Machines without a suggestion: what they used, and why there is none. */
+function Calm({ machines, report: r }: { machines: SizingMachine[]; report: SizingReport }) {
+  return (
+    <table className="table fold sz-table">
+      <thead><tr><th>Machine</th><th>CPU</th><th>Memory</th><th>Result</th></tr></thead>
+      <tbody>
+        {machines.map((m) => (
+          <tr key={m.name}>
+            <td className="fold-wide"><strong className="token"><a href={href(m)}>{m.name}</a></strong></td>
+            <td className="sz-use"><span className="fold-word muted">CPU </span><Cpu m={m} /></td>
+            <td className="sz-use"><span className="fold-word muted">Memory </span><Memory m={m} /></td>
+            <td className="fold-wide">
+              <span className="sz-state"><Led tone={m.state === 'fits' && !m.memory_open ? 'ok' : 'none'} />{calmText(m, r.min_days)}</span>
+              {(m.problem || m.reasons.length > 0) && <div className="muted small">{m.problem ?? m.reasons.join(' ')}</div>}
+              {m.measured?.error && r.interval_min > 0 && <div className="warn-text small">Its memory could not be read{m.measured.at ? ` (${stampOf(m.measured.at)})` : ''}: {m.measured.error}</div>}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }

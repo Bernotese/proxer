@@ -8,11 +8,11 @@ const image = (id: string, name: string): ImageOut => ({
   id, name, url: `https://example.org/${id}.img`, os: 'ubuntu', packages: [], upgrade: true, versions: [],
 }) as ImageOut
 
-const data = vi.hoisted(() => ({ images: [] as unknown[] }))
+const data = vi.hoisted(() => ({ images: [] as unknown[], vms: [] as unknown[] }))
 vi.mock('../api', () => ({
   api: {
     images: () => Promise.resolve({ images: data.images, error: null }),
-    vms: () => Promise.resolve([]),
+    vms: () => Promise.resolve(data.vms),
     hub: () => Promise.resolve({ sources: [], modules: [], images: [], sets: [], updates: 0 }),
   },
 }))
@@ -24,6 +24,7 @@ const marked = () => Array.from(document.querySelectorAll('.img-target')).map((c
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  data.vms = []
   data.images = [image('ubuntu-24', 'Ubuntu'), image('ubuntu-24-custom', 'Ubuntu'), image('debian-13', 'Debian 13')]
   host = document.createElement('div')
   document.body.append(host)
@@ -72,4 +73,18 @@ describe('Images: the image from the address', () => {
     expect(marked()).toEqual([])
     expect(document.querySelector('[role="status"]')).toBeNull()
   })
+})
+
+it('links the machines an image is for, a long list behind its number, and has the rare actions in the menu', async () => {
+  const made = (name: string, of: string) => ({ vm: { name, image: of } })
+  data.vms = [made('db01', 'debian-13'), ...[1, 2, 3, 4, 5].map((i) => made(`web0${i}`, 'ubuntu-24'))]
+  await show()
+  const card = (id: string) => document.getElementById(`image-${id}`)!
+  expect(card('debian-13').querySelector('a[href="#/vms/db01"]')).not.toBeNull()
+  expect(card('ubuntu-24').querySelector('.img-used summary')!.textContent).toBe('5 machines')
+  expect(card('ubuntu-24').querySelectorAll('.img-used a')).toHaveLength(5)
+  const texts = () => [...card('debian-13').querySelectorAll('button')].map((b) => b.textContent)
+  expect(texts().some((t) => t!.includes('Remove'))).toBe(false)
+  await act(async () => card('debian-13').querySelector<HTMLButtonElement>('button[aria-haspopup]')!.click())
+  expect([...document.querySelectorAll('[role="menuitem"]')].map((e) => e.textContent!.slice(0, 7))).toEqual(['Duplica', 'Remove…'])
 })

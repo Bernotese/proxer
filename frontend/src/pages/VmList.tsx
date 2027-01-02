@@ -38,6 +38,7 @@ const KIND: Record<MachineKind, { label: string; one: string }> = {
   host: { label: 'Hardware', one: 'Physical host' },
 }
 
+const withoutReboot = (r?: UpdateReport) => r?.summary && { ...r, summary: { ...r.summary, reboot: false } }
 const byId = (list: Module[] | null) => Object.fromEntries((list ?? []).map((m) => [m.id, m]))
 
 /** Every machine in one list: VMs and containers by Proxmox node, then the physical hosts. `kind`: opened for one kind (#/hosts). */
@@ -159,10 +160,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
     <>
       <header className="page-head">
         <div>
-          <div className="title-row">
-            <h1>Machines</h1>
-            {total > 0 && <MachineCounters facts={items} shown={shown.length} noStatus={live?.ok === false} filter={filter} onFilter={setFilter} />}
-          </div>
+          <h1>Machines</h1>
           <p>VMs and containers on Proxmox, and hardware reached over SSH. <DocsLink to="machines" /></p>
         </div>
         {canWrite && (
@@ -173,6 +171,7 @@ export default function VmList({ kind }: { kind?: MachineKind }) {
           </div>
         )}
       </header>
+      {total > 0 && <MachineCounters facts={items} shown={shown.length} noStatus={live?.ok === false} filter={filter} onFilter={setFilter} />}
       <ErrorBox error={error} />
       <GoodToKnow ids={['machines', 'containers', 'service_checks']} warn />
       {flash && <p className="warn" role="status"><Icon name="alert" size={14} /> <span>{flash}</span></p>}
@@ -270,7 +269,8 @@ function MachineRow({ m, mods, backups, checking, entries, ticked, onTick, onSpe
           <span>{checking ? 'checking…' : m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span>}
         {m.error && !m.own?.reason && <span className="sub-line wrap">{m.error}</span>}
         {m.drift > 0 && <a className="badge drift" href={`#/rollout/~drift/${encodeURIComponent(m.name)}`} title="Differences between spec and reality: see them and decide">{m.drift} drift</a>}
-        <UpdateBadges report={m.report} />
+        {/* "Restart needed" above says it already */}
+        <UpdateBadges report={m.own?.state === 'restart' ? withoutReboot(m.report) : m.report} />
       </div>
       <div className="mrow-net">
         {m.address ? <span className="ip">{m.address}</span> : <span className="sub-line">no address yet</span>}
@@ -369,13 +369,13 @@ function MachineCounters({ facts, shown, noStatus, filter, onFilter }: {
     </button>
   )
   return (
-    <span className="page-facts" role="group" aria-label="Filter machines by state">
+    <div className="page-facts machine-facts" role="group" aria-label="Filter machines by state">
       <span className="fact" role="status"><strong>{isFiltered(filter) ? `${shown} of ${facts.length}` : facts.length}</strong> {facts.length === 1 ? 'machine' : 'machines'}</span>
       {states.map((s) => counter(s.tone, STATE_TONE[s.tone] ?? s.tone, s.count, s.label, filter.state === s.tone, { ...filter, state: filter.state === s.tone ? null : s.tone }))}
       {OPEN_STATES.map((id) => ({ id, n: facts.filter((m) => m.is === id).length })).filter((x) => x.n > 0 || filter.is === x.id)
         .map(({ id, n: many }) => counter(`is-${id}`, STATE[id].tone, many, STATE[id].count, filter.is === id, { ...filter, is: filter.is === id ? null : id }))}
       {(drifting > 0 || filter.drift) && counter('drift', 'drift', drifting, 'with drift', filter.drift, { ...filter, drift: !filter.drift })}
       {(pending > 0 || filter.updates) && counter('updates', 'warn', pending, 'with updates', filter.updates, { ...filter, updates: !filter.updates })}
-    </span>
+    </div>
   )
 }

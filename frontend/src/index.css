@@ -178,6 +178,10 @@ code.break, .break { word-break: break-all; }
 }
 .page-facts .fact-switch:hover:not(:disabled) { background: var(--panel-2); border-color: var(--rule); color: var(--text); }
 .page-facts .fact-switch.active { background: var(--panel); border-color: var(--rule); color: var(--text); }
+.page-facts.list-facts { display: flex; margin: 0 0 10px; } .page-facts.machine-facts { display: flex; margin: -12px 0 16px; }
+/* the line of a table behind which the rows that are fine are folded */
+.fold-row button { font: inherit; display: inline-flex; align-items: center; justify-content: flex-start; position: sticky; left: 0; gap: 8px; min-height: 0; padding: 2px 0; background: none; border: none; box-shadow: none; color: var(--muted); cursor: pointer; }
+.fold-row button:hover { color: var(--text); background: none; }
 .mfilter { margin: -4px 0 16px; }
 .mfilter .search { flex: 1 1 220px; }
 .row { display: flex; } .gap { gap: 8px; } .between { justify-content: space-between; } .center { align-items: center; }

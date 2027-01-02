@@ -1083,8 +1083,8 @@ A Home Assistant VM, or any other system that is there already, can be
 
 **From the hub** lists the images of the [hub](hub.md), each with the version of its definition.
 **Add** writes one to `images/` as it is; **Customise a copy** starts your own image from it
-(another ID, your packages and commands). **Duplicate** does the same for an image you already
-have. The **cloud-init** tab shows the vendor data a build would use.
+(another ID, your packages and commands). **Duplicate**, in the menu (**…**) of an image, does the same for one you already
+have; **Remove…** is there, too. The **cloud-init** tab shows the vendor data a build would use.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="screenshots/images-hub-dark.png">
@@ -1554,7 +1554,7 @@ Below that the page shows how a change travels, in four stages:
 |---|---|---|
 | **1 Spec** | The desired state in git. The page lists the commits since the last rollout. | (always the source) |
 | **2 Proxmox** | VMs, disks, networks, power: what would be created, changed, grown, replaced or destroyed, read live from Proxmox. | apply, deploy |
-| **3 Guests** | Software: per machine the modules that would run, in order, baseline first. Each step checks first and fixes only what differs. | configure, check, deploy |
+| **3 Guests** | Software: per machine the modules that would run, in order, baseline first. Each step checks first and fixes only what differs. With many machines only those with something special are in sight (new, drift, skipped, a warning), the others are folded below. | configure, check, deploy |
 | **4 Verify** | The last drift check: does Proxmox and every guest still match the spec? | drift |
 
 Below the diagram is the button **Roll out** (`deploy`): stage 2, then stage 3, for everything at once. When stage 2 fails for one machine (it cannot be created, say), the others still get their software; the run counts
@@ -1734,7 +1734,7 @@ another tool, into the spec:
 
 1. **Pick.** The list shows every VM Proxmox shows to Proxer's API token (templates left out).
    When one is missing, Proxer sees [its own pool only](#machines-that-are-not-in-proxer). VMs that are already in
-   the spec, matched by VM ID, are marked and cannot be picked; neither can Proxer's own container.
+   the spec, matched by VM ID, are folded under "N in Proxer already" and cannot be picked; neither can Proxer's own container.
 2. **Review.** For each VM the preview shows what would be written: VM ID, name, node, cores,
    memory, boot disk (size and storage), every network card (bridge, VLAN, MAC, address), user,
    SSH keys, tags, running state. Below it, what a spec **cannot hold or what is missing**: extra
@@ -1823,7 +1823,8 @@ To keep the VM but stop managing it, remove the `proxer` tag in Proxmox before s
 
 **Machines > Optimization** compares what every VM and container has with what it used in the last 30 days, and suggests
 a better size where there is one. The small charts show the highest load over that time; their full height is what the
-machine has today, the dashed line is the suggested size.
+machine has today, the dashed line is the suggested size. The machines whose size fits are folded at the end, with their
+number; one that is not known yet stays in sight.
 
 Tick what you want and press **Take over**. That saves the new sizes in one commit. They count after the next rollout,
 and a VM needs a restart for it. A container takes a new size while it runs.
@@ -2998,6 +2999,8 @@ A drift check compares two things:
 
 It runs every 15 minutes (change it under Activity > Checks) and on **Check drift**. Results appear in
 **Machines > Rollout > Drift** and as a badge on each machine, which leads to its differences (`#/rollout/~drift/<name>`).
+The list goes machine by machine. The numbers above it ("on Proxmox", "in the software of a machine") show only those
+rows, and **What differs** opens the diff of a changed file.
 
 For each item you can:
 

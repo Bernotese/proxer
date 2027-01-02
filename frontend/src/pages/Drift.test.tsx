@@ -31,3 +31,18 @@ it('offers Adopt only for what can be adopted, and says what to do about the res
   expect(rows[1].textContent).toContain('SSH public keys')
   expect(rows[2].textContent).toContain('rename the machine')
 })
+
+it('sorts by machine, filters by where it differs, and shows the diff of a file only when it is opened', async () => {
+  calls.machines.mockResolvedValue([])
+  const soft = { ...item('x', ''), level: 'guest', vm: 'db01', kind: 'drift', module: 'journald', step: 'Settings', current: null, desired: null, note: 'content differs\n--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new' } as unknown as DriftItem
+  calls.drift.mockResolvedValue({ checked: 1, ok: false, items: [item('cores', 'cores'), soft] })
+  await act(async () => root.render(<Drift />))
+  const names = () => [...box.querySelectorAll('tbody tr')].map((r) => r.querySelector('td')!.textContent)
+  expect(names()).toEqual(['db01', 'web01'])
+  const diff = box.querySelector<HTMLDetailsElement>('tbody details')!
+  expect(diff.open).toBe(false)
+  expect(diff.textContent).toContain('+new')
+  expect(diff.previousElementSibling!.textContent).toBe('content differs')
+  await act(async () => [...box.querySelectorAll<HTMLButtonElement>('.fact-switch')].find((b) => b.textContent!.includes('on Proxmox'))!.click())
+  expect(names()).toEqual(['web01'])
+})
