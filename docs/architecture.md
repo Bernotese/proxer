@@ -973,7 +973,8 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/secret-approvals/approve`, `/revoke` `{place, module, secret, version}` | Decide about one use (read access to the secret; `*` needs an admin; not with a token of scope `read`). Approve answers 409 when the module is another version than the one given |
 | GET, POST | `/api/secret-envs` | Environments you may list (with your level); create one (admin) |
 | PUT, DELETE | `/api/secret-envs/{id}` | Change name, colour, `jobs`, `access` grants; remove an empty one (admin) |
-| GET | `/api/onepassword` | 1Password as the secret store: `on`, `mode` (`one`, `two`), the vaults, `pending`, `missing`, `failed`, `ignored`, `tidy`, last look and error, `sharing` (admin) |
+| GET | `/api/secret-store` | How the exchange with 1Password goes, for everybody who may read: `on`, `last_sync`, `last_error`, numbers (`pending`, `missing`, `failed`, `waiting_deletes`, `leftover`, `unused_items`), and by name the secrets this account may list. Never a value, a vault or an account |
+| GET | `/api/onepassword` | 1Password as the secret store: `on`, `mode` (`one`, `two`), the vaults, `pending`, `missing`, `failed`, `leftover`, `ignored`, `tidy`, last look and error, `sharing` (admin) |
 | POST | `/api/onepassword/check` `{token}` | The vaults a service account reaches; saves nothing (admin, not with a token) |
 | PUT, DELETE | `/api/onepassword` `{token, vault, shared}` | Switch it on or change it (`token: null` keeps the stored one, `shared` = the second vault); switch it off (admin, not with a token) |
 | POST | `/api/onepassword/sync` | Fetch and write now; 502 with the reason when it fails; a token may once in five minutes, else 429 (admin) |
