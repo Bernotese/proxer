@@ -5627,8 +5627,22 @@ What you want to change comes as a card. Nothing happens before you press its bu
   and the new one.
 - Two steps for one machine come as two cards, and the second waits for the first.
 - The button starts a normal run, with a link to it. The change is a commit in the history, and the audit log says `chat`.
-- Something the hub does not have gets a card that says so. The small model cannot write a module; an
-  [agent over MCP](#mcp-server-for-ai-agents) can.
+- Something the hub does not have gets a card that says so, with a [prompt for a large model](#when-the-hub-does-not-have-it).
+
+### When the hub does not have it
+
+The small model cannot write a module. A large one can, so the card *Not in the hub* has a finished prompt for Claude or Codex.
+**Copy the prompt**, and paste it there.
+
+- It works best when the large model is [connected to Proxer over MCP](#mcp-server-for-ai-agents): it then checks its draft against
+  Proxer and can save it when you say yes. Without that, it gives you the files, and you paste the module into
+  **Building blocks > Modules > New module**, tab *YAML*, which shows errors before anything is saved.
+- The prompt asks for a draft first. Nothing is saved, installed or started before you agree.
+- It is a fixed text from Proxer, not one the small model wrote. In it are your words, the machine you named with its type, its
+  system and what it has from the hub, what the hub has that is near your wish, and where the rules for a module are.
+- **It goes to another provider when you paste it there.** Proxer never puts a stored secret or an address in. From your own words it
+  takes out addresses, names that end in `.lan`, `.local` and the like, and what looks like a password. It cannot recognise
+  everything: the whole text is on the card, so read it, and change or delete what you do not want to send.
 
 ### Ask from the search
 

@@ -59,10 +59,10 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
         if not switch.store.load_settings().ai.enabled:
             raise HTTPException(409, "the AI mode is off; an admin switches it on in the settings")
 
-    async def prepare(mine: Api) -> tuple[View, Reader, Cards]:
+    async def prepare(mine: Api, question: str = "") -> tuple[View, Reader, Cards]:
         view, offers = await look(mine)
         reader = Reader(mine, view, offers)
-        return view, reader, Cards(mine, view, reader)
+        return view, reader, Cards(mine, view, reader, question)
 
     def shown(talk: Talk) -> dict[str, Any]:
         for card in talk.cards.values():
@@ -139,8 +139,8 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
             raise HTTPException(409, "the last question is not answered yet")
         if not body.text.strip():
             raise HTTPException(422, "text: a question")
-        return shown(chats.say(me, body.text.strip(), lambda: prepare(api(request)),
-                               body.alone))
+        text = body.text.strip()
+        return shown(chats.say(me, text, lambda: prepare(api(request), text), body.alone))
 
     @app.post("/api/ai/chat/warm")
     async def warm(request: Request) -> dict[str, Any]:

@@ -1949,6 +1949,8 @@ button.map-p.map-out { background: var(--panel); border: 1px solid var(--rule); 
 .chat-value { overflow-wrap: anywhere; }
 .chat-by { margin-left: auto; flex: none; font-size: var(--fs-xs); color: var(--muted); } .chat-by.you { color: var(--text); font-weight: 600; }
 .chat-warn { display: flex; align-items: baseline; gap: 8px; color: var(--warn-ink); }
+.chat-prompt { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 14px; } .chat-prompt p { margin: 0; }
+.chat-prompt textarea { width: 100%; resize: vertical; font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.5; }
 .chat-typed { margin-top: 14px; max-width: 320px; }
 .chat-doc + .chat-doc { margin-top: 12px; } .chat-doc p { margin: 2px 0 0; overflow-wrap: anywhere; }
 .chat-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
