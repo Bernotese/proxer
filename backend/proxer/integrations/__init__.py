@@ -26,7 +26,7 @@ The contract other parts of Proxer code against is in this file: ``Provider``, `
 from __future__ import annotations
 
 import logging
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -64,6 +64,7 @@ class Provider:
     credentials_help: ClassVar[str] = ""  # what the secret (and the user name) must be
     permissions: ClassVar[str] = ""  # the rights the credentials need on the product
     needs_username: ClassVar[bool] = False
+    token: ClassVar[bool] = False  # the secret is an API token or key, no password
     default_endpoint: ClassVar[str] = ""  # an example or the fixed address of a cloud service
     https_only: ClassVar[bool] = False  # a plain http endpoint is refused before anything is sent
     schemes: ClassVar[tuple[str, ...]] = ("http", "https")  # "tcp": tcp://host:port
@@ -79,6 +80,11 @@ class Provider:
         self.username = username
         self.transport = transport
         self.config: Any = parse_config(type(self), integration.config)
+
+    @classmethod
+    def secret_is(cls, username: str) -> Literal["password", "token"]:
+        """What the secret of a connection with this user name is."""
+        return "token" if cls.token else "password"
 
     def test(self) -> str:
         """One line like "Pi-hole v6.1 reachable"; raises IntegrationError."""

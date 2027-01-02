@@ -53,7 +53,7 @@ def test_everything_moves_and_nothing_changes_here(fake, vault, sync):
     before = values(vault)
     st = on(sync)
     assert st["mode"] == "one" and st["pending"] == 0 and not st["failed"] and not st["missing"]
-    assert fake.titles("main") == sorted(before) and not fake.titles("agents")
+    assert fake.names("main") == sorted(before) and not fake.names("agents")
     item = fake.item("main", "db/main")
     assert (item.category.value, item.notes, item.tags) == ("Password", "The database", ["b", "a"])
     assert next(f.value for f in item.fields if f.id == "password") == "hunter2-secret"
@@ -83,16 +83,16 @@ def test_the_token_and_values_are_nowhere_in_the_clear(fake, vault, sync, tmp_pa
 
 def test_changes_here_are_written_there(fake, vault, sync):
     on(sync)
-    ids = {i.title: i.id for i in fake.vaults["main"]["items"].values()}
+    ids = {fakeonepassword.name_of(i): i.id for i in fake.vaults["main"]["items"].values()}
     vault.put("db/main", "another-secret", "password")
     vault.put("new/one", "brand-new-1", "password")
     vault.rename("api/token", "api/renamed")
     vault.delete("keys/deploy")
     assert sync.status()["pending"] == 3 and sync.status()["waiting_deletes"] == 1
     sync.sync()
-    assert fake.titles("main") == ["api/renamed", "db/main", "inputs/web01/postgresql/password", "new/one",
+    assert fake.names("main") == ["api/renamed", "db/main", "inputs/web01/postgresql/password", "new/one",
                                    "notes/empty"]
-    now = {i.title: i.id for i in fake.vaults["main"]["items"].values()}
+    now = {fakeonepassword.name_of(i): i.id for i in fake.vaults["main"]["items"].values()}
     assert now["db/main"] == ids["db/main"] and now["api/renamed"] == ids["api/token"]  # the same items
     assert next(f.value for f in fake.item("main", "db/main").fields if f.id == "password") == "another-secret"
     assert sync.status()["pending"] == 0
@@ -154,14 +154,24 @@ def test_deleted_while_it_is_created(fake, vault, sync):
     sync.sync()
     fake.before = lambda _: None
     sync.sync()
-    assert "new/one" not in fake.titles("main")
+    assert "new/one" not in fake.names("main")
 
 
-def test_a_title_is_set_right_again(fake, vault, sync):
+def test_a_title_somebody_gave_stays(fake, vault, sync):
     on(sync)
+    assert fake.titles("main") == ["API – Token", "DB – Main", "Keys – Deploy", "Notes – Empty",
+                                   "Web01 – PostgreSQL, Password"]
     fake.edit("main", "db/main", title="My database")
+    vault.put("db/main", "another-secret", "password")
     sync.sync()
-    assert "db/main" in fake.titles("main") and vault.get("db/main") == "hunter2-secret"
+    vault.rename("db/main", "db/renamed")
+    st = sync.sync()
+    item = fake.item("main", "db/renamed")
+    assert item.title == "My database" and fakeonepassword.field(item, "password") == "another-secret"
+    assert st["pending"] == 0 and st["ignored"] == [] and len(fake.titles("main")) == 5
+    vault.rename("api/token", "shop/token")  # one nobody touched follows
+    sync.sync()
+    assert "Shop – Token" in fake.titles("main")
 
 
 def test_new_items_become_secrets(fake, vault, sync):
@@ -197,7 +207,7 @@ def test_gone_there_waits_for_a_person(fake, vault, sync):
     sync.resolve("api/token", "delete", "user:admin")
     vault.put("keys/deploy", PEM + "x", "ssh-key")  # a new value here is an answer too
     st = sync.sync()
-    assert st["missing"] == [] and "db/main" in fake.titles("main") and "keys/deploy" in fake.titles("main")
+    assert st["missing"] == [] and "db/main" in fake.names("main") and "keys/deploy" in fake.names("main")
     assert not vault.exists("api/token")
     with pytest.raises(KeyError):
         sync.resolve("db/main", "delete", "user:admin")
@@ -207,20 +217,20 @@ def test_an_item_that_lost_its_value_takes_nothing_away(fake, vault, sync):
     on(sync)
     fake.edit("main", "db/main", "")
     st = sync.sync()
-    assert vault.get("db/main") == "hunter2-secret" and st["ignored"][0]["title"] == "db/main"
+    assert vault.get("db/main") == "hunter2-secret" and st["ignored"][0]["title"] == "DB – Main"
     vault.put("db/main", "a-new-value", "password")
     assert sync.sync()["ignored"] == []
 
 
 def test_refused_and_altered(fake, vault, sync):
-    fake.refuse["db/main"] = "itemStatusTooBig"
+    fake.refuse["DB – Main"] = "itemStatusTooBig"
     st = on(sync)
     assert st["failed"] == [{"name": "db/main", "why": "it is too big for an item in 1Password"}]
     fake.calls.clear()
     sync.sync()
     assert "items.create_all" not in fake.calls  # not again and again
     fake.refuse.clear()
-    assert sync.sync(force=True)["failed"] == [] and "db/main" in fake.titles("main")
+    assert sync.sync(force=True)["failed"] == [] and "db/main" in fake.names("main")
     fake.flatten = True
     vault.put("cert/key", PEM, "text")
     st = sync.sync()
@@ -233,17 +243,17 @@ def test_an_interrupted_transfer_goes_on(fake, vault, sync):
     sync.turn_on(fakeonepassword.TOKEN, "main", None, "user:admin")
     real, done = sync._written, []
 
-    def cut(e, item, vid):
+    def cut(*a, **more):
         if done:
             raise RuntimeError("power cut")
-        done.append(real(e, item, vid))
+        done.append(real(*a, **more))
 
     sync._written = cut
     with pytest.raises(RuntimeError):
         sync.sync()
     sync._written = real
     sync.sync()
-    assert len(fake.titles("main")) == 5 and sync.status()["pending"] == 0  # no item twice
+    assert len(fake.names("main")) == 5 and sync.status()["pending"] == 0  # no item twice
 
 
 def test_outage_limit_and_a_bad_token(fake, vault, sync):
@@ -274,7 +284,7 @@ def test_a_vault_that_alters_values_is_refused_at_once(fake, sync):
     fake.flatten = True
     with pytest.raises(OnePasswordError, match="did not come back"):
         sync.turn_on(fakeonepassword.TOKEN, "main", None, "user:admin")
-    assert not sync.status()["on"] and fake.titles("main") == []
+    assert not sync.status()["on"] and fake.names("main") == []
 
 
 def test_off_again(fake, vault, sync):
@@ -282,12 +292,12 @@ def test_off_again(fake, vault, sync):
     on(sync)
     fake.edit("main", "db/main", "last-change-there")
     st = sync.turn_off("user:admin")
-    assert st == {"on": False, "entries": 5} and len(fake.titles("main")) == 5
+    assert st == {"on": False, "entries": 5} and len(fake.names("main")) == 5
     assert vault.get("db/main") == "last-change-there" and vault.onepassword() is None
     assert values(vault).keys() == before.keys()
     vault.delete("db/main")
     st = on(sync)  # and on once more: the items are found by their names, what is there and not here comes back
-    assert st["pending"] == 0 and len(fake.titles("main")) == 5 and vault.exists("db/main")
+    assert st["pending"] == 0 and len(fake.names("main")) == 5 and vault.exists("db/main")
 
 
 def test_off_with_a_lost_token(fake, vault, sync):
@@ -310,7 +320,7 @@ def test_another_vault(fake, vault, sync):
     fake.add_vault("third")
     sync.turn_on(None, "third", None, "user:admin")
     sync.sync()
-    assert fake.titles("third") == fake.titles("main")  # the old one keeps what it has
+    assert fake.names("third") == fake.names("main")  # the old one keeps what it has
 
 
 def test_failed_save_puts_the_entries_back(fake, vault, sync):
@@ -319,7 +329,7 @@ def test_failed_save_puts_the_entries_back(fake, vault, sync):
     vault.delete_prefix("inputs/web01/")
     vault.put_back(part)
     sync.sync()
-    assert "inputs/web01/postgresql/password" in fake.titles("main") and sync.status()["missing"] == []
+    assert "inputs/web01/postgresql/password" in fake.names("main") and sync.status()["missing"] == []
 
 
 def test_the_thread_writes_by_itself(fake, vault, sync, monkeypatch):
@@ -330,9 +340,9 @@ def test_the_thread_writes_by_itself(fake, vault, sync, monkeypatch):
         sync.turn_on(fakeonepassword.TOKEN, "main", None, "user:admin")
         vault.put("new/one", "brand-new-1", "password")
         end = time.time() + 10
-        while time.time() < end and "new/one" not in fake.titles("main"):
+        while time.time() < end and "new/one" not in fake.names("main"):
             time.sleep(0.02)
-        assert "new/one" in fake.titles("main")
+        assert "new/one" in fake.names("main")
     finally:
         sync.stop()
 
@@ -341,19 +351,19 @@ def test_the_thread_writes_by_itself(fake, vault, sync, monkeypatch):
 def test_two_vaults(fake, vault, sync):
     vault.share("owner", "web01", True)
     st = on(sync, shared="agents")
-    assert st["mode"] == "two" and fake.titles("agents") == ["inputs/web01/postgresql/password"]
+    assert st["mode"] == "two" and fake.names("agents") == ["inputs/web01/postgresql/password"]
     vault.share("secret", "db/main", True)
     vault.share("owner", "web01", False)
     sync.sync()
-    assert fake.titles("agents") == ["db/main"] and len(fake.titles("main")) == 4
+    assert fake.names("agents") == ["db/main"] and len(fake.names("main")) == 4
     vault.ensure("inputs/_app.shop/db", source="job:1")
     vault.share("owner", "_app.shop", True)
     vault.ensure("inputs/_app.shop/more", source="job:1")
     sync.sync()
-    assert fake.titles("agents") == ["db/main", "inputs/_app.shop/db", "inputs/_app.shop/more"]
+    assert fake.names("agents") == ["db/main", "inputs/_app.shop/db", "inputs/_app.shop/more"]
     sync.turn_on(None, "main", None, "user:admin")  # back to one vault: everything is in it again
     sync.sync()
-    assert len(fake.titles("main")) == 7 and sync.status()["pending"] == 0
+    assert len(fake.names("main")) == 7 and sync.status()["pending"] == 0
 
 
 def test_the_shared_vault_cannot_replace_a_private_secret(fake, vault, sync):
@@ -363,7 +373,7 @@ def test_the_shared_vault_cannot_replace_a_private_secret(fake, vault, sync):
     fake.make("agents", "agent/own", password="from-an-agent")
     st = sync.sync()
     assert vault.get("db/main") == "hunter2-secret" and not vault.exists("inputs/web01/x/y")
-    assert vault.meta("agent/own")["shared"] is True and fake.titles("agents").count("agent/own") == 1
+    assert vault.meta("agent/own")["shared"] is True and fake.names("agents").count("agent/own") == 1
     assert [i["title"] for i in st["ignored"]] == ["db/main", "inputs/web01/x/y"]
 
 
@@ -410,7 +420,7 @@ def test_agents_read_only_what_is_shared(two, fake, scope):
         assert r.status_code == 200, r.text
         assert agent.post(f"/api/secrets/{name}/reveal").status_code == code
     two.post("/api/onepassword/sync")
-    assert fake.titles("agents") == ["agent/a", "debug/token"]
+    assert fake.names("agents") == ["agent/a", "debug/token"]
 
 
 def test_no_way_around(two):
@@ -529,7 +539,7 @@ def test_a_token_asks_seldom(two):
 
 def test_one_refused_update_does_not_stop_the_others(fake, vault, sync):
     on(sync)
-    fake.refuse["api/token"] = "conflict"
+    fake.refuse["API – Token"] = "conflict"
     vault.put("api/token", "tok-changed", "token")
     vault.put("db/main", "changed-too", "password")
     st = sync.sync()
@@ -545,13 +555,13 @@ def test_one_item_that_breaks_a_whole_request(fake, vault, sync, monkeypatch):
     real = Client.create
 
     def create(self, vid, items):
-        if any(i.title == "keys/deploy" for i in items):
+        if any(i.title == "Keys – Deploy" for i in items):
             raise OnePasswordError("error", "broken")
         return real(self, vid, items)
 
     monkeypatch.setattr(Client, "create", create)
     st = on(sync)
-    assert [f["name"] for f in st["failed"]] == ["keys/deploy"] and len(fake.titles("main")) == 4
+    assert [f["name"] for f in st["failed"]] == ["keys/deploy"] and len(fake.names("main")) == 4
 
 
 def test_an_altered_value_stays_here_until_somebody_types_another(fake, vault, sync):
@@ -577,7 +587,7 @@ def test_a_delete_outlives_the_switch(fake, vault, sync):
     sync.turn_off("user:admin")
     fake.fail = None
     on(sync)
-    assert not vault.exists("db/main") and "db/main" not in fake.titles("main")
+    assert not vault.exists("db/main") and "db/main" not in fake.names("main")
 
 
 def test_notes_there_stay_when_there_are_none_here(fake, vault, sync):

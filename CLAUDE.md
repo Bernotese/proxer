@@ -37,6 +37,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
   proxer/onepassword.py  1Password as the secret store (optional): vault.enc stays the working copy, a thread keeps both the same;
                          with two vaults API tokens read only what is shared (`vault.is_shared`, `Levels` in main.py), a new route that
                          could lead a token to a secret needs a look there; onepassword_api.py: its routes (/api/onepassword)
+  proxer/onepassword_looks.py  Title, type, user name and address of the items there, from what the workspace says and never a guess. A new
+                         provider whose secret is an API token sets `token = True`
   proxer/grants.py       Approvals: which module (in which version) may use which secret where; asked by every run
   proxer/proxmox.py      httpx client for the Proxmox REST API
   proxer/jobs.py         JobRunner: the runs, several at once when they cannot meet, a queue for those that wait (`queue`), log + structured events, the last ones kept (`keep_runs`; successful scheduled runs: 10 per schedule), SSE

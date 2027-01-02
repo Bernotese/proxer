@@ -3,7 +3,7 @@ import type { AiState, Chat, EnergyConfig, EnergyHistory, EnergyReport, SizingRe
 import type { Draft, StepOutput, Documentation, NotesFolder, NotesFolderStatus, NotesPlace, NotesFolderTest, RestorePreview, RestoreResult } from './types'
 import type { AppOffers, AppOut, AppPreview, AppSetDetail, AppSetOut, AppSpec, AppsReport, ImageUpdate } from './types'
 import type { DnsMachinesOpts, DnsRecordOpts, PipelineStep, ProxyHostOpts } from './types'
-import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, OnePasswordStatus, OnePasswordVault, SecretApproval, Usage, UsageKind } from './types'
+import type { MachineAccess, MachineGroup, OidcConfig, OidcStatus, OnePasswordLook, OnePasswordStatus, OnePasswordVault, SecretApproval, Usage, UsageKind } from './types'
 import { noteSave } from './saveState'
 import { runTitle } from './runWords'
 import type { AuditArea, AuditPage, ChannelStatus, CommitDetail, NotifyChannel, NotifyEventInfo, SummaryReport, TelegramChat, PendingCommit, UpdateRun, UpdateStatus,
@@ -440,6 +440,8 @@ export const api = {
   leaveOnePassword: () => req<OnePasswordStatus>('DELETE', '/api/onepassword'),
   syncOnePassword: () => req<OnePasswordStatus>('POST', '/api/onepassword/sync'),
   resolveOnePassword: (name: string, action: 'restore' | 'delete') => req<OnePasswordStatus>('POST', '/api/onepassword/resolve', { name, action }),
+  onePasswordLooks: () => req<{ items: OnePasswordLook[] }>('GET', '/api/onepassword/tidy'),
+  tidyOnePassword: (names: string[]) => req<OnePasswordStatus>('POST', '/api/onepassword/tidy', { names }),
   shareSecrets: (kind: 'secret' | 'owner' | 'env', key: string, shared: boolean | null) => req<OnePasswordStatus>('PUT', '/api/onepassword/sharing', { kind, key, shared }),
   revokeToken: (name: string) => req<{ ok: boolean }>('DELETE', `/api/tokens/${encodeURIComponent(name)}`),
   space: () => req<SpaceReport>('GET', '/api/space'),

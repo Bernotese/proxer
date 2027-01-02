@@ -62,6 +62,7 @@ def _app(a: dict[str, Any]) -> dict[str, Any]:
 class Deployz(AppsProvider):
     type = "deployz"
     label = "deployz"
+    token = True
     products = ("deployz 0.2.0 or newer. Its apps appear on the dashboard with their state and version. Proxer only "
                 "reads and changes nothing there.")
     credentials_help = "A token of deployz with the role status (its dashboard > System). It starts with dz_."

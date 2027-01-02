@@ -149,6 +149,10 @@ class ProxmoxBackupServer(Provider):
     Config = PbsConfig
     config: PbsConfig
 
+    @classmethod
+    def secret_is(cls, username: str) -> Literal["password", "token"]:
+        return "token" if "!" in username else "password"
+
     def __init__(self, integration: Integration, secret: str | None, username: str | None,
                  transport: httpx.BaseTransport | None = None):
         super().__init__(integration, secret, username, transport)

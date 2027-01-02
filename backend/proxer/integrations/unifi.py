@@ -56,6 +56,7 @@ def _detail(resp: httpx.Response) -> str:
 class UniFi(DnsProvider):
     type = "unifi"
     label = "UniFi Network"
+    token = True
     products = ("UniFi OS consoles and gateways (UDM, UCG, UXG with a console) with UniFi Network 9.0.114 or newer "
                 "(API keys). Network 10.1 or newer: the official Integration API (DNS policies); 9.0 to 10.0: the "
                 "undocumented static-dns API. A self-hosted Network Server without UniFi OS is not supported.")

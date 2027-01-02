@@ -189,6 +189,15 @@ state; `.proxer/onepassword.json` has only times, versions and errors.
   every one, is listed. Changed items are fetched in groups of 50, then open entries are written and deleted items
   removed. It runs two seconds after a change here and every 10 minutes; after a failure it waits 5, 15, then 60 minutes.
 - **Who wins:** an entry with an unwritten change, otherwise the item. An item that is gone only marks the entry (`missing`).
+- **What an item looks like** is `onepassword_looks.py`: title, type and the standard fields of that type, from the workspace (connections, apps,
+  modules, channels, certificates), never from a guess. `op.look` and `op.title` are what Proxer wrote last: what differs from them in
+  the item was changed by a person and stays. Fields filled in from the workspace are named in the item (`filled in`) and never read
+  back into the entry. The item is found by its id, a new installation goes by the field `name` in the section *Proxer*.
+- **A type 1Password refuses** is written as the neutral one (`op.plain`), so a look never keeps a secret from being saved.
+- **Older items** have no `op.look` and keep their title and type until an admin picks them (`Sync.preview`, `Sync.tidy`). The choice is a
+  mark in the store (`op.tidy`), done by the next passes. 1Password cannot change a type, so that takes a new item: create, note it
+  (`op.next`), read it back and compare, point the entry to it, archive the old one. A new item whose note got lost says itself which one it
+  replaces (`replaces`), so a pass that was cut off goes on without a second copy.
 - **Agents.** With two vaults `vault.is_shared` decides the vault of an entry: its own `agents`, else the rule of its owner (`web01`,
   `_app.<id>`, `_job.<id>`, `_baseline`), else that of its environment, else no. `Levels` in `main.py` turns it into the level
   of a token: `write` on shared entries, `put` (names, create, new value) on the others. 1Password cannot enforce this, since there writing
@@ -954,11 +963,13 @@ template of that image; static templates in Settings (`templates:`) still work.
 | POST | `/api/secret-approvals/approve`, `/revoke` `{place, module, secret, version}` | Decide about one use (read access to the secret; `*` needs an admin; not with a token of scope `read`). Approve answers 409 when the module is another version than the one given |
 | GET, POST | `/api/secret-envs` | Environments you may list (with your level); create one (admin) |
 | PUT, DELETE | `/api/secret-envs/{id}` | Change name, colour, `jobs`, `access` grants; remove an empty one (admin) |
-| GET | `/api/onepassword` | 1Password as the secret store: `on`, `mode` (`one`, `two`), the vaults, `pending`, `missing`, `failed`, `ignored`, last look and error, `sharing` (admin) |
+| GET | `/api/onepassword` | 1Password as the secret store: `on`, `mode` (`one`, `two`), the vaults, `pending`, `missing`, `failed`, `ignored`, `tidy`, last look and error, `sharing` (admin) |
 | POST | `/api/onepassword/check` `{token}` | The vaults a service account reaches; saves nothing (admin, not with a token) |
 | PUT, DELETE | `/api/onepassword` `{token, vault, shared}` | Switch it on or change it (`token: null` keeps the stored one, `shared` = the second vault); switch it off (admin, not with a token) |
 | POST | `/api/onepassword/sync` | Fetch and write now; 502 with the reason when it fails; a token may once in five minutes, else 429 (admin) |
 | POST | `/api/onepassword/resolve` `{name, action}` | A secret whose item is gone there: `restore` or `delete` (admin, not with a token) |
+| GET | `/api/onepassword/tidy` | What the titles and types of the items would become: `items` with `title`, `new_title`, `type`, `new_type`, `fields`, `new_item`, `note`; changes nothing (admin) |
+| POST | `/api/onepassword/tidy` `{names}` | Change these items in the background; `tidy` of the status counts them (admin, not with a token) |
 | PUT | `/api/onepassword/sharing` `{kind, key, shared}` | Whether agents may read a secret, those of an owner (`web01`, `_app.<id>`) or of an environment; `null` = no choice of its own (admin, not with a token) |
 | GET | `/api/secret-envs/subjects` | Users, roles and tokens an environment can grant access to |
 | GET | `/api/secret-envs/{id}/uses` | What still names the environment as the place to generate a secret in (`${secret:...\|generate,env=<id>}`, `secret(..., env='<id>')`): machines, baseline, apps, jobs, modules. Asked before it is removed (admin) |

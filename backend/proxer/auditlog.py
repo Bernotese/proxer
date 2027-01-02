@@ -72,6 +72,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "DELETE /api/onepassword": ("secret", "Switched 1Password off as the secret store"),
     "POST /api/onepassword/sync": ("secret", "Brought the secrets in step with 1Password"),
     "POST /api/onepassword/resolve": ("secret", "Decided about a secret that is gone in 1Password:"),
+    "POST /api/onepassword/tidy": ("secret", "Gave items in 1Password clear names and types:"),
     "PUT /api/onepassword/sharing": ("secret", "Changed what agents may read:"),
     "PUT /api/documentation/folder": ("settings", "Set the folder of the documentation"),
     "POST /api/documentation/folder/key": ("settings", "Replaced the key for the repository of the documentation"),

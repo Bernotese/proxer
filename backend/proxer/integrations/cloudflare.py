@@ -54,6 +54,7 @@ def _unquote(content: str) -> str:
 class Cloudflare(TxtProvider):
     type = "cloudflare"
     label = "Cloudflare"
+    token = True
     products = "Cloudflare DNS, API v4 (public zones on every plan; checked against the API reference of 2026-12)."
     credentials_help = "An API token (My Profile > API Tokens > Create Token). No user name; not the Global API Key."
     permissions = ("Zone > DNS > Edit and Zone > Zone > Read, limited to the zone (the template \"Edit zone DNS\" "

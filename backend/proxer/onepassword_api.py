@@ -33,6 +33,10 @@ class ResolveIn(BaseModel):
     action: Literal["restore", "delete"]
 
 
+class TidyIn(BaseModel):
+    names: list[str] = Field(min_length=1, max_length=5000)  # of the preview
+
+
 class ShareIn(BaseModel):
     kind: Literal["secret", "owner", "env"]  # one entry; a machine, _app.<id>, _job.<id>, _baseline; an environment
     key: str = Field(max_length=200)
@@ -59,7 +63,8 @@ def register(app: FastAPI, *, sync: Sync, vault: Vault, actor: Callable[[Request
     def onepassword_status() -> dict:
         """Is 1Password the secret store: ``mode`` (one | two vaults), what is not written there yet (``pending``),
         ``missing`` (the item is gone there), ``failed``, ``ignored`` (items Proxer cannot use), the last look and the
-        last error, and ``sharing``: what agents may read. Never the token."""
+        last error, ``tidy`` (``old``: items that still have the name as their title, ``waiting``: being changed), and
+        ``sharing``: what agents may read. Never the token."""
         return status()
 
     @app.post("/api/onepassword/check")
@@ -102,6 +107,20 @@ def register(app: FastAPI, *, sync: Sync, vault: Vault, actor: Callable[[Request
             call(sync.resolve, body.name, body.action, actor(request))
         except KeyError:
             raise HTTPException(404, "no secret that is missing in 1Password") from None
+        return status()
+
+    @app.get("/api/onepassword/tidy")
+    def onepassword_preview() -> dict:
+        """What the items of secrets could look like: ``items`` with the title and type now and then, the fields that
+        are filled in (user name, address, never a value), ``new_item`` (the type cannot be changed, so a new item takes
+        the place of the old one, which goes to the archive) and ``note``. Changes nothing."""
+        return call(sync.preview)
+
+    @app.post("/api/onepassword/tidy")
+    def onepassword_tidy(body: TidyIn, request: Request) -> dict:
+        """Change these items like the preview says. It happens in the background: see ``tidy`` of the status."""
+        auditlog.note(f"{len(body.names)} secrets" if len(body.names) != 1 else body.names[0])
+        call(sync.tidy, body.names, actor(request))
         return status()
 
     @app.put("/api/onepassword/sharing")

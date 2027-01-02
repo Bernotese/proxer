@@ -145,6 +145,7 @@ class Rpc(Socket):
 class TrueNAS(NasProvider):
     type = "truenas"
     label = "TrueNAS"
+    token = True
     products = ("TrueNAS 25.10 or newer (Community Edition or Enterprise). Shows pools, disks, alerts and "
                 "utilisation; manages datasets, volumes, NFS and SMB shares. Creating pools, users and permissions "
                 "and deleting datasets stay in the TrueNAS web interface.")

@@ -7,8 +7,16 @@ written to 1Password right after it, and what changed in 1Password is fetched ev
 
 * **Which side wins.** What Proxer changed and has not written yet wins over what is there; otherwise the item in
   1Password is the truth. 1Password keeps the older versions of an item.
-* **Names.** The title of an item is the name of the entry. Renamed there, it gets its name back, because specs refer to
-  it. An item with a title that cannot be a name is left alone and listed.
+* **Names.** The title of an item is for people: what the secret belongs to and what it is (onepassword_looks.py). Which
+  entry an item is says ``op`` of the entry (the item's id) and, for an installation that starts anew, the field
+  ``name`` in the item's section "Proxer". So an item can be renamed there, and a title somebody gave it stays.
+* **Types.** An item gets the type that fits, with user name, address and database in the fields that type has for them.
+  They are filled in for people: what Proxer filled in (listed in the field ``filled in``) is never taken in as
+  part of the entry, and a value somebody changed there is left alone.
+* **Items from before that** (title = name, no ``look`` in ``op``) stay as they are until a person has them changed
+  (``preview``, ``tidy``). 1Password cannot change the type of an item, so such an item is made anew, read back and
+  compared, then the entry points to it, and only then the old one goes to the archive. Each step is noted, so a pass
+  that was cut off goes on where it was.
 * **Gone there.** An item that is not in its vault any more takes nothing away here: it is listed, and a person puts it
   back or deletes it here as well.
 * **New there.** An item somebody makes in the vault becomes an entry.
@@ -31,10 +39,24 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .onepassword_looks import (
+    LOGIN,
+    NOTE,
+    PASSWORD,
+    SSH_KEY,
+    STANDARD,
+    TOKEN,
+    Look,
+    by_name,
+    openssh,
+    plain,
+    same_key,
+)
 from .statefile import load_json
 from .vault import (
     DEFAULT_ENV,
@@ -64,8 +86,10 @@ CREATE_BATCH, READ_BATCH = 50, 50
 BATCH_BYTES = 4 * 2**20
 SECRET_SECTION, META_SECTION = "secret", "proxer"
 PROBE = "proxer-connection-test"
-MAIN = {"password": "password", "token": "credential"}  # the built-in field of the item's category
+MAIN = {TOKEN: "credential", NOTE: ""}  # the built-in field of the item's type that holds the value; else password
 VALUE = "value"
+REFUSED = "1Password does not take it in this form"
+COPIED = ("Text", "Concealed", "Url", "Email", "Phone", "Date", "MonthYear", "Totp")  # what can move to another item
 ALTERED = "1Password does not keep the value exactly as it is, so Proxer goes on using its own copy"
 RESERVED = {"audit", "generate", "usage"}  # routes of /api/secrets, no names
 
@@ -134,92 +158,205 @@ def _main_field(item: Any) -> Any | None:
     return None
 
 
+def _filled(item: Any, meta: dict[str, str]) -> set[int]:
+    """Positions of the fields Proxer filled in for people."""
+    ids = {x.strip() for x in meta.get("filled_in", "").split(",")} - {""}
+    titles = {t for std in STANDARD.values() for i, t in std.items() if i in ids}
+    return {n for n, f in enumerate(item.fields) if f.section_id not in (META_SECTION, SECRET_SECTION)
+            and (f.id in ids or f.title in titles)}
+
+
+def _meta(item: Any) -> dict[str, str]:
+    return {_norm(f.title): f.value for f in item.fields if f.section_id == META_SECTION}
+
+
 def read_item(item: Any) -> dict[str, Any]:
-    """What an item says: value, fields, description, tags, and kind and env when Proxer wrote it (else a guess, and
-    None). ``value`` None: it has nothing that could be one."""
-    meta = {_norm(f.title): f.value for f in item.fields if f.section_id == META_SECTION}
-    main = _main_field(item)
+    """What an item says: value, fields, description, tags, and name, kind and env when Proxer wrote it (else the title,
+    a guess, and None). ``value`` None: it has nothing that could be one."""
+    meta, main = _meta(item), _main_field(item)
+    filled = _filled(item, meta)
     fields: dict[str, str] = {}
-    for f in item.fields:
+    for n, f in enumerate(item.fields):
         key = _norm(f.title)
-        if f is not main and f.section_id != META_SECTION and f.value != "" and FIELD_RE.match(key) \
-                and f.field_type.value in ("Text", "Concealed", "Url", "Email"):
+        if f is not main and f.section_id != META_SECTION and n not in filled and f.value != "" \
+                and FIELD_RE.match(key) and f.field_type.value in ("Text", "Concealed", "Url", "Email"):
             fields.setdefault(key, f.value)
     value, notes, category = main.value if main is not None else None, item.notes or "", item.category.value
-    if main is not None and main.field_type.value == "SshKey" and main.details is not None:
-        if public := getattr(main.details.content, "public_key", ""):
-            fields.setdefault("public_key", public)
+    if main is not None and main.field_type.value == "SshKey":
+        value = openssh(main.value)
+        public = getattr(main.details.content, "public_key", "") if main.details is not None else ""
+        if public and public.split()[:2] != fields.get("public_key", "").split()[:2]:
+            fields["public_key"] = public
     if value is None and not meta and category == "SecureNote" and notes:
         value, notes = notes, ""
     guess = {"Login": "password", "Password": "password", "Database": "password", "ApiCredentials": "token",
              "SshKey": "ssh-key"}.get(category, "text")
-    kind = meta.get("kind")
-    return {"name": item.title, "value": "" if value is None and meta else value, "fields": fields,
-            "description": notes, "tags": list(item.tags or []), "env": meta.get("environment"), "ours": bool(meta),
-            "kind": kind if kind in KINDS else guess}
+    kind, name = meta.get("kind"), meta.get("name", "")
+    return {"name": name if valid_name(name) else item.title, "value": "" if value is None and meta else value,
+            "fields": fields, "description": notes, "tags": list(item.tags or []), "env": meta.get("environment"),
+            "ours": bool(meta), "kind": kind if kind in KINDS else guess, "styled": valid_name(name),
+            "replaces": meta.get("replaces", "")}
+
+
+def said_about(e: dict[str, Any], item: Any) -> dict[str, Any]:
+    """``read_item`` for the item of an entry: an SSH key 1Password only wrote in another form is the same value."""
+    said = read_item(item)
+    if said["value"] and said["value"] != e["value"] and same_key(said["value"], e["value"]):
+        said["value"] = e["value"]
+    return said
 
 
 def _field(title: str, value: str, section: str | None, secret: bool, ident: str | None = None) -> Any:
     from onepassword.types import ItemField, ItemFieldType
 
-    return ItemField(id=ident or f"{section}_{title}", title=title, section_id=section, value=value,
+    return ItemField(id=ident or f"{section}_{title}".replace(" ", "_"), title=title, section_id=section, value=value,
                      field_type=ItemFieldType.CONCEALED if secret else ItemFieldType.TEXT)
 
 
-def _meta_fields(e: dict[str, Any]) -> dict[str, str]:
-    return {"kind": e["kind"], "environment": e["env"]}
+def _entry_fields(e: dict[str, Any]) -> dict[str, str]:
+    return {k: v for k, v in sorted((e.get("fields") or {}).items()) if v != ""}
 
 
-def new_item(e: dict[str, Any], vault_id: str) -> Any:
-    from onepassword.types import ItemCategory, ItemCreateParams, ItemSection
-
-    builtin = MAIN.get(e["kind"])
-    fields = [_field(builtin, e["value"], None, True, builtin) if builtin else
-              _field(VALUE, e["value"], SECRET_SECTION, True)]
-    fields += [_field(k, v, SECRET_SECTION, k not in ("public_key", "user"))
-               for k, v in sorted((e.get("fields") or {}).items()) if v != ""]
-    fields += [_field(k, v, META_SECTION, False) for k, v in _meta_fields(e).items()]
-    return ItemCreateParams(
-        category={"password": ItemCategory.PASSWORD, "token": ItemCategory.APICREDENTIALS}.get(
-            e["kind"], ItemCategory.SECURENOTE),
-        vault_id=vault_id, title=e["name"], notes=e.get("description") or "", tags=list(e.get("tags") or []),
-        fields=fields, sections=[ItemSection(id=SECRET_SECTION, title="Secret"),
-                                 ItemSection(id=META_SECTION, title="Proxer")])
+def _filled_in(e: dict[str, Any], look: Look) -> list[str]:
+    """The standard fields that say something about the entry that is no part of it."""
+    return [k for k in look.fields if k != "username" or not _entry_fields(e).get("user")]
 
 
-def changed_item(item: Any, e: dict[str, Any]) -> Any:
-    """The item with what the entry says now. What somebody added to it in 1Password stays."""
+def _meta_fields(e: dict[str, Any], look: Look | None, replaces: str = "") -> dict[str, str]:
+    out = {"name": e["name"], "kind": e["kind"], "environment": e["env"]}
+    if look and (filled := _filled_in(e, look)):
+        out["filled in"] = ", ".join(filled)
+    return out | ({"replaces": replaces} if replaces else {})
+
+
+def _sections() -> list[Any]:
     from onepassword.types import ItemSection
 
-    item = item.model_copy(deep=True)
-    main = _main_field(item)
-    want = {k: v for k, v in (e.get("fields") or {}).items() if v != ""}
-    if main is None:
-        item.fields.append(_field(VALUE, e["value"], SECRET_SECTION, True))
+    return [ItemSection(id=SECRET_SECTION, title="Secret"), ItemSection(id=META_SECTION, title="Proxer")]
+
+
+def _website(url: str) -> Any:
+    from onepassword.types import AutofillBehavior, Website
+
+    # the exact host and port: in a homelab many services share one address or one domain
+    return Website(url=url, label="website", autofill_behavior=AutofillBehavior.EXACTDOMAIN)
+
+
+def new_item(e: dict[str, Any], vault_id: str, look: Look, replaces: str = "") -> Any:
+    from onepassword.types import ItemCategory, ItemCreateParams, ItemField, ItemFieldType, ItemSection
+
+    sections, want = _sections(), _entry_fields(e)
+    if look.category == SSH_KEY:
+        fields = [ItemField(id="private_key", title="private key", section_id="", value=e["value"],
+                            field_type=ItemFieldType.SSHKEY)]
+        sections.insert(0, ItemSection(id="", title=""))
     else:
+        main = MAIN.get(look.category, "password")
+        fields = [_field(main, e["value"], None, True, main) if main else
+                  _field(VALUE, e["value"], SECRET_SECTION, True)]
+    fields += [_field(STANDARD[look.category][k], v, None, False, k) for k, v in look.fields.items()]
+    if "username" in look.fields:
+        want.pop("user", None)
+    fields += [_field(k, v, SECRET_SECTION, k not in ("public_key", "user")) for k, v in want.items()]
+    fields += [_field(k, v, META_SECTION, False) for k, v in _meta_fields(e, look, replaces).items()]
+    return ItemCreateParams(
+        category=ItemCategory(look.category), vault_id=vault_id, title=look.title, notes=e.get("description") or "",
+        tags=list(e.get("tags") or []), fields=fields, sections=sections,
+        websites=[_website(look.website)] if look.website else None)
+
+
+def carry_over(old: Any, new: Any, e: dict[str, Any], op: dict[str, Any]) -> str:
+    """Into ``new``, which takes the place of ``old``: what somebody added there, and the title they gave it. Returns
+    what cannot be taken along."""
+    last, main, want = op.get("look") or {}, _main_field(old), _entry_fields(e)
+    if "title" in op and old.title != op["title"]:
+        new.title = old.title
+    lost = "a file" if old.files or old.document else ""
+    for f in old.fields:
+        key = _norm(f.title)
+        mine = f is main or f.section_id in (META_SECTION, SECRET_SECTION) or (key == "user" and key in want) \
+            or (f.id in (last.get("fields") or {}) and f.value == last["fields"][f.id])
+        if mine or f.value == "":
+            continue
+        if f.field_type.value not in COPIED or f.id in ("password", "credential", "private_key"):
+            lost = lost or f"the field {f.title}"
+            continue
+        # a field of theirs that is part of the entry since then stays where they put it
+        new.fields = [x for x in new.fields if x.id != f.id and not (x.section_id == SECRET_SECTION and x.title == key)]
+        new.fields.append(f.model_copy(update={"details": None, "value": want.get(key, f.value)}))
+        if f.section_id is not None and f.section_id not in {s.id for s in new.sections}:
+            new.sections += [s for s in old.sections if s.id == f.section_id]
+    sites = [w for w in old.websites if w.url != last.get("website")]
+    if sites:
+        new.websites = [*(w for w in new.websites or [] if w.url not in {s.url for s in sites}), *sites]
+    return lost
+
+
+def changed_item(item: Any, e: dict[str, Any], look: Look | None, op: dict[str, Any]) -> Any:
+    """The item with what the entry says now. What somebody added to it or changed about its title, user name and so on
+    in 1Password stays. ``look`` None: an item from before there were titles for people, left as it is."""
+    item = item.model_copy(deep=True)
+    last, known = op.get("look") or {}, STANDARD.get(item.category.value, {})
+    std = {k: v for k, v in (look.fields if look else {}).items() if k in known}
+    shown, main, want = last.get("fields") or {}, _main_field(item), _entry_fields(e)
+    if look:
+        look = look._replace(fields=dict(std))
+    if main is None:
+        if e["value"] != "":  # an empty field is not kept there
+            item.fields.append(_field(VALUE, e["value"], SECRET_SECTION, True))
+    elif not (main.field_type.value == "SshKey" and same_key(main.value, e["value"])):
         main.value = e["value"]
     keep = []
     for f in item.fields:
-        key = _norm(f.title)
+        key, own = _norm(f.title), f.section_id == SECRET_SECTION
+        ident = f.id if f.id in known and not own and f.section_id != META_SECTION else ""
         if f is main or f.section_id == META_SECTION or not FIELD_RE.match(key):
             keep.append(f)
-        elif key in want:
+        elif own and key == "user" and "username" in std:
+            continue  # it has a field of its own now
+        elif key in want and (own or key == "user" or ident not in (last.get("filled") or [])):
             f.value = want.pop(key)
+            std.pop(ident, None)
             keep.append(f)
-        elif f.section_id != SECRET_SECTION or (main is None and key == VALUE):
+        elif ident and look:
+            wanted = std.pop(ident, None)
+            if f.value in ("", shown.get(ident)):
+                if wanted is None:
+                    continue
+                f.value = wanted
+            keep.append(f)
+        elif not own or (main is None and key == VALUE):
             keep.append(f)  # not one of Proxer's
-    item.fields = keep + [_field(k, v, SECRET_SECTION, k not in ("public_key", "user")) for k, v in want.items()]
-    for k, v in _meta_fields(e).items():
-        known = next((f for f in item.fields if f.section_id == META_SECTION and _norm(f.title) == k), None)
-        if known:
-            known.value = v
+    if "username" in std:
+        want.pop("user", None)
+    item.fields = keep + [_field(known[k], v, None, False, k) for k, v in std.items()
+                          if shown.get(k) != v or k not in (last.get("filled") or [])] + \
+        [_field(k, v, SECRET_SECTION, k not in ("public_key", "user")) for k, v in want.items()]
+    meta = _meta_fields(e, look, _meta(item).get("replaces", ""))
+    item.fields = [f for f in item.fields if f.section_id != META_SECTION or _norm(f.title) != "filled_in"
+                   or "filled in" in meta or not look]
+    for k, v in meta.items():
+        there = next((f for f in item.fields if f.section_id == META_SECTION and _norm(f.title) == _norm(k)), None)
+        if there:
+            there.value = v
         else:
             item.fields.append(_field(k, v, META_SECTION, False))
     have = {s.id for s in item.sections}
-    item.sections += [ItemSection(id=i, title=t) for i, t in ((SECRET_SECTION, "Secret"), (META_SECTION, "Proxer"))
-                      if i not in have]
-    item.title, item.notes, item.tags = e["name"], e.get("description") or "", list(e.get("tags") or [])
+    item.sections += [s for s in _sections() if s.id not in have]
+    if look and item.category.value in (LOGIN, PASSWORD) and look.website != last.get("website", ""):
+        item.websites = [w for w in item.websites if w.url != last.get("website")]
+        if look.website and look.website not in {w.url for w in item.websites}:
+            item.websites.append(_website(look.website))
+    if item.title == op.get("title", item.title):
+        item.title = look.title if look else e["name"]
+    item.notes, item.tags = e.get("description") or "", list(e.get("tags") or [])
     return item
+
+
+def better_type(have: str, want: str) -> bool:
+    """Whether an item should become one of another type. Never a less specific one: what made it specific may only be
+    gone for the moment."""
+    return want != have and want != NOTE and (want != PASSWORD or have == NOTE)
 
 
 # --- the SDK, one call at a time ----------------------------------------------------------------------
@@ -296,11 +433,14 @@ class Client:
         return [i for i, r in answer.individual_responses.items()
                 if r.error is None or getattr(r.error, "type", "") == "itemNotFound"]
 
+    def archive(self, vault: str, item: str) -> None:
+        self._run(lambda c: c.items.archive(vault, item))
+
 
 def _reason(error: Any) -> str:
     return {"itemStatusTooBig": "it is too big for an item in 1Password",
             "itemStatusPermissionError": "the service account may not write in this vault",
-            "itemValidationError": "1Password does not take it in this form"}.get(
+            "itemValidationError": REFUSED}.get(
         getattr(error, "type", ""), "1Password did not take it")
 
 
@@ -311,7 +451,7 @@ def probe(client: Client, vault: dict[str, Any]) -> None:
              "description": "Proxer checks that it can write here. This item can be deleted."}
     where = f"the vault {vault['title']}"
     try:
-        (item, why), = client.create(vault["id"], [new_item(entry, vault["id"])])
+        (item, why), = client.create(vault["id"], [new_item(entry, vault["id"], Look(PROBE, NOTE))])
         if item is None:
             raise OnePasswordError("vault", f"{where}: {why}")
         try:
@@ -336,6 +476,7 @@ class Sync:
         self._wake, self._stop = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
         self._busy = False
+        self.looks: Callable[[dict[str, dict]], dict[str, Look]] = by_name  # title and type of every entry
         self.on_pulled: Callable[[], None] = lambda: None  # entries changed because they changed there
         self.on_failure: Callable[[str], None] = lambda message: None  # the first pass that fails after one that worked
 
@@ -387,6 +528,10 @@ class Sync:
             "failed": [{"name": n, "why": ALTERED if (e.get("op") or {}).get("altered") else failed[n]["why"]}
                        for n, e in sorted(state["entries"].items())
                        if n in failed or (e.get("op") or {}).get("altered")],
+            "tidy": {"old": sum(1 for e in state["entries"].values() if self._old_style(e)),
+                     "waiting": sum(1 for e in state["entries"].values() if (e.get("op") or {}).get("tidy")),
+                     "failed": [{"name": n, "why": why} for n, why in sorted((notes.get("tidy_failed") or {}).items())
+                                if n in state["entries"]]},
             "ignored": sorted(({"title": i["title"], "vault": i["vault"], "why": i["why"]}
                                for i in (notes.get("ignored") or {}).values()), key=lambda i: i["title"]),
         }
@@ -423,9 +568,9 @@ class Sync:
             ids = {v["id"] for v in chosen}
             with self.vault.edit_state(quiet=True) as state:
                 trash = [t for t in (state.get("onepassword") or {}).get("trash") or [] if t["vault"] in ids]
-                left = state.get("op_trash") or {}  # from before it was switched off
-                trash += [{"vault": v, "item": i} for i, v in left.items() if v in ids]
-                state["op_trash"] = {i: v for i, v in left.items() if v not in ids}
+                left = {i: v if isinstance(v, dict) else {"vault": v} for i, v in (state.get("op_trash") or {}).items()}
+                trash += [{**t, "item": i} for i, t in left.items() if t["vault"] in ids]  # before it was switched off
+                state["op_trash"] = {i: t for i, t in left.items() if t["vault"] not in ids}
                 for e in state["entries"].values():
                     if e.get("op") and e["op"]["vault"] not in ids:  # the other vault keeps what it has
                         del e["op"]
@@ -454,7 +599,8 @@ class Sync:
             with self.vault.edit_state(quiet=True) as state:
                 was = state.pop("onepassword", None) or {}
                 # not deleted there yet: they must not come back as new ones when it is switched on again
-                state.setdefault("op_trash", {}).update({t["item"]: t["vault"] for t in was.get("trash") or []})
+                state.setdefault("op_trash", {}).update(
+                    {t["item"]: {k: v for k, v in t.items() if k != "item"} for t in was.get("trash") or []})
                 for e in state["entries"].values():
                     e.pop("op", None)
             self._client = None
@@ -526,6 +672,7 @@ class Sync:
         for vid, found in lists.items():
             self._pull(client, cfg, vid, found, force)
         self._push(client)
+        self._tidy(client)
         self._empty_trash(client, ids)
         self._note(versions={v: there[v]["version"] for v in ids}, **({"listed": time.time()} if full else {}))
 
@@ -540,42 +687,63 @@ class Sync:
         gone = [n for i, n in mine.items() if i not in found and not entries[n]["op"].get("missing")]
         back = [n for i, n in mine.items() if i in found and entries[n]["op"].get("missing")]
         adopt: dict[str, str] = {}  # item -> name of an entry that belongs here and has no item here yet
+        follow: dict[str, str] = {}  # item -> name of the entry whose item it was made to replace (_tidy)
+        making = {e["op"]["next"] for e in entries.values() if (e.get("op") or {}).get("next")}
 
-        def leave(item: str, why: str, read: bool = False) -> None:
-            ignored[item] = {**found[item], "vault": self._title(cfg, vid), "vault_id": vid, "why": why, "read": read}
+        def leave(item: str, why: str, name: str = "") -> None:
+            """``name``: of the entry it would be. It was read, and is not read again while it is the same."""
+            ignored[item] = {**found[item], "vault": self._title(cfg, vid), "vault_id": vid, "why": why, "read": True,
+                             "name": name}
 
-        new: list[str] = []
-        taken = {entries[n]["name"] for n in mine.values()}
+        def homeless(name: str) -> bool:
+            e = entries.get(name)
+            return bool(e) and (not e.get("op") or e["op"]["vault"] != vid) and self._wanted(cfg, state, e) == vid
+
+        unknown: list[str] = []
         for item, o in sorted(found.items(), key=lambda x: (x[1]["title"], x[0])):
-            title = o["title"]
             if item in mine:
                 if entries[mine[item]]["op"]["at"] != o["at"]:
                     changed.append(item)
-            elif item in trash or title == PROBE:
+            elif item in trash or item in making or o["title"] == PROBE:
                 continue
-            elif (ignored.get(item) or {}).get("read") and ignored[item]["at"] == o["at"] and title not in entries:
-                continue  # it was read and is no use, and it is still the same
-            elif not valid_name(title) or title in RESERVED:
+            elif not ((known := ignored.get(item) or {}).get("read") and known["at"] == o["at"]
+                      and not homeless(known.get("name", ""))):
+                unknown.append(item)
+        # one that cannot be read is left for the next full look
+        items = client.get(vid, [*changed, *unknown], set()) if changed or unknown else {}
+        new: list[str] = []
+        taken = {entries[n]["name"] for n in mine.values()}
+        for item in unknown:
+            if item not in items:
+                continue
+            said = read_item(items[item])
+            name = said["name"]
+            if not valid_name(name) or name in RESERVED:
                 leave(item, "its title cannot be a name in Proxer (lowercase letters, digits and . _ / -)")
-            elif title.startswith(INPUTS_PREFIX) and not private and title not in entries:
-                leave(item, f"names under {INPUTS_PREFIX} belong to machines, apps and jobs")
-            elif title in taken or title in adopt.values():
-                leave(item, "another item has this name")
-            elif title in entries:
-                e = entries[title]
-                if self._wanted(cfg, state, e) == vid and (not e.get("op") or e["op"]["vault"] != vid):
-                    adopt[item] = title
-                else:
-                    leave(item, "another item has this name")
+            elif said["replaces"] and said["replaces"] == ((entries.get(name) or {}).get("op") or {}).get("item") \
+                    and name not in follow.values():
+                follow[item] = name
+            elif name.startswith(INPUTS_PREFIX) and not private and name not in entries:
+                leave(item, f"names under {INPUTS_PREFIX} belong to machines, apps and jobs", name)
+            elif name in taken or name in adopt.values() or (name in entries and not homeless(name)):
+                leave(item, "another item has this name", name)
+            elif name in entries:
+                adopt[item] = name
             else:
                 new.append(item)
-                taken.add(title)
+                taken.add(name)
                 ignored.pop(item, None)
-        # one that cannot be read is left for the next full look
-        items = client.get(vid, [*changed, *adopt, *new], set()) if changed or adopt or new else {}
+        looks: dict[str, Look] = self._looks(entries) if adopt else {}
         pulled: list[tuple[str, str]] = []
         with self.vault.edit_state(quiet=True) as now:
             here = now["entries"]
+            for i, n in mine.items():  # from a version that did not note the title: it was the name
+                if (e := here.get(n)) and (op := e.get("op")) and op["item"] == i and "title" not in op and i in found:
+                    op["title"] = n if op["digest"] == digest(e) else found[i]["title"]
+            for i, n in follow.items():
+                if (op := (here.get(n) or {}).get("op")) and op["item"] in mine:
+                    op.update(next=i, tidy=True)
+                    ignored.pop(i, None)
             for n in gone:
                 if (op := (here.get(n) or {}).get("op")) and op["item"] in mine:
                     op["missing"] = True
@@ -586,7 +754,7 @@ class Sync:
                 e = here.get(mine[i])
                 if i in items and e and e.get("op") and e["op"]["item"] == i:
                     if why := self._take(e, items[i], found[i]["at"]):
-                        leave(i, why, read=True)
+                        leave(i, why, e["name"])
                     else:
                         ignored.pop(i, None)
                         if e["op"].pop("took", None):
@@ -600,17 +768,17 @@ class Sync:
                     said = read_item(items[i])  # what somebody noted there stays, unless there is something here
                     e["description"] = e.get("description") or said["description"]
                     e["tags"] = e.get("tags") or said["tags"]
-                    e["op"] = {"vault": vid, "item": i, "at": found[i]["at"],
-                               "digest": self._digest_there(e, items[i])}  # differs: what is here is written there
+                    # a digest that differs: what is here is written there
+                    e["op"] = self._op_of(e, items[i], vid, found[i]["at"], looks.get(n))
                     ignored.pop(i, None)
             for i in new:
-                if i not in items or found[i]["title"] in here:
+                if i not in items or read_item(items[i])["name"] in here:
                     continue
                 e, why = self._make_entry(items[i], now, private)
                 if e is None:
-                    leave(i, why, read=True)
+                    leave(i, why, read_item(items[i])["name"])
                     continue
-                e["op"] = {"vault": vid, "item": i, "at": found[i]["at"], "digest": self._digest_there(e, items[i])}
+                e["op"] = self._op_of(e, items[i], vid, found[i]["at"], self._looks({e["name"]: e}).get(e["name"]))
                 here[e["name"]] = e
                 if cfg.get("shared") and is_shared(e["name"], e["env"], now.get("sharing")) == private:
                     e["agents"] = not private  # it stays in the vault somebody put it in
@@ -631,8 +799,27 @@ class Sync:
         return digest({**said, "value": said["value"] or "", "env": said["env"] or e["env"],
                        "kind": said["kind"] if said["ours"] else e["kind"]})
 
-    def _digest_there(self, e: dict, item: Any) -> str:
-        return self._digest_said(e, read_item(item))
+    def _op_of(self, e: dict, item: Any, vid: str, at: str, look: Look | None) -> dict[str, Any]:
+        """What is known about an item that was there before its entry knew of it."""
+        said = said_about(e, item)
+        op = {"vault": vid, "item": item.id, "at": at, "digest": self._digest_said(e, said)}
+        # the title is Proxer's own when it would give it today, or when it is the name
+        op["title"] = item.title if item.title == e["name"] or (said["styled"] and look and item.title == look.title) \
+            else e["name"]
+        if said["styled"]:
+            fields = {f.id: f.value for n, f in enumerate(item.fields) if n in _filled(item, _meta(item))}
+            op["look"] = {"category": item.category.value, "fields": fields, "filled": list(fields),
+                          "website": look.website if look else ""}
+        if not said["ours"]:
+            op["foreign"] = True  # somebody made it: its type is theirs
+        return op
+
+    def _looks(self, entries: dict[str, dict]) -> dict[str, Look]:
+        try:
+            return self.looks(entries)
+        except Exception as e:  # noqa: BLE001 - a title is no reason to keep a secret from being written
+            log.warning("1Password: titles from the names alone (%s)", type(e).__name__)
+            return by_name(entries)
 
     @staticmethod
     def _value_there(said: dict) -> str:
@@ -641,7 +828,7 @@ class Sync:
 
     def _take(self, e: dict, item: Any, at: str) -> str:
         """What an item says now, into its entry. Returns why it cannot be taken; the entry stays as it is then."""
-        said, op = read_item(item), e["op"]
+        said, op = said_about(e, item), e["op"]
         op["at"] = at
         if op["digest"] != digest(e):
             return ""  # changed here as well and not written yet: that wins
@@ -664,6 +851,8 @@ class Sync:
             e.update(value=said["value"], fields=said["fields"], version=e.get("version", 1) + 1, value_by=ACTOR,
                      info=_derive_info(e["kind"], said["value"], said["fields"]))
         e.update(description=said["description"], tags=said["tags"])
+        if (look := op.get("look")) and "username" in look["fields"] and "username" not in look["filled"]:
+            look["fields"]["username"] = said["fields"].get("user", "")  # so that it is still known as the entry's own
         if there != op["digest"]:
             e.update(updated=now, updated_by=ACTOR)
             op["took"] = True
@@ -719,29 +908,40 @@ class Sync:
                 raise err
             fail(e, err.message, again=time.time() + RETRY[-1])
 
-        def create(vid: str, part: list[dict]) -> Iterator[tuple[dict, Any, str]]:
-            nonlocal broken
+        looks = self._looks(state["entries"]) if waiting else {}
+        before: dict[str, Any] = {}  # by name: the item in the other vault, for what somebody added to it
+        moved = [e for part in creates.values() for e in part if e.get("op") and not e["op"].get("missing")]
+        for vid in {e["op"]["vault"] for e in moved}:
             try:
-                answer = client.create(vid, [new_item(e, vid) for e in part])
+                there = client.get(vid, [e["op"]["item"] for e in moved if e["op"]["vault"] == vid], set())
             except OnePasswordError as err:
-                if err.kind != "error" or len(part) == 1:
-                    wrong(part[0], err)
-                    return
-                half = len(part) // 2  # find the one it is about
-                yield from create(vid, part[:half])
-                yield from create(vid, part[half:])
-                return
-            broken = 0
-            for e, (item, why) in zip(part, answer, strict=True):
-                yield e, item, why
+                if err.kind != "error":
+                    raise
+                continue
+            before |= {e["name"]: there[e["op"]["item"]] for e in moved if e["op"]["item"] in there}
+
+        def build(e: dict, vid: str) -> Any:
+            out = new_item(e, vid, looks[e["name"]])
+            if old := before.get(e["name"]):
+                carry_over(old, out, e, e["op"])
+            return out
 
         for vid, todo in creates.items():
-            for part in _batches(todo):
-                for e, item, why in create(vid, part):
-                    if item is None:
-                        fail(e, why)
+            again: list[dict] = []
+            for part in chain(_batches(todo), _batches(again)):  # again: as an item of the neutral type
+                for e, item, why in self._create(client, vid, part, build):
+                    look = looks[e["name"]]
+                    if item is not None:
+                        broken = 0
+                        self._written(e, item, vid, look, plain=e in again)
+                    elif e not in again and look != plain(look, e["kind"]) and \
+                            (isinstance(why, OnePasswordError) or why == REFUSED):
+                        looks[e["name"]] = plain(look, e["kind"])
+                        again.append(e)
+                    elif isinstance(why, OnePasswordError):
+                        wrong(e, why)
                     else:
-                        self._written(e, item, vid)
+                        fail(e, why)
         for vid, todo in updates.items():
             unread: set[str] = set()
             items = client.get(vid, [e["op"]["item"] for e in todo], unread)
@@ -755,13 +955,35 @@ class Sync:
                             op["missing"] = True
                     continue
                 try:
-                    item = client.put(changed_item(item, e))
+                    look = looks[e["name"]] if e["op"].get("look") else None  # an old one waits for a person (tidy)
+                    item = client.put(changed_item(item, e, look, e["op"]))
                 except OnePasswordError as err:
                     wrong(e, err)
                     continue
                 broken = 0
-                self._written(e, item, vid)
+                self._written(e, item, vid, look)
         self._note(failed=failed)
+
+    def _create(self, client: Client, vid: str, part: list[dict], build: Callable[[dict, str], Any]
+                ) -> Iterator[tuple[dict, Any, str | OnePasswordError]]:
+        """(entry, its new item or None, why not). A request that fails as a whole is halved to find the one it
+        is about."""
+        if not part:
+            return
+        try:
+            answer = client.create(vid, [build(e, vid) for e in part])
+        except OnePasswordError as err:
+            if err.kind != "error":
+                raise
+            if len(part) == 1:
+                yield part[0], None, err
+                return
+            half = len(part) // 2
+            yield from self._create(client, vid, part[:half], build)
+            yield from self._create(client, vid, part[half:], build)
+            return
+        for e, (item, why) in zip(part, answer, strict=True):
+            yield e, item, why
 
     def _refused(self, known: dict, cfg: dict, state: dict, e: dict, now: float | None = None) -> bool:
         """This was tried the way it is and did not work, and it is not time to try it again."""
@@ -773,13 +995,24 @@ class Sync:
         no place for something made from the value alone."""
         return hashlib.sha256(f"{cfg['token']}|{self._wanted(cfg, state, e)}|{digest(e)}".encode()).hexdigest()
 
-    def _written(self, e: dict, item: Any, vid: str) -> None:
-        """Remember the item of an entry. Its value is compared with what was sent."""
-        said = read_item(item)
-        want = {k: v for k, v in (e.get("fields") or {}).items() if v != ""}
-        op: dict[str, Any] = {"vault": vid, "item": item.id, "at": item.updated_at.isoformat(), "digest": digest(e)}
+    def _op_for(self, e: dict, item: Any, vid: str, look: Look | None) -> dict[str, Any]:
+        """The note about an item that was just written. Its value is compared with what was sent."""
+        said, want = said_about(e, item), _entry_fields(e)
+        op: dict[str, Any] = {"vault": vid, "item": item.id, "at": item.updated_at.isoformat(), "digest": digest(e),
+                              "title": look.title if look else e["name"]}
+        if look:
+            known = {k: v for k, v in look.fields.items() if k in STANDARD.get(item.category.value, {})}
+            op["look"] = {"category": item.category.value, "fields": known, "website": look.website,
+                          "filled": _filled_in(e, look._replace(fields=known))}
         if (said["value"] or "") != e["value"] or {k: said["fields"].get(k) for k in want} != want:
             op.update(altered=True, there=self._value_there(said))
+        return op
+
+    def _written(self, e: dict, item: Any, vid: str, look: Look | None, plain: bool = False) -> None:
+        """Remember the item of an entry."""
+        op = self._op_for(e, item, vid, look)
+        if plain:
+            op["plain"] = True
         with self.vault.edit_state(quiet=True) as state:
             now = state["entries"].get(e["name"])
             trash = state["onepassword"].setdefault("trash", []) if state.get("onepassword") else []
@@ -789,23 +1022,212 @@ class Sync:
             was = now.get("op")
             if was and was["item"] != item.id:  # it was in the other vault
                 trash.append({"vault": was["vault"], "item": was["item"]})
+            elif was:
+                op.update({k: was[k] for k in ("foreign", "plain", "tidy", "next") if k in was})
             now["op"] = op
         if item.id in (ignored := self._notes().get("ignored") or {}):  # what was wrong with it is overwritten
             self._note(ignored={i: v for i, v in ignored.items() if i != item.id})
+
+    # --- titles and types of items from before there were any ---------------------------------------------------
+    @staticmethod
+    def _old_style(e: dict) -> bool:
+        op = e.get("op")
+        return bool(op) and not op.get("look") and not op.get("missing") and not Sync._foreign(e)
+
+    @staticmethod
+    def _foreign(e: dict) -> bool:
+        """Somebody made the item in 1Password: Proxer does not change what it looks like."""
+        return bool(e["op"].get("foreign")) or (not e["op"].get("look") and e.get("created_by") == ACTOR)
+
+    def _plan(self, e: dict, item: Any, look: Look) -> tuple[Any, bool, str]:
+        """(the item as it should be, is it a new one, a remark) for an entry. One that is fine comes back the same."""
+        op, have, note = e["op"], item.category.value, ""
+        if better_type(have, look.category) and not op.get("plain") and not op.get("altered"):
+            new = new_item(e, op["vault"], look, op["item"])
+            if not (lost := carry_over(item, new, e, op)):
+                return new, True, ""
+            note = f"The type stays: {lost} cannot be copied to a new item."
+        return changed_item(item, e, look, op), False, note
+
+    def _candidates(self, state: dict, names: set[str] | None = None) -> dict[str, list[dict]]:
+        """By vault: the entries whose item could be changed now, because both sides are in step."""
+        out: dict[str, list[dict]] = {}
+        for n, e in sorted(state["entries"].items()):
+            op = e.get("op")
+            if op and (names is None or n in names) and not op.get("missing") and not self._foreign(e) \
+                    and op["digest"] == digest(e):
+                out.setdefault(op["vault"], []).append(e)
+        return out
+
+    def preview(self) -> dict[str, Any]:
+        """What ``tidy`` would change, from the items as they are now. Changes nothing, and carries no values."""
+        with self._lock:
+            cfg = self.vault.onepassword()
+            if not cfg:
+                raise OnePasswordError("error", "1Password is not switched on")
+            client, state = self.client(cfg["token"]), self.vault.state()
+            looks, rows = self._looks(state["entries"]), []
+            for vid, entries in self._candidates(state).items():
+                items = client.get(vid, [e["op"]["item"] for e in entries], set())
+                for e in entries:
+                    item, look = items.get(e["op"]["item"]), looks[e["name"]]
+                    if item is None:
+                        continue
+                    after, new, note = self._plan(e, item, look)
+                    if not new and e["op"].get("look") and after == item:
+                        continue
+                    if item.title != e["op"].get("title", e["name"]):
+                        note = f"{note} The title is yours and stays.".strip()
+                    was = {(f.id, f.value) for f in item.fields}
+                    known = STANDARD.get(after.category.value, {})
+                    fields = [{"label": known[f.id], "value": f.value} for f in after.fields
+                              if f.id in known and f.section_id != SECRET_SECTION and (f.id, f.value) not in was]
+                    fields += [{"label": "website", "value": w.url} for w in after.websites or []
+                               if w.url not in {x.url for x in item.websites}]
+                    rows.append({"name": e["name"], "title": item.title, "new_title": after.title,
+                                 "type": item.category.value, "new_type": after.category.value, "fields": fields,
+                                 "new_item": new, "note": note})
+        return {"items": rows}
+
+    def tidy(self, names: list[str], actor: str) -> dict[str, Any]:
+        """Have these items changed. It happens in the next passes, and goes on after a restart."""
+        known = {e["name"] for part in self._candidates(self.vault.state()).values() for e in part}
+        if unknown := sorted(set(names) - known):
+            raise ValueError(f"cannot be changed now: {', '.join(unknown[:5])}. Look at the list again")
+        with self.vault.edit_state(quiet=True) as state:
+            for n in names:
+                if op := (state["entries"].get(n) or {}).get("op"):
+                    op["tidy"] = True
+        self._note(tidy_failed={})
+        self.vault.audit("1password-tidy", "vault:", actor, items=len(names))
+        self.notify()
+        return self.status()
+
+    def _tidying(self, state: dict) -> dict[str, list[dict]]:
+        return self._candidates(state, {n for n, e in state["entries"].items() if (e.get("op") or {}).get("tidy")})
+
+    def _change_op(self, e: dict, **values: Any) -> bool:
+        """Note something about the item of an entry (None removes it), unless it has another one by now."""
+        with self.vault.edit_state(quiet=True) as state:
+            op = (state["entries"].get(e["name"]) or {}).get("op")
+            if not op or op["item"] != e["op"]["item"]:
+                return False
+            for k, v in values.items():
+                op.pop(k, None) if v is None else op.update({k: v})
+            e["op"] = dict(op)
+        return True
+
+    def _tidy(self, client: Client) -> None:
+        todo = self._tidying(self.vault.state())
+        if not todo:
+            return
+        looks = self._looks(self.vault.state()["entries"])
+        failed = dict(self._notes().get("tidy_failed") or {})
+
+        def fail(e: dict, why: str) -> None:
+            failed[e["name"]] = why
+            self._note(tidy_failed=failed)
+            self._change_op(e, tidy=None)
+
+        for vid, entries in todo.items():
+            unread: set[str] = set()
+            items = client.get(vid, [i for e in entries for i in (e["op"]["item"], e["op"].get("next")) if i], unread)
+            replace: list[dict] = []
+            for e in entries:
+                item = items.get(e["op"]["item"])
+                if item is None:
+                    if e["op"]["item"] in unread:
+                        fail(e, "1Password could not read its item")
+                    continue
+                if not e["op"].get("altered") and self._digest_said(e, said_about(e, item)) != e["op"]["digest"]:
+                    fail(e, "it was changed in 1Password just now, so look at the list again")
+                    continue
+                if e["op"].get("next"):  # made by a pass that was cut off
+                    if (made := items.get(e["op"]["next"])) is None:
+                        self._change_op(e, next=None)
+                    elif self._switch(e, made, looks[e["name"]]):
+                        continue
+                if self._plan(e, item, looks[e["name"]])[1]:
+                    replace.append(e)
+                else:
+                    self._edit(client, e, item, looks[e["name"]], fail)
+            for part in _batches(replace):
+                made_now: dict[str, dict] = {}
+
+                def build(e: dict, _vid: str, items: dict[str, Any] = items) -> Any:
+                    return self._plan(e, items[e["op"]["item"]], looks[e["name"]])[0]
+
+                for e, new, _why in self._create(client, vid, part, build):
+                    if new is None:  # not in this type: the rest can still be changed
+                        self._change_op(e, plain=True)
+                        self._edit(client, e, items[e["op"]["item"]], looks[e["name"]], fail)
+                    elif self._change_op(e, next=new.id):
+                        made_now[new.id] = e
+                    else:
+                        self._trash(vid, new.id)
+                back = client.get(vid, list(made_now), set()) if made_now else {}
+                for i, e in made_now.items():
+                    if i in back and not self._switch(e, back[i], looks[e["name"]]):
+                        self._edit(client, e, items[e["op"]["item"]], looks[e["name"]], fail)
+
+    def _edit(self, client: Client, e: dict, item: Any, look: Look, fail: Callable[[dict, str], None]) -> None:
+        after = self._plan(e, item, look)[0]
+        try:
+            self._written(e, client.put(after) if after != item else item, e["op"]["vault"], look)
+        except OnePasswordError as err:
+            if err.kind != "error":
+                raise
+            fail(e, err.message)
+            return
+        self._change_op(e, tidy=None)
+
+    def _trash(self, vid: str, item: str) -> None:
+        with self.vault.edit_state(quiet=True) as state:
+            if state.get("onepassword"):
+                state["onepassword"].setdefault("trash", []).append({"vault": vid, "item": item})
+
+    def _switch(self, e: dict, new: Any, look: Look) -> bool:
+        """Point the entry to the item that was made for it, when that one holds everything. The old one goes to the
+        archive after that (_empty_trash). Otherwise the new one goes and the old one stays."""
+        vid, old = e["op"]["vault"], e["op"]["item"]
+        op = self._op_for(e, new, vid, look)
+        if op.get("altered"):
+            self._change_op(e, next=None, plain=True)  # what was `next` and is not used goes to the trash (vault.py)
+            return False
+        with self.vault.edit_state(quiet=True) as state:
+            now = state["entries"].get(e["name"])
+            if not now or (now.get("op") or {}).get("item") != old:  # deleted or moved meanwhile
+                state["onepassword"].setdefault("trash", []).append({"vault": vid, "item": new.id})
+                return True
+            now["op"] = op
+            state["onepassword"].setdefault("trash", []).append({"vault": vid, "item": old, "archive": True})
+        return True
 
     def _empty_trash(self, client: Client, ids: list[str]) -> None:
         trash = (self.vault.onepassword() or {}).get("trash") or []
         done: set[str] = {t["item"] for t in trash if t["vault"] not in ids}
         for vid in ids:
-            todo = [t["item"] for t in trash if t["vault"] == vid]
+            todo = [t["item"] for t in trash if t["vault"] == vid and not t.get("archive")]
             for i in range(0, len(todo), READ_BATCH):
                 done |= set(client.delete(vid, todo[i:i + READ_BATCH]))
         if not trash:
             return
-        with self.vault.edit_state(quiet=True) as state:
-            if state.get("onepassword"):
-                left = state["onepassword"].get("trash") or []
-                state["onepassword"]["trash"] = [t for t in left if t["item"] not in done]
+        try:
+            for t in trash:
+                if t.get("archive") and t["item"] not in done:
+                    try:
+                        client.archive(t["vault"], t["item"])
+                    except OnePasswordError as err:
+                        if err.kind not in ("error", "vault"):
+                            raise
+                        # gone already, or not allowed: then it is listed among the items that are not used
+                        log.warning("1Password: an item that was replaced could not be archived (%s)", err.kind)
+                    done.add(t["item"])
+        finally:
+            with self.vault.edit_state(quiet=True) as state:
+                if state.get("onepassword"):
+                    left = state["onepassword"].get("trash") or []
+                    state["onepassword"]["trash"] = [t for t in left if t["item"] not in done]
 
     # --- in the background ------------------------------------------------------------------------------------------
     def start(self) -> None:
@@ -838,6 +1260,8 @@ class Sync:
             wait = RETRY[-1] if error["kind"] == "limit" else RETRY[min(max(tries, 1), len(RETRY)) - 1]
             return now - float(error["at"]) >= wait
         if now - float(notes.get("last_sync") or 0) >= POLL or (cfg.get("trash") and woken):
+            return True
+        if self._tidying(state):
             return True
         known = notes.get("failed") or {}
         return any(not self._refused(known, cfg, state, e, now) for e in self._pending(cfg, state))

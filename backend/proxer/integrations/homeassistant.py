@@ -96,6 +96,7 @@ class Session(Socket):
 class HomeAssistant(EnergyProvider):
     type = "homeassistant"
     label = "Home Assistant"
+    token = True
     products = ("Home Assistant, tried with 2026.12. Proxer reads what smart plugs measure, for the page Energy. It "
                 "changes and switches nothing there.")
     credentials_help = ("A long-lived access token: in Home Assistant, log in as the user for Proxer, open the profile "

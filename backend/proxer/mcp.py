@@ -1428,7 +1428,8 @@ NOT_TOOLS: dict[str, str] = {
         "POST /api/own-config/certificate", "POST /api/own-config/restart")},
     **{r: "Where the secrets are kept and what agents may read is decided by a person in the web UI" for r in (
         "GET /api/onepassword", "POST /api/onepassword/check", "PUT /api/onepassword", "DELETE /api/onepassword",
-        "POST /api/onepassword/sync", "POST /api/onepassword/resolve", "PUT /api/onepassword/sharing")},
+        "POST /api/onepassword/sync", "POST /api/onepassword/resolve",
+        "GET /api/onepassword/tidy", "POST /api/onepassword/tidy", "PUT /api/onepassword/sharing")},
     "GET /api/notifications/status": "Notification channels are tested by a person in the UI (page Notifications)",
     "POST /api/notifications/telegram/chats": "Notification channels are set up by a person in the UI",
     "POST /api/summary/send": "Sent once a day by itself, or by a person in the UI; an agent has get_summary and "

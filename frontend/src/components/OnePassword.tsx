@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { api } from '../api'
-import { planText, storeState, useOnePassword } from '../onepassword'
+import { itemType, planText, storeState, useOnePassword } from '../onepassword'
 import { stampOf } from '../time'
-import type { OnePasswordStatus, OnePasswordVault } from '../types'
+import type { OnePasswordLook, OnePasswordStatus, OnePasswordVault } from '../types'
 import { ask } from './Confirm'
 import DocsLink from './DocsLink'
 import { saved } from './Saved'
@@ -76,6 +76,7 @@ export function OnePasswordCard({ status, onStatus }: { status: OnePasswordStatu
         </div>
       </Card>
       {setup && <Setup status={status} onClose={() => setSetup(false)} onDone={(s) => { setSetup(false); onStatus(s) }} />}
+      {status.on && <Looks status={status} onStatus={onStatus} />}
       {!!status.missing?.length && (
         <Card title="Gone in 1Password">
           <p className="muted small">Somebody deleted, archived or moved these items there. Proxer still has the secrets.</p>
@@ -97,6 +98,61 @@ export function OnePasswordCard({ status, onStatus }: { status: OnePasswordStatu
         </Card>
       )}
     </div>
+  )
+}
+
+/** Titles and types of the items in 1Password: what would change, and the choice. Nothing changes without it. */
+function Looks({ status, onStatus }: { status: OnePasswordStatus; onStatus: (s: OnePasswordStatus) => void }) {
+  const [rows, setRows] = useState<OnePasswordLook[] | null>(null)
+  const [off, setOff] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const act = async (fn: () => Promise<void>) => {
+    setBusy(true); setError(null)
+    try { await fn() } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  const old = status.tidy?.old ?? 0, waiting = status.tidy?.waiting ?? 0
+  const chosen = rows?.filter((r) => !off.has(r.name)) ?? []
+  const fresh = chosen.filter((r) => r.new_item).length
+  const toggle = (name: string) => setOff((s) => { const n = new Set(s); if (!n.delete(name)) n.add(name); return n })
+  return (
+    <Card title="Names and types in 1Password">
+      <div className="stack tight">
+        <ErrorBox error={error} />
+        {waiting > 0 ? <p className="small">{waiting === 1 ? 'One item is' : `${waiting} items are`} being changed. You can leave this page.</p> : !rows && <>
+          <p className="small">{old > 0
+            ? `${old === 1 ? 'One item still has' : `${old} items still have`} the internal name of the secret as the title. Proxer can give them clear names, the fitting type, and the user name and address where it knows them.`
+            : 'New items get a clear name and the fitting type by themselves. Check whether older ones could say more, for example after you connected a service.'}</p>
+          <div><button className={old > 0 ? 'primary' : ''} disabled={busy} onClick={() => act(async () => { setOff(new Set()); setRows((await api.onePasswordLooks()).items) })}>{busy ? 'Looking…' : 'Show what would change'}</button></div>
+        </>}
+        {!waiting && rows?.length === 0 && <p className="small">All items are as they should be.</p>}
+        {!waiting && !!rows?.length && <>
+          <table className="table fold">
+            <thead><tr>
+              <th><input type="checkbox" aria-label="All items" checked={chosen.length === rows.length} onChange={(e) => setOff(e.target.checked ? new Set() : new Set(rows.map((r) => r.name)))} /></th>
+              <th>Now</th><th>Then</th><th>Filled in</th>
+            </tr></thead>
+            <tbody>{rows.map((r) => (
+              <tr key={r.name}>
+                <td><input type="checkbox" aria-label={r.name} checked={!off.has(r.name)} onChange={() => toggle(r.name)} /></td>
+                <td>{r.title}<div className="muted small">{itemType(r.type)}</div></td>
+                <td><strong>{r.new_title}</strong><div className="muted small">{itemType(r.new_type)}{r.new_item ? ' · new item' : ''}</div>{r.note && <div className="small">{r.note}</div>}</td>
+                <td className="small">{r.fields.length ? r.fields.map((f) => <div key={f.label}><span className="muted">{f.label}</span> {f.value}</div>) : <span className="muted">nothing</span>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          <p className="small">{fresh > 0 && '1Password cannot change the type of an item. Where it says “new item”, Proxer makes one, compares the values, and then moves the old one to the archive. '}If something other than Proxer reads an item by its title (<span className="mono">op://…</span>), it needs the new one. <DocsLink to="secrets" /></p>
+          <div className="row gap">
+            <button className="primary" disabled={busy || !chosen.length} onClick={() => act(async () => { onStatus(await api.tidyOnePassword(chosen.map((r) => r.name))); setRows(null) })}>{busy ? 'Starting…' : `Change ${chosen.length} item${chosen.length === 1 ? '' : 's'}`}</button>
+            <button disabled={busy} onClick={() => setRows(null)}>Cancel</button>
+          </div>
+        </>}
+        {!!status.tidy?.failed.length && <>
+          <p className="small">Not changed:</p>
+          <ul className="plain-list">{status.tidy.failed.map((f) => <li key={f.name}><a className="mono" href={`#/secrets/${f.name}`}>{f.name}</a> <span className="muted small">{f.why}</span></li>)}</ul>
+        </>}
+      </div>
+    </Card>
   )
 }
 
