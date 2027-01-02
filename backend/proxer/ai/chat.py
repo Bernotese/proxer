@@ -299,13 +299,15 @@ class Chats:
     def clear(self) -> None:
         self._talks.clear()
 
-    def say(self, who: str, text: str, prepare: Callable[[], Awaitable[tuple[View, Any, Any]]]) -> Talk:
-        """Take a question and answer it in the background. ``prepare`` reads the homelab: (view, reader, cards)."""
+    def say(self, who: str, text: str, prepare: Callable[[], Awaitable[tuple[View, Any, Any]]],
+            alone: bool = False) -> Talk:
+        """Take a question and answer it in the background. ``prepare`` reads the homelab: (view, reader, cards).
+        ``alone``: it was asked where nothing of the conversation is in sight, so the model does not get it either."""
         talk = self.of(who)
         talk.used = self.clock()
         talk.add("user", text)
         talk.busy, talk.since = "Thinks", self.clock()
-        task = asyncio.get_running_loop().create_task(self._answer(talk, text, prepare))
+        task = asyncio.get_running_loop().create_task(self._answer(talk, text, prepare, alone))
         self._tasks.add(task)  # the loop itself keeps only a weak reference
         task.add_done_callback(self._tasks.discard)
         return talk
@@ -329,17 +331,22 @@ class Chats:
         except Exception as e:  # noqa: BLE001 - nobody waits for it; the next question says what is wrong
             log.debug("the model was not loaded ahead: %s", type(e).__name__)
 
-    async def _answer(self, talk: Talk, text: str, prepare: Callable[[], Awaitable[tuple[View, Any, Any]]]) -> None:
+    async def _answer(self, talk: Talk, text: str, prepare: Callable[[], Awaitable[tuple[View, Any, Any]]],
+                      alone: bool = False) -> None:
         def step(what: str) -> None:
             talk.busy = what
 
         try:
             view, reader, cards = await prepare()
-            reply, turn = await respond(self.ask, view, reader, cards.make, talk.turns, text, step, talk.waiting,
-                                        self.turn)
+            reply, turn = await respond(self.ask, view, reader, cards.make, [] if alone else talk.turns, text, step,
+                                        (lambda *_: False) if alone else talk.waiting, self.turn)
             if not (reply.text or reply.cards or reader.shown or reader.docs):
                 reply.text = said_in(text, NO_ANSWER)  # it said nothing at all
             talk.turns = [*talk.turns, turn][-TURNS:]
+            if alone:  # an open card for the same is out of sight: the new one takes its place
+                for old in talk.cards.values():
+                    if old.state == "open" and any(old.plan.get("asked") == c.plan.get("asked") for c in reply.cards):
+                        old.state = "dismissed"
             talk.cards |= {c.id: c for c in reply.cards}
             talk.add("assistant", reply.text, cards=[c.id for c in reply.cards],
                      tables=[] if reply.cards else list(reader.shown.values()),

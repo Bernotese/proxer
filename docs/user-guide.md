@@ -451,6 +451,9 @@ machine, an app, an image, a module, a job, a connection or a secret, and it sta
 like. Pages are found by other words too: `subnet` finds *Addresses*, `vault` finds *Secrets*. Several words narrow
 the list. When nothing in the workspace matches, **Search the hub for it** opens the hub with the same words.
 
+With the [AI mode](#23-ai-mode-and-chat) on, the search also takes a whole sentence, such as "restart gateway": see
+[Ask from the search](#ask-from-the-search).
+
 ### What needs what
 
 Many functions rest on another part: an app update makes a backup first, a certificate needs a DNS connection. The page
@@ -5617,6 +5620,23 @@ What you want to change comes as a card. Nothing happens before you press its bu
 - The button starts a normal run, with a link to it. The change is a commit in the history, and the audit log says `chat`.
 - Something the hub does not have gets a card that says so. The small model cannot write a module; an
   [agent over MCP](#mcp-server-for-ai-agents) can.
+
+### Ask from the search
+
+You do not have to open the chat. Open the search (`Ctrl K`), type what you want, for example "give photos 2 more cores", and
+press Enter on **Ask the model**. The answer or the card appears in the search, with the same buttons and the same checks as in the
+chat.
+
+- The search itself works as before. Typing never asks the model, only choosing that entry does. What the search finds comes
+  first, and a single word that finds nothing is not sent before you pick the entry.
+- The entry is there when the model is ready.
+- After a pause the model is loaded first, and the search shows how long it has been at it. You can close the search meanwhile: the
+  answer is in the chat.
+- The question and its answer join your conversation in the chat, and nothing of that is lost. The model does not get
+  what was said there before, because you do not see it in the search: name the machine instead of saying "it". A second
+  question without closing the search follows on the first one.
+- When you ask for the same change again, the new card takes the place of the open one in the chat.
+- While your last question is still being answered, the next one waits for it. Closing the search then drops the one that waits.
 
 ### What it may do
 

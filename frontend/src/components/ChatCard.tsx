@@ -16,7 +16,7 @@ export function ChatCard({ card, readOnly, first, act }: {
   card: Card_; readOnly: boolean
   /** the card to settle next: its button is the filled one */
   first: boolean
-  act: (what: 'confirm' | 'form' | 'dismiss', card: Card_, values: Record<string, string | number>, name: string) => Promise<void>
+  act: (what: 'confirm' | 'form' | 'dismiss', card: Card_, values: Record<string, string | number>, name: string) => Promise<unknown>
 }) {
   const [typed, setTyped] = useState<Record<string, string>>({})
   const [name, setName] = useState('')

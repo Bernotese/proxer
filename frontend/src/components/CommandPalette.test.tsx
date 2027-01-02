@@ -7,7 +7,9 @@ import CommandPalette, { type PaletteItem } from './CommandPalette'
 import { Modal } from './ui'
 
 const lists = vi.hoisted(() => ({ vms: [] as { vm: { name: string } }[], images: [] as { id: string; name?: string }[], jobs: [] as { job: { id: string; name: string } }[] }))
+const ai = vi.hoisted(() => ({ state: 'ready', chat: { busy: null, since: null, entries: [] } as unknown, say: (() => null) as (text: string, alone: boolean) => unknown, calls: [] as unknown[][] }))
 vi.mock('../api', () => ({
+  ApiError: class extends Error { status = 409 }, AI_SWITCH: '/api/ai?check=false',
   api: {
     vms: () => Promise.resolve(lists.vms),
     hosts: () => Promise.resolve({ hosts: [] }),
@@ -17,6 +19,10 @@ vi.mock('../api', () => ({
     jobDefs: () => Promise.resolve({ jobs: lists.jobs, broken: {} }),
     integrations: () => Promise.resolve({ integrations: [{ id: 'lab', name: 'Lab DNS', label: 'Pi-hole' }], broken: {} }),
     secrets: () => Promise.reject(new Error('403')),
+    ai: () => Promise.resolve({ enabled: true, state: ai.state }),
+    chat: () => Promise.resolve(ai.chat),
+    chatSay: async (text: string, alone: boolean) => { ai.calls.push(['say', text, alone]); return ai.say(text, alone) },
+    chatConfirm: async (...a: unknown[]) => { ai.calls.push(['confirm', ...a]); return ai.chat },
   },
 }))
 
@@ -27,14 +33,14 @@ const PAGES: PaletteItem[] = [
 ]
 
 /** A page with a search button and, on request, a dialog under the search. */
-function Page({ dialog }: { dialog?: boolean }) {
+function Page({ dialog, model }: { dialog?: boolean; model?: boolean }) {
   const [search, setSearch] = useState(false)
   const [under, setUnder] = useState(dialog ?? false)
   return (
     <>
       <button id="trigger" onClick={() => setSearch(true)}>Search</button>
       {under && <Modal title="Under" onClose={() => setUnder(false)}><button>OK</button></Modal>}
-      {search && <CommandPalette pages={PAGES} onClose={() => setSearch(false)} />}
+      {search && <CommandPalette pages={PAGES} ai={model} onClose={() => setSearch(false)} />}
     </>
   )
 }
@@ -57,8 +63,8 @@ const type = (text: string) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), text)
   field().dispatchEvent(new Event('input', { bubbles: true }))
 })
-const open = async (dialog = false) => {
-  await act(async () => root.render(<Page dialog={dialog} />))
+const open = async (dialog = false, model = false) => {
+  await act(async () => root.render(<Page dialog={dialog} model={model} />))
   $('#trigger')!.focus()
   await act(async () => $('#trigger')!.click())
 }
@@ -66,6 +72,7 @@ const open = async (dialog = false) => {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   window.history.replaceState(null, '', '#/')
+  Object.assign(ai, { state: 'ready', chat: { busy: null, since: null, entries: [] }, calls: [], say: () => ai.chat })
   lists.vms = []
   lists.images = []
   lists.jobs = []
@@ -163,6 +170,98 @@ describe('search: more than pages', () => {
     expect(window.location.hash).toBe('#/modules/~hub')
     expect(takeHubQuery()).toBe('jellyfin')
     expect($('.cmdk')).toBeNull()
+  })
+})
+
+describe('search: the model', () => {
+  const CARD = { id: 'c1', kind: 'power', title: 'Restart web-01', action: 'Restart', machine: 'web-01', fields: [], notes: [], warnings: [], links: [], danger: false, form: false, only_form: false, state: 'open', error: '', run: null, href: '', after: null }
+  const answered = (text: string, ...cards: unknown[]) => ({ busy: null, since: null, entries: [
+    { role: 'user', text: 'old', at: 1, cards: [] }, { role: 'assistant', text: 'An old answer', at: 2, cards: [] },
+    { role: 'user', text: 'new', at: 3, cards: [] }, { role: 'assistant', text, at: 4, cards }] })
+  const pane = () => $('.cmdk-answer')
+  const ASK = (text: string) => `Ask the model: “${text}”AI mode`
+
+  it('is not offered when the AI mode is off or not ready', async () => {
+    await open()
+    await type('restart web-01')
+    expect(options()).toEqual([])
+    await press('Escape')
+    ai.state = 'failed'
+    await open(false, true)
+    await type('restart web-01')
+    expect(options()).toEqual([])
+    await press('Enter')
+    expect(ai.calls).toEqual([])
+  })
+
+  it('stays behind the hits, and one word is never sent by accident', async () => {
+    lists.jobs = [{ job: { id: 'nightly', name: 'Nightly update' } }]
+    await open(false, true)
+    expect(options()).not.toContain(ASK(''))
+    await type('nightly')
+    expect(options()).toEqual(['Nightly updateJob'])
+    await type('nightly update')
+    expect(options()).toEqual(['Nightly updateJob', ASK('nightly update')])
+    expect(active()).toBe('Nightly updateJob')
+    await type('jellyfin')
+    expect(options()).toEqual([ASK('jellyfin')])
+    expect(active()).toBeUndefined()
+    await press('Enter')
+    expect(ai.calls).toEqual([])
+    await press('ArrowDown')
+    await press('Enter')
+    expect(ai.calls).toEqual([['say', 'jellyfin', true]])
+  })
+
+  it('asks with Enter, shows only its own answer, and does what the card says', async () => {
+    await open(false, true)
+    ai.say = () => { ai.chat = answered('', CARD); return ai.chat }
+    await type('restart web-01')
+    expect(ai.calls).toEqual([])  // typing alone asks nothing
+    await press('Enter')
+    await vi.waitFor(() => expect(pane()?.textContent).toContain('Restart web-01'))
+    expect(pane()?.textContent).not.toContain('An old answer')
+    await press('Enter')  // once is enough, and it confirms nothing
+    expect(ai.calls.length).toBe(1)
+    await act(async () => $<HTMLButtonElement>('.cmdk-answer .chat-actions button')!.click())
+    expect(ai.calls[1]).toEqual(['confirm', 'c1', {}, ''])
+    await type('and db-01')
+    expect(pane()).toBeNull()
+    await press('Enter')
+    expect(ai.calls[2]).toEqual(['say', 'and db-01', false])  // the second question follows on the first
+  })
+
+  it('waits while the last question is still answered, and asks nothing once it is closed', async () => {
+    vi.useFakeTimers()
+    const { ApiError } = await import('../api')
+    await open(false, true)
+    ai.say = () => { throw new ApiError('busy', 409) }
+    ai.chat = { busy: 'Thinks', since: 1, entries: [] }
+    await type('restart web-01')
+    await press('Enter')
+    await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+    expect(pane()?.textContent).toContain('Finishes your last question first')
+    ai.say = () => { ai.chat = answered('Done.'); return ai.chat }
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(pane()?.textContent).toContain('Done.')
+    ai.calls = []; ai.say = () => { throw new ApiError('busy', 409) }; ai.chat = { busy: 'Thinks', since: 1, entries: [] }
+    await type('stop web-01')
+    await press('Enter')
+    await act(async () => { await vi.advanceTimersByTimeAsync(10) })
+    await press('Escape')
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(ai.calls.length).toBe(1)
+    vi.useRealTimers()
+  })
+
+  it('says what went wrong and asks again with Enter', async () => {
+    await open(false, true)
+    ai.say = () => { throw new Error('no connection') }
+    await type('restart web-01')
+    await press('Enter')
+    expect($('.cmdk')?.textContent).toContain('no connection')
+    await press('Enter')
+    expect(ai.calls.length).toBe(2)
   })
 })
 

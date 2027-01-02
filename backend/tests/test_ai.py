@@ -465,11 +465,11 @@ def ai(env):  # noqa: F811
     return c
 
 
-def ask(c, text: str, *script: dict, by=None) -> dict:
+def ask(c, text: str, *script: dict, by=None, **more) -> dict:
     """Ask, and wait for the answer. Returns the last entry."""
     AiGuest.script = list(script)
     who = by or c
-    r = who.post("/api/ai/chat", json={"text": text})
+    r = who.post("/api/ai/chat", json={"text": text, **more})
     assert r.status_code == 200, r.text
     assert r.json()["busy"]
     for _ in range(300):
@@ -612,6 +612,28 @@ def test_an_open_card_is_not_repeated(ai):
     assert ask(ai, "and now?", same, says("Confirm it above."))["text"] == "Confirm it above."
     ai.post(f"/api/ai/chat/cards/{card['id']}/dismiss")
     assert card_of(ask(ai, "restart web01", same))["state"] == "open"
+
+
+def test_a_question_from_the_search_stands_alone(ai):
+    same = call("propose_power", name="web01", action="restart")
+    first = card_of(ask(ai, "restart web01", same))
+    assert AiGuest.asked[-1]["messages"][-1]["content"] == "restart web01"
+    got = card_of(ask(ai, "restart web01", same, alone=True))
+    assert [m["role"] for m in AiGuest.asked[-1]["messages"]] == ["system", "user"]  # not what was said before
+    entries = ai.get("/api/ai/chat").json()["entries"]
+    assert [e["role"] for e in entries] == ["user", "assistant"] * 2  # and the conversation is still there
+    assert entries[1]["cards"][0]["id"] == first["id"] and entries[1]["cards"][0]["state"] == "dismissed"
+    assert got["state"] == "open" and confirm(ai, got).status_code == 200
+    settled(ai, got["id"])
+    ask(ai, "and now?", says("It is back."))  # the chat goes on from there
+    assert "restart web01" in json.dumps(AiGuest.asked[-1]["messages"][1:-1])
+
+
+def test_a_question_from_the_search_cannot_say_it(ai):
+    """What the person said has to hold it: a name from the conversation does not count."""
+    ask(ai, "how is web01?", says("Fine."))
+    got = ask(ai, "restart it", call("propose_power", name="web01", action="restart"), says("Which one?"), alone=True)
+    assert got["cards"] == [] and got["text"] == "Which one?"
 
 
 def test_a_proxy_host(ai):
