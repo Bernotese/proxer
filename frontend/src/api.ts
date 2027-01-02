@@ -496,7 +496,8 @@ export const api = {
   aiKeep: (keep: boolean) => req<AiState>('POST', '/api/ai/keep', { keep }),
   chatWarm: () => req<object>('POST', '/api/ai/chat/warm'),
   chat: () => req<Chat>('GET', '/api/ai/chat'),
-  chatSay: (text: string) => req<Chat>('POST', '/api/ai/chat', { text }),
+  /** `alone`: the model gets the question without the one before it */
+  chatSay: (text: string, alone = false) => req<Chat>('POST', '/api/ai/chat', { text, alone }),
   chatNew: () => req<Chat>('POST', '/api/ai/chat/new'),
   chatConfirm: (id: string, values: Record<string, string | number>, name = '') => req<Chat>('POST', `/api/ai/chat/cards/${id}/confirm`, { values, name }),
   chatForm: (id: string, values: Record<string, string | number>) => req<{ href: string }>('POST', `/api/ai/chat/cards/${id}/form`, { values }),

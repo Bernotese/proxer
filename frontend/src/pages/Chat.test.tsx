@@ -21,7 +21,7 @@ vi.mock('../me', () => ({ useRole: () => ({ admin: at.writes, writes: at.writes,
 
 const AI: AiState = { enabled: true, machine: null, old_machine: null, state: 'ready', error: '', step: '', run: null, blocked: null, keep_loaded: false, slow: null }
 const CARD: ChatCard = {
-  id: 'c1', kind: 'create', title: 'Create a container', action: 'Create', machine: 'web02', notes: [], warnings: [], links: [], danger: false, form: true, only_form: false, state: 'open', error: '', run: null, href: '', after: null,
+  id: 'c1', kind: 'create', title: 'Create a container', action: 'Create', machine: 'web02', notes: [], warnings: [], links: [], danger: false, form: true, only_form: false, state: 'open', error: '', run: null, href: '', prompt: '', after: null,
   fields: [{ key: 'memory', label: 'Memory', value: 2, by: 'you', kind: 'number', options: [], editable: true, was: null, unit: 'GB' }, { key: 'name', label: 'Name', value: 'web02', by: 'proxer', kind: 'text', options: [], editable: true, was: null, unit: '' }],
 }
 const chatWith = (...cards: ChatCard[]): ChatT => ({ busy: null, since: null, entries: [{ role: 'user', text: 'a container', at: 1, cards: [] }, { role: 'assistant', text: '', at: 2, cards }] })
@@ -129,6 +129,19 @@ describe('Chat', () => {
     expect([...host.querySelectorAll('.chat-card .primary')].map((b) => b.textContent)).toEqual(['Create'])
     expect(button('Restart')!.disabled).toBe(true)
     expect(host.textContent).toContain('Waits for “Create a container”.')
+  })
+
+  it('shows the whole prompt for a large model, and copies what is left of it', async () => {
+    const copied: string[] = []
+    vi.stubGlobal('navigator', { clipboard: { writeText: async (t: string) => { copied.push(t) } } })
+    at.chat = chatWith({ ...CARD, kind: 'missing', state: 'info', form: false, fields: [], prompt: 'Write a module\nfor web01' })
+    await show()
+    const text = host.querySelector<HTMLTextAreaElement>('.chat-prompt textarea')!
+    expect(text.value).toBe('Write a module\nfor web01')
+    await type(text, 'Write a module')
+    await act(async () => { host.querySelector<HTMLButtonElement>('.chat-prompt button')!.click() })
+    expect(copied).toEqual(['Write a module'])
+    expect(host.querySelector('.chat-prompt button')!.textContent).toContain('Copied')
   })
 
   it('shows a reader the card without its buttons', async () => {

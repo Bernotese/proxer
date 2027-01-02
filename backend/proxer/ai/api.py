@@ -24,6 +24,7 @@ from .view import Api, ApiError, Reader, View, look
 class SayIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=QUESTION)
+    alone: bool = Field(False, description="The model gets this question without the one before it.")
 
 
 class KeepIn(BaseModel):
@@ -58,10 +59,10 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
         if not switch.store.load_settings().ai.enabled:
             raise HTTPException(409, "the AI mode is off; an admin switches it on in the settings")
 
-    async def prepare(mine: Api) -> tuple[View, Reader, Cards]:
+    async def prepare(mine: Api, question: str = "") -> tuple[View, Reader, Cards]:
         view, offers = await look(mine)
         reader = Reader(mine, view, offers)
-        return view, reader, Cards(mine, view, reader)
+        return view, reader, Cards(mine, view, reader, question)
 
     def shown(talk: Talk) -> dict[str, Any]:
         for card in talk.cards.values():
@@ -130,14 +131,16 @@ def register(app: FastAPI, *, switch: Switch, chats: Chats, runner: JobRunner) -
     @app.post("/api/ai/chat")
     async def say(body: SayIn, request: Request) -> dict[str, Any]:
         """Ask something. Returns at once with ``busy``; the answer is in GET /api/ai/chat some seconds later. It
-        changes nothing: what the model wants to change comes as a card that waits for a confirmation."""
+        changes nothing: what the model wants to change comes as a card that waits for a confirmation. ``alone``: a
+        question from the search. It joins the same conversation, but means nothing that was said before."""
         me = who(request)
         enabled()
         if chats.of(me).busy:
             raise HTTPException(409, "the last question is not answered yet")
         if not body.text.strip():
             raise HTTPException(422, "text: a question")
-        return shown(chats.say(me, body.text.strip(), lambda: prepare(api(request))))
+        text = body.text.strip()
+        return shown(chats.say(me, text, lambda: prepare(api(request), text), body.alone))
 
     @app.post("/api/ai/chat/warm")
     async def warm(request: Request) -> dict[str, Any]:

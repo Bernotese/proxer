@@ -503,7 +503,9 @@ def test_the_archive_is_not_allowed(old, vault, sync):  # noqa: F811
     old.before = no
     st = sync.sync()
     assert st["waiting_deletes"] == 0 and st["last_error"] is None
-    assert [i["title"] for i in sync.sync()["ignored"]] == ["db/main"]
+    assert [i["title"] for i in st["leftover"]] == ["db/main"] and "may not do this" in st["leftover"][0]["why"]
+    old.before = lambda call: None
+    assert sync.sync(force=True)["leftover"] == [] and len(old.archived) == 1
 
 
 def test_switched_off_before_the_old_one_is_archived(old, vault, sync):  # noqa: F811

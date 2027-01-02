@@ -68,7 +68,8 @@ backend/                 Python 3.11+ package `proxer` (FastAPI + Pydantic), pyp
                          daily summary. contract.py, guard.py and the prompt in intro.py belong to the trained model: change them only with a
                          new measurement. view.py: what it reads; cards.py: from a proposal to a card, and what a confirmed one
                          does (a new kind = `_propose_<x>` and `_do_<kind>`); direct.py: a simple question answered from what was
-                         read, without a second round (when in doubt: ""); manual.py: sections of the user guide; switch.py, api.py
+                         read, without a second round (when in doubt: ""); wish.py: the prompt for a large model
+                         when the hub has nothing (it leaves the network); manual.py: sections of the user guide; switch.py, api.py
   proxer/servicechecks.py  Results and 24 h history of the modules' service checks, and the thread that asks them again
   proxer/connectionchecks.py  Do the external services behind the connections answer, are they as wanted, has the NAS an alert: the
                          thread that asks, what is known (`health` in integrations.json) and what is news. Reads only
@@ -248,6 +249,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/runs.ts            useActiveRuns(): the runs in the side bar, from every answer of the list of runs whoever asked
   src/labmap.ts          The page Map without its looks: what stands where, needs and needed by, what to look at first, the lines
   src/aiMode.ts          The AI mode without its looks: is it on (side bar), values of a card; pages/Chat.tsx, components/ChatCard.tsx, AiCard.tsx (the switch)
+  src/conversation.ts    useConversation(): the own conversation with the model, for the chat and for the search (components/CommandPalette.tsx, PaletteAnswer.tsx)
   src/board.ts           Where things stand on that dashboard: 12 columns, moving, resizing, making room, narrow screens. Pure functions
   src/dashboard.css      Its looks, one block per theme; components/Board.tsx draws tiles and widgets, pages/DashboardEditor.tsx arranges them
   src/serviceDashboard.ts  The dashboard of the services without its looks: groups, themes, widgets, what a change writes; pages/ServiceDashboard.tsx

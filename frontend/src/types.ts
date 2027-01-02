@@ -908,6 +908,8 @@ export type OnePasswordStatus = {
   last_error?: { at: number; kind: string; message: string } | null
   missing?: string[]; failed?: { name: string; why: string }[]
   /** old: items that still have the name as their title; waiting: being changed */
+  /** items that are not used any more and that 1Password does not let go */
+  leftover?: { title: string; vault: string; why: string }[]
   tidy?: { old: number; waiting: number; failed: { name: string; why: string }[] }
   ignored?: { title: string; vault: string; why: string }[]
 }
@@ -1408,6 +1410,8 @@ export type ChatCard = {
   form: boolean; only_form: boolean
   state: 'open' | 'working' | 'running' | 'done' | 'failed' | 'dismissed' | 'info'
   error: string; run: string | null; href: string
+  /** a text for a large model, to copy: what this one cannot do */
+  prompt: string
   /** the title of the card that has to be settled first */
   after: string | null
 }

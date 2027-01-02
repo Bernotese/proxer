@@ -456,6 +456,9 @@ machine, an app, an image, a module, a job, a connection or a secret, and it sta
 like. Pages are found by other words too: `subnet` finds *Addresses*, `vault` finds *Secrets*. Several words narrow
 the list. When nothing in the workspace matches, **Search the hub for it** opens the hub with the same words.
 
+With the [AI mode](#23-ai-mode-and-chat) on, the search also takes a whole sentence, such as "restart gateway": see
+[Ask from the search](#ask-from-the-search).
+
 ### What needs what
 
 Many functions rest on another part: an app update makes a backup first, a certificate needs a DNS connection. The page
@@ -2616,6 +2619,10 @@ The secrets you have are transferred in the background; the card counts them. Fr
   under *Items Proxer does not use* and stay as they are.
 - **An item deleted or archived in 1Password** is not deleted in Proxer, because runs may need it. It is listed under *Gone in
   1Password*: **Put back** or **Delete here too**. A secret you delete in Proxer is deleted in 1Password as well.
+- **When 1Password refuses something**, the other secrets go on. What it did not take is listed under *Only in Proxer*, an item it does
+  not let go under *Old items still in 1Password*, each with the reason. **Sync now** tries both again at once, otherwise Proxer
+  does so every hour. *Last error* is for what stops everything, such as a lost connection: it says what Proxer asked for and what
+  1Password answered, with secrets, ids and addresses taken out.
 - **Passwords a run generates**, secret inputs of modules and certificates go there too. The token of the service account, the
   Proxmox token and the SSH key do not.
 - **Limits.** 1Password counts requests per hour and day; personal and family accounts have the smallest limits. Proxer
@@ -5629,8 +5636,39 @@ What you want to change comes as a card. Nothing happens before you press its bu
   and the new one.
 - Two steps for one machine come as two cards, and the second waits for the first.
 - The button starts a normal run, with a link to it. The change is a commit in the history, and the audit log says `chat`.
-- Something the hub does not have gets a card that says so. The small model cannot write a module; an
-  [agent over MCP](#mcp-server-for-ai-agents) can.
+- Something the hub does not have gets a card that says so, with a [prompt for a large model](#when-the-hub-does-not-have-it).
+
+### When the hub does not have it
+
+The small model cannot write a module. A large one can, so the card *Not in the hub* has a finished prompt for Claude or Codex.
+**Copy the prompt**, and paste it there.
+
+- It works best when the large model is [connected to Proxer over MCP](#mcp-server-for-ai-agents): it then checks its draft against
+  Proxer and can save it when you say yes. Without that, it gives you the files, and you paste the module into
+  **Building blocks > Modules > New module**, tab *YAML*, which shows errors before anything is saved.
+- The prompt asks for a draft first. Nothing is saved, installed or started before you agree.
+- It is a fixed text from Proxer, not one the small model wrote. In it are your words, the machine you named with its type, its
+  system and what it has from the hub, what the hub has that is near your wish, and where the rules for a module are.
+- **It goes to another provider when you paste it there.** Proxer never puts a stored secret or an address in. From your own words it
+  takes out addresses, names that end in `.lan`, `.local` and the like, and what looks like a password. It cannot recognise
+  everything: the whole text is on the card, so read it, and change or delete what you do not want to send.
+
+### Ask from the search
+
+You do not have to open the chat. Open the search (`Ctrl K`), type what you want, for example "give photos 2 more cores", and
+press Enter on **Ask the model**. The answer or the card appears in the search, with the same buttons and the same checks as in the
+chat.
+
+- The search itself works as before. Typing never asks the model, only choosing that entry does. What the search finds comes
+  first, and a single word that finds nothing is not sent before you pick the entry.
+- The entry is there when the model is ready.
+- After a pause the model is loaded first, and the search shows how long it has been at it. You can close the search meanwhile: the
+  answer is in the chat.
+- The question and its answer join your conversation in the chat, and nothing of that is lost. The model does not get
+  what was said there before, because you do not see it in the search: name the machine instead of saying "it". A second
+  question without closing the search follows on the first one.
+- When you ask for the same change again, the new card takes the place of the open one in the chat.
+- While your last question is still being answered, the next one waits for it. Closing the search then drops the one that waits.
 
 ### What it may do
 

@@ -189,6 +189,9 @@ state; `.proxer/onepassword.json` has only times, versions and errors.
   every one, is listed. Changed items are fetched in groups of 50, then open entries are written and deleted items
   removed. It runs two seconds after a change here and every 10 minutes; after a failure it waits 5, 15, then 60 minutes.
 - **Who wins:** an entry with an unwritten change, otherwise the item. An item that is gone only marks the entry (`missing`).
+- **Errors:** a request about several items that fails as a whole is halved until it is clear which one it is about (`Client._each`,
+  `Sync._create`). That one is listed (`failed`, `leftover`, `ignored`) and tried again after an hour; only what is not about one item
+  ends a pass (`last_error`). Before a delete the list says what is still there. The SDK's text is shown as `told()` leaves it.
 - **What an item looks like** is `onepassword_looks.py`: title, type and the standard fields of that type, from the workspace (connections, apps,
   modules, channels, certificates), never from a guess. `op.look` and `op.title` are what Proxer wrote last: what differs from them in
   the item was changed by a person and stays. Fields filled in from the workspace are named in the item (`filled in`) and never read
@@ -640,7 +643,11 @@ ones. Conversations live in memory (`Chats`), are never logged, and only the las
 manual the sections themselves are shown (`manual.py`), the model does not retell them. For a simple question whose every part was
 read, `direct.py` writes the sentence; a word it does not know for certain sends the question on to the model.
 `POST /api/ai/chat/warm` (the page sends it when it is opened) has the model loaded and the prompt with the inventory read ahead: that is
-most of the time of a first answer. `intro.py` writes the first sentences of the
+most of the time of a first answer. The search (`CommandPalette.tsx`) asks with `alone: true`: the question joins the same conversation,
+but the model and `guard.py` get nothing of what was said before, and a new card replaces an open one for the same proposal. Nothing is
+loaded ahead there. `conversation.ts` is the one place in the UI that talks to the chat.
+`wish.py` writes the prompt on the card *Not in the hub* (`prompt` of a card), which a person copies into a large model. It is fixed text that
+leaves the network: `public()` takes addresses and passwords out of the words of the person, and a new field in it needs that question asked. `intro.py` writes the first sentences of the
 daily summary and drops them when they break a rule.
 
 ### Rename
@@ -1002,7 +1009,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/ai` | The AI mode: `enabled`, `state` (off, stopping, starting, ready, failed), `step`, `error`, `blocked` (`text`, `command`: why the model cannot run here), `machine` and `old_machine` (the container 0.33 made), `run`, `keep_loaded`, `slow` (`text`, `command`: more cores would help). `?check=false` does not ask the model: `state` is off or on |
 | POST | `/api/ai/on`, `/api/ai/off` | Switch it, without a body. On loads the model into Proxer's own container, 409 when there is no room; off deletes it (admin, no token) |
 | POST | `/api/ai/keep` | `{keep}`: whether the model stays in memory when nobody asks (admin, no token) |
-| GET, POST | `/api/ai/chat` | The own conversation (`entries`, `busy`), and a question `{text}`. The answer comes later in the GET (no token) |
+| GET, POST | `/api/ai/chat` | The own conversation (`entries`, `busy`), and a question `{text, alone}`. The answer comes later in the GET; `alone`: the model does not get the question before it (no token) |
 | POST | `/api/ai/chat/warm` | Somebody is about to ask: load the model and have it read the list of the machines, in the background (no token) |
 | POST | `/api/ai/chat/new` | Start over; 409 while a question is being answered |
 | POST | `/api/ai/chat/cards/{id}/confirm`, `.../form`, `.../dismiss` | Do what a card shows, with changed `values` and for a deletion the `name`; go on in the form (`href`); drop it |

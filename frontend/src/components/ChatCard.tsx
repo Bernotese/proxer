@@ -1,7 +1,9 @@
 import { useId, useState } from 'react'
 import { changedValues, valueText } from '../aiMode'
+import { copyText } from '../copy'
 import { docsUrl, type DocsPage } from '../docs'
 import type { ChatCard as Card_, ChatField } from '../types'
+import { Icon } from './icons'
 import { ErrorBox, Led, type Tone } from './ui'
 
 const STATE: Partial<Record<Card_['state'], [Tone, string]>> = {
@@ -16,7 +18,7 @@ export function ChatCard({ card, readOnly, first, act }: {
   card: Card_; readOnly: boolean
   /** the card to settle next: its button is the filled one */
   first: boolean
-  act: (what: 'confirm' | 'form' | 'dismiss', card: Card_, values: Record<string, string | number>, name: string) => Promise<void>
+  act: (what: 'confirm' | 'form' | 'dismiss', card: Card_, values: Record<string, string | number>, name: string) => Promise<unknown>
 }) {
   const [typed, setTyped] = useState<Record<string, string>>({})
   const [name, setName] = useState('')
@@ -37,6 +39,7 @@ export function ChatCard({ card, readOnly, first, act }: {
       </dl>}
       {card.warnings.map((w) => <p key={w} className="chat-warn"><Led tone="warn" /> <span>{w}</span></p>)}
       {card.notes.map((n) => <p key={n} className="muted small">{n}</p>)}
+      {card.prompt && <Prompt text={card.prompt} />}
       <ErrorBox error={card.error || null} />
       {open && readOnly && <p className="muted small">Your role can look, but not change this.</p>}
       {open && !readOnly && <>
@@ -57,6 +60,24 @@ export function ChatCard({ card, readOnly, first, act }: {
         {card.links.map((l) => l.doc ? <a key={l.label} href={docsUrl(l.doc as DocsPage)} target="_blank" rel="noreferrer">{l.label}</a> : <a key={l.label} href={l.href}>{l.label}</a>)}
       </p>}
     </section>
+  )
+}
+
+/** The text for a large model. It leaves the network, so all of it is here to read and to change before it is copied. */
+function Prompt({ text }: { text: string }) {
+  const id = useId()
+  const [now, setNow] = useState(text)
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const copy = () => copyText(now).then(() => { setCopied(true); setError(null) }, (e) => setError((e as Error).message))
+  return (
+    <div className="chat-prompt">
+      <label htmlFor={id} className="field-label">Prompt for Claude or Codex</label>
+      <textarea id={id} rows={12} value={now} spellCheck={false} onChange={(e) => { setNow(e.target.value); setCopied(false) }} />
+      <p className="muted small">It goes to another provider. Proxer left out addresses and what looks like a password. Read it, and change what you do not want to send.</p>
+      <button type="button" className="primary" onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={14} /> {copied ? 'Copied' : 'Copy the prompt'}</button>
+      <ErrorBox error={error} />
+    </div>
   )
 }
 

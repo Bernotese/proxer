@@ -63,7 +63,8 @@ def register(app: FastAPI, *, sync: Sync, vault: Vault, actor: Callable[[Request
     def onepassword_status() -> dict:
         """Is 1Password the secret store: ``mode`` (one | two vaults), what is not written there yet (``pending``),
         ``missing`` (the item is gone there), ``failed``, ``ignored`` (items Proxer cannot use), the last look and the
-        last error, ``tidy`` (``old``: items that still have the name as their title, ``waiting``: being changed), and
+        last error, ``leftover`` (items that are not used any more and that 1Password does not let go), ``tidy``
+        (``old``: items that still have the name as their title, ``waiting``: being changed), and
         ``sharing``: what agents may read. Never the token."""
         return status()
 
