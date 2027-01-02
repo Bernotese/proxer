@@ -640,7 +640,9 @@ ones. Conversations live in memory (`Chats`), are never logged, and only the las
 manual the sections themselves are shown (`manual.py`), the model does not retell them. For a simple question whose every part was
 read, `direct.py` writes the sentence; a word it does not know for certain sends the question on to the model.
 `POST /api/ai/chat/warm` (the page sends it when it is opened) has the model loaded and the prompt with the inventory read ahead: that is
-most of the time of a first answer. `intro.py` writes the first sentences of the
+most of the time of a first answer. The search (`CommandPalette.tsx`) asks with `alone: true`: the question joins the same conversation,
+but the model and `guard.py` get nothing of what was said before, and a new card replaces an open one for the same proposal. Nothing is
+loaded ahead there. `conversation.ts` is the one place in the UI that talks to the chat. `intro.py` writes the first sentences of the
 daily summary and drops them when they break a rule.
 
 ### Rename
@@ -1002,7 +1004,7 @@ template of that image; static templates in Settings (`templates:`) still work.
 | GET | `/api/ai` | The AI mode: `enabled`, `state` (off, stopping, starting, ready, failed), `step`, `error`, `blocked` (`text`, `command`: why the model cannot run here), `machine` and `old_machine` (the container 0.33 made), `run`, `keep_loaded`, `slow` (`text`, `command`: more cores would help). `?check=false` does not ask the model: `state` is off or on |
 | POST | `/api/ai/on`, `/api/ai/off` | Switch it, without a body. On loads the model into Proxer's own container, 409 when there is no room; off deletes it (admin, no token) |
 | POST | `/api/ai/keep` | `{keep}`: whether the model stays in memory when nobody asks (admin, no token) |
-| GET, POST | `/api/ai/chat` | The own conversation (`entries`, `busy`), and a question `{text}`. The answer comes later in the GET (no token) |
+| GET, POST | `/api/ai/chat` | The own conversation (`entries`, `busy`), and a question `{text, alone}`. The answer comes later in the GET; `alone`: the model does not get the question before it (no token) |
 | POST | `/api/ai/chat/warm` | Somebody is about to ask: load the model and have it read the list of the machines, in the background (no token) |
 | POST | `/api/ai/chat/new` | Start over; 409 while a question is being answered |
 | POST | `/api/ai/chat/cards/{id}/confirm`, `.../form`, `.../dismiss` | Do what a card shows, with changed `values` and for a deletion the `name`; go on in the form (`href`); drop it |

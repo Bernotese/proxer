@@ -290,7 +290,7 @@ function Shell({ authEnabled, minPassword, onLogout, expired, onResumed }: {
       </main>
       <div id="overlays" />
       {me && <Setup />}
-      {palette && <CommandPalette pages={pages} onClose={() => setPalette(false)} />}
+      {palette && <CommandPalette pages={pages} ai={chat} onClose={() => setPalette(false)} />}
       <ConfirmHost />
       <SavedHost />
       {help && (

@@ -246,6 +246,7 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/runs.ts            useActiveRuns(): the runs in the side bar, from every answer of the list of runs whoever asked
   src/labmap.ts          The page Map without its looks: what stands where, needs and needed by, what to look at first, the lines
   src/aiMode.ts          The AI mode without its looks: is it on (side bar), values of a card; pages/Chat.tsx, components/ChatCard.tsx, AiCard.tsx (the switch)
+  src/conversation.ts    useConversation(): the own conversation with the model, for the chat and for the search (components/CommandPalette.tsx, PaletteAnswer.tsx)
   src/board.ts           Where things stand on that dashboard: 12 columns, moving, resizing, making room, narrow screens. Pure functions
   src/dashboard.css      Its looks, one block per theme; components/Board.tsx draws tiles and widgets, pages/DashboardEditor.tsx arranges them
   src/serviceDashboard.ts  The dashboard of the services without its looks: groups, themes, widgets, what a change writes; pages/ServiceDashboard.tsx

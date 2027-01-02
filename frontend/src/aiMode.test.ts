@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { changedValues, nextLook, valueText } from './aiMode'
+import { answerTo, changedValues, nextLook, offersChat, valueText } from './aiMode'
+import type { Chat, ChatEntry } from './types'
 import type { ChatCard, ChatField } from './types'
 
 const field = (key: string, value: ChatField['value'], more: Partial<ChatField> = {}): ChatField =>
@@ -30,5 +31,25 @@ describe('when the chat is asked again', () => {
     expect(nextLook(chat('Thinking'))).toBe(1000)
     expect(nextLook(chat(null, 'open', 'running'))).toBe(2500)
     expect(nextLook(chat(null, 'open', 'done', 'failed', 'dismissed', 'info'))).toBeNull()
+  })
+})
+
+describe('the search and the model', () => {
+  it('offers the model for a sentence, and for one word only when nothing is found', () => {
+    expect(offersChat('', 0, true)).toBe('no')
+    expect(offersChat('photos', 2, true)).toBe('no')
+    expect(offersChat('photos', 0, false)).toBe('no')
+    expect(offersChat('jellyfin', 0, true)).toBe('there')
+    expect(offersChat('nightly update', 1, true)).toBe('there')
+    expect(offersChat('gib photos 2 Kerne mehr', 0, false)).toBe('first')
+    expect(offersChat('a '.repeat(1001), 0, true)).toBe('no')
+  })
+
+  it('finds the answer that belongs to a question', () => {
+    const e = (role: ChatEntry['role'], at: number): ChatEntry => ({ role, at, text: '', cards: [] })
+    const chat: Chat = { busy: null, since: null, entries: [e('user', 1), e('assistant', 2), e('user', 3), e('assistant', 4), e('user', 5)] }
+    expect(answerTo(chat, 3)).toEqual([chat.entries[3]])
+    expect(answerTo(chat, 5)).toEqual([])
+    expect(answerTo(chat, 9)).toBeNull()
   })
 })
