@@ -1209,6 +1209,8 @@ select.ro-pick { width: auto; max-width: 240px; }
   .table.fold.vul-table > tbody > tr > td.vul-n:empty { display: none; }
   .table.fold.vul-table > tbody > tr > td.vul-n + :not(.vul-n) { padding-left: 0; }
   .table.fold.vul-table > tbody > tr > td.fold-end { margin-top: 6px; }
+  .table.fold.vul-table > tbody > tr.upd-row { padding-right: 40px; }
+  .table.fold.vul-table > tbody > tr > td.upd-caret { right: 0; }
   .table.fold.upd-sub > tbody > tr { padding-right: 0; }
 }
 @media (min-width: 721px) { .vul-table > tbody > tr > td.upd-caret { padding: 4px 0; } .vul-table > :is(thead, tbody) > tr > :is(th, td):nth-child(2) { padding-left: 4px; } }
