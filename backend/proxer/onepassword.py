@@ -19,6 +19,8 @@ written to 1Password right after it, and what changed in 1Password is fetched ev
   that was cut off goes on where it was.
 * **Gone there.** An item that is not in its vault any more takes nothing away here: it is listed, and a person puts it
   back or deletes it here as well.
+* **One item never stops the others.** A request about several items that 1Password refuses as a whole is halved until
+  it is clear which one it is about. Before something is deleted there, the list says whether it is still there.
 * **New there.** An item somebody makes in the vault becomes an entry.
 
 With **two vaults** one holds what agents may read (``shared``), the other what they may only create and replace. That
@@ -44,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .engine.masking import MIN_MASKED, Masks
 from .onepassword_looks import (
     LOGIN,
     NOTE,
@@ -95,7 +98,7 @@ RESERVED = {"audit", "generate", "usage"}  # routes of /api/secrets, no names
 
 
 class OnePasswordError(Exception):
-    """``kind``: token | limit | vault | network | error. Never carries a secret value."""
+    """``kind``: token | limit | vault | network | error (may be about one item only). Never carries a secret value."""
 
     def __init__(self, kind: str, message: str):
         super().__init__(message)
@@ -109,9 +112,24 @@ TEXTS = {
 }
 
 
-def explain(e: BaseException, login: bool = False) -> OnePasswordError:
+QUOTED = re.compile(r"""(["`])[^"`]*(?:\1|$)|'[^'\s]+'""")
+IDENT = re.compile(r"[a-z0-9]{26}|[\w.+-]+@[\w-]+\.[\w.]+|https?://\S+|ops_\S+|(?=\S*\d)[\w+/=-]{20,}", re.IGNORECASE)
+
+
+def told(text: str, secrets: list[str] | None) -> str:
+    """What the SDK said, without anything that may be a value, an id, an address or an account. Empty when nobody can
+    say that: the ``secrets`` are not known, or one that is too short to be hidden is in it."""
+    if secrets is None or any(s.strip() and len(s.strip()) < MIN_MASKED and s.strip() in text for s in secrets):
+        return ""
+    line = next((ln.strip() for ln in Masks(secrets).text(text).splitlines() if ln.strip()), "")
+    line = re.sub(r"\s+", " ", IDENT.sub("…", QUOTED.sub("…", line)))
+    return line if len(line) <= 200 else f"{line[:200]}…"
+
+
+def explain(e: BaseException, login: bool = False, doing: str = "",
+            secrets: list[str] | None = None) -> OnePasswordError:
     """An error of the SDK in Proxer's words. ``login``: while it logged in, where a token it cannot parse is one.
-    Its own text is kept only where it cannot hold a value."""
+    ``doing``: what it was asked to do. Its own text is kept only as ``told`` leaves it."""
     if isinstance(e, OnePasswordError):
         return e
     name, text = type(e).__name__, str(e)
@@ -129,7 +147,9 @@ def explain(e: BaseException, login: bool = False) -> OnePasswordError:
                                          "every vault Proxer uses")
     if isinstance(e, ImportError):
         return OnePasswordError("error", "the 1Password SDK does not run on this machine")
-    return OnePasswordError("error", f"1Password answered with an error ({name})")
+    said = told(text, secrets) or name
+    return OnePasswordError("error", f"1Password answered with an error when it was asked to {doing}: {said}" if doing
+                            else f"1Password answered with an error ({said})")
 
 
 # --- an entry as an item -----------------------------------------------------------------------------
@@ -366,8 +386,16 @@ class Client:
     def __init__(self, token: str):
         self.token = token
         self._sdk: Any = None
+        self.values: Callable[[], list[str]] | None = None  # every secret there is, to take it out of an error
 
-    def _run(self, call: Callable[[Any], Any]) -> Any:
+    def _secrets(self, sent: list[Any]) -> list[str] | None:
+        """``sent``: items of this request. They may hold what somebody added in 1Password."""
+        if self.values is None:
+            return None
+        return [self.token, *self.values(), *(i.notes for i in sent if i.notes),
+                *(f.value for i in sent for f in i.fields if f.field_type.value != "Text" and f.value)]
+
+    def _run(self, call: Callable[[Any], Any], doing: str, sent: list[Any] | None = None) -> Any:
         login = self._sdk is None
 
         async def go() -> Any:
@@ -386,62 +414,106 @@ class Client:
         try:
             return asyncio.run(limited())
         except Exception as e:  # noqa: BLE001 - the SDK raises plain Exception
-            err = explain(e, login)
+            err = explain(e, login, doing, self._secrets(sent or []))
             if err.kind == "token" and self._sdk is not None:  # a login that has run out: once more, from the start
                 self._sdk = None
-                return self._run(call)
+                return self._run(call, doing, sent)
             self._sdk = None
-            log.debug("1Password: %s (%s)", err.kind, type(e).__name__)
+            log.debug("1Password (%s, %s): %s", err.kind, type(e).__name__, err.message)
             raise err from None  # the SDK's text may repeat what was sent
 
+    def _each(self, ids: list[str], call: Callable[[list[str]], Any], stop: bool) -> Iterator[Any]:
+        """``call`` for all of them, or for halves when 1Password refuses it as a whole: one item that is not there is
+        no reason to leave out the others. The answers, and (id, error) for those it is about. ``stop``: nothing
+        works, so raise instead of asking for every single one."""
+        bad, good = 0, False
+
+        def go(part: list[str]) -> Iterator[Any]:
+            nonlocal bad, good
+            try:
+                out = call(part)
+            except OnePasswordError as err:
+                if err.kind not in ("error", "vault") or (err.kind == "vault" and stop):
+                    raise
+                if len(part) == 1:
+                    bad += 1
+                    if stop and bad > MANY and not good:
+                        raise
+                    yield part[0], err
+                elif not stop and bad > MANY and not good:
+                    yield from ((i, err) for i in part)
+                else:
+                    half = len(part) // 2
+                    yield from go(part[:half])
+                    yield from go(part[half:])
+                return
+            good = True
+            yield out
+
+        for i in range(0, len(ids), READ_BATCH):
+            yield from go(ids[i:i + READ_BATCH])
+
     def vaults(self) -> dict[str, dict[str, Any]]:
-        found = self._run(lambda c: c.vaults.list())
+        found = self._run(lambda c: c.vaults.list(), "list the vaults")
         return {v.id: {"id": v.id, "title": v.title, "items": v.active_item_count, "version": v.content_version}
                 for v in found}
 
     def overviews(self, vault: str) -> dict[str, dict[str, str]]:
         return {i.id: {"title": i.title, "at": i.updated_at.isoformat()}
-                for i in self._run(lambda c: c.items.list(vault)) if i.state.value == "active"}
+                for i in self._run(lambda c: c.items.list(vault), "list the items") if i.state.value == "active"}
 
     def get(self, vault: str, ids: list[str], unread: set[str] | None = None) -> dict[str, Any]:
         """Those that are there. ``unread`` gets the ones 1Password could not read; without it that is an error."""
         out = {}
-        for i in range(0, len(ids), READ_BATCH):
-            part = ids[i:i + READ_BATCH]
-            answer = self._run(lambda c, part=part: c.items.get_all(vault, part))
-            for i, r in zip(part, answer.individual_responses, strict=True):
-                if r.content is not None:
+
+        def read(part: list[str]) -> list[tuple[str, Any]]:
+            answer = self._run(lambda c: c.items.get_all(vault, part), "read items")
+            return list(zip(part, answer.individual_responses, strict=True))
+
+        for got in self._each(ids, read, stop=True):
+            for i, r in got if isinstance(got, list) else [got]:
+                if isinstance(r, OnePasswordError):
+                    if unread is None:
+                        raise r
+                    unread.add(i)
+                elif r.content is not None:
                     out[r.content.id] = r.content
                 elif getattr(r.error, "type", "") != "itemNotFound":
-                    if unread is not None:
-                        unread.add(i)
-                        continue
-                    raise OnePasswordError("error", "1Password could not read an item")
+                    if unread is None:
+                        raise OnePasswordError("error", "1Password could not read an item")
+                    unread.add(i)
         return out
 
     def create(self, vault: str, items: list[Any]) -> list[tuple[Any | None, str]]:
         """(the item, why not) for each."""
-        answer = self._run(lambda c: c.items.create_all(vault, items))
+        answer = self._run(lambda c: c.items.create_all(vault, items), "create items", items)
         return [(r.content, "" if r.content is not None else _reason(r.error)) for r in answer.individual_responses]
 
     def put(self, item: Any) -> Any:
-        return self._run(lambda c: c.items.put(item))
+        return self._run(lambda c: c.items.put(item), "change an item", [item])
 
-    def delete(self, vault: str, ids: list[str]) -> list[str]:
-        """Returns those that are gone now."""
-        answer = self._run(lambda c: c.items.delete_all(vault, ids))
-        return [i for i, r in answer.individual_responses.items()
-                if r.error is None or getattr(r.error, "type", "") == "itemNotFound"]
+    def delete(self, vault: str, ids: list[str]) -> dict[str, str]:
+        """For each why it is still there; empty when it is gone now."""
+        out = dict.fromkeys(ids, "1Password did not say whether it is deleted")
+
+        def remove(part: list[str]) -> dict[str, str]:
+            answer = self._run(lambda c: c.items.delete_all(vault, part), "delete items")
+            return {i: "" if r.error is None or getattr(r.error, "type", "") == "itemNotFound" else
+                    _reason(r.error, "1Password did not delete it") for i, r in answer.individual_responses.items()}
+
+        for got in self._each(ids, remove, stop=False):
+            out |= got if isinstance(got, dict) else {got[0]: got[1].message}
+        return out
 
     def archive(self, vault: str, item: str) -> None:
-        self._run(lambda c: c.items.archive(vault, item))
+        self._run(lambda c: c.items.archive(vault, item), "archive an item")
 
 
-def _reason(error: Any) -> str:
+def _reason(error: Any, otherwise: str = "1Password did not take it") -> str:
     return {"itemStatusTooBig": "it is too big for an item in 1Password",
             "itemStatusPermissionError": "the service account may not write in this vault",
             "itemValidationError": REFUSED}.get(
-        getattr(error, "type", ""), "1Password did not take it")
+        getattr(error, "type", ""), otherwise)
 
 
 def probe(client: Client, vault: dict[str, Any]) -> None:
@@ -459,8 +531,8 @@ def probe(client: Client, vault: dict[str, Any]) -> None:
             if back is None or read_item(back)["value"] != value:
                 raise OnePasswordError("vault", f"{where}: a value did not come back the way it was written")
         finally:
-            gone = client.delete(vault["id"], [item.id])
-        if not gone:
+            kept = client.delete(vault["id"], [item.id])[item.id]
+        if kept:
             raise OnePasswordError("vault", f"{where}: the service account may not delete items there")
     except OnePasswordError as e:
         raise OnePasswordError(e.kind, e.message if where in e.message else f"{where}: {e.message}") from None
@@ -495,7 +567,13 @@ class Sync:
     def client(self, token: str) -> Client:
         if self._client is None or self._client.token != token:
             self._client = self._make(token)
+        self._client.values = self._values
         return self._client
+
+    def _values(self) -> list[str]:
+        """Every secret there is, to take it out of an error."""
+        return [v for e in self.vault.entries()
+                for v in (e["value"], *(f for k, f in (e.get("fields") or {}).items() if k != "user")) if v]
 
     # --- which vault --------------------------------------------------------------------------------------
     @staticmethod
@@ -518,11 +596,13 @@ class Sync:
         if not cfg:
             return {"on": False, "entries": len(state["entries"])}
         pending = self._pending(cfg, state)
-        failed = notes.get("failed") or {}
+        failed, left = notes.get("failed") or {}, notes.get("leftover") or {}
+        trash = cfg.get("trash") or []
         return {
             "on": True, "mode": "two" if cfg.get("shared") else "one", "vault": cfg["vault"],
             "shared": cfg.get("shared"), "since": cfg.get("since"), "by": cfg.get("by"),
-            "entries": len(state["entries"]), "pending": len(pending), "waiting_deletes": len(cfg.get("trash") or []),
+            "entries": len(state["entries"]), "pending": len(pending),
+            "waiting_deletes": sum(1 for t in trash if t["item"] not in left),
             "syncing": self._busy, "last_sync": notes.get("last_sync"), "last_error": notes.get("last_error"),
             "missing": [n for n, e in sorted(state["entries"].items()) if (e.get("op") or {}).get("missing")],
             "failed": [{"name": n, "why": ALTERED if (e.get("op") or {}).get("altered") else failed[n]["why"]}
@@ -532,6 +612,9 @@ class Sync:
                      "waiting": sum(1 for e in state["entries"].values() if (e.get("op") or {}).get("tidy")),
                      "failed": [{"name": n, "why": why} for n, why in sorted((notes.get("tidy_failed") or {}).items())
                                 if n in state["entries"]]},
+            "leftover": sorted(({"title": left[t["item"]]["title"], "vault": left[t["item"]]["vault"],
+                                 "why": left[t["item"]]["why"]} for t in trash if t["item"] in left),
+                               key=lambda i: i["title"]),
             "ignored": sorted(({"title": i["title"], "vault": i["vault"], "why": i["why"]}
                                for i in (notes.get("ignored") or {}).values()), key=lambda i: i["title"]),
         }
@@ -579,7 +662,7 @@ class Sync:
                                         "shared": chosen[1] if len(chosen) > 1 else None,
                                         "since": (old or {}).get("since") or time.time(), "by": actor, "trash": trash}
             self._client = client
-            self._note(versions={}, listed=0, ignored={}, failed={}, last_error=None, retry=0,
+            self._note(versions={}, listed=0, ignored={}, failed={}, leftover={}, last_error=None, retry=0,
                        **({} if old else {"last_sync": None}))
         self.vault.audit("1password-on", f"vault:{chosen[0]['title']}", actor,
                          shared=chosen[1]["title"] if len(chosen) > 1 else "")
@@ -616,17 +699,12 @@ class Sync:
         if action == "delete":
             self.vault.delete(name, actor)
         else:
-            self._relink(name, None)
-        self.notify()
-
-    def _relink(self, name: str, op: dict | None) -> None:
-        with self.vault.edit_state(quiet=True) as state:
-            if e := state["entries"].get(name):
-                e.pop("op", None)
-                if op is None:
+            with self.vault.edit_state(quiet=True) as state:
+                if e := state["entries"].get(name):
+                    e.pop("op", None)
                     e["op_drop"] = True
-                else:
-                    e["op"] = op
+            self._note(failed={n: f for n, f in (self._notes().get("failed") or {}).items() if n != name})
+        self.notify()
 
     # --- a pass -------------------------------------------------------------------------------------------------
     def sync(self, force: bool = False) -> dict[str, Any]:
@@ -641,9 +719,9 @@ class Sync:
                 self._pass(cfg, force)
             except OnePasswordError as e:
                 notes = self._notes()
-                self._note(last_error={"at": time.time(), "kind": e.kind, "message": e.message},
+                self._note(last_error={"at": time.time(), "kind": e.kind, "message": e.message}, by=__version__,
                            retry=int(notes.get("retry") or 0) + 1)
-                log.warning("1Password: the secrets are not in step (%s)", e.kind)
+                log.warning("The secrets are not in step with 1Password (%s). %s", e.kind, e.message)
                 if not notes.get("last_error") and not force and e.kind != "limit":
                     self.on_failure(e.message)
                 raise
@@ -673,7 +751,7 @@ class Sync:
             self._pull(client, cfg, vid, found, force)
         self._push(client)
         self._tidy(client)
-        self._empty_trash(client, ids)
+        self._empty_trash(client, cfg, ids, force)
         self._note(versions={v: there[v]["version"] for v in ids}, **({"listed": time.time()} if full else {}))
 
     def _pull(self, client: Client, cfg: dict, vid: str, found: dict[str, dict[str, str]], force: bool) -> None:
@@ -699,6 +777,13 @@ class Sync:
             e = entries.get(name)
             return bool(e) and (not e.get("op") or e["op"]["vault"] != vid) and self._wanted(cfg, state, e) == vid
 
+        def replacement(name: str, item: Any) -> bool:
+            """The entry's own item is gone, and this one is Proxer's and holds the same: nothing gets lost."""
+            e = entries.get(name)
+            return bool(e) and name not in adopt.values() and (e.get("op") or {}).get("vault") == vid \
+                and (e["op"].get("missing") or name in gone) and self._wanted(cfg, state, e) == vid \
+                and (said := said_about(e, item))["ours"] and said["value"] == e["value"]
+
         unknown: list[str] = []
         for item, o in sorted(found.items(), key=lambda x: (x[1]["title"], x[0])):
             if item in mine:
@@ -709,8 +794,12 @@ class Sync:
             elif not ((known := ignored.get(item) or {}).get("read") and known["at"] == o["at"]
                       and not homeless(known.get("name", ""))):
                 unknown.append(item)
-        # one that cannot be read is left for the next full look
-        items = client.get(vid, [*changed, *unknown], set()) if changed or unknown else {}
+        # one that cannot be read is listed, and tried again with the next look at the list
+        unread: set[str] = set()
+        items = client.get(vid, [*changed, *unknown], unread) if changed or unknown else {}
+        for i in unread:
+            leave(i, "1Password could not read it. Proxer tries again by itself", mine.get(i, ""))
+            ignored[i]["read"] = False
         new: list[str] = []
         taken = {entries[n]["name"] for n in mine.values()}
         for item in unknown:
@@ -725,6 +814,8 @@ class Sync:
                 follow[item] = name
             elif name.startswith(INPUTS_PREFIX) and not private and name not in entries:
                 leave(item, f"names under {INPUTS_PREFIX} belong to machines, apps and jobs", name)
+            elif replacement(name, items[item]):
+                adopt[item] = name
             elif name in taken or name in adopt.values() or (name in entries and not homeless(name)):
                 leave(item, "another item has this name", name)
             elif name in entries:
@@ -761,7 +852,7 @@ class Sync:
                             pulled.append(("update", e["name"]))
             for i, n in adopt.items():
                 e = here.get(n)
-                if i in items and e and (not e.get("op") or e["op"]["vault"] != vid):
+                if i in items and e and (not e.get("op") or e["op"]["vault"] != vid or e["op"].get("missing")):
                     if e.get("op"):
                         now["onepassword"].setdefault("trash", []).append(
                             {"vault": e["op"]["vault"], "item": e["op"]["item"]})
@@ -901,12 +992,15 @@ class Sync:
 
         def wrong(e: dict, err: OnePasswordError) -> None:
             """A request about this one entry failed. The others go on, and it is tried again later: nobody knows
-            whether it is the entry. Many in a row, or a reason that is not about one: the pass ends."""
+            whether it is the entry. Many in a row, or a reason that is not about one: the pass ends. The next one goes
+            on with the others."""
             nonlocal broken
             broken += 1
-            if err.kind != "error" or broken > MANY:
+            if err.kind != "error":
                 raise err
             fail(e, err.message, again=time.time() + RETRY[-1])
+            if broken > MANY:
+                raise err
 
         looks = self._looks(state["entries"]) if waiting else {}
         before: dict[str, Any] = {}  # by name: the item in the other vault, for what somebody added to it
@@ -970,11 +1064,16 @@ class Sync:
         is about."""
         if not part:
             return
+        params = [build(e, vid) for e in part]
         try:
-            answer = client.create(vid, [build(e, vid) for e in part])
+            answer = client.create(vid, params)
         except OnePasswordError as err:
             if err.kind != "error":
                 raise
+            if there := self._landed(client, vid, part, params):  # an error, and written all the same
+                yield from ((e, there[e["name"]], "") for e in part if e["name"] in there)
+                yield from self._create(client, vid, [e for e in part if e["name"] not in there], build)
+                return
             if len(part) == 1:
                 yield part[0], None, err
                 return
@@ -984,6 +1083,28 @@ class Sync:
             return
         for e, (item, why) in zip(part, answer, strict=True):
             yield e, item, why
+
+    def _landed(self, client: Client, vid: str, part: list[dict], params: list[Any]) -> dict[str, Any]:
+        """By name: the items that are there although the request to create them failed. Made again, they would be
+        there twice."""
+        state = self.vault.state()
+        known = {i for e in state["entries"].values() if (op := e.get("op")) for i in (op["item"], op.get("next"))}
+        known |= {t["item"] for t in (state.get("onepassword") or {}).get("trash") or []}
+        asked = {e["name"]: (e, _meta(p).get("replaces", "")) for e, p in zip(part, params, strict=True)}
+        titles = {p.title for p in params}
+        try:
+            new = [i for i, o in client.overviews(vid).items() if i not in known and o["title"] in titles]
+            items = client.get(vid, new, set()) if new else {}
+        except OnePasswordError as err:
+            if err.kind != "error":
+                raise
+            return {}
+        out = {}
+        for item in items.values():
+            e, replaces = asked.get(_meta(item).get("name", ""), (None, ""))
+            if e and (said := said_about(e, item))["value"] == e["value"] and said["replaces"] == replaces:
+                out[e["name"]] = item
+        return out
 
     def _refused(self, known: dict, cfg: dict, state: dict, e: dict, now: float | None = None) -> bool:
         """This was tried the way it is and did not work, and it is not time to try it again."""
@@ -1203,31 +1324,50 @@ class Sync:
             state["onepassword"].setdefault("trash", []).append({"vault": vid, "item": old, "archive": True})
         return True
 
-    def _empty_trash(self, client: Client, ids: list[str]) -> None:
+    def _empty_trash(self, client: Client, cfg: dict, ids: list[str], force: bool) -> None:
+        """Delete (or archive) what is not used any more. What is gone there already is done; one 1Password does not
+        let go is listed and tried again later, and holds up nothing."""
         trash = (self.vault.onepassword() or {}).get("trash") or []
-        done: set[str] = {t["item"] for t in trash if t["vault"] not in ids}
-        for vid in ids:
-            todo = [t["item"] for t in trash if t["vault"] == vid and not t.get("archive")]
-            for i in range(0, len(todo), READ_BATCH):
-                done |= set(client.delete(vid, todo[i:i + READ_BATCH]))
-        if not trash:
+        notes = self._notes().get("leftover") or {}
+        if not trash and not notes:
             return
+        left = {t["item"]: notes[t["item"]] for t in trash if t["item"] in notes}
+        done: set[str] = {t["item"] for t in trash if t["vault"] not in ids}
+
+        def kept(item: str, title: str, vid: str, why: str) -> None:
+            left[item] = {"title": title, "vault": self._title(cfg, vid), "why": why, "again": time.time() + RETRY[-1]}
+
         try:
-            for t in trash:
-                if t.get("archive") and t["item"] not in done:
+            for vid in ids:
+                todo = [t for t in trash if t["vault"] == vid
+                        and (force or time.time() >= left.get(t["item"], {}).get("again", 0))]
+                if not todo:
+                    continue
+                there = client.overviews(vid)  # a request about one that is not there fails as a whole
+                done |= {t["item"] for t in todo if t["item"] not in there}
+                todo = [t for t in todo if t["item"] in there]
+                if away := [t["item"] for t in todo if not t.get("archive")]:
+                    for i, why in client.delete(vid, away).items():
+                        if why:
+                            kept(i, there[i]["title"], vid, why)
+                        else:
+                            done.add(i)
+                for i in [t["item"] for t in todo if t.get("archive") and t["item"] not in done]:
                     try:
-                        client.archive(t["vault"], t["item"])
+                        client.archive(vid, i)
+                        done.add(i)
                     except OnePasswordError as err:
                         if err.kind not in ("error", "vault"):
                             raise
-                        # gone already, or not allowed: then it is listed among the items that are not used
-                        log.warning("1Password: an item that was replaced could not be archived (%s)", err.kind)
-                    done.add(t["item"])
+                        kept(i, there[i]["title"], vid, err.message)
         finally:
+            if new := [i for i in left if i not in done and i not in notes]:
+                log.warning("%d item(s) in 1Password could not be removed. %s", len(new), left[new[0]]["why"])
+            self._note(leftover={i: v for i, v in left.items() if i not in done})
             with self.vault.edit_state(quiet=True) as state:
                 if state.get("onepassword"):
-                    left = state["onepassword"].get("trash") or []
-                    state["onepassword"]["trash"] = [t for t in left if t["item"] not in done]
+                    rest = state["onepassword"].get("trash") or []
+                    state["onepassword"]["trash"] = [t for t in rest if t["item"] not in done]
 
     # --- in the background ------------------------------------------------------------------------------------------
     def start(self) -> None:
@@ -1256,10 +1396,12 @@ class Sync:
         if not cfg:
             return False
         error, tries = notes.get("last_error"), int(notes.get("retry") or 0)
-        if error:
+        if error and (error["kind"] == "limit" or notes.get("by") == __version__):  # a new version: try at once
             wait = RETRY[-1] if error["kind"] == "limit" else RETRY[min(max(tries, 1), len(RETRY)) - 1]
             return now - float(error["at"]) >= wait
-        if now - float(notes.get("last_sync") or 0) >= POLL or (cfg.get("trash") and woken):
+        left = notes.get("leftover") or {}
+        if error or now - float(notes.get("last_sync") or 0) >= POLL or \
+                (woken and any(t["item"] not in left for t in cfg.get("trash") or [])):
             return True
         if self._tidying(state):
             return True

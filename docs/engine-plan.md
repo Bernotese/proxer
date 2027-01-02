@@ -383,6 +383,9 @@ Done in 0.35: the chat answers faster: the model is loaded when the page is open
 Done in 0.36: items in 1Password have clear titles, the fitting type, and user name and address (`onepassword_looks.py`); older
 ones are changed on request.
 
+Done in 0.36.1: one item 1Password refuses, or that is gone there, does not stop the others; errors say what was asked for and why
+it failed.
+
 Open: suggestions for saving energy on Proxmox and the NAS, made from what is measured.
 
 Decided against for now (2026-12):

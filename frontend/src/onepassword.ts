@@ -28,7 +28,7 @@ export function storeState(s: OnePasswordStatus): { tone: Tone | 'none'; label: 
   if (s.last_error) return { tone: s.last_error.kind === 'limit' ? 'warn' : 'bad', label: s.last_error.kind === 'limit' ? 'waiting' : 'not in step' }
   if (s.pending) return { tone: 'busy', label: `${s.entries - s.pending} of ${count(s.entries, 'secret')} transferred` }
   if (s.tidy?.waiting) return { tone: 'busy', label: `changing ${count(s.tidy.waiting, 'item')}` }
-  if (s.missing?.length || s.failed?.length) return { tone: 'warn', label: 'needs a look' }
+  if (s.missing?.length || s.failed?.length || s.leftover?.length) return { tone: 'warn', label: 'needs a look' }
   return { tone: 'ok', label: 'in step' }
 }
 

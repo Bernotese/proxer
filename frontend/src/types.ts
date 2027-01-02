@@ -908,6 +908,8 @@ export type OnePasswordStatus = {
   last_error?: { at: number; kind: string; message: string } | null
   missing?: string[]; failed?: { name: string; why: string }[]
   /** old: items that still have the name as their title; waiting: being changed */
+  /** items that are not used any more and that 1Password does not let go */
+  leftover?: { title: string; vault: string; why: string }[]
   tidy?: { old: number; waiting: number; failed: { name: string; why: string }[] }
   ignored?: { title: string; vault: string; why: string }[]
 }

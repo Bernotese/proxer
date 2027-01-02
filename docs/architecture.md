@@ -189,6 +189,9 @@ state; `.proxer/onepassword.json` has only times, versions and errors.
   every one, is listed. Changed items are fetched in groups of 50, then open entries are written and deleted items
   removed. It runs two seconds after a change here and every 10 minutes; after a failure it waits 5, 15, then 60 minutes.
 - **Who wins:** an entry with an unwritten change, otherwise the item. An item that is gone only marks the entry (`missing`).
+- **Errors:** a request about several items that fails as a whole is halved until it is clear which one it is about (`Client._each`,
+  `Sync._create`). That one is listed (`failed`, `leftover`, `ignored`) and tried again after an hour; only what is not about one item
+  ends a pass (`last_error`). Before a delete the list says what is still there. The SDK's text is shown as `told()` leaves it.
 - **What an item looks like** is `onepassword_looks.py`: title, type and the standard fields of that type, from the workspace (connections, apps,
   modules, channels, certificates), never from a guess. `op.look` and `op.title` are what Proxer wrote last: what differs from them in
   the item was changed by a person and stays. Fields filled in from the workspace are named in the item (`filled in`) and never read

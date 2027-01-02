@@ -2607,6 +2607,10 @@ The secrets you have are transferred in the background; the card counts them. Fr
   under *Items Proxer does not use* and stay as they are.
 - **An item deleted or archived in 1Password** is not deleted in Proxer, because runs may need it. It is listed under *Gone in
   1Password*: **Put back** or **Delete here too**. A secret you delete in Proxer is deleted in 1Password as well.
+- **When 1Password refuses something**, the other secrets go on. What it did not take is listed under *Only in Proxer*, an item it does
+  not let go under *Old items still in 1Password*, each with the reason. **Sync now** tries both again at once, otherwise Proxer
+  does so every hour. *Last error* is for what stops everything, such as a lost connection: it says what Proxer asked for and what
+  1Password answered, with secrets, ids and addresses taken out.
 - **Passwords a run generates**, secret inputs of modules and certificates go there too. The token of the service account, the
   Proxmox token and the SSH key do not.
 - **Limits.** 1Password counts requests per hour and day; personal and family accounts have the smallest limits. Proxer
