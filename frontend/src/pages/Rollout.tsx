@@ -17,6 +17,7 @@ import { useRole } from '../me'
 import type { Change, Job, JobAction, JobEvent, Rollout, RolloutGuest, RolloutStage } from '../types'
 import { ago, runTitle, when } from './jobUtils'
 import { destroyLines, replaceConfirms, replaceLines, destroyConfirms, NOT_READ } from './replaceConfirm'
+import { commitText } from '../runWords'
 import { driftReach, rollLabel, skipHints, takeRemoval } from './rolloutHints'
 
 /** A run of the past in the words of this page: "Roll out (software only)", or "job run" for the run of a job. */
@@ -379,7 +380,7 @@ function StageCard({ id, n, title, on, actions, children }: { id: RolloutStage; 
 const COMMITS_SHOWN = 3
 const Commits = ({ list }: { list: Rollout['spec']['since_last_rollout'] }) => (
   <ul className="ro-commits">
-    {list.map((c) => <li key={c.hash}><code>{c.hash}</code> <span>{c.subject}</span> <span className="muted small">{c.author} · {stamp(new Date(c.date))}</span></li>)}
+    {list.map((c) => <li key={c.hash}><code>{c.hash}</code> <span>{commitText(c.subject)}</span> <span className="muted small">{c.author} · {stamp(new Date(c.date))}</span></li>)}
   </ul>
 )
 

@@ -1,4 +1,5 @@
 import type { Job } from '../types'
+import { partText } from '../runWords'
 import { runTitle, startedBy, stateWord } from './jobUtils'
 
 export const RUN_FILTERS = ['all', 'going', 'waiting', 'failed'] as const
@@ -34,3 +35,21 @@ export function byDay<T>(items: T[], time: (item: T) => number, now = new Date()
   }
   return out
 }
+
+/** Neighbours with the same key as one group, from three on. Without a key an entry stands for itself. */
+export function alike<T>(items: T[], key: (item: T) => string | null): T[][] {
+  const out: T[][] = []
+  let was: string | null = null
+  for (const i of items) {
+    const k = key(i)
+    if (k !== null && k === was) out[out.length - 1].push(i)
+    else out.push([i])
+    was = k
+  }
+  return out.flatMap((g) => (g.length < 3 ? g.map((i) => [i]) : [g]))
+}
+
+/** Runs of the same kind that went well, started the same way. What failed, runs or waits is never in a group. */
+export const sameRun = (j: Job) => (j.status === 'succeeded' ? [j.action, j.job_def, startedBy(j), partText(j.options)].join('|') : null)
+/** What the runs of a group have in common: the title without the machine. */
+export const groupTitle = (j: Job) => runTitle({ ...j, target: null, options: { ...j.options, machines: undefined } })

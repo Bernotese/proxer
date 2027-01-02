@@ -3,6 +3,7 @@ import { seen } from '../answers'
 import { api } from '../api'
 import RestoreVersion from '../components/RestoreVersion'
 import { Badge, Card, Empty, ErrorBox } from '../components/ui'
+import { commitText } from '../runWords'
 import type { Commit, CommitDetail, CommitFile, PendingCommit } from '../types'
 import { useRole } from '../me'
 import { codeHref, editorOf, fileHistoryHref, restorable } from '../workspacePaths'
@@ -114,7 +115,7 @@ export default function History({ open, file }: { open?: string; file?: string }
           <strong>Saved locally, commit pending.</strong> {pending.length === 1 ? 'This change is' : 'These changes are'} in the workspace and in use, but git could not commit {pending.length === 1 ? 'it' : 'them'}, so {pending.length === 1 ? 'it is' : 'they are'} not in the list below yet. Proxer commits {pending.length === 1 ? 'it' : 'them'}, under the same author, with the next save, run or start. If that keeps failing, the system log says why.
           <ul>
             {pending.map((p, i) => (
-              <li key={i}><span className="commit-subject">{p.message}</span> <span className="commit-meta">{p.author ?? 'Proxer'}: {p.paths.join(', ')}</span></li>
+              <li key={i}><span className="commit-subject">{commitText(p.message)}</span> <span className="commit-meta">{p.author ?? 'Proxer'}: {p.paths.join(', ')}</span></li>
             ))}
           </ul>
         </div>
@@ -138,7 +139,7 @@ export default function History({ open, file }: { open?: string; file?: string }
                   <li key={c.hash}>
                     <span className="commit-dot" aria-hidden="true" />
                     <button className="commit-hash" aria-expanded={isOpen} title={isOpen ? 'Hide the changes' : 'Show the files and changes of this commit'} onClick={() => toggle(c.hash)}>{c.hash}</button>
-                    <span className="commit-subject">{c.subject}</span>
+                    <span className="commit-subject" title={c.subject}>{commitText(c.subject)}</span>
                     <span className="commit-meta">{c.author}, {new Date(c.date).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
                     {isOpen && <Detail hash={c.hash} onRestored={onRestored} />}
                   </li>

@@ -53,3 +53,6 @@ export const startedBy = (j: { source: string; actor?: string | null }, sep = ',
   const who = j.actor && j.actor !== 'user' && j.actor !== j.source ? person(j.actor) : ''
   return who ? `${how}${sep}${who}` : how
 }
+
+/** What a commit says, without the prefix of those Proxer makes itself. */
+export const commitText = (subject: string) => subject.replace(/^proxer: /, '')

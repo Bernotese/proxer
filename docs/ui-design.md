@@ -198,6 +198,8 @@ everything.
   For the rows of a list there are `useStateList` (`src/stateList.ts`) and `components/StateList.tsx`: `StateFacts` = the numbers above it
   as switches, `StateRows` = the rows of a table, the fine ones behind one line, `FoldCard` = a folded card. Few rows, and a list in which
   nothing is open, stay unfolded. An error or a warning is never inside a fold.
+  A log puts neighbours that say the same on one line that opens (`alike` in `pages/runList.ts`, `components/AlikeRows.tsx`), from three on;
+  what failed, runs or waits is never in such a group.
   What only could be tidied ("Move into a job…") is a quiet line with a link, not a box: boxes are for what is wrong.
 - Plan, apply, configure and deploy have no buttons of their own in page headers. The Rollout
   page shows the plan and starts the run. The way there is the bar with open changes (`OpenChangesBar`, on top of every

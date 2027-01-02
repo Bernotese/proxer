@@ -2,6 +2,7 @@ import { useEffect, useState, useReducer } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
 import DocsLink from '../components/DocsLink'
+import { AlikeRows } from '../components/AlikeRows'
 import { Card, Empty, ErrorBox } from '../components/ui'
 import { Icon } from '../components/icons'
 import { IconTile, runLook } from '../components/looks'
@@ -10,10 +11,11 @@ import { go } from '../router'
 import type { Job } from '../types'
 import { StatusPill } from './JobParts'
 import { duration, neverStarted, runTitle, startedBy, stateWord, waitText } from './jobUtils'
-import { isGoing, matchesRun, RUN_FILTERS, runsByDay, type RunFilter } from './runList'
+import { alike, groupTitle, isGoing, matchesRun, RUN_FILTERS, runsByDay, sameRun, type RunFilter } from './runList'
 
 const POLL_MS = 3000
 const PAGE = 50
+const startOf = (j: Job) => j.started ?? j.created
 const WORD: Record<RunFilter, string> = { all: 'All', going: 'Running', waiting: 'Waiting', failed: 'Failed' }
 
 /** Every run, newest first, whatever started it. The state in the address (#/runs/failed) narrows the list, so other pages can link to it. */
@@ -62,7 +64,11 @@ export default function Runs({ state }: { state?: string }) {
       {runsByDay(found.slice(0, max)).map(([day, list]) => (
         <section key={day} className="run-day" aria-label={day}>
           <h2>{day}</h2>
-          <ul className="run-list">{list.map((j) => <RunRow key={j.id} j={j} onTakeBack={takeBack} />)}</ul>
+          <ul className="run-list">{alike(list, q ? () => null : sameRun).map((g) => (g.length === 1 ? <RunRow key={g[0].id} j={g[0]} onTakeBack={takeBack} /> : (
+            <AlikeRows key={g[g.length - 1].id} look={runLook(g[0].action)} title={groupTitle(g[0])} names={[...new Set(g.flatMap((j) => j.target && j.action !== 'pipeline' ? [j.target] : []))]} by={startedBy(g[0])}
+              from={startOf(g[g.length - 1])} to={startOf(g[0])} n={g.length} word="run" state={<StatusPill status="succeeded" />}>
+              {g.map((j) => <RunRow key={j.id} j={j} onTakeBack={takeBack} />)}
+            </AlikeRows>)))}</ul>
         </section>
       ))}
       {found.length > max && <button onClick={() => setMax(max + PAGE)}><Icon name="down" />Show older runs ({found.length - max})</button>}

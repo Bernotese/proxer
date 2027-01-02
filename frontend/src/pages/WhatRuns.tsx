@@ -6,6 +6,7 @@ import { IconTile, KIND_LOOK } from '../components/looks'
 import { By, Cell, Entries, Folder, Jobs, RecordName } from '../components/RunsParts'
 import { ErrorBox, PageSkeleton } from '../components/ui'
 import { MapViews } from '../components/Views'
+import { plural } from '../hub'
 import { machineHref } from '../machines'
 import { useRole } from '../me'
 import { moduleLabel } from '../modules'
@@ -16,7 +17,10 @@ import { backupText } from './machineItems'
 const KIND = { vm: 'Virtual machine', container: 'Container', host: 'Physical host' }
 const SOFTWARE = ['configure', 'deploy']
 
-function Machine({ m, backups, limited }: { m: RunsMachine; backups: BackupOverview | null; limited: boolean }) {
+/** From this many machines on each is one line until it is opened. */
+const MANY = 4
+
+function Machine({ m, backups, limited, open, onToggle }: { m: RunsMachine; backups: BackupOverview | null; limited: boolean; open: boolean; onToggle?: () => void }) {
   const applied = m.jobs.filter((j) => j.actions.some((a) => SOFTWARE.includes(a)))
   // a job that also works on other machines is not in the list of a limited account
   const backed = m.jobs.filter((j) => j.actions.includes('vm-backup'))
@@ -24,8 +28,29 @@ function Machine({ m, backups, limited }: { m: RunsMachine; backups: BackupOverv
   const base = m.modules.filter((x) => x.by.kind === 'baseline')
   const names = (list: RunsMachine['modules']) => list.map((x) => moduleLabel(x.id, x.name)).join(', ')
   const last = backupText(backups?.machines.find((b) => b.name === m.name), backups)
+  const toggle = onToggle && <button type="button" className="icon-btn wr-more" aria-expanded={open} aria-label={`All about ${m.name}`} title={open ? 'Show less' : 'Show everything'} onClick={onToggle}><Icon name={open ? 'up' : 'down'} size={16} /></button>
+  if (!open) {
+    const own = byOrigin(m.modules.filter((x) => !['baseline', 'app'].includes(x.by.kind))).flatMap(({ list }) => list)
+    const also = [[m.dns.length, 'DNS record'], [m.proxy.length, 'proxy host'], [m.nas.length, 'NAS folder'], [m.jobs.length, 'job']] as const
+    return (
+      <article className="wr-row brief" aria-label={m.name}>
+        <div className="wr-name">
+          <span title={KIND[m.kind]}><IconTile look={KIND_LOOK[m.kind]} size={14} /><span className="sr-only">{KIND[m.kind]}</span></span>
+          <div><a className="mrow-label" href={machineHref(m.name, m.kind)}>{m.name}</a>{m.address && <div className="ip small">{m.address}</div>}</div>
+        </div>
+        <div className="wr-what">
+          {m.apps.length > 0 && <div>{m.apps.map((a, i) => <span key={a.id}>{i > 0 && ', '}<a href={`#/apps/${a.id}`}>{a.name}</a>{a.part === 'database' && <span className="muted"> (its database)</span>}</span>)}</div>}
+          <div className={m.apps.length ? 'muted small' : undefined}>{names(own) || (m.apps.length ? '' : <span className="muted">{base.length ? 'only the baseline' : 'no modules'}</span>)}</div>
+        </div>
+        <div className="muted small">{also.filter(([n]) => n > 0).map(([n, w]) => plural(n, w)).join(', ')}{!m.started && <div>not started in the spec</div>}</div>
+        <div className={`small ${last.tone ? `${last.tone}-text` : 'muted'}`}>{m.kind !== 'host' && last.text}</div>
+        {toggle}
+      </article>
+    )
+  }
   return (
     <article className="wr-row" aria-label={m.name}>
+      {toggle}
       <div className="wr-who">
         <span title={KIND[m.kind]}><IconTile look={KIND_LOOK[m.kind]} size={16} /><span className="sr-only">{KIND[m.kind]}</span></span>
         <div>
@@ -79,6 +104,7 @@ export default function WhatRuns() {
   const [backups, setBackups] = useState(() => seen<BackupOverview>('/api/backups'))
   const [error, setError] = useState<string | null>(null)
   const [q, setQ] = useState('')
+  const [opened, setOpened] = useState<Set<string>>(new Set())
   const { limited } = useRole()
   useEffect(() => {
     api.whatRuns().then(setData).catch((e) => setError((e as Error).message))
@@ -91,6 +117,10 @@ export default function WhatRuns() {
   const machines = data.machines.filter((m) => !text || texts.get(m.name)?.includes(text))
   const { dns, proxy, nas } = data.elsewhere
   const rest = { dns: dns.filter(hit), proxy: proxy.filter(hit), nas: nas.filter(hit) }
+  // a search shows what it found, and few machines are read faster than opened
+  const folds = !text && data.machines.length >= MANY
+  const toggle = (name: string) => setOpened((o) => { const n = new Set(o); if (n.has(name)) n.delete(name); else n.add(name); return n })
+  const allOpen = data.machines.every((m) => opened.has(m.name))
   const more = rest.dns.length + rest.proxy.length + rest.nas.length > 0
   return (
     <>
@@ -105,11 +135,12 @@ export default function WhatRuns() {
       {data.unread.map((u) => <div key={u.id} className="error" role="alert"><Icon name="alert" /><span>The connection <a href={`#/integrations/${u.id}`}>{u.name}</a> is left out, its settings do not load: {u.error}</span></div>)}
       {data.machines.length + dns.length + proxy.length + nas.length > 0 && (
         <div className="toolbar"><input className="search" type="search" aria-label="Search" placeholder="Search machine, app, domain, job" value={q} onChange={(e) => setQ(e.target.value)} />
+          {folds && <button type="button" onClick={() => setOpened(new Set(allOpen ? [] : data.machines.map((m) => m.name)))}>{allOpen ? 'Close all' : 'Open all'}</button>}
           {text && <span className="muted small" role="status">{machines.length} of {data.machines.length} {data.machines.length === 1 ? 'machine' : 'machines'}</span>}</div>
       )}
       {data.machines.length === 0 && <p className="muted">{limited ? 'No machine group gives you access to a machine yet.' : <>There is no machine yet. <a href="#/vms/new">Create the first one</a></>}</p>}
       {text && machines.length === 0 && !more && <p className="muted">Nothing here contains “{q.trim()}”.</p>}
-      {machines.length > 0 && <section className="mlist" aria-label="Machines">{machines.map((m) => <Machine key={m.name} m={m} backups={backups} limited={limited} />)}</section>}
+      {machines.length > 0 && <section className="mlist" aria-label="Machines">{machines.map((m) => <Machine key={m.name} m={m} backups={backups} limited={limited} open={!folds || opened.has(m.name)} onToggle={folds ? () => toggle(m.name) : undefined} />)}</section>}
       {more && (
         <section className="mlist" aria-label="Not about a machine">
           <div className="mlist-head"><h2>Not about a machine</h2><span>Leads to something Proxer has no machine for, or is open to more than its machines</span></div>

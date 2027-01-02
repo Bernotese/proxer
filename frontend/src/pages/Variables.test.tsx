@@ -33,3 +33,13 @@ it('keeps the values of an app when only those set somewhere are shown', async (
   await act(async () => box.querySelector<HTMLInputElement>('input[type=checkbox]')!.click())
   expect(shown()).toEqual(['by_app', 'by_machine'])
 })
+
+it('lists the machines closed, the one that misses a value first', async () => {
+  const one = (name: string, missing: boolean) => ({ name, description: '', baseline: true, baseline_note: '', warnings: [], vm: [],
+    modules: [{ module: 'docker', name: 'Docker', category: '', icon: '', exists: true, errors: [], vault_refs: [], origin: 'machine', inputs: [{ ...input('port', 'unset'), missing }] }] })
+  calls.variables.mockResolvedValue({ settings: [], facts: [], context: [], baseline: { enabled: true, exclude: [], modules: [] }, machines: [one('calm', false), one('lacks', true)] })
+  await act(async () => root.render(<Variables />))
+  expect([...box.querySelectorAll('.var-machine h2')].map((h) => h.textContent)).toEqual(['lacks', 'calm'])
+  expect(box.querySelector('.var-machine')!.textContent).toContain('1 missing')
+  expect(box.querySelector('.var-block')).toBeNull()
+})

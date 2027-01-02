@@ -3,6 +3,7 @@ import { ask } from '../components/Confirm'
 import DocsLink from '../components/DocsLink'
 import { api } from '../api'
 import { Icon } from '../components/icons'
+import { FoldCard } from '../components/StateList'
 import { Badge, Card, ErrorBox, Field, FormArea, Led, Modal, PageSkeleton } from '../components/ui'
 import { instance, waitForRestart } from '../reconnect'
 import { hasUnsavedChanges, reloadApp, useDirtyGuard } from '../router'
@@ -130,7 +131,7 @@ function CertFacts({ info }: { info: WebCertInfo }) {
 const GROUPS = [['service', 'The service'], ['paths', 'Where things are'], ['secrets', 'Secrets']] as const
 function Facts({ c }: { c: OwnConfig }) {
   return (
-    <Card id="s-fixed" title="Only shown here">
+    <FoldCard id="s-fixed" title="Only shown here" note="ports, paths and secrets, set by the installer">
       {GROUPS.map(([id, label]) => (
         <section key={id} className="own-group">
           <h3>{label}</h3>
@@ -144,7 +145,7 @@ function Facts({ c }: { c: OwnConfig }) {
         </section>
       ))}
       {c.others.length > 0 && <p className="muted small own-others">Also in <code>{c.file}</code>, added by hand: {c.others.map((n, i) => <span key={n}>{i > 0 && ', '}<code>{n}</code></span>)}. Their values are not shown.</p>}
-    </Card>
+    </FoldCard>
   )
 }
 

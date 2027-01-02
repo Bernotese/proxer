@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
+import { AlikeRows } from '../components/AlikeRows'
 import { Icon } from '../components/icons'
 import { AUDIT_LOOK, IconTile } from '../components/looks'
 import { Badge, Card, Empty, ErrorBox } from '../components/ui'
 import type { AuditArea, AuditEntry, AuditPage, AuditVia } from '../types'
-import { byDay } from './runList'
+import { alike, byDay } from './runList'
 
 const AREA: Record<AuditArea, string> = {
   run: 'Runs', machine: 'Machines', app: 'Apps', module: 'Modules', image: 'Images', job: 'Jobs', network: 'Network', connection: 'Connections', secret: 'Secrets', backup: 'Backups',
@@ -19,6 +20,10 @@ const who = (actor: string) => {
   const [kind, name] = [actor.split(':')[0], actor.slice(actor.indexOf(':') + 1)]
   return kind === 'user' ? name : NOBODY[actor] ?? `${kind} ${name}`
 }
+
+const fromWhere = (e: AuditEntry) => [who(e.actor), VIA[e.via], e.detail].filter(Boolean).join(', ')
+/** The same done by the same person in the same way. What did not simply work is never in a group. */
+const sameEntry = (e: AuditEntry) => (e.outcome === 'ok' ? [e.area, e.what, fromWhere(e), e.client].join('|') : null)
 
 /** Who changed or started what (admins). The server filters, so a search reaches the whole log and not only what is loaded. */
 export default function Audit() {
@@ -73,7 +78,9 @@ export default function Audit() {
       {byDay(data?.entries ?? [], (e) => e.t).map(([day, list]) => (
         <section key={day} className="run-day" aria-label={day}>
           <h2>{day}</h2>
-          <ul className="run-list">{list.map((e) => <Row key={e.id} e={e} />)}</ul>
+          <ul className="run-list">{alike(list, q ? () => null : sameEntry).map((g) => (g.length === 1 ? <Row key={g[0].id} e={g[0]} /> : (
+            <AlikeRows key={g[g.length - 1].id} look={AUDIT_LOOK[g[0].area] ?? AUDIT_LOOK.settings} title={g[0].what} names={[...new Set(g.flatMap((e) => e.target ? [e.target] : []))]} by={fromWhere(g[0])}
+              from={g[g.length - 1].t} to={g[0].t} n={g.length} word="time">{g.map((e) => <Row key={e.id} e={e} />)}</AlikeRows>)))}</ul>
         </section>
       ))}
       {data?.more && <button onClick={older} aria-disabled={loading || !current}><Icon name="down" />{loading ? 'Loading…' : 'Show older entries'}</button>}
@@ -83,7 +90,7 @@ export default function Audit() {
 
 function Row({ e }: { e: AuditEntry }) {
   const at = new Date(e.t * 1000)
-  const from = [who(e.actor), VIA[e.via], e.detail].filter(Boolean).join(', ')
+  const from = fromWhere(e)
   return (
     <li className="audit-row">
       <span className="run-time" title={at.toLocaleString()}>{at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>

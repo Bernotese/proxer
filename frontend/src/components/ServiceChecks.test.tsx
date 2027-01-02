@@ -34,11 +34,12 @@ describe('ServiceChecks', () => {
     vi.spyOn(api, 'serviceChecks').mockResolvedValue(report([check({}), check({ name: 'Port', status: 'failed', reason: 'connection refused', ms: 1 })], ['grafana']))
     await render()
     const rows = [...box.querySelectorAll('tbody tr')].map((r) => r.textContent)
-    expect(rows[0]).toContain('answers')
-    expect(rows[0]).toContain('12 ms')
-    expect(rows[1]).toContain('connection refused')
+    // what does not answer comes first
+    expect(rows[0]).toContain('connection refused')
+    expect(rows[1]).toContain('answers')
+    expect(rows[1]).toContain('12 ms')
     expect(box.textContent).toContain('grafana: the module has service checks')
-    expect(box.querySelectorAll('.svc-history')[0].querySelectorAll('i.ok').length).toBe(1)
+    expect(box.querySelectorAll('.svc-history')[1].querySelectorAll('i.ok').length).toBe(1)
     expect(box.querySelector('button')!.textContent).toBe('Check now')
   })
   it('keeps all bars of the day in view in a narrow card', async () => {
