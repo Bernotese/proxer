@@ -675,10 +675,10 @@
       ]
     },
     "deployz": {
-      "latest": "1.0.1",
+      "latest": "1.0.2",
       "versions": [
         {
-          "archive": "modules/deployz/deployz-1.0.1.tar.gz",
+          "archive": "modules/deployz/deployz-1.0.2.tar.gz",
           "category": "Containers",
           "conflicts": [],
           "description": "deploys Docker apps with DEV and PROD, tests them with an agent and watches them. Installed from its Git repository.",
@@ -693,9 +693,9 @@
           "requires": [
             "docker"
           ],
-          "sha256": "53ac8b980428b3245251532bd158c9a1c170018d9db8fbfb8182d007be25e234",
-          "size": 3510,
-          "version": "1.0.1"
+          "sha256": "9d8fea6bc2d966e1b8e171478f98ea90be810ca7e23a5130264c7e6e3283ea47",
+          "size": 3563,
+          "version": "1.0.2"
         }
       ]
     },
