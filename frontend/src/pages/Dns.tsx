@@ -3,6 +3,7 @@ import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { Badge, Card, ErrorBox, Field, Led, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
+import { StateFacts, StateRows } from '../components/StateList'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { DnsMachinesFields, DnsRecordFields } from '../components/DnsFields'
 import DocsLink from '../components/DocsLink'
@@ -10,12 +11,12 @@ import { HostPicker } from '../components/HostPicker'
 import { MoveToJob } from '../components/MoveToJob'
 import { hrefOf } from '../machines'
 import { useRole } from '../me'
+import { listStates, useStateList } from '../stateList'
 import { changeStep } from '../steps'
 import type { DnsConfig, DnsMachinesOpts, DnsRecordOpts, DnsRecordSpec, HostScope, IntegrationDetail, MachineRef, PipelineStep } from '../types'
 import ConnectionPage from './ConnectionPage'
 import { connectionState, connOf, useConnections } from './connections'
-import { dnsRows, fullName, typeFor, type DnsRow, type DnsRowStatus } from './dnsRows'
-import { DnsSummary } from './Integrations'
+import { DNS_ORDER, dnsRows, fullName, typeFor, type DnsRow, type DnsRowStatus } from './dnsRows'
 import { when } from './jobUtils'
 
 /** What the diff calls a record, in the words and lamps of the UI. */
@@ -108,7 +109,8 @@ function Zone({ detail: d, machines, onEdit, onRule, onRemove, onAdopt, onMoved 
   const rows = useMemo(() => dnsRows(d), [d])
   const rep = d.dns
   const foreign = rows.filter((r) => r.status === 'foreign').length
-  const shown = showForeign ? rows : rows.filter((r) => r.status !== 'foreign')
+  const list = useStateList(rows.filter((r) => r.status !== 'foreign'), (r) => r.status, (r) => r.status === 'ok')
+  const others = showForeign ? rows.filter((r) => r.status === 'foreign') : []
   // what the records on the page say themselves is not repeated below them
   const notes = d.notes.filter((n) => !n.name || !rows.some((r) => r.index >= 0 && r.name === n.name && r.note === n.note))
   const entries = (r: DnsRow): MenuEntry[] => [
@@ -123,32 +125,34 @@ function Zone({ detail: d, machines, onEdit, onRule, onRemove, onAdopt, onMoved 
   }
   const from = ({ source: s, job }: DnsRow) => (!s ? '' : s === 'record' ? (job ? <a href={`#/jobs/def/${job}`}>job {job}</a> : 'this connection')
     : s.startsWith('vm:') ? <a href={hrefOf(machines, s.slice(3))}>{s.slice(3)}</a> : s.startsWith('app:') ? <a href={`#/apps/${s.slice(4)}`}>app {s.slice(4)}</a> : s)
+  const line = (r: DnsRow) => {
+    const s = STATUS[r.status], menu = canWrite ? entries(r) : []
+    return (
+      <tr key={r.key} className={r.status === 'foreign' ? 'muted-row' : undefined}>
+        <td title={s.help}><span className="row gap center nowrap"><Led tone={s.tone} /> {s.word}</span></td>
+        <td className="fold-wide"><span className="mono token">{r.name}</span> <span className="muted small">{r.type}</span></td>
+        <td>
+          <span className="mono token">{r.want ?? r.have ?? '—'}</span>{r.ttl ? <span className="muted small"> for {r.ttl} s</span> : null}
+          {r.want && r.have && r.status !== 'ok' && r.status !== 'unchecked' && <div className="small muted">on the server: <span className="mono token">{r.item?.have_type && r.item.have_type !== r.type ? `${r.item.have_type} ` : ''}{r.have}</span></div>}
+          {r.note && <div className="small muted">{r.note}</div>}
+        </td>
+        <td className="small">{from(r)}{r.status === 'ok' && r.item && !r.item.owned && <> <Badge title="The record was there already with this value. Proxer did not create it and will not change or remove it.">not Proxer’s</Badge></>}</td>
+        <td className="fold-menu">{menu.length > 0 && <RowMenu of={`${r.name} ${r.type}`} entries={menu} />}</td>
+      </tr>
+    )
+  }
   return (
     <>
       {rep?.error && rep.error !== connectionState(d).why && <div className="error" role="alert"><span>The last {rep.mode} failed: {rep.error}</span></div>}
       {canWrite && <MoveToJob count={recordsOf(d).length + (machinesHere ? 1 : 0)} what={['entry for DNS records', 'entries for DNS records']} job={JOB} where="the DNS server" move={move} />}
       <Card title={<>Zone <span className="mono">{String(d.config.zone ?? '')}</span></>} actions={<span className="muted small">{rep ? `last ${rep.mode} ${when(rep.checked)}` : 'not checked yet'}</span>}>
-        {rep && <DnsSummary counts={rep.counts} />}
-        {shown.length === 0 ? <p className="muted">No records wanted and none of Proxer’s on the server.</p> : (
+        <StateFacts of="records" filter={list.filter} onFilter={list.setFilter} states={listStates(DNS_ORDER.filter((x) => x !== 'foreign'), STATUS, list.count)} />
+        {rows.length - foreign + others.length === 0 ? <p className="muted">No records wanted and none of Proxer’s on the server.</p> : (
           <table className="table fold">
             <thead><tr><th>State</th><th>Name</th><th>Points to</th><th>From</th><th><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
-              {shown.map((r) => {
-                const s = STATUS[r.status], menu = canWrite ? entries(r) : []
-                return (
-                  <tr key={r.key} className={r.status === 'foreign' ? 'muted-row' : undefined}>
-                    <td title={s.help}><span className="row gap center nowrap"><Led tone={s.tone} /> {s.word}</span></td>
-                    <td className="fold-wide"><span className="mono token">{r.name}</span> <span className="muted small">{r.type}</span></td>
-                    <td>
-                      <span className="mono token">{r.want ?? r.have ?? '—'}</span>{r.ttl ? <span className="muted small"> for {r.ttl} s</span> : null}
-                      {r.want && r.have && r.status !== 'ok' && r.status !== 'unchecked' && <div className="small muted">on the server: <span className="mono token">{r.item?.have_type && r.item.have_type !== r.type ? `${r.item.have_type} ` : ''}{r.have}</span></div>}
-                      {r.note && <div className="small muted">{r.note}</div>}
-                    </td>
-                    <td className="small">{from(r)}{r.status === 'ok' && r.item && !r.item.owned && <> <Badge title="The record was there already with this value. Proxer did not create it and will not change or remove it.">not Proxer’s</Badge></>}</td>
-                    <td className="fold-menu">{menu.length > 0 && <RowMenu of={`${r.name} ${r.type}`} entries={menu} />}</td>
-                  </tr>
-                )
-              })}
+              <StateRows list={list} cols={5} fine="as wanted" row={line} />
+              {others.map(line)}
             </tbody>
           </table>
         )}

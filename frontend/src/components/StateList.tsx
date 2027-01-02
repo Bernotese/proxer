@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import type { useStateList } from '../stateList'
 import { Led, type Tone } from './ui'
 
 /** A state a row can have, with its lamp and word, and how many rows have it. */
@@ -26,6 +27,17 @@ export function StateFacts<S extends string>({ of, states, filter, onFilter }: {
 /** The line of a table behind which the rows that are fine are folded. They follow it, in the same columns. */
 export function FoldRow({ cols, open, onToggle, children }: { cols: number; open: boolean; onToggle: () => void; children: ReactNode }) {
   return <tr className="fold-row"><td colSpan={cols}><button type="button" aria-expanded={open} onClick={onToggle}><span aria-hidden="true">{open ? '▾' : '▸'}</span>{children}</button></td></tr>
+}
+
+/** The rows of a table: what is open, and the line behind which the rest is. `fine`: what the rest is, "as wanted". */
+export function StateRows<T>({ list, cols, fine, row }: {
+  list: Pick<ReturnType<typeof useStateList<T, string>>, 'rows' | 'fine' | 'unfolded' | 'toggle'>; cols: number; fine: string; row: (r: T) => ReactNode
+}) {
+  return <>
+    {list.rows.map(row)}
+    {list.fine.length > 0 && <FoldRow cols={cols} open={list.unfolded} onToggle={list.toggle}>{list.fine.length} {fine}</FoldRow>}
+    {list.unfolded && list.fine.map(row)}
+  </>
 }
 
 /** A card with what needs nobody: closed, with its number. */

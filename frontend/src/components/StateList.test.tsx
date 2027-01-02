@@ -2,20 +2,18 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useStateList } from '../stateList'
-import { FoldRow, StateFacts } from './StateList'
+import { StateFacts, StateRows } from './StateList'
 
 type S = 'ok' | 'bad' | 'off'
 type Row = [string, S]
 
 function List({ rows }: { rows: Row[] }) {
-  const list = useStateList(rows, (r) => r[1], (s) => s === 'ok')
+  const list = useStateList(rows, (r) => r[1], (r) => r[1] === 'ok')
   return <>
     <StateFacts of="things" filter={list.filter} onFilter={list.setFilter}
       states={(['bad', 'off', 'ok'] as S[]).map((id) => ({ id, tone: 'ok' as const, word: id, n: list.count(id) }))} />
     <table><tbody>
-      {list.rows.map((r) => <tr key={r[0]} className="row"><td>{r[0]}</td></tr>)}
-      {list.fine.length > 0 && <FoldRow cols={1} open={list.unfolded} onToggle={list.toggle}>{list.fine.length} fine</FoldRow>}
-      {list.unfolded && list.fine.map((r) => <tr key={r[0]} className="row"><td>{r[0]}</td></tr>)}
+      <StateRows list={list} cols={1} fine="fine" row={(r) => <tr key={r[0]} className="row"><td>{r[0]}</td></tr>} />
     </tbody></table>
   </>
 }

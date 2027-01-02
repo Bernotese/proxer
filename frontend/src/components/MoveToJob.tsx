@@ -25,8 +25,8 @@ export function MoveToJob({ count, what, job, where, disabled, move }: {
       {done && <p className="status-line" role="status"><Led tone="ok" /><span>{done}</span></p>}
       {error && <div className="error" role="alert">{error}</div>}
       {count > 0 && (
-        <p className="needs-module"><Led tone="none" /><span className="grow">{count === 1 ? `One ${what[0]} is` : `${count} ${what[1]} are`} written in this connection, not in a job. They keep working.</span>
-          <button className="small" disabled={busy || disabled} onClick={start}>Move into a job…</button></p>
+        <p className="muted small move-note">{count === 1 ? `One ${what[0]} is` : `${count} ${what[1]} are`} written in this connection, not in a job. {count === 1 ? 'It keeps' : 'They keep'} working.
+          {' '}<button type="button" className="link" disabled={busy || disabled} onClick={start}>Move into a job…</button></p>
       )}
     </>
   )

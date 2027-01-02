@@ -164,6 +164,19 @@ describe('DNS records', () => {
     expect(box.querySelectorAll('.row-menu')).toHaveLength(0)
     expect(['New record', 'Check', 'Apply'].filter((t) => button(t))).toEqual([])
   })
+  it('folds the records that are as wanted, and filters by state', async () => {
+    const names = ['a', 'b', 'c', 'd'].map((n) => `${n}.lab.example`)
+    connections(conn('lab', { config: { zone: 'lab.example', records: [{ name: 'nas', type: 'A', value: '192.0.2.10' }] },
+      desired: [want('nas.lab.example', '192.0.2.10', 'record'), ...names.map((n) => want(n, '192.0.2.20', `vm:${n[0]}`))],
+      dns: { ...LAB.dns!, items: [item('nas.lab.example', 'conflict', '192.0.2.10', '192.0.2.9'), ...names.map((n) => item(n, 'ok', '192.0.2.20', '192.0.2.20', { source: `vm:${n[0]}` }))] } }))
+    await show(<Dns />)
+    expect(row('nas.lab.example')).toBeTruthy()
+    expect(row('a.lab.example')).toBeUndefined()
+    expect(box.querySelector('.fold-row')!.textContent).toContain('4 as wanted')
+    await click([...box.querySelectorAll<HTMLElement>('.fact-switch')].find((b) => b.textContent!.includes('ok'))!)
+    expect(row('a.lab.example')).toBeTruthy()
+    expect(row('nas.lab.example')).toBeUndefined()
+  })
   it('names what to connect while there is nothing, and shows the others when one connection fails', async () => {
     connections(conn('npm', { capabilities: ['proxy'] }))
     await show(<Dns />)

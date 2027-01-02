@@ -3,11 +3,13 @@ import { ask } from '../components/Confirm'
 import { api } from '../api'
 import { NfsFields, SmbFields } from '../components/NasFolder'
 import { Icon } from '../components/icons'
+import { StateFacts, StateRows } from '../components/StateList'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
 import { Badge, Card, Empty, ErrorBox, Field, Led, Modal, type Tone } from '../components/ui'
 import { BLANK, fromFolder, toFolder } from '../nasFolders'
 import { go, useDirtyGuard } from '../router'
+import { listStates, useStateList } from '../stateList'
 import type {
   Integration, IntegrationDetail, MachineRef, NasConfig, NasCounts, NasDatasetSpec, NasDetail, NasItem, NasNfsSpec, NasOverview, NasPool,
   NasShareKind, NasSmbSpec, NasStatus,
@@ -15,6 +17,8 @@ import type {
 import { ago, when } from './jobUtils'
 
 type RowStatus = NasStatus | 'unchecked'
+/** The states of the rows that are Proxer's. */
+const STATES: RowStatus[] = ['conflict', 'error', 'create', 'update', 'delete', 'unchecked', 'ok']
 /** What the diff calls a dataset or share, in the words and lamps of the UI. */
 const STATUS: Record<RowStatus, { tone: Tone | 'none'; word: string; help: string }> = {
   conflict: { tone: 'bad', word: 'conflict', help: 'It exists on the NAS with other settings and is not Proxer’s. It is left alone until you take it over.' },
@@ -26,7 +30,7 @@ const STATUS: Record<RowStatus, { tone: Tone | 'none'; word: string; help: strin
   unchecked: { tone: 'none', word: 'not checked', help: 'Changed or added since the last check. Run Check.' },
   foreign: { tone: 'off', word: 'foreign', help: 'Not managed by Proxer, which never touches it.' },
 }
-const ORDER: RowStatus[] = ['conflict', 'error', 'create', 'update', 'delete', 'unchecked', 'ok', 'foreign']
+const ORDER: RowStatus[] = [...STATES, 'foreign']
 
 const show = (v: unknown) => (v == null || v === '' ? '—' : Array.isArray(v) ? v.join(', ') || 'everyone' : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -290,14 +294,13 @@ export default function NasSection({ conn, said, canWrite, onSaved }: {
       <ErrorBox error={error} />
       {rep?.error && rep.error !== said && <div className="error" role="alert">The last {rep.mode} failed: {rep.error}</div>}
       <div className="row gap center wrap">
-        {!(rep?.error && rep.items.length === 0) && <NasSummary counts={rep?.counts ?? null} />}
         {rep && <span className="muted small">last {rep.mode} {when(rep.checked)}</span>}
         {!rep && <span className="muted small">Check reads what the NAS holds and changes nothing.</span>}
       </div>
       {done && <p className="status-line" role="status"><Led tone="ok" /><span>{done}</span></p>}
       {canWrite && here > 0 && (
-        <p className="needs-module"><Led tone="none" /><span className="grow">{here === 1 ? 'One dataset or share is' : `${here} datasets and shares are`} written in this connection, not in a job. They keep working.</span>
-          <button className="small" disabled={busy} onClick={move}>Move into a job…</button></p>
+        <p className="muted small move-note">{here === 1 ? 'One dataset or share is' : `${here} datasets and shares are`} written in this connection, not in a job. {here === 1 ? 'It keeps' : 'They keep'} working.
+          {' '}<button type="button" className="link" disabled={busy} onClick={move}>Move into a job…</button></p>
       )}
       {services.map((s) => (
         <p key={s.key} className="warn" role="status">The {s.key.toUpperCase()} service: {s.status === 'update' ? 'not running, or not started at boot. An apply starts it.' : s.note}</p>
@@ -360,7 +363,8 @@ function Section({ title, kind, empty, head, rows, cells, editable, busy, onAdd,
 }) {
   const [showForeign, setShowForeign] = useState(false)
   const foreign = rows.filter((r) => r.status === 'foreign').length
-  const shown = showForeign ? rows : rows.filter((r) => r.status !== 'foreign')
+  const list = useStateList(rows.filter((r) => r.status !== 'foreign'), (r) => r.status, (r) => r.status === 'ok')
+  const others = showForeign ? rows.filter((r) => r.status === 'foreign') : []
   const entries = (r: Row): MenuEntry[] => {
     const it = r.item
     const theirs = !!it && (['conflict', 'foreign'].includes(it.status) || (it.status === 'ok' && !it.owned))
@@ -370,32 +374,36 @@ function Section({ title, kind, empty, head, rows, cells, editable, busy, onAdd,
       ...(r.spec && !r.job ? [{ label: 'Edit', icon: 'edit', disabled: busy, onPick: () => onEdit(r) }, { label: 'Remove…', icon: 'trash', note: kind === 'dataset' ? 'Only from this list: it stays on the NAS with its data.' : undefined, disabled: busy, onPick: () => onRemove(r) }] : []),
     ]
   }
+  const line = (r: Row) => {
+    const it = r.item
+    const menu = editable ? entries(r) : []
+    return (
+      <tr key={`${r.key}/${r.status}/${it?.id}`} className={r.status === 'foreign' ? 'muted-row' : undefined}>
+        <td title={STATUS[r.status].help}><span className="row gap center nowrap"><Led tone={STATUS[r.status].tone} /> {STATUS[r.status].word}</span></td>
+        {cells(r)}
+        <td className="small fold-mid">
+          {r.job && <div className="muted">from the job <a href={`#/jobs/def/${encodeURIComponent(r.job)}`}>{r.job}</a></div>}
+          {r.problem ? <div className="bad-text">{r.problem}</div> : it?.note && <div className={['error', 'conflict'].includes(it.status) ? 'bad-text' : 'muted'}>{it.note}</div>}
+          {it && it.changes.length > 0 && <ul className="integ-notes">{it.changes.map((c) => <li key={c.field}><span className="mono">{c.field}</span>: is {show(c.have)}, wanted {show(c.want)}</li>)}</ul>}
+          {it && it.unmapped.length > 0 && <div className="muted" title="Settings on the NAS that Proxer does not manage. They stay as they are.">not managed: {it.unmapped.join('; ')}</div>}
+          {it?.status === 'ok' && !it.owned && <Badge title="It was there already with these settings. Proxer did not create it and changes it only after you take it over.">not Proxer’s</Badge>}
+        </td>
+        <td className="fold-menu">{menu.length > 0 && <RowMenu of={r.key} entries={menu} />}</td>
+      </tr>
+    )
+  }
   return (
     <Card title={title} actions={editable && <button className="small" disabled={busy} onClick={onAdd}><Icon name="plus" />{kind === 'dataset' ? 'New dataset or volume' : `New ${KIND[kind]}`}</button>}>
       <div className="stack tight">
-        {shown.length === 0 ? <p className="muted">None managed by Proxer yet. {empty}</p> : (
+        {rows.length - foreign === 0 ? <p className="muted">None managed by Proxer yet. {empty}</p>
+          : list.count('ok') < rows.length - foreign && <StateFacts of={kind === 'dataset' ? 'datasets and volumes' : 'shares'} filter={list.filter} onFilter={list.setFilter} states={listStates(STATES, STATUS, list.count)} />}
+        {(rows.length > foreign || others.length > 0) && (
           <div>
             <table className="table fold">
               <thead><tr><th>State</th>{head.map((h) => <th key={h}>{h}</th>)}<th>Details</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
-                {shown.map((r) => {
-                  const it = r.item
-                  const menu = editable ? entries(r) : []
-                  return (
-                    <tr key={`${r.key}/${r.status}/${it?.id}`} className={r.status === 'foreign' ? 'muted-row' : undefined}>
-                      <td title={STATUS[r.status].help}><span className="row gap center nowrap"><Led tone={STATUS[r.status].tone} /> {STATUS[r.status].word}</span></td>
-                      {cells(r)}
-                      <td className="small fold-mid">
-                        {r.job && <div className="muted">from the job <a href={`#/jobs/def/${encodeURIComponent(r.job)}`}>{r.job}</a></div>}
-                        {r.problem ? <div className="bad-text">{r.problem}</div> : it?.note && <div className={['error', 'conflict'].includes(it.status) ? 'bad-text' : 'muted'}>{it.note}</div>}
-                        {it && it.changes.length > 0 && <ul className="integ-notes">{it.changes.map((c) => <li key={c.field}><span className="mono">{c.field}</span>: is {show(c.have)}, wanted {show(c.want)}</li>)}</ul>}
-                        {it && it.unmapped.length > 0 && <div className="muted" title="Settings on the NAS that Proxer does not manage. They stay as they are.">not managed: {it.unmapped.join('; ')}</div>}
-                        {it?.status === 'ok' && !it.owned && <Badge title="It was there already with these settings. Proxer did not create it and changes it only after you take it over.">not Proxer’s</Badge>}
-                      </td>
-                      <td className="fold-menu">{menu.length > 0 && <RowMenu of={r.key} entries={menu} />}</td>
-                    </tr>
-                  )
-                })}
+                <StateRows list={list} cols={head.length + 3} fine="as wanted" row={line} />
+                {others.map(line)}
               </tbody>
             </table>
           </div>

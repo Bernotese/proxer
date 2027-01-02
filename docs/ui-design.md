@@ -196,8 +196,9 @@ everything.
   and a card or a choice with nothing in it, is left out.
 - What is fine is folded with its number (`.card-fold`, "14 checks passed"), what needs somebody stays open.
   For the rows of a list there are `useStateList` (`src/stateList.ts`) and `components/StateList.tsx`: `StateFacts` = the numbers above it
-  as switches, `FoldRow` = the line of a table behind which the fine rows are, `FoldCard` = a folded card. Few rows, and a list in which
+  as switches, `StateRows` = the rows of a table, the fine ones behind one line, `FoldCard` = a folded card. Few rows, and a list in which
   nothing is open, stay unfolded. An error or a warning is never inside a fold.
+  What only could be tidied ("Move into a job…") is a quiet line with a link, not a box: boxes are for what is wrong.
 - Plan, apply, configure and deploy have no buttons of their own in page headers. The Rollout
   page shows the plan and starts the run. The way there is the bar with open changes (`OpenChangesBar`, on top of every
   page, only while something is not rolled out). "Review rollout" stands on a machine's page, only while that machine

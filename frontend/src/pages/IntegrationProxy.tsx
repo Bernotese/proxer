@@ -6,10 +6,12 @@ import { Badge, Card, Empty, ErrorBox, Led, Modal, type Tone } from '../componen
 import { Icon } from '../components/icons'
 import { MoveToJob } from '../components/MoveToJob'
 import { ProxyHostFields } from '../components/ProxyHostFields'
+import { StateFacts, StateRows } from '../components/StateList'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { hrefOf } from '../machines'
 import { SWITCHES, blankHost, certLabel, hostOptions, hostReady, keyOf } from '../proxyHosts'
 import { useDirtyGuard } from '../router'
+import { listStates, useStateList } from '../stateList'
 import { changeStep } from '../steps'
 import type {
   Integration, IntegrationDetail, MachineRef, ProxyConfig, ProxyCounts, ProxyDetail, ProxyHostOpts, ProxyHostSpec, ProxyImportEntry,
@@ -29,7 +31,9 @@ const STATUS: Record<RowStatus, { tone: Tone | 'none'; word: string; help: strin
   unchecked: { tone: 'none', word: 'not checked', help: 'Changed or added since the last check. Run Check.' },
   foreign: { tone: 'off', word: 'foreign', help: 'Another proxy host. Proxer never touches it.' },
 }
-const ORDER: RowStatus[] = ['conflict', 'error', 'create', 'update', 'delete', 'unchecked', 'ok', 'foreign']
+/** The states of the hosts that are Proxer's. */
+const STATES: RowStatus[] = ['conflict', 'error', 'create', 'update', 'delete', 'unchecked', 'ok']
+const ORDER: RowStatus[] = [...STATES, 'foreign']
 const show = (v: unknown) => (v == null || v === '' ? '—' : Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v))
 
 /** "3 ok · 1 missing · 1 conflict": the counts of the last proxy check as badges. */
@@ -143,7 +147,8 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
     return out.sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.key.localeCompare(b.key))
   }, [hosts, detail, rep])
   const foreign = rows.filter((r) => r.status === 'foreign')
-  const shown = showForeign ? rows : rows.filter((r) => r.status !== 'foreign')
+  const list = useStateList(rows.filter((r) => r.status !== 'foreign'), (r) => r.status, (r) => r.status === 'ok')
+  const others = showForeign ? foreign : []
   const certs = rep?.certificates ?? []
   const entries = (r: Row): MenuEntry[] => {
     const { spec, item: it } = r
@@ -151,6 +156,38 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
       ...(it?.status === 'conflict' && it.id != null ? [{ label: 'Take over…', icon: 'lock', note: 'Proxer may change this host from then on.', disabled: busy, onPick: () => adopt(it) }] : []),
       ...(spec && !r.app ? [{ label: 'Edit', icon: 'edit', disabled: busy, onPick: () => setEditing({ row: r, host: hostOptions(spec) }) }, { label: 'Remove…', icon: 'trash', disabled: busy, onPick: () => remove(r) }] : []),
     ]
+  }
+
+  const line = (r: Row) => {
+    const s = STATUS[r.status]
+    const spec = r.spec
+    const it = r.item
+    const menu = canWrite && !stale ? entries(r) : []
+    return (
+      <tr key={`${r.key}/${r.status}`} className={r.status === 'foreign' ? 'muted-row' : undefined}>
+        <td title={s.help}><span className="row gap center nowrap"><Led tone={s.tone} /> {s.word}</span></td>
+        <td>
+          {(spec?.domains ?? it?.domains ?? []).map((d) => <div key={d} className="mono token">{d}</div>)}
+          {spec && !spec.enabled && <Badge tone="off">disabled</Badge>}
+          {it?.status === 'ok' && !it.owned && <Badge title="The host was there already with these settings. Proxer did not create it and will not change or remove it. Import it to make it Proxer’s.">not Proxer’s</Badge>}
+          {r.problem && <div className="small bad-text">{r.problem}</div>}
+          {!r.problem && it?.note && <div className={it.status === 'error' || it.status === 'conflict' ? 'small bad-text' : 'small muted'}>{it.note}</div>}
+          {it && it.changes.length > 0 && (
+            <ul className="integ-notes small">
+              {it.changes.map((c) => <li key={c.field}><span className="mono">{c.field}</span>: is {show(c.have)}, wanted {show(c.want)}</li>)}
+            </ul>
+          )}
+          {it && it.unmapped.length > 0 && <div className="small muted" title="Settings on the proxy that Proxer does not manage. They stay as they are.">not managed: {it.unmapped.join('; ')}</div>}
+        </td>
+        <td className="fold-wide">
+          <span className="mono token">{spec ? <>{spec.scheme}://{spec.vm ? <a href={hrefOf(vms, spec.vm)}>{spec.vm}</a> : spec.forward_host}:{spec.forward_port}</> : it?.target}</span>
+          {spec?.vm && <div className="small muted">{r.address ?? 'no address yet'}</div>}
+        </td>
+        <td className="small token">{(spec ? spec.certificate : it?.certificate) ? certLabel(spec ? spec.certificate : it?.certificate) : <span className="muted">no certificate</span>}</td>
+        <td className="small">{r.job ? <a href={`#/jobs/def/${r.job}`}>job {r.job}</a> : r.app ? <a href={`#/apps/${r.app}`}>app {r.app}</a> : spec ? 'this connection' : ''}</td>
+        <td className="fold-menu">{menu.length > 0 && <RowMenu of={r.key} entries={menu} />}</td>
+      </tr>
+    )
   }
 
   return (
@@ -167,44 +204,15 @@ export default function ProxySection({ conn, said, canWrite, onSaved }: {
         </span>}
       >
         <div className="stack tight">
-          {rep && <ProxySummary counts={rep.counts} />}
-          {shown.length === 0 ? (
+          <StateFacts of="proxy hosts" filter={list.filter} onFilter={list.setFilter} states={listStates(STATES, STATUS, list.count)} />
+          {rows.length - foreign.length + others.length === 0 ? (
             <Empty title="No proxy host yet">Add one, or import those the proxy has. Other hosts are never changed.</Empty>
           ) : (
             <table className="table fold">
               <thead><tr><th>State</th><th>Domains</th><th>Leads to</th><th>Certificate</th><th>From</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
-                {shown.map((r) => {
-                  const s = STATUS[r.status]
-                  const spec = r.spec
-                  const it = r.item
-                  const menu = canWrite && !stale ? entries(r) : []
-                  return (
-                    <tr key={`${r.key}/${r.status}`} className={r.status === 'foreign' ? 'muted-row' : undefined}>
-                      <td title={s.help}><span className="row gap center nowrap"><Led tone={s.tone} /> {s.word}</span></td>
-                      <td>
-                        {(spec?.domains ?? it?.domains ?? []).map((d) => <div key={d} className="mono token">{d}</div>)}
-                        {spec && !spec.enabled && <Badge tone="off">disabled</Badge>}
-                        {it?.status === 'ok' && !it.owned && <Badge title="The host was there already with these settings. Proxer did not create it and will not change or remove it. Import it to make it Proxer’s.">not Proxer’s</Badge>}
-                        {r.problem && <div className="small bad-text">{r.problem}</div>}
-                        {!r.problem && it?.note && <div className={it.status === 'error' || it.status === 'conflict' ? 'small bad-text' : 'small muted'}>{it.note}</div>}
-                        {it && it.changes.length > 0 && (
-                          <ul className="integ-notes small">
-                            {it.changes.map((c) => <li key={c.field}><span className="mono">{c.field}</span>: is {show(c.have)}, wanted {show(c.want)}</li>)}
-                          </ul>
-                        )}
-                        {it && it.unmapped.length > 0 && <div className="small muted" title="Settings on the proxy that Proxer does not manage. They stay as they are.">not managed: {it.unmapped.join('; ')}</div>}
-                      </td>
-                      <td className="fold-wide">
-                        <span className="mono token">{spec ? <>{spec.scheme}://{spec.vm ? <a href={hrefOf(vms, spec.vm)}>{spec.vm}</a> : spec.forward_host}:{spec.forward_port}</> : it?.target}</span>
-                        {spec?.vm && <div className="small muted">{r.address ?? 'no address yet'}</div>}
-                      </td>
-                      <td className="small token">{(spec ? spec.certificate : it?.certificate) ? certLabel(spec ? spec.certificate : it?.certificate) : <span className="muted">no certificate</span>}</td>
-                      <td className="small">{r.job ? <a href={`#/jobs/def/${r.job}`}>job {r.job}</a> : r.app ? <a href={`#/apps/${r.app}`}>app {r.app}</a> : spec ? 'this connection' : ''}</td>
-                      <td className="fold-menu">{menu.length > 0 && <RowMenu of={r.key} entries={menu} />}</td>
-                    </tr>
-                  )
-                })}
+                <StateRows list={list} cols={6} fine="as wanted" row={line} />
+                {others.map(line)}
               </tbody>
             </table>
           )}

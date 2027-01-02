@@ -6,12 +6,14 @@ import DocsLink from '../components/DocsLink'
 import GoodToKnow from '../components/GoodToKnow'
 import { copyText } from '../copy'
 import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
+import { StateFacts, StateRows } from '../components/StateList'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { Badge, Card, Empty, ErrorBox, Field, Led, ReadOnlyNote, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
 import { machineHref } from '../machines'
 import { useRole } from '../me'
 import { go } from '../router'
+import { listStates, useStateList } from '../stateList'
 import type { BackupGuide, BackupMachine, BackupOverview, BackupServer, BackupSetup, BackupSetupIn, BackupState, BackupStep, JobAction, NodesInfo, ProxmoxJobs, PbsKeep, PbsRun, RestoreTestBrief, RestoreTestList } from '../types'
 import { KEEP, KEEP_DEFAULT, ago, describeCron, keepText, when } from './jobUtils'
 import OwnBackupCard from './OwnBackup'
@@ -98,13 +100,14 @@ export default function Backups() {
   const machines = [...(data?.machines ?? [])].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.name.localeCompare(b.name))
   const plans = plansOf(machines)
   const count = (s: BackupState) => machines.filter((m) => m.state === s).length
-  const bad = count('missing') + count('failed') + count('overdue')
   const testable = tests && !tests.network ? machines.filter((m) => m.count > 0 && !m.server && can(m.name)).map((m) => m.name) : []
   // a test that was not carried out says nothing about the backup: the one before it still counts
   const lastTest = (name: string) => {
     const own = tests?.tests.filter((t) => t.machine === name) ?? []
     return own.find((t) => t.result !== 'error') ?? own[0]
   }
+  // a good backup that no job repeats, or whose test failed, is not the end of it
+  const list = useStateList(machines, (m) => m.state, (m) => m.state === 'none' || (m.state === 'ok' && m.jobs.length > 0 && lastTest(m.name)?.result !== 'failed'))
   const nothing = !!setup && setup.setups.length === 0
 
   // while no machine has a backup the way to one comes first, after that the machines do
@@ -150,17 +153,18 @@ export default function Backups() {
         {!covered && start}
         {setup?.setups.filter((s) => !s.done).map((s) => <Guide key={s.id} guide={s} canWrite={canWrite} onRun={run} onJob={runJob} />)}
         {data && machines.length > 0 && (
-          <Card title="Machines" actions={<span className="muted small">{bad ? `${bad} without a good backup` : count('ok') ? 'all backed up' : ''}</span>}>
+          <Card title="Machines">
+            <StateFacts of="machines" filter={list.filter} onFilter={list.setFilter} states={listStates(ORDER, STATE, list.count)} />
             <div>
               <table className="table fold">
                 <thead><tr><th>Machine</th><th>State</th><th>Newest backup</th><th>Backups</th><th>Schedule</th><th>Restore test</th><th><span className="sr-only">Actions</span></th></tr></thead>
                 <tbody>
-                  {machines.map((m) => (
+                  <StateRows list={list} cols={7} fine="more, nothing to do" row={(m) => (
                     <MachineRow key={m.name} m={m} open={open === m.name} onToggle={() => setOpen(open === m.name ? null : m.name)}
                       test={lastTest(m.name)} onTest={testable.includes(m.name) ? () => setTesting(m.name) : undefined}
                       onRestore={can(m.name) && can(m.name, 'delete') && !m.server && m.backups.some((b) => b.verified !== 'failed') ? (backup) => setRestoring({ machine: m, backup }) : undefined}
                       onRun={can(m.name) && !m.server && m.vmid && (connected || limited || placeFor(m)) ? () => backUp(m) : undefined} />
-                  ))}
+                  )} />
                 </tbody>
               </table>
             </div>
