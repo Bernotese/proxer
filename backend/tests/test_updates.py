@@ -1,5 +1,6 @@
 """Update status and upgrades: parsers, the check/upgrade flow over a fake guest, jobs and API."""
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -14,6 +15,8 @@ from proxer.engine.ssh import Result
 from proxer.engine.updates import (
     CHECK_SCRIPT,
     HEALTH_SCRIPT,
+    NEWER_KERNEL,
+    REBOOT_DUE,
     Health,
     Stack,
     UpgradeOptions,
@@ -132,7 +135,7 @@ class Guest:
         if "upgrade --with-new-pkgs" in script:
             return Result(0, "Reading package lists...\n2 upgraded, 1 newly installed, 0 to remove and 3 not "
                              "upgraded.\n", "")
-        if "reboot-required ]" in script:
+        if script == REBOOT_DUE:
             return Result(0, "yes\n", "")
         return Result(0, "", "")
 
@@ -610,3 +613,80 @@ def _wait(c, jid):
             return j
         time.sleep(0.05)
     raise AssertionError("job did not finish")
+
+
+def _shell(tmp_path, script, **programs):
+    """Runs a script of the check with stand-ins for what it asks."""
+    for name, body in programs.items():
+        p = tmp_path / name.replace("_", "-")
+        p.write_text("#!/bin/bash\n" + body)
+        p.chmod(0o755)
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                       env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+NEWER = """[ "$1" = --compare-versions ] && [ "$2" != "$4" ] &&
+[ "$(printf '%s\\n' "$2" "$4" | sort -V | tail -n1)" = "$2" ]
+"""
+
+
+def _dpkg(*rows):
+    """dpkg-query for kernel packages (status, name, version): all of them, or the version of the one named."""
+    lines = "\n".join(" ".join(r) for r in rows)
+    return f"""case "${{@: -1}}" in
+  *'*') cat <<'X'
+{lines}
+X
+  ;;
+  *) awk -v p="${{@: -1}}" '$2 == p {{ print $1 " " $3; f = 1 }} END {{ exit !f }}' <<'X'
+{lines}
+X
+  ;;
+esac
+"""
+
+
+def test_a_kernel_newer_than_the_running_one_asks_for_a_reboot(tmp_path):
+    """Debian writes /var/run/reboot-required only with extra packages."""
+    old, new = "linux-image-6.12.123+deb13-cloud-amd64", "linux-image-6.12.124+deb13-cloud-amd64"
+    rows = [("ii", old, "6.12.123-1"), ("ii", new, "6.12.124-1"), ("ii", "linux-image-cloud-amd64", "6.12.124-1"),
+            ("rc", "linux-image-6.12.200+deb13-cloud-amd64", "6.12.200-1"),
+            ("ii", "linux-image-6.12.300+deb13-cloud-amd64-dbg", "6.12.300-1")]
+
+    def newer(running, rows):
+        return _shell(tmp_path, NEWER_KERNEL + "newer_kernel", uname=f"echo {running}\n", dpkg=NEWER,
+                      dpkg_query=_dpkg(*rows)).strip()
+
+    assert newer("6.12.123+deb13-cloud-amd64", rows) == new
+    assert newer("6.12.124+deb13-cloud-amd64", rows) == ""
+    assert newer("6.17.2-1-pve", rows) == ""  # a container: the kernel of its host
+    assert NEWER_KERNEL in CHECK_SCRIPT and NEWER_KERNEL in REBOOT_DUE
+
+
+def test_a_mirror_that_does_not_answer_is_no_good_news(tmp_path):
+    """apt-get update exits with 0 then and keeps the old lists."""
+    def check(update):
+        out = _shell(tmp_path, CHECK_SCRIPT, docker="exit 1\n", uname="echo none\n",
+                     apt_get=f'case "$1" in update) cat <<X\n{update}\nX\n;; esac\n')
+        return sections(out)["apt-update"]
+
+    assert check("Hit:1 http://deb.debian.org/debian trixie InRelease\nReading package lists...") == ["ok"]
+    got = check("Err:1 http://deb.debian.org/debian trixie InRelease\nReading package lists...\n"
+                "W: Failed to fetch http://deb.debian.org/debian/dists/trixie/InRelease  Could not resolve\n"
+                "W: Some index files failed to download. They have been ignored, or old ones used instead.")
+    assert got[0] == "failed" and len(got) == 3 and "Failed to fetch" in got[1]
+
+
+def test_simulated_upgrade_of_debian_13():
+    pkgs, held, err = parse_apt_sim("""\
+Inst util-linux [2.41-5] (2.41.5-0+deb13u1 Debian:13.8/stable, Debian-Security:13/stable-security [amd64])
+Inst linux-base [4.12] (4.12.1 Debian:13.8/stable [all])
+Inst linux-image-6.12.124+deb13-cloud-amd64 (6.12.124-1 Debian-Security:13/stable-security [amd64])
+Inst linux-image-cloud-amd64 [6.12.38-1] (6.12.124-1 Debian-Security:13/stable-security [amd64])
+""".splitlines())
+    assert [(p.name, p.current, p.security) for p in pkgs] == [
+        ("util-linux", "2.41-5", True), ("linux-base", "4.12", False),
+        ("linux-image-6.12.124+deb13-cloud-amd64", None, True), ("linux-image-cloud-amd64", "6.12.38-1", True)]
+    assert not held and not err

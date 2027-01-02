@@ -818,7 +818,7 @@ It skips a connection a run uses, or whose machine a run changes, and drops an a
 
 Agentless, over the module SSH connection. The job `updates` runs one script per guest:
 `apt-get update`, a simulated `apt-get upgrade --with-new-pkgs` (the `Inst` lines are parsed;
-a `-security` origin flags the package), `/var/run/reboot-required(.pkgs)`, and if docker runs,
+a `-security` origin flags the package), `/var/run/reboot-required(.pkgs)` or an installed kernel newer than the running one, and if docker runs,
 `docker inspect` of the running containers and their images plus `docker compose ls`. For image
 tags not decided locally a second script asks the registry with `docker buildx imagetools
 inspect` (no pull) and compares the digest with the image's `RepoDigests`; registry errors make

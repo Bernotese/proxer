@@ -2,12 +2,14 @@
 import json
 
 import httpx
+import pytest
 from test_api import run
 from test_updates import CHECK_SCRIPT, Guest, _web, env  # noqa: F401 - pytest fixture
 
 from proxer.engine.ssh import Result
 from proxer.engine.vulns import (
     INVENTORY_SCRIPT,
+    Osv,
     apk_cmp,
     cvss3_score,
     deb_cmp,
@@ -81,6 +83,9 @@ def test_versions_and_scores():
     assert severity_of(VULNS["UBUNTU-CVE-2024-1"], None) == ("high", None)
     assert severity_of(VULNS["UBUNTU-CVE-2024-2"], None) == ("critical", 9.8)
     assert severity_of({}, {"ecosystem_specific": {"urgency": "unimportant"}}) == ("negligible", None)
+    cvss = {"severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}]}
+    assert severity_of(cvss, {"ecosystem_specific": {"urgency": "unimportant"}}) == ("negligible", 9.8)
+    assert severity_of(cvss, {"ecosystem_specific": {"urgency": "not yet assigned"}}) == ("critical", 9.8)
 
 
 def test_inventory_parsing():
@@ -261,7 +266,7 @@ def test_kernel_findings_follow_the_running_kernel_and_the_meta_package():
     assert info == {"running": "6.8.0-45-generic", "version": "6.8.0-45.45",
                     "installed": ["6.8.0-31.31", "6.8.0-45.45"],
                     "newest": "6.8.0-45.45", "candidate": "6.8.0-50.51", "meta": ["linux-image-virtual"],
-                    "reboot": False}
+                    "reboot": False, "assessed": True}
     assert summarize(got)["kernel"] == 3
 
     # without a meta package a new kernel never arrives by itself
@@ -278,6 +283,84 @@ def test_kernel_findings_follow_the_running_kernel_and_the_meta_package():
     # no kernel package (a container image): nothing changes
     got, info = judge_kernel([findings()[-1]], {"packages": [], "kernel": ""}, {}, "Debian:12")
     assert info is None and len(got) == 1
+
+
+@pytest.mark.parametrize("name,meta", [
+    ("linux-image-amd64", True), ("linux-image-cloud-amd64", True), ("linux-image-rt-amd64", True),
+    ("linux-image-arm64", True), ("linux-image-cloud-arm64", True), ("linux-image-686-pae", True),
+    ("linux-image-generic", True), ("linux-image-virtual", True), ("linux-image-kvm", True),
+    ("linux-image-lowlatency", True), ("linux-image-generic-hwe-24.04", True),
+    ("linux-image-generic-hwe-24.04-edge", True),
+    ("linux-image-amd64-dbg", False), ("linux-image-6.12.124+deb13-cloud-amd64", False),
+    ("linux-image-6.8.0-45-generic", False), ("linux-libc-dev", False), ("linux-base", False)])
+def test_kernel_meta_packages_of_every_flavour(name, meta):
+    from proxer.engine.vulns import kernel_meta
+    assert kernel_meta([{"name": name, "source": "linux-signed-amd64"}]) == ([name] if meta else [])
+
+
+def debian(running, *packages):
+    def row(name, ver, src, sver):
+        return f"dpkg|ii \t{name}\t{ver}\t{src}\t{sver}"
+    return parse_inventory(["os|ID=debian", "os|VERSION_ID=13", f"kernel|{running}", *(row(*p) for p in packages)])
+
+
+def test_debian_kernels_are_looked_up_as_linux(tmp_path):
+    """Debian's signed kernels come from the source linux-signed-amd64, which no advisory names: without its real source
+    an outdated kernel looked as if it had no vulnerability at all."""
+    from proxer.engine.vulns import judge_kernel, match
+
+    asked = []
+
+    def osv(request):
+        if request.method == "POST":
+            out = []
+            for q in json.loads(request.content)["queries"]:
+                asked.append((q["package"]["name"], q["version"]))
+                hit = [f"DEBIAN-CVE-{i}" for i in {"6.12.123-1": (1, 2), "6.12.124-1": (2,)}.get(q["version"], ())]
+                out.append({"vulns": [{"id": i} for i in hit]} if q["package"]["name"] == "linux" else {})
+            return httpx.Response(200, json={"results": out})
+        vid = request.url.path.rsplit("/", 1)[1]
+        fixed = [{"fixed": "6.12.124-1"}] if vid.endswith("1") else []
+        return httpx.Response(200, json={"id": vid, "upstream": [vid[7:]], "affected": [{
+            "package": {"name": "linux", "ecosystem": "Debian:13"},
+            "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, *fixed]}]}]})
+
+    def signed(name, n):
+        return (name, f"6.12.{n}-1", "linux-signed-amd64", f"6.12.{n}+1")
+
+    # two flavours of the same version: the one that runs counts, whichever is listed first
+    inv = debian("6.12.123+deb13-cloud-amd64", signed("linux-image-6.12.123+deb13-amd64", 123),
+                 signed("linux-image-6.12.123+deb13-cloud-amd64", 123),
+                 signed("linux-image-6.12.124+deb13-cloud-amd64", 124), signed("linux-image-cloud-amd64", 124),
+                 ("linux-libc-dev", "6.12.120-1", "linux", "6.12.120-1"))
+    got, info = judge_kernel(match(inv, Osv(tmp_path, httpx.MockTransport(osv))), inv, {}, "Debian:13")
+    assert {n for n, _ in asked} == {"linux"} and ("linux", "6.12.123-1") in asked
+    assert {f["id"]: f["fix"] for f in got} == {"DEBIAN-CVE-1": "reboot", "DEBIAN-CVE-2": "none"}
+    assert info["meta"] == ["linux-image-cloud-amd64"] and info["reboot"] and info["assessed"]
+    assert all(f["kernel"] == "6.12.123+deb13-cloud-amd64" for f in got)
+
+    # the new kernel is only offered so far: the meta package brings it
+    inv = debian("6.12.123+deb13-cloud-amd64", signed("linux-image-6.12.123+deb13-cloud-amd64", 123),
+                 signed("linux-image-cloud-amd64", 123))
+    up = {"linux-image-cloud-amd64": "6.12.124-1", "linux-image-6.12.124+deb13-cloud-amd64": "6.12.124-1"}
+    got, _ = judge_kernel(match(inv, Osv(tmp_path, httpx.MockTransport(osv))), inv, up, "Debian:13")
+    one = next(f for f in got if f["id"] == "DEBIAN-CVE-1")
+    assert one["fix"] == "fixable" and one["upgrade"] == ["linux-image-cloud-amd64"]
+
+
+def test_a_kernel_of_another_origin_is_not_assessed():
+    from proxer.engine.vulns import judge_kernel
+
+    pve = debian("6.17.2-1-pve",
+                 ("proxmox-kernel-6.17.2-1-pve-signed", "6.17.2-1", "proxmox-kernel-signed-6.17", "6.17.2+1"))
+    _, info = judge_kernel([], pve, {}, "Debian:13")
+    assert info["assessed"] is False and info["running"] == "6.17.2-1-pve" and not info["reboot"]
+    both = debian("6.17.2-1-pve",
+                  ("linux-image-6.12.124+deb13-amd64", "6.12.124-1", "linux-signed-amd64", "6.12.124+1"))
+    _, info = judge_kernel([], both, {}, "Debian:13")
+    assert info["assessed"] is False and not info["reboot"]
+    # a container has the kernel of its host and no package of one
+    assert judge_kernel([], debian("6.17.2-1-pve", ("bash", "5", "bash", "5")), {}, "Debian:13")[1] is None
 
 
 def test_interval_and_alert_on_new_findings(env):  # noqa: F811

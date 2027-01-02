@@ -4,7 +4,8 @@ Two sources:
 
 * **apt**: ``apt-get update``, then a simulated ``apt-get upgrade --with-new-pkgs`` (the stable
   apt interface, and exactly what an upgrade would do). Packages from a ``*-security`` pocket
-  are flagged. ``/var/run/reboot-required`` (and ``.pkgs``) tells whether a reboot is due.
+  are flagged. ``/var/run/reboot-required`` (and ``.pkgs``) tells whether a reboot is due, and so does a kernel
+  that is newer than the running one: Debian writes that file only with extra packages.
 * **docker** (only when docker is installed and running): the running containers, grouped by
   compose project, and for each image tag whether the registry has a newer image. Nothing is
   pulled: the local ``RepoDigests`` are compared with the registry digest from
@@ -113,20 +114,40 @@ class UpdateReport:
 
 
 # --- scripts ---------------------------------------------------------------------------------
-CHECK_SCRIPT = """\
+# Prints the package of an installed kernel that is newer than the running one, if there is one. A kernel that is no
+# package of this system (in a container: the one of its host) has no answer.
+NEWER_KERNEL = r"""newer_kernel() {
+  command -v dpkg-query >/dev/null 2>&1 || return 0
+  local best pkg st ver
+  best=$(dpkg-query -W -f='${db:Status-Abbrev} ${Version}' "linux-image-$(uname -r)" 2>/dev/null) || return 0
+  case "$best" in ii*) best=${best##* } ;; *) return 0 ;; esac
+  local found=""
+  while read -r st pkg ver; do
+    case "$st $pkg" in *-dbg) ;; "ii linux-image-"[0-9]*.*)
+      if dpkg --compare-versions "$ver" gt "$best"; then best=$ver; found=$pkg; fi ;;
+    esac
+  done < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${Version}\n' 'linux-image-*' 2>/dev/null)
+  [ -z "$found" ] || echo "$found"
+}
+"""
+CHECK_SCRIPT = NEWER_KERNEL + """\
 set -uo pipefail
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
 echo "@@os"
 ( . /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-}" ) || true
 if command -v apt-get >/dev/null 2>&1; then
   echo "@@apt-update"
-  if out=$(apt-get update -q -o DPkg::Lock::Timeout=300 2>&1); then echo ok
-  else echo failed; printf '%s\\n' "$out" | tail -n 5; fi
+  # without an answer from a mirror apt-get only warns, exits with 0 and goes on with the old lists
+  if out=$(apt-get update -q -o DPkg::Lock::Timeout=300 2>&1) &&
+    ! printf '%s\\n' "$out" | grep -q '^W: \\(Failed to fetch\\|Some index files failed\\)'; then echo ok
+  else echo failed; printf '%s\\n' "$out" | grep '^[EW]: ' | tail -n 5; fi
   echo "@@apt-sim"
   apt-get -s -o Debug::NoLocking=1 -o APT::Get::Show-User-Simulation-Note=false upgrade --with-new-pkgs 2>&1 || true
 fi
 echo "@@reboot"
+kernel=$(newer_kernel)
 if [ -f /var/run/reboot-required ]; then echo yes; cat /var/run/reboot-required.pkgs 2>/dev/null || true
+elif [ -n "$kernel" ]; then echo yes; echo "$kernel"
 else echo no; fi
 echo "@@docker"
 if command -v docker >/dev/null 2>&1; then
@@ -144,6 +165,7 @@ else
   echo no
 fi
 """
+REBOOT_DUE = NEWER_KERNEL + '[ -f /var/run/reboot-required ] || [ -n "$(newer_kernel)" ] && echo yes || echo no\n'
 
 
 def registry_script(refs: list[str]) -> str:
@@ -498,7 +520,7 @@ def upgrade(conn: Connection, vm: str, r: Reporter, opts: UpgradeOptions,
             res = conn.run("docker image prune -f 2>&1 | tail -n 1", timeout=600)
             r.log(f"  {vm}: docker image prune: {res.out.strip() or 'done'}")
     if opts.reboot:
-        res = conn.run("[ -f /var/run/reboot-required ] && echo yes || echo no", timeout=60)
+        res = conn.run(REBOOT_DUE, timeout=60)
         if res.out.strip() == "yes":
             r.log(f"… {vm}: reboot required, rebooting")
             conn.run("nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 &", timeout=60)

@@ -226,7 +226,8 @@ def score_severity(score: float) -> str:
 
 
 def severity_of(vuln: dict, affected: dict | None) -> tuple[str, float | None]:
-    """(severity word, CVSS score). Ubuntu's own priority wins, then CVSS v3, then Debian's urgency."""
+    """(severity word, CVSS score). The distribution's own word wins (Ubuntu's priority, Debian's "unimportant"), then
+    CVSS v3, then the rest of Debian's urgencies."""
     score = None
     for s in vuln.get("severity") or []:
         if s.get("type") == "CVSS_V3":
@@ -235,11 +236,11 @@ def severity_of(vuln: dict, affected: dict | None) -> tuple[str, float | None]:
         if s.get("type") == "Ubuntu":
             word = str(s.get("score", "")).lower()
             return ("negligible" if word == "negligible" else word if word in SEVERITIES else "unknown"), score
-    if score is not None:
-        return score_severity(score), score
     urg = str(((affected or {}).get("ecosystem_specific") or {}).get("urgency", "")).lower()
     if "unimportant" in urg:
-        return "negligible", None
+        return "negligible", score
+    if score is not None:
+        return score_severity(score), score
     for w in ("high", "medium", "low"):
         if w in urg:
             return w, None
@@ -368,6 +369,15 @@ class Osv:
 
 
 # --- matching -----------------------------------------------------------------------------------------
+def advised_as(p: dict[str, str], eco: str) -> tuple[str, str]:
+    """(source package, version) under which the advisories name this package. Debian builds its signed kernels from a
+    source package of their own (linux-signed-amd64 6.12.124+1), which no advisory mentions: they are about ``linux``,
+    and the version of the binary package is the one of that source (6.12.124-1)."""
+    if eco.startswith("Debian") and p["source"].startswith("linux-signed-"):
+        return "linux", p["version"]
+    return p["source"], p["source_version"]
+
+
 def match(inv: dict, osv: Osv) -> list[dict]:
     """Findings for one inventory: one per (advisory, source package)."""
     eco = inv.get("ecosystem")
@@ -375,7 +385,7 @@ def match(inv: dict, osv: Osv) -> list[dict]:
         return []
     bins: dict[tuple[str, str], list[str]] = {}
     for p in inv["packages"]:
-        bins.setdefault((p["source"], p["source_version"]), []).append(p["name"])
+        bins.setdefault(advised_as(p, eco), []).append(p["name"])
     hits = osv.query(eco, sorted(bins))
     vulns = osv.details({i for ids in hits.values() for i in ids}, eco, {src for src, _ in hits})
     out = []
@@ -415,15 +425,20 @@ def fix_host(findings: list[dict], upgradable: dict[str, str], eco: str | None) 
 # the kernel meta package (linux-image-generic, linux-image-amd64, ...) pulls in, and it only counts after
 # a reboot. Old kernels stay installed next to the running one. So kernel findings are judged on their own:
 # only the running kernel counts, "fixable" means the meta package brings a kernel with the fix.
-KERNEL_BIN_RE = re.compile(r"^linux-(?:image|modules)(?:-unsigned|-extra)?-(\d[\w.+~-]*)$")
-KERNEL_META_RE = re.compile(r"^linux-(?:image-)?[a-z][a-z-]*(?:-hwe-[\d.]+)?(?:-edge)?$")
+KERNEL_BIN_RE = re.compile(r"^linux-(?:image|modules)(?:-unsigned|-extra)?-(\d+\.\d[\w.+~-]*)$")
+# amd64, cloud-amd64, rt-arm64, 686-pae, generic-hwe-24.04, ...: a flavour instead of a version
+KERNEL_META_RE = re.compile(r"^linux-image-(?!\d+\.\d)[a-z0-9][a-z0-9.-]*(?<!-dbg)(?<!-template)$")
 NOT_META = {"linux-base", "linux-firmware", "linux-libc-dev", "linux-tools-common", "linux-doc", "linux-source",
             "linux-sound-base", "linux-image-extra-virtual"}
+# built from the kernel's source, but nothing of it runs: what to compile against
+KERNEL_DEV_RE = re.compile(r"^linux-(?:libc-dev|headers|kbuild|compiler|config|source|doc)(?:-|$)")
+PROXMOX_KERNEL_RE = re.compile(r"^(?:proxmox|pve)-kernel-\d")
 
 
-def _release(binaries: list[str]) -> str | None:
-    """The kernel release (as in ``uname -r``) a kernel package belongs to, from its binary names."""
-    return next((m.group(1) for b in binaries if (m := KERNEL_BIN_RE.match(b))), None)
+def _releases(binaries: list[str]) -> list[str]:
+    """The kernel releases (as in ``uname -r``) kernel packages belong to, from their names. One source version can be
+    installed in several flavours (6.12.124+deb13-amd64 and 6.12.124+deb13-cloud-amd64)."""
+    return [m.group(1) for b in binaries if (m := KERNEL_BIN_RE.match(b)) and not b.endswith("-dbg")]
 
 
 def kernel_meta(packages: list[dict[str, str]]) -> list[str]:
@@ -433,8 +448,7 @@ def kernel_meta(packages: list[dict[str, str]]) -> list[str]:
         name = p["name"]
         if name in NOT_META or KERNEL_BIN_RE.match(name) or not name.startswith("linux-"):
             continue
-        if p.get("source", "").startswith("linux-meta") or (
-                name.startswith("linux-image-") and KERNEL_META_RE.match(name)):
+        if p.get("source", "").startswith("linux-meta") or KERNEL_META_RE.match(name):
             out.add(name)
     return sorted(out)
 
@@ -442,38 +456,41 @@ def kernel_meta(packages: list[dict[str, str]]) -> list[str]:
 def judge_kernel(findings: list[dict], inv: dict, upgradable: dict[str, str], eco: str | None) -> tuple[
         list[dict], dict[str, Any] | None]:
     """Reduce the kernel findings to the running kernel and set their ``fix`` (see above).
-    Returns (all findings, the ``kernel`` part of the report or None when no kernel package is installed)."""
+    Returns (all findings, the ``kernel`` part of the report or None when no kernel package is installed).
+    ``assessed`` there is False when the running kernel is none of the distribution's packages (Proxmox's own, one
+    built by hand): no findings then means "not known", not "none"."""
     cmp = apk_cmp if (eco or "").startswith("Alpine") else deb_cmp
     key = _cmp_key(cmp)
+    packages = inv.get("packages") or []
     kernels: dict[str, str] = {}  # release -> package version
-    for f in findings:
-        rel = _release(f["binaries"])
-        if rel:
-            f["kernel"] = rel
-    for p in inv.get("packages") or []:
-        m = KERNEL_BIN_RE.match(p["name"])
-        if m and p["name"].startswith("linux-image"):
-            kernels[m.group(1)] = p["version"]
-    if not kernels:
-        return findings, None
+    for p in packages:
+        if p["name"].startswith("linux-image") and (rel := _releases([p["name"]])):
+            kernels[rel[0]] = p["version"]
     running = inv.get("kernel") or ""
-    if running not in kernels:  # no uname, or a kernel that did not come as a package
-        running = max(kernels, key=lambda r: key(kernels[r])) if not running else running
+    findings = [f for f in findings if not all(KERNEL_DEV_RE.match(b) for b in f["binaries"])]
+    if not kernels:
+        if running and any(PROXMOX_KERNEL_RE.match(p["name"]) for p in packages):
+            return findings, {"running": running, "version": None, "installed": [], "newest": None, "candidate": None,
+                              "meta": [], "reboot": False, "assessed": False}
+        return findings, None
+    if not running:  # no uname
+        running = max(kernels, key=lambda r: key(kernels[r]))
     version = kernels.get(running)
     newest = max(kernels.values(), key=key)
-    meta = kernel_meta(inv.get("packages") or [])
-    new = [v for n, v in upgradable.items() if KERNEL_BIN_RE.match(n) and n.startswith("linux-image")]
+    meta = kernel_meta(packages)
+    new = [v for n, v in upgradable.items() if n.startswith("linux-image") and _releases([n])]
     candidate = max(new, key=key) if new else None
     meta_up = [m for m in meta if m in upgradable]
     out, seen = [], set()
     for f in findings:
-        rel = f.get("kernel")
-        if not rel:
+        rels = _releases(f["binaries"])
+        if not rels:
             out.append(f)
             continue
-        if rel != running or f["id"] in seen:  # another installed kernel, or the same advisory per source package
+        if running not in rels or f["id"] in seen:  # another installed kernel, or the same advisory per source package
             continue
         seen.add(f["id"])
+        f["kernel"] = running
         f["candidate"] = candidate
         if not f["fixed"]:
             f["fix"] = "none"
@@ -487,7 +504,7 @@ def judge_kernel(findings: list[dict], inv: dict, upgradable: dict[str, str], ec
         out.append(f)
     info = {"running": running, "version": version, "installed": sorted(kernels.values(), key=key),
             "newest": newest, "candidate": candidate, "meta": meta,
-            "reboot": bool(version and newest != version)}
+            "reboot": bool(version and newest != version), "assessed": version is not None}
     return out, info
 
 
