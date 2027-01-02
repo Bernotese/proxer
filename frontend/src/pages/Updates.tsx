@@ -13,6 +13,7 @@ import { go } from '../router'
 import { useRunEnded } from '../runs'
 import { Icon } from '../components/icons'
 import { ImageVersionDialog } from '../components/ImageVersions'
+import { useStates } from '../states'
 import { HubStateBadge } from '../components/HubBits'
 import { plural, when as hubWhen } from '../hub'
 import type { CheckRow, ContainerStatus, HubUpdates, MachineRef, NasUpdate, UpdateContainer, UpdateReport, VulnReport } from '../types'
@@ -31,22 +32,6 @@ const STATUS_LABEL: Record<ContainerStatus, string> = {
 const UPDATE_RUNS = ['updates', 'upgrade', 'pipeline'] as const
 const EVERY_HOURS = 6  // what "Switch it on" sets, the same as on a new installation
 const readRow = (checks?: CheckRow[]) => checks?.find((c) => c.id === 'updates') ?? null
-
-/** Small badges for a machine card: "12 updates", "3 security", "reboot". Empty when nothing is pending. */
-export function UpdateBadges({ report }: { report?: UpdateReport }) {
-  const s = report?.summary
-  if (!s || report?.error) return null
-  const n = pending(report)
-  if (n === 0 && !s.reboot) return null
-  return (
-    <div className="upd-card-row">
-      {n > 0 && <a href="#/updates" className={`badge upd-badge ${s.security ? 'upd-security' : ''}`}
-        title={`${plural(s.packages, 'package')}${s.security ? `, ${s.security} security` : ''}, ${plural(s.images_outdated + (s.images_newer ?? 0), 'container image')}`}>
-        ↑ {n} update{n === 1 ? '' : 's'}</a>}
-      {s.reboot && <a href="#/updates" className="badge upd-reboot" title="The guest asks for a reboot">reboot</a>}
-    </div>
-  )
-}
 
 function ContainerBadge({ c }: { c: UpdateContainer }) {
   const cls = c.status === 'outdated' || c.status === 'recreate' ? 'upd-avail' : c.status === 'current' ? 'ok' : ''
@@ -67,6 +52,7 @@ export default function Updates() {
   const [rebootAll, setRebootAll] = useState(false)
   const [filter, setFilter] = useState<UpdateFilter | null>(null)
   const [turning, setTurning] = useState(false)
+  const states = useStates()
   const { admin, canWrite, can, canOn, limited } = useRole()
   // whether anything looks for updates by itself: the page Checks knows (closed to an account with machine groups)
   const [auto, setAuto] = useState(() => readRow(seen<{ checks: CheckRow[] }>('/api/checks')?.checks))
@@ -116,7 +102,7 @@ export default function Updates() {
     } catch (e) { setError((e as Error).message) } finally { setTurning(false) }
   }
 
-  const rows = updateRows(vms, reports, vulns)
+  const rows = updateRows(vms, reports, vulns, states?.machines)
   const row = (name: string | null) => rows.find((x) => x.m.name === name)
   const of = (g: UpdateRow['group']) => rows.filter((x) => x.group === g)
   const checked = rows.filter((x) => x.r?.summary && !x.r.error && !x.r.skipped)
@@ -224,7 +210,7 @@ function MachineTable({ rows, open, busy, onToggle, onCheck, onUpdate, rebooter 
                   onClick={(e) => { e.stopPropagation(); onToggle(m.name) }}><Icon name={isOpen ? 'down' : 'right'} size={14} /></button>}</td>
                 <td className="upd-name"><a className="token" href={machineHref(m.name, m.kind)} onClick={(e) => e.stopPropagation()}><strong>{m.name}</strong></a>{m.kind === 'host' && <> <Badge>host</Badge></>}{r?.os && <div className="muted small">{r.os}</div>}</td>
                 {r?.skipped ? <td colSpan={middle} className="muted small">Skipped: {r.skipped}{s && !r.error && (pending(r) > 0 || s.reboot) && <div>Before that: {[pending(r) > 0 && plural(pending(r), 'update'), s.reboot && 'a reboot'].filter(Boolean).join(' and ')} pending</div>}</td>
-                  : r?.error ? <td colSpan={middle} className="bad-text small token">{r.error}</td>
+                  : r?.error ? <td colSpan={middle} className="bad-text small token">{r.error}{reboot && <div><span className="badge upd-reboot" title={reboot}>reboot needed</span></div>}</td>
                     : !s ? <td colSpan={middle} className="muted small">Not checked yet</td>
                       : <>
                           <td>{s.packages === 0 ? !r.apt_error && <span className="muted small">{r.apt_supported === false ? 'no apt' : 'up to date'}</span>

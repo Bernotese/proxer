@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { CertificateOut, Drift, HostOut, IntegrationOut, Job, ScheduleRow, ServiceMachine, StatusReport, UpdateReport, VMOut, VMStatus } from '../types'
 import { emptyHost, emptyVM } from '../types'
 import { connectionState } from './connections'
-import { attention, failedRuns, headline, mergedHistory, nextSchedules, nodeUsage, pendingUpdates, todaysRuns, until, type DashboardData } from './dashboardUtils'
+import { attention, failedRuns, headline, mergedHistory, nextSchedules, nodeUsage, todaysRuns, until, type DashboardData } from './dashboardUtils'
+import { pendingUpdates } from '../todo'
 
 const NOW = 1_800_000_000
 const vm = (name: string, over: Partial<VMOut['vm']> = {}, drift = 0): VMOut =>
@@ -130,7 +131,8 @@ describe('attention', () => {
       vms: [vm('a'), vm('b')],
       jobs: [job('9', 'failed')],
       hosts: [host('nas', false), host('old', false, false)],
-      updates: { a: report('a', { packages: 5, security: 2 }), b: report('b', { images_outdated: 1, reboot: true }) },
+      updates: { a: report('a', { packages: 5, security: 2 }), b: report('b', { images_outdated: 1 }) },
+      states: { proxmox: true, apps: [], machines: [{ name: 'b', kind: 'vm', state: 'restart', busy: null, restart: { reason: 'installed updates ask for it', updates: 'installed updates ask for it' } }] } as unknown as DashboardData['states'],
       drift,
       certificates: [cert('wild', 'failed', null), cert('web', 'expiring', 6), cert('fine', 'valid', 60)],
       schedules: [{ id: 's1', name: 'nightly', enabled: true, error: 'bad cron' } as ScheduleRow],
@@ -148,6 +150,7 @@ describe('attention', () => {
     expect(by['host-nas']).toMatchObject({ detail: 'timed out', href: '#/hosts/nas' })
     expect(by.security).toMatchObject({ text: '2 security updates pending', detail: 'a', href: '#/updates' })
     expect(by.updates).toMatchObject({ text: '1 update pending', detail: 'b' })
+    expect(by.reboot).toMatchObject({ text: 'b needs a reboot', detail: 'Installed updates ask for it', href: '#/updates' })
     expect(by['cert-web'].text).toBe('Certificate web expires in 6 days')
     expect(by.drift).toMatchObject({ text: '3 differences between spec and reality', detail: 'a, b', href: '#/rollout/~drift' })
   })

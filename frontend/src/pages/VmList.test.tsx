@@ -85,16 +85,20 @@ describe('Machines: the one state', () => {
     await click(row('gateway').querySelector<HTMLButtonElement>('.mrow-status button')!)
     expect(start).toHaveBeenCalledWith('deploy', 'gateway', {})
   })
-  it('says once that a restart is needed', async () => {
+  it('shows the reboot as something to do, once, beside any state', async () => {
+    const due = { reason: 'kernel 2 is installed, 1 is still running', updates: 'kernel 2 is installed, 1 is still running' }
     const waits = { summary: { packages: 0, security: 0, images_outdated: 0, reboot: true } } as UpdateReport
     vi.mocked(api.updates).mockResolvedValue({ vms: { gateway: waits, 'db-01': waits } })
-    vi.mocked(api.states).mockResolvedValue({ proxmox: true, apps: [], machines: [own('gateway', { state: 'restart', next: 'restart' }), own('db-01', { state: 'incomplete' })] })
+    vi.mocked(api.states).mockResolvedValue({ proxmox: true, apps: [], machines: [own('gateway', { state: 'restart', next: 'restart', reason: due.reason, restart: due }), own('db-01', { state: 'incomplete', restart: due })] })
     await render()
     const badges = (name: string) => [...row(name).querySelectorAll('.badge')].map((b) => b.textContent)
-    expect(row('gateway').textContent).toContain('Restart needed')
-    expect(badges('gateway')).not.toContain('reboot')
-    // another state does not say it, so the badge stays
-    expect(row('db-01').textContent).toContain('reboot')
+    expect(row('gateway').querySelector('.mrow-state')!.textContent).toBe('Ready')
+    expect(badges('gateway')).toEqual(['reboot needed', '2 drift'])
+    expect(row('gateway').textContent).toContain('Kernel 2 is installed')
+    expect([...row('gateway').querySelectorAll('button')].map((b) => b.textContent)).toContain('Reboot…')
+    expect(badges('db-01')).toEqual(['reboot needed'])
+    await click(counter('to reboot'))
+    expect(rows()).toEqual(['gateway', 'db-01'])
   })
   it('has no next step for somebody who only looks', async () => {
     vi.mocked(api.states).mockResolvedValue({ proxmox: true, apps: [], machines: [own('gateway', { state: 'incomplete', next: 'continue' })] })

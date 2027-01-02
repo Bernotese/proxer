@@ -132,6 +132,18 @@ def test_many_machines_share_a_line(lab):  # noqa: F811
         (None, "Proxer cannot log in to 4 machines: a, b, c, d.")]
 
 
+def test_a_restart_says_what_it_is_for(lab):  # noqa: F811
+    def rows():
+        return [{"name": "a", "state": "changes", "restart": {"reason": "x", "updates": "x"}},
+                {"name": "b", "state": "restart", "restart": {"reason": "cores", "updates": None}},
+                {"name": "c", "state": "ready", "restart": None}]
+
+    c = summary.Collector(lab.main.store, lab.main.engine, lab.main.status.cluster(lab.main.store.load_settings()), [],
+                          rows, lambda: None)
+    assert of(c.report()["facts"], "restart") == [("soon", "a", "a needs a restart after an update."),
+                                                  ("soon", "b", "b needs a restart to take over a change.")]
+
+
 def test_runs_drift_and_a_newer_release(lab, monkeypatch):  # noqa: F811
     ran(lab, "a", "failed", action="upgrade")
     ran(lab, "b", "failed", action="space-check", target=None)  # the disks say it themselves

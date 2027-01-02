@@ -9,7 +9,7 @@ export const STATE: Record<StateId, { word: string; tone: Tone | 'none'; count: 
   new: { word: 'Not rolled out', tone: 'none', count: 'not rolled out' },
   incomplete: { word: 'Incomplete', tone: 'bad', count: 'incomplete' },
   changes: { word: 'Changes open', tone: 'warn', count: 'with open changes' },
-  restart: { word: 'Restart needed', tone: 'warn', count: 'to restart' },
+  restart: { word: 'Reboot needed', tone: 'warn', count: 'to reboot' },
   no_access: { word: 'No access', tone: 'bad', count: 'without access' },
   ready: { word: 'Ready', tone: 'ok', count: 'ready' },
   unmanaged: { word: 'Not handed over', tone: 'off', count: 'not handed over' },
@@ -53,7 +53,8 @@ export function useStates(): States | null {
 export const machineState = (all: States | null, name: string): MachineState | undefined => all?.machines.find((m) => m.name === name)
 export const appStateOf = (all: States | null, id: string): AppStateOut | undefined => all?.apps.find((a) => a.id === id)
 
-/** Lamp and word: the state, or what a run is doing there right now. */
+/** Lamp and word: the state, or what a run is doing there right now. A machine that waits for a reboot is ready; the reboot is a task (todo.ts). */
 export function stateLook(s: MachineState | AppStateOut): { tone: Tone | 'none'; text: string } {
-  return s.busy ? { tone: 'busy', text: doing(s.busy.action) } : { tone: STATE[s.state].tone, text: STATE[s.state].word }
+  const look = STATE[s.state === 'restart' ? 'ready' : s.state]
+  return s.busy ? { tone: 'busy', text: doing(s.busy.action) } : { tone: look.tone, text: look.word }
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { seen } from '../answers'
 import { api } from '../api'
 import DocsLink from '../components/DocsLink'
-import { Meter, fmtBytes } from '../components/LiveStatus'
+import { DISK_FULL, Meter, fmtBytes } from '../components/LiveStatus'
 import { Card, ErrorBox, Led } from '../components/ui'
 import { IconTile } from '../components/looks'
 import { useRole } from '../me'
@@ -59,7 +59,7 @@ function StorageRow({ s }: { s: ProxmoxStorage }) {
       <IconTile look={[/images|rootdir/.test(s.content ?? '') ? 'disc' : 'folder', 'coral']} size={14} /><div className="store-name"><strong>{s.storage}</strong>{s.plugintype && <span className="muted small"> {s.plugintype}{s.shared ? ', shared' : ''}</span>}<div className="muted small">{holds(s.content) || 'holds nothing'}</div></div>
       {away ? <span className="bad-text small">not reachable</span>
         : pct == null ? <span className="muted small">size unknown</span>
-          : <Meter label={`${fmtBytes(s.maxdisk! - (s.disk ?? 0))} free`} value={pct} text={`${fmtBytes(s.disk ?? 0)} of ${fmtBytes(s.maxdisk!)}`} title={`${s.storage}: ${pct}% used`} />}
+          : <Meter label={`${fmtBytes(s.maxdisk! - (s.disk ?? 0))} free`} value={pct} text={`${fmtBytes(s.disk ?? 0)} of ${fmtBytes(s.maxdisk!)}`} title={`${s.storage}: ${pct}% used`} hot={pct >= DISK_FULL} />}
     </li>
   )
 }
@@ -117,7 +117,7 @@ export function MachineDisks() {
               <Led tone={d.low ? 'warn' : 'ok'} label={d.low ? 'almost full' : 'enough space'} />
               <IconTile look={['disc', 'coral']} size={14} />
               <div className="store-name"><strong>{m.name}</strong> <span className="mono small">{d.name}</span><div className="muted small">{d.type}{m.read ? `, read ${ago(m.read)}` : ''}</div></div>
-              <Meter label={`${fmtBytes(d.free)} free`} value={d.percent} text={`${fmtBytes(d.used)} of ${fmtBytes(d.size)}`} title={`${m.name} ${d.name}: ${d.percent}% used, limit ${d.limit}%`} />
+              <Meter label={`${fmtBytes(d.free)} free`} value={d.percent} text={`${fmtBytes(d.used)} of ${fmtBytes(d.size)}`} title={`${m.name} ${d.name}: ${d.percent}% used, limit ${d.limit}%`} hot={d.low} />
             </li>
           ) : (
             <li key={m.name}><Led tone="warn" label="not read" /><IconTile look={['server', 'blue']} size={14} /><div className="store-name"><strong>{m.name}</strong></div><span className="warn-text small">{m.error}</span></li>

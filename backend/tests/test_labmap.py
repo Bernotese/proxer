@@ -197,6 +197,9 @@ def test_states_of_machines_and_nodes(lab):
     fresh(lab)
     # only the infrastructure was rolled out: its software is still open
     assert state(lab, "machine:test01") == ("warn", "running, changes open")
+    now = time.time()
+    lab.main.store.save_update("test01", {"vm": "test01", "checked": now, "summary": {"reboot": True}})
+    assert state(lab, "machine:test01") == ("warn", "running, changes open, reboot needed")
     assert run(lab, "configure", "test01")["status"] == "succeeded"
     assert state(lab, "machine:test01") == ("ok", "running")
     guest = next(v for v in lab.pve.vms.values() if v["config"]["name"] == "test01")

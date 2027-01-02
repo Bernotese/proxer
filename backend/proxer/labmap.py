@@ -251,7 +251,7 @@ def _state(state: str, text: str, **more: Any) -> dict[str, Any]:
 
 # the states of states.py that need a look, with their lamp and the word of frontend/src/states.ts
 OWN = {"incomplete": ("bad", "incomplete"), "no_access": ("bad", "no access"), "changes": ("warn", "changes open"),
-       "restart": ("warn", "restart needed")}
+       "restart": ("warn", "reboot needed")}
 
 
 class States:
@@ -322,6 +322,8 @@ class States:
         if (own := self.own.machine(m.name))["busy"] or own["state"] not in OWN:
             return seen
         tone, text = OWN[own["state"]]
+        if own["restart"] and own["state"] != "restart":
+            text += f", {OWN['restart'][1]}"
         if tone == "warn" and seen["state"] == "bad":
             return seen
         return {**seen, "state": tone, "text": f"{seen['text']}, {text}",

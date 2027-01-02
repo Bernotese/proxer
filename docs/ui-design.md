@@ -52,7 +52,8 @@ live at the top of `frontend/src/index.css`.
 Components: `<Led tone=… />` and `<Badge tone=…>` (lamp and word; without a tone a quiet
 mark in a box) in `components/ui.tsx`; the
 job-result words use `.status-<word>` classes. Load bars (`<Meter>`) are 6px, round, filled in the
-accent and amber above 80%.
+accent and amber above 80%. A disk or storage turns amber at the limit of the space check (85%), and the memory of a VM or a NAS
+never does: a cache counts as used there. An empty cell of a table says in grey why it is empty (`NoValue`).
 
 ## Changes and diffs
 

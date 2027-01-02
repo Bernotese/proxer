@@ -1,12 +1,15 @@
 import { Fragment } from 'react'
-import { appBackup, appChecks, appHref, appLook, waitingVersion, type ChainNode } from '../apps'
+import TodoList, { NoValue } from './Todo'
+import { appTodos } from '../todo'
+import { backupCell } from '../pages/machineItems'
+import { appBackup, appChecks, appHref, appLook, type ChainNode } from '../apps'
 import { appStateOf, stateLook, useStates } from '../states'
 import { mergedHistory } from '../pages/dashboardUtils'
 import { LastTest } from '../pages/RestoreTests'
 import type { AppState, AppOut, AppSetOut, BackupOverview, RestoreTestBrief, ServiceMachine } from '../types'
 import { ModIcon } from './looks'
 import { History } from './ServiceChecks'
-import { Badge, Led } from './ui'
+import { Led } from './ui'
 
 /** The mark of an app. */
 export function AppIcon({ set, size }: { set?: Pick<AppSetOut, 'id' | 'category' | 'icon'>; size?: number }) {
@@ -23,23 +26,25 @@ export function AppTable({ apps, offered = {}, sets, services, backups, tests }:
   const backup = (a: AppOut) => appBackup(backups?.machines.find((b) => b.name === a.app.machine), backups)
   const saved = shown.some((a) => backup(a).text), tested = shown.some((a) => tests.some((t) => t.machine === a.app.machine))
   const checked = shown.some((a) => a.checks.length)
+  const todos = (a: AppOut) => appTodos(a, appStateOf(states, a.app.id), a.running ? offered[a.app.set] : null)
+  const todo = shown.some((a) => todos(a).length)
   return (
     <table className="table fold over-machines app-table">
-      <thead><tr><th>App</th><th>Now</th>{checked && <th>Last 24 hours</th>}<th>Machine</th>{saved && <th>Backup</th>}{tested && <th>Restore test</th>}</tr></thead>
+      <thead><tr><th>App</th><th>Now</th>{checked && <th>Last 24 hours</th>}<th>Machine</th>{saved && <th>Backup</th>}{tested && <th>Restore test</th>}{todo && <th>To do</th>}</tr></thead>
       <tbody>
         {shown.map((a) => {
-          const own = appStateOf(states, a.app.id), s = look(a), b = backup(a), update = a.update ?? (a.running ? offered[a.app.set] : null)
+          const own = appStateOf(states, a.app.id), s = look(a), b = backupCell(backups?.machines.find((m) => m.name === a.app.machine), backups)
           return (
             <tr key={a.app.id}>
               <td className="fold-mid"><div className="over-who"><AppIcon set={sets.find((x) => x.id === a.app.set)} size={14} /><div>
                 <a className="over-name" href={appHref(a.app.id)}>{a.name}</a>
                 {a.url && <div className="sub-line"><a href={a.url} target="_blank" rel="noreferrer">{a.url.replace(/^https?:\/\//, '')}</a></div>}</div></div></td>
-              <td className="fold-mid"><AppNow s={s} own={own} />
-                {(update || waitingVersion(a)) && <div className="chips"><Badge tone="warn">{update ? `version ${update} is there` : `${waitingVersion(a)} not installed`}</Badge></div>}</td>
-              {checked && <td>{a.checks.length > 0 && <History rows={mergedHistory(appChecks(a, services))} />}</td>}
+              <td className="fold-mid"><AppNow s={s} own={own} /></td>
+              {checked && <td>{a.checks.length > 0 ? <History rows={mergedHistory(appChecks(a, services))} /> : <NoValue why="None of its modules has a service check">no checks</NoValue>}</td>}
               <td><span className="fold-word muted small">on </span>{a.app.machine}</td>
-              {saved && <td className="small">{b.text && <a className={b.tone ? `${b.tone}-text` : 'muted'} href="#/backups"><span className="fold-word">backup </span>{b.text.replace(/^backup /, '')}</a>}</td>}
+              {saved && <td className="small"><BackupLink b={b} /></td>}
               {tested && <td className="small"><span className="fold-word muted">restore test: </span><LastTest test={tests.find((t) => t.machine === a.app.machine)} /></td>}
+              {todo && <td><TodoList items={todos(a)} empty /></td>}
             </tr>
           )
         })}
@@ -47,6 +52,11 @@ export function AppTable({ apps, offered = {}, sets, services, backups, tests }:
     </table>
   )
 }
+
+/** The last backup of a machine in a table, as a link to the page Backups. */
+export const BackupLink = ({ b }: { b: ReturnType<typeof backupCell> }) => b.none
+  ? <NoValue why={b.why}><span className="fold-word">backup </span>{b.text}</NoValue>
+  : <a className={b.tone ? `${b.tone}-text` : 'muted'} href="#/backups"><span className="fold-word">backup </span>{b.text.replace(/^backup /, '')}</a>
 
 /** How an app is, in one line: whether it answers. What is still to be done about it stands above that, when there is something. */
 export function AppNow({ s, own, reason }: { s: ReturnType<typeof appLook>; own?: AppState; reason?: boolean }) {

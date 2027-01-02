@@ -116,7 +116,7 @@ export function NasOverviewPanel({ id, said }: { id: string; said?: string }) {
           {!use && !sys ? <p className="muted">Not readable.</p> : (
             <div className="stack tight">
               {use?.cpu != null && <Meter label="CPU" value={Math.min(100, Math.round(use.cpu))} text={`${Math.round(use.cpu)}%${sys?.cores ? ` of ${sys.cores} threads` : ''}`} />}
-              {usedMem != null && sys?.memory && <Meter label="Memory" value={Math.round((usedMem / sys.memory) * 100)} text={`${fmtBytes(usedMem)} of ${fmtBytes(sys.memory)}`} title="Includes the ZFS cache (ARC), which gives memory back when something else needs it." />}
+              {usedMem != null && sys?.memory && <Meter label="Memory" value={Math.round((usedMem / sys.memory) * 100)} text={`${fmtBytes(usedMem)} of ${fmtBytes(sys.memory)}`} hot={false} title="Includes the ZFS cache (ARC), which gives memory back when something else needs it." />}
               <dl className="facts">
                 {sys?.loadavg.length ? <><dt>Load</dt><dd>{sys.loadavg.map((l) => l.toFixed(2)).join(' · ')} <span className="muted small">(1, 5, 15 min)</span></dd></> : null}
                 {sys?.cpu && <><dt>Processor</dt><dd>{sys.cpu}</dd></>}
