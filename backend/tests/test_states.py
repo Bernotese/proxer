@@ -226,7 +226,7 @@ def test_a_kernel_that_only_the_scan_saw_needs_a_reboot_too(ready):
     looked(ready, reboot=True, reboot_packages=["a", "b", "c", "d", "e"])
     s = state(ready)
     assert (s["state"], s["next"]) == ("restart", "restart")
-    assert s["restart"] == {"reason": "asked for by a, b, c, d and 1 more", "updates": "asked for by a, b, c, d and 1 more"}
+    assert s["restart"] == dict.fromkeys(("reason", "updates"), "asked for by a, b, c, d and 1 more")
     looked(ready, kernel=KERNEL, scanned=1)  # Debian without reboot-required, found by the scan of the same run
     s = state(ready)
     assert s["state"] == "restart" and s["reason"] == "kernel 6.12.9 is installed, 6.12.8 is still running"
