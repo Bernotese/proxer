@@ -1584,10 +1584,7 @@ class Engine:
         what = ", ".join(k for k, v in (("apt", opts.apt), ("docker", opts.docker),
                                         ("reboot", opts.reboot or opts.force_reboot)) if v)
         r.log(f"… {vm.name}: updating ({what or 'nothing selected'}) on {host}")
-        kernel = (self.store.load_vulns().get(vm.name) or {}).get("kernel") or {}
-        # Debian writes no reboot-required for a new kernel: a run that only reboots goes by the last scan as well
-        old_kernel = kernel.get("running") if kernel.get("reboot") and not opts.apt and not opts.docker else None
-        ok = upgrade(conn, vm.name, r, opts, sleep=self.health_sleep, old_kernel=old_kernel,
+        ok = upgrade(conn, vm.name, r, opts, sleep=self.health_sleep,
                      back_within=HOST_BACK_WITHIN if physical else BACK_WITHIN)
         r.log(f"… {vm.name}: checking again")
         data = self._record(r, self._collect(r, conn, vm.name))

@@ -420,7 +420,7 @@ describe('what is to do on the Updates page', () => {
 
   it('does the same from the note about the kernel, and keeps the dialog when the run did not start', async () => {
     await open()
-    const note = box.querySelector('.vul-kernel-note')!
+    const note = box.querySelector('.vul-reboots')!
     await press(labelled('Reboot deb01…', note)!)
     expect(dialog().textContent).toContain('Kernel 6.12.9-1 is installed, 6.12.1-1 is still running.')
     calls.startJob = async () => { throw new ApiError('another run is in progress', 409) }

@@ -1,28 +1,18 @@
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import DocsLink from '../components/DocsLink'
-import { Badge, Card, ErrorBox, Led, Modal, type Tone } from '../components/ui'
+import { Badge, Card, ErrorBox, Modal, type Tone } from '../components/ui'
 import { Icon } from '../components/icons'
+import { plural } from '../hub'
 import { go } from '../router'
 import { useRole } from '../me'
-import type { VulnFinding, VulnFix, VulnKernel, VulnReport, VulnSeverity } from '../types'
+import type { VulnFinding, VulnReport, VulnSeverity } from '../types'
 import { stampOf } from '../time'
+import { byUpdate, counts, FIX_LABEL, FIX_TONE, fixes, kernelGroups, packageGroups, rank, scanErrors, SEV, withoutMeta, worst, type KernelGroup, type PackageGroup } from '../vulnList'
 
-const SEV: VulnSeverity[] = ['critical', 'high', 'medium', 'low', 'negligible', 'unknown']
-const SEV_TONE: Record<VulnSeverity, Tone> = { critical: 'bad', high: 'bad', medium: 'warn', low: 'neutral', negligible: 'off', unknown: 'off' }
-const FIX_LABEL: Record<VulnFix, string> = {
-  fixable: 'update available', pending: 'fix released, not installable yet', none: 'no fix yet',
-  'image-update': 'newer image available', rebuild: 'fixed upstream, image not rebuilt yet',
-  reboot: 'fixed kernel installed, reboot needed',
-}
-const FIX_TONE: Record<VulnFix, Tone> = { fixable: 'ok', 'image-update': 'ok', pending: 'warn', rebuild: 'warn', reboot: 'warn', none: 'off' }
-const rank = (s: VulnSeverity) => SEV.indexOf(s)
-const worst = (fs: VulnFinding[]) => fs.reduce<VulnSeverity>((w, f) => (rank(f.severity) < rank(w) ? f.severity : w), 'unknown')
+const SEV_TONE: Record<VulnSeverity, Tone> = { critical: 'bad', high: 'bad', medium: 'warn', low: 'off', negligible: 'off', unknown: 'off' }
 const osvLink = (id: string) => `https://osv.dev/vulnerability/${encodeURIComponent(id)}`
-
-export function SevBadge({ s, n }: { s: VulnSeverity; n?: number }) {
-  return <Badge tone={SEV_TONE[s]}>{n !== undefined ? `${n} ` : ''}{s}</Badge>
-}
+const PAGE = 30
 
 /** One proposed update, Renovate style: a package (or an image) and the advisories the update closes. */
 type Proposal = { key: string; kind: 'apt' | 'stack'; title: string; from: string; to: string; findings: VulnFinding[]; packages: string[]; stacks: string[]; modules: string[] }
@@ -49,37 +39,81 @@ function proposals(r: VulnReport): Proposal[] {
   return [...out.values()].sort((a, b) => rank(worst(a.findings)) - rank(worst(b.findings)) || b.findings.length - a.findings.length)
 }
 
-/** The vulnerability part of the Updates page: totals, proposed updates per machine, every finding. */
+/** The head of the columns `<SevCells>` fills. */
+function SevHead({ lower = true }: { lower?: boolean }) {
+  return <><th className="vul-n">Critical</th><th className="vul-n">High</th><th className="vul-n">Medium</th>{lower && <th className="vul-n">Lower</th>}</>
+}
+
+/** The numbers by severity, one column each. A zero is left out: what is there stands out. */
+function SevCells({ of, lower = true }: { of: VulnFinding[]; lower?: boolean }) {
+  const c = counts(of)
+  return (
+    <>
+      {(['critical', 'high', 'medium'] as const).map((s) => <td key={s} className={`vul-n sev-${s}`}>{c[s] > 0 && <>{c[s]}<span className="fold-word"> {s}</span></>}</td>)}
+      {lower && <td className="vul-n sev-lower" title={c.lowerText || undefined}>{c.lower > 0 && <>{c.lower}<span className="fold-word"> lower</span></>}</td>}
+    </>
+  )
+}
+
+function Caret({ open, of }: { open: boolean; of: string }) {
+  return <td className="upd-caret muted"><button className="icon-btn" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} details for ${of}`}><Icon name={open ? 'down' : 'right'} size={14} /></button></td>
+}
+
+/** The names of the machines of a row; a long list is cut and complete in the details. */
+function Machines({ names, all }: { names: string[]; all?: boolean }) {
+  const shown = all ? names : names.slice(0, 4)
+  return (
+    <span className="vul-machines">
+      {shown.map((n) => <strong key={n} className="token">{n}</strong>)}
+      {names.length > shown.length && <span className="muted small">and {names.length - shown.length} more</span>}
+    </span>
+  )
+}
+
+/** The single advisories behind a row, the worst first. */
+function Advisories({ of }: { of: VulnFinding[] }) {
+  const [limit, setLimit] = useState(PAGE)
+  return (
+    <>
+      <table className="table fold upd-sub vul-advisories"><tbody>
+        {of.slice(0, limit).map((f) => (
+          <tr key={f.id}>
+            <td><Badge tone={SEV_TONE[f.severity]}>{f.severity}</Badge>{f.score != null && <span className="muted small"> {f.score.toFixed(1)}</span>}</td>
+            <td className="mono small"><a href={osvLink(f.id)} target="_blank" rel="noreferrer">{f.cve ?? f.id}</a></td>
+            <td className="small">{f.summary}</td>
+            <td className="small">{FIX_LABEL[f.fix]}{f.fixed && <div className="muted">fixed in <span className="mono token">{f.fixed}</span></div>}</td>
+          </tr>
+        ))}
+      </tbody></table>
+      {of.length > limit && <p className="muted small">The {limit} worst of {of.length}. <button className="link small" onClick={() => setLimit((n) => n + 200)}>Show {Math.min(200, of.length - limit)} more</button></p>}
+    </>
+  )
+}
+
+/** The vulnerability part of the Updates page: totals, proposed updates per machine, the kernels, every finding. */
 export default function Vulnerabilities({ reports, busy, onStarted, rebooter }: {
   reports: Record<string, VulnReport>; busy: boolean; onStarted: () => void
   /** what opens the question before a reboot of this machine; undefined when it cannot be rebooted from here */
-  rebooter: (vm: string) => (() => void) | undefined
+  rebooter?: (vm: string) => (() => void) | undefined
 }) {
-  const { can } = useRole()
   const [minSev, setMinSev] = useState<VulnSeverity>('medium')
   const [onlyFix, setOnlyFix] = useState(false)
   const [q, setQ] = useState('')
   const [confirm, setConfirm] = useState<{ vm: string; props: Proposal[] } | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [limit, setLimit] = useState(50)
-  const list = Object.values(reports)
+  const list = useMemo(() => Object.values(reports), [reports])
   // kernel findings have their own card: thousands per machine would bury everything else
-  const all = useMemo(() => Object.values(reports).flatMap((r) => r.findings.filter((f) => !f.kernel).map((f) => ({ ...f, vm: r.vm }))), [reports])
-  const kernels = list.filter((r) => r.kernel)
-  const count = (s: VulnSeverity) => all.filter((f) => f.severity === s).length
-  const fixable = all.filter((f) => f.fix === 'fixable' || f.fix === 'image-update').length
-
+  const all = useMemo(() => list.flatMap((r) => r.findings.filter((f) => !f.kernel).map((f) => ({ ...f, vm: r.vm }))), [list])
+  const kernels = useMemo(() => kernelGroups(list), [list])
+  const offers = useMemo(() => list.map((r) => ({ r, props: proposals(r) })).filter((x) => x.props.length)
+    .sort((a, b) => rank(worst(a.props.flatMap((p) => p.findings))) - rank(worst(b.props.flatMap((p) => p.findings))) || a.r.vm.localeCompare(b.r.vm)), [list])
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    const shown = all.filter((f) => rank(f.severity) <= rank(minSev) && (!onlyFix || f.fix === 'fixable' || f.fix === 'image-update')
-      && (!needle || [f.id, f.cve, f.package, f.vm, f.image, f.summary].some((x) => x && x.toLowerCase().includes(needle))))
-    const groups = new Map<string, (typeof shown)>()
-    for (const f of shown) {
-      const k = `${f.vm}|${f.target === 'image' ? f.image : 'host'}|${f.package}`
-      groups.set(k, [...(groups.get(k) ?? []), f])
-    }
-    return [...groups.entries()].sort((a, b) => rank(worst(a[1])) - rank(worst(b[1])) || b[1].length - a[1].length)
+    return packageGroups(all.filter((f) => rank(f.severity) <= rank(minSev) && (!onlyFix || byUpdate(f))
+      && (!needle || [f.id, f.cve, f.package, f.vm, f.image, f.summary].some((x) => x && x.toLowerCase().includes(needle)))))
   }, [all, minSev, onlyFix, q])
+  const toggle = (k: string) => setOpen((o) => ({ ...o, [k]: !o[k] }))
 
   if (list.length === 0) {
     return (
@@ -88,115 +122,57 @@ export default function Vulnerabilities({ reports, busy, onStarted, rebooter }: 
       </Card>
     )
   }
+  const lower = rank(minSev) > rank('medium')
+  const errors = scanErrors(list)
   return (
     <>
       <Card title="Known vulnerabilities" actions={<span className="muted small">source: <a href="https://osv.dev" target="_blank" rel="noreferrer">OSV.dev</a></span>}>
         <div className="vul-sev">
           {SEV.slice(0, 4).map((s) => (
-            <button key={s} className={`vul-sev-tile sev-${s}${minSev === s ? ' sel' : ''}`} onClick={() => setMinSev(s)} title={`Show ${s} and worse`}>
-              <span className="upd-tile-value">{count(s)}</span><span className="small">{s}</span>
+            <button key={s} className={`vul-sev-tile sev-${s}${minSev === s ? ' sel' : ''}`} aria-pressed={minSev === s} onClick={() => setMinSev(s)} title={`List ${s} and worse under Findings`}>
+              <span className="upd-tile-value">{all.filter((f) => f.severity === s).length}</span><span className="small">{s}</span>
             </button>
           ))}
-          <button className={`vul-sev-tile sev-fix${onlyFix ? ' sel' : ''}`} onClick={() => setOnlyFix((x) => !x)} title="Only what an update fixes now">
-            <span className="upd-tile-value">{fixable}</span><span className="small">fixable by an update</span>
+          <button className={`vul-sev-tile sev-fix${onlyFix ? ' sel' : ''}`} aria-pressed={onlyFix} onClick={() => setOnlyFix((x) => !x)} title="List only what an update fixes now">
+            <span className="upd-tile-value">{all.filter(byUpdate).length}</span><span className="small">fixable by an update</span>
           </button>
         </div>
-        {list.filter((r) => r.error).map((r) => <div key={r.vm} className="warn small"><strong>{r.vm}</strong>: {r.error}{r.error_at ? ` (scan failed ${stampOf(r.error_at)}; the findings below are from the last good scan)` : ''}</div>)}
+        <p className="muted small vul-note">In packages and container images. The kernel counts on its own below. <DocsLink to="vulnerabilities" /></p>
+        {errors.length > 0 && <div className="warn small">{errors.map((e) => <div key={e.machines[0]}><strong>{e.machines.join(', ')}</strong>: {e.error}{e.at ? ` (scan failed ${stampOf(e.at)}, shown is the last good one)` : ''}</div>)}</div>}
       </Card>
 
       <Card title="Proposed updates" actions={<span className="muted small">nothing is installed until you confirm</span>}>
-        <p className="muted small">Each row is an update that closes known vulnerabilities. <DocsLink to="vulnerabilities" /></p>
-        {list.every((r) => proposals(r).length === 0) && <p className="muted">No update available that fixes a known vulnerability.</p>}
-        {list.map((r) => {
-          const props = proposals(r)
-          if (!props.length) return null
-          return (
-            <div key={r.vm} className="vul-vm">
-              <div className="row between center vul-vm-head">
-                <span><Led tone={rank(worst(props.flatMap((p) => p.findings))) <= 1 ? 'bad' : 'warn'} /> <strong className="mono">{r.vm}</strong> <span className="muted small">{r.os}</span></span>
-                {can(r.vm) && <button disabled={busy} onClick={() => setConfirm({ vm: r.vm, props })}><Icon name="up" /> Install {props.length} fix{props.length === 1 ? '' : 'es'}…</button>}
-              </div>
-              <div className="vul-props">
-                {props.map((p) => {
-                  const sevs = SEV.map((s) => [s, p.findings.filter((f) => f.severity === s).length] as const).filter(([, n]) => n)
-                  return (
-                    <div key={p.key} className="vul-prop">
-                      <div className="vul-prop-main">
-                        <span className="chip">{p.kind === 'apt' ? 'apt' : 'image'}</span>
-                        <strong className="mono">{p.title}</strong>
-                        <span className="mono small"><span className="muted">{p.from}</span> → <strong>{p.to}</strong></span>
-                      </div>
-                      <div className="vul-prop-meta">
-                        {sevs.map(([s, n]) => <SevBadge key={s} s={s} n={n} />)}
-                        <span className="muted small">{p.findings.slice(0, 4).map((f) => f.cve ?? f.id).join(', ')}{p.findings.length > 4 ? ` +${p.findings.length - 4}` : ''}</span>
-                        {p.modules.length > 0 && <span className="muted small">· from module {p.modules.join(', ')}</span>}
-                        {p.stacks.length > 0 && <span className="muted small">· stack {p.stacks.join(', ')}</span>}
-                        {p.kind === 'stack' && p.stacks.length === 0 && <span className="warn-text small">· not in a compose stack: update by hand</span>}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )
-        })}
+        {offers.length === 0 ? <p className="muted">No update available that fixes a known vulnerability.</p> : (
+          <table className="table fold vul-table">
+            <thead><tr><th><span className="sr-only">Select or open</span></th><th>Machine</th><SevHead /><th>Updates</th><th><span className="sr-only">Actions</span></th></tr></thead>
+            <tbody>{offers.map(({ r, props }) => <OfferRow key={r.vm} r={r} props={props} busy={busy} open={!!open[`offer|${r.vm}`]} onToggle={() => toggle(`offer|${r.vm}`)} onInstall={() => setConfirm({ vm: r.vm, props })} />)}</tbody>
+          </table>
+        )}
       </Card>
 
       {kernels.length > 0 && (
         <Card title="Linux kernel" actions={<span className="muted small">only the running kernel counts</span>}>
-          <p className="muted small">Fixed by installing a newer kernel and rebooting into it.</p>
-          {kernels.map((r) => <KernelRow key={r.vm} vm={r.vm} kernel={r.kernel!} findings={r.findings.filter((f) => f.kernel)} minSev={minSev} busy={busy} onReboot={rebooter(r.vm)} />)}
+          <table className="table fold vul-table">
+            <thead><tr><th><span className="sr-only">Select or open</span></th><th>Kernel</th><th>Machines</th><SevHead /><th>What to do</th></tr></thead>
+            <tbody>{kernels.map((g) => <KernelRow key={g.key} g={g} busy={busy} rebooter={rebooter} open={!!open[`kernel|${g.key}`]} onToggle={() => toggle(`kernel|${g.key}`)} />)}</tbody>
+          </table>
         </Card>
       )}
 
-      <Card title={`Findings (${rows.reduce((n, [, fs]) => n + fs.length, 0)})`} actions={
-        <div className="row gap center">
+      <Card title={`Findings (${rows.reduce((n, g) => n + g.findings.length * g.machines.length, 0)})`} actions={
+        <div className="row gap center wrap vul-filter">
           <select value={minSev} onChange={(e) => setMinSev(e.target.value as VulnSeverity)} aria-label="Minimum severity">
-            {SEV.map((s) => <option key={s} value={s}>{s === 'unknown' ? 'all' : `${s}+`}</option>)}
+            {SEV.map((s) => <option key={s} value={s}>{s === 'unknown' ? 'all' : s === 'critical' ? s : `${s} and worse`}</option>)}
           </select>
           <label className="check small"><input type="checkbox" checked={onlyFix} onChange={(e) => setOnlyFix(e.target.checked)} /> fixable only</label>
           <input className="log-filter" aria-label="Filter the vulnerabilities" placeholder="CVE, package, machine…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       }>
         {rows.length === 0 ? <p className="muted">Nothing matches.</p> : (
-          <div className="table-wrap"><table className="table vul-table">
-            <thead><tr><th><span className="sr-only">Select or open</span></th><th>Package</th><th>Where</th><th>Installed</th><th>Advisories</th><th>Fix</th></tr></thead>
-            <tbody>
-              {rows.slice(0, limit).map(([k, fs]) => {
-                const f0 = fs[0]
-                const isOpen = !!open[k]
-                const fixes = [...new Set(fs.map((f) => f.fix))]
-                return (
-                  <Fragment key={k}>
-                    <tr className="click" onClick={() => setOpen((o) => ({ ...o, [k]: !o[k] }))}>
-                      <td><Icon name={isOpen ? 'down' : 'right'} size={14} /></td>
-                      <td><strong className="mono">{f0.package}</strong>{f0.modules?.length ? <div className="muted small">module {f0.modules.join(', ')}</div> : null}</td>
-                      <td className="small"><span className="mono">{f0.vm}</span>{f0.target === 'image' && <div className="muted mono">{f0.image}</div>}</td>
-                      <td className="mono small">{f0.version}</td>
-                      <td><span className="chips">{SEV.map((s) => [s, fs.filter((f) => f.severity === s).length] as const).filter(([, n]) => n).map(([s, n]) => <SevBadge key={s} s={s} n={n} />)}</span></td>
-                      <td>{fixes.map((x) => <Badge key={x} tone={FIX_TONE[x]}>{FIX_LABEL[x]}</Badge>)}</td>
-                    </tr>
-                    {isOpen && (
-                      <tr className="upd-detail"><td /><td colSpan={5}>
-                        <table className="table upd-sub">
-                          <tbody>
-                            {fs.map((f) => (
-                              <tr key={f.id}>
-                                <td><SevBadge s={f.severity} />{f.score != null && <span className="muted small"> {f.score.toFixed(1)}</span>}</td>
-                                <td className="mono small"><a href={osvLink(f.id)} target="_blank" rel="noreferrer">{f.cve ?? f.id}</a></td>
-                                <td className="small">{f.summary}</td>
-                                <td className="mono small">{f.fixed ? <>fixed in {f.fixed}</> : <span className="muted">no fix</span>}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </td></tr>
-                    )}
-                  </Fragment>
-                )
-              })}
-            </tbody>
-          </table></div>
+          <table className="table fold vul-table">
+            <thead><tr><th><span className="sr-only">Select or open</span></th><th>Package</th><th>Where</th><SevHead lower={lower} /><th>Fix</th></tr></thead>
+            <tbody>{rows.slice(0, limit).map((g) => <PackageRow key={g.key} g={g} lower={lower} open={!!open[g.key]} onToggle={() => toggle(g.key)} />)}</tbody>
+          </table>
         )}
         {rows.length > limit && <p className="muted small">Showing the {limit} worst of {rows.length} packages. <button className="link small" onClick={() => setLimit((n) => n + 100)}>Show 100 more</button></p>}
       </Card>
@@ -205,48 +181,80 @@ export default function Vulnerabilities({ reports, busy, onStarted, rebooter }: 
   )
 }
 
-function KernelRow({ vm, kernel, findings, minSev, busy, onReboot }: { vm: string; kernel: VulnKernel; findings: VulnFinding[]; minSev: VulnSeverity; busy: boolean; onReboot?: () => void }) {
-  const [open, setOpen] = useState(false)
-  const [limit, setLimit] = useState(30)
-  const shown = findings.filter((f) => rank(f.severity) <= rank(minSev))
-  const by = (x: VulnFix) => findings.filter((f) => f.fix === x).length
-  const fixable = by('fixable'), reboot = by('reboot'), pending = by('pending'), none = by('none')
+function Row({ open, onToggle, of, span, children, details }: { open: boolean; onToggle: () => void; of: string; span: number; children: ReactNode; details: ReactNode }) {
   return (
-    <div className="vul-vm">
-      <button className="vul-kernel-head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <Icon name={open ? 'down' : 'right'} size={14} />
-        <strong className="mono">{vm}</strong>
-        <span className="mono small">{kernel.running}</span>
-        <span className="chips">{SEV.map((s) => [s, findings.filter((f) => f.severity === s).length] as const).filter(([, n]) => n).map(([s, n]) => <SevBadge key={s} s={s} n={n} />)}</span>
-        <span className="grow" />
-        {findings.length === 0 && <Badge tone="ok">no known vulnerabilities</Badge>}
-        {fixable > 0 && <Badge tone="ok">{fixable} fixed by kernel {kernel.candidate}</Badge>}
-        {reboot > 0 && <Badge tone="warn">{reboot} fixed after a reboot</Badge>}
-        {pending > 0 && <Badge tone="warn">{pending} fix released, not installable yet</Badge>}
-        {none > 0 && <Badge tone="off">{none} no fix yet</Badge>}
-      </button>
-      {kernel.meta.length === 0 && <div className="warn small vul-kernel-note">No kernel meta package (such as <code>linux-image-generic</code> or <code>linux-image-amd64</code>) is installed, so upgrades bring no new kernel. Install one to get fixes.</div>}
-      {kernel.reboot && <div className="warn small vul-kernel-note row gap center between wrap"><span>Kernel {kernel.newest} is installed, but {kernel.version} is still running: reboot the machine.</span>
-        {onReboot && <button disabled={busy} aria-label={`Reboot ${vm}…`} onClick={onReboot}><Icon name="reboot" />Reboot…</button>}</div>}
-      {open && (
-        <div className="vul-kernel-list">
-          {shown.length === 0 ? <p className="muted small">Nothing at this severity (the filter of the findings table applies).</p> : (
-            <table className="table upd-sub"><tbody>
-              {shown.slice(0, limit).map((f) => (
-                <tr key={f.id}>
-                  <td><SevBadge s={f.severity} />{f.score != null && <span className="muted small"> {f.score.toFixed(1)}</span>}</td>
-                  <td className="mono small"><a href={osvLink(f.id)} target="_blank" rel="noreferrer">{f.cve ?? f.id}</a></td>
-                  <td className="small">{f.summary}</td>
-                  <td className="mono small">{f.fixed ? <>fixed in {f.fixed}</> : <span className="muted">no fix</span>}</td>
-                  <td><Badge tone={FIX_TONE[f.fix]}>{FIX_LABEL[f.fix]}</Badge></td>
-                </tr>
-              ))}
-            </tbody></table>
-          )}
-          {shown.length > limit && <p className="muted small">Showing {limit} of {shown.length}. <button className="link small" onClick={() => setLimit((n) => n + 200)}>Show 200 more</button></p>}
-        </div>
-      )}
-    </div>
+    <Fragment>
+      <tr className="upd-row" onClick={onToggle}><Caret open={open} of={of} />{children}</tr>
+      {open && <tr className="upd-detail"><td /><td colSpan={span}>{details}</td></tr>}
+    </Fragment>
+  )
+}
+
+function OfferRow({ r, props, busy, open, onToggle, onInstall }: { r: VulnReport; props: Proposal[]; busy: boolean; open: boolean; onToggle: () => void; onInstall: () => void }) {
+  const { can } = useRole()
+  const names = props.map((p) => (p.key === 'apt:kernel' ? 'Linux kernel' : p.title))
+  return (
+    <Row open={open} onToggle={onToggle} of={`the updates of ${r.vm}`} span={7} details={
+      <table className="table fold upd-sub vul-table">
+        <thead><tr><th>Update</th><SevHead /><th>Closes</th></tr></thead>
+        <tbody>
+          {props.map((p) => (
+            <tr key={p.key}>
+              <td><strong className="token">{p.title}</strong> {p.kind === 'stack' && <span className="chip">image</span>}
+                <div className="small token"><span className="muted">{p.from}</span> → {p.to}</div>
+                {p.modules.length > 0 && <div className="muted small">from module {p.modules.join(', ')}</div>}
+                {p.stacks.length > 0 && <div className="muted small">stack {p.stacks.join(', ')}</div>}
+                {p.kind === 'stack' && p.stacks.length === 0 && <div className="warn-text small">not in a compose stack: update by hand</div>}</td>
+              <SevCells of={p.findings} />
+              <td className="muted small">{p.findings.slice(0, 3).map((f) => f.cve ?? f.id).join(', ')}{p.findings.length > 3 ? ` and ${p.findings.length - 3} more` : ''}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    }>
+      <td><Machines names={[r.vm]} />{r.os && <div className="muted small">{r.os}</div>}</td>
+      <SevCells of={props.flatMap((p) => p.findings)} />
+      <td className="small"><span className="token">{names.slice(0, 3).join(', ')}</span>{names.length > 3 && <span className="muted"> and {names.length - 3} more</span>}</td>
+      <td className="fold-end" onClick={(e) => e.stopPropagation()}>{can(r.vm) && <button disabled={busy} onClick={onInstall}>Install {plural(props.length, 'fix', 'fixes')}…</button>}</td>
+    </Row>
+  )
+}
+
+function KernelRow({ g, busy, rebooter, open, onToggle }: { g: KernelGroup; busy: boolean; rebooter?: (vm: string) => (() => void) | undefined; open: boolean; onToggle: () => void }) {
+  const { kernel, machines, findings, todo } = g
+  const reboots = kernel.reboot ? machines.map((n) => ({ n, run: rebooter?.(n) })).filter((x) => x.run) : []
+  const noMeta = withoutMeta(kernel)
+  return (
+    <Row open={open} onToggle={onToggle} of={`kernel ${kernel.running} on ${machines.join(', ')}`} span={7} details={<>
+      {machines.length > 4 && <p className="small"><Machines names={machines} all /></p>}
+      {noMeta && <p className="small">Install <code>{g.os.startsWith('Debian') ? 'linux-image-amd64' : 'linux-image-generic'}</code>: this package brings every new kernel.</p>}
+      {findings.length ? <Advisories of={findings} /> : <p className="muted small">No advisory is known for this kernel{todo.label === 'not assessed' ? ', because it was not compared' : ''}.</p>}
+    </>}>
+      <td><span className="token">{kernel.running}</span>{g.os && <div className="muted small">{g.os}</div>}</td>
+      <td><Machines names={machines} /></td>
+      <SevCells of={findings} />
+      <td><Badge tone={todo.tone}>{todo.label}</Badge>{todo.note && <div className="muted small">{todo.note}</div>}
+        {noMeta && <div className="warn-text small">No kernel meta package: updates bring no new kernel</div>}
+        {reboots.length > 0 && <div className="vm-actions vul-reboots" onClick={(e) => e.stopPropagation()}>
+        {reboots.map(({ n, run }) => <button key={n} disabled={busy} aria-label={`Reboot ${n}…`} onClick={run}><Icon name="reboot" />Reboot{machines.length > 1 ? ` ${n}` : ''}…</button>)}</div>}</td>
+    </Row>
+  )
+}
+
+function PackageRow({ g, lower, open, onToggle }: { g: PackageGroup; lower: boolean; open: boolean; onToggle: () => void }) {
+  const f0 = g.findings[0]
+  const [first, ...others] = fixes(g.findings)
+  return (
+    <Row open={open} onToggle={onToggle} of={f0.package} span={lower ? 7 : 6} details={<>
+      {g.machines.length > 4 && <p className="small"><Machines names={g.machines} all /></p>}
+      <Advisories of={g.findings} />
+    </>}>
+      <td><strong className="token">{f0.package}</strong><div className="muted small token">{f0.version}</div>{f0.modules?.length ? <div className="muted small">module {f0.modules.join(', ')}</div> : null}</td>
+      <td><Machines names={g.machines} />{f0.target === 'image' && <div className="muted small token">image {f0.image}</div>}</td>
+      <SevCells of={g.findings} lower={lower} />
+      <td><Badge tone={FIX_TONE[first.fix]}>{FIX_LABEL[first.fix]}</Badge>
+        {others.length > 0 && <div className="muted small">{others.map((x) => `${x.n} more: ${FIX_LABEL[x.fix]}`).join(', ')}</div>}</td>
+    </Row>
   )
 }
 

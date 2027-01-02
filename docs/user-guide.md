@@ -1876,8 +1876,9 @@ nothing new, and so is the card of the NAS.
   version and the pocket it comes from. Packages from a `-security` pocket get a red
   **security** badge. Packages apt holds back (phased Ubuntu updates, or upgrades that would
   remove something) are listed separately. **Reboot needed** comes from
-  `/var/run/reboot-required`, with the packages that asked for it, or from the vulnerability scan when a newer kernel is
-  installed than the one that runs (Debian writes no such file for it).
+  `/var/run/reboot-required`, with the packages that asked for it, or from a kernel that is newer than the
+  running one (Debian does not write that file by itself). When a package mirror does not answer, the check says so
+  instead of comparing with the old package lists.
 - **Docker** (only if docker is installed): every running container with its image, grouped by
   compose project. For each image tag Proxer asks the registry for the current digest
   (`docker buildx imagetools inspect`) and compares it with the local image. Nothing is pulled.
@@ -1912,7 +1913,7 @@ listed as skipped with the reason. The result is kept in `.proxer/updates.json` 
 - **Docker compose stacks**, each on its own: `docker compose pull` and `docker compose up -d
   --remove-orphans` in the stack's directory, then optionally `docker image prune -f`.
   Containers outside a compose stack are shown but not updated.
-- **Reboot if required:** reboots only when `/var/run/reboot-required` exists afterwards, and
+- **Reboot if required:** reboots only when `/var/run/reboot-required` exists or a newer kernel waits afterwards, and
   waits up to five minutes for the guest to come back (a physical host: 15 minutes).
 
 This starts an `upgrade` run, which checks the machine again at the end. To update on a
@@ -2012,7 +2013,7 @@ off with the job option `vulns: false`):
 2. Proxer matches the lists against [OSV.dev](https://osv.dev), the open database that collects
    the Debian, Ubuntu and Alpine security trackers. Only package names and versions leave the
    container, nothing else. Advisory details are cached for a day in `.proxer/osv/`.
-3. Each finding gets a severity (Ubuntu's priority, else the CVSS v3 score, else Debian's
+3. Each finding gets a severity (Ubuntu's priority or Debian's "unimportant", else the CVSS v3 score, else Debian's
    urgency) and a fix state:
 
 | Fix state | Meaning | What to do |
@@ -2022,17 +2023,20 @@ off with the job option `vulns: false`):
 | **no fix yet** | The distribution has not fixed it | Nothing, or remove the package |
 | **newer image available** | The image's tag has a newer image in the registry | Update its compose stack |
 | **fixed upstream, image not rebuilt yet** | The image's base has a fix, but the publisher has not rebuilt the image | Wait, or use another tag |
-| **fixed kernel installed, reboot needed** | A kernel with the fix is installed, the old one still runs | [Reboot the machine](#reboot-what-needs-it) |
+| **reboot needed** | A kernel with the fix is installed, the old one still runs | [Reboot the machine](#reboot-what-needs-it) |
 
 **The Linux kernel is judged on its own.** A kernel is never upgraded in place: a fix arrives as a
 new kernel package that the kernel meta package (`linux-image-generic`, `linux-image-virtual`,
-`linux-image-amd64`, ...) pulls in, and it counts after a reboot. Old kernels stay installed next
+`linux-image-amd64`, `linux-image-cloud-amd64`, ...) pulls in, and it counts after a reboot. Old kernels stay installed next
 to the running one. So Proxer only reports the kernel that is running (`uname -r`), once per
 advisory, and calls a finding *update available* when the meta package would install a kernel
 that has the fix; the proposed update then upgrades the meta package. A machine without a meta
-package gets a warning, because it never receives a new kernel by itself. The Updates page shows
-the kernel in its own collapsed card per machine, so its long advisory list does not bury the
-other findings; `summary.kernel` in the API is the number of kernel findings.
+package gets a note, because it never receives a new kernel by itself. Packages that are only the kernel's
+headers (`linux-libc-dev`, `linux-headers-...`) do not count on a machine. `summary.kernel` in the API is the number of
+kernel findings.
+
+A kernel that is no package of the distribution, such as the one of Proxmox VE or one you built, is **not assessed**
+(`kernel.assessed: false`): Proxer does not know its vulnerabilities, which is not the same as having none.
 
 **Automatic checks and alerts.** *Activity › Checks* sets how often Proxer runs the
 update and vulnerability check by itself (`updates_interval_hours`; the installer sets 6 for a new
@@ -2049,10 +2053,18 @@ starts one. While it is on, the page says how often it runs and when the next on
 result of a check that ran in the background without a reload, within seconds after the run has ended. A check only looks:
 nothing is installed by it.
 
-On the Updates page, **Known vulnerabilities** shows the totals by severity (click one to
-filter), **Proposed updates** lists, per machine and like a dependency bot, each update that closes
-vulnerabilities (package, installed → fixed version, the CVEs, and the module that installed the
-package), and **Findings** lists everything with filters. **Install N fixes…** opens a
+On the Updates page the numbers stand in columns by severity: critical, high, medium, and everything lower together
+(point at that number for its parts). An amber lamp means that you can do something, a hollow ring that only waiting
+helps. A click on a row shows the single advisories.
+
+- **Known vulnerabilities** has the totals for packages and images. Click one to filter the findings.
+- **Proposed updates** has one row per machine with an update that closes vulnerabilities. Opened, it lists each update:
+  package, installed → fixed version, the CVEs, and the module that installed the package.
+- **Linux kernel** has one row for all machines that run the same kernel with the same result, and says what to do: install the
+  new kernel, reboot into it, or wait for a fix.
+- **Findings** lists the packages, with filters. The same version with the same findings on several machines is one row.
+
+**Install N fixes…** opens a
 confirmation for one machine; nothing is installed before that. It starts an `upgrade` job that
 upgrades only the chosen packages (`apt-get install --only-upgrade …`, job option `packages`) and
 the chosen compose stacks, optionally reboots, and then checks and scans the machine again. The

@@ -571,8 +571,9 @@ export type VulnFinding = {
   kernel?: string; upgrade?: string[]
 }
 export type VulnSummary = Record<VulnSeverity, number> & { total: number; fixable: number; kernel?: number }
-/** The kernel of a guest: only the running one is judged; a fix comes as a new kernel through the meta package */
-export type VulnKernel = { running: string; version: string | null; installed: string[]; newest: string; candidate: string | null; meta: string[]; reboot: boolean }
+/** The kernel of a guest: only the running one is judged; a fix comes as a new kernel through the meta package.
+ * assessed false: it is no package of the distribution, so no findings means "not known" (missing in older reports) */
+export type VulnKernel = { running: string; version: string | null; installed: string[]; newest: string | null; candidate: string | null; meta: string[]; reboot: boolean; assessed?: boolean }
 export type VulnImage = {
   image: string; image_id: string; containers: string[]; stacks: string[]; os: string; ecosystem: string | null
   packages_scanned: number; status: string; error: string | null; summary?: VulnSummary

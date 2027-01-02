@@ -1187,21 +1187,34 @@ select.ro-pick { width: auto; max-width: 240px; }
 .vul-sev-tile:hover { background: var(--panel-2); }
 .vul-sev-tile.sev-critical .upd-tile-value, .vul-sev-tile.sev-high .upd-tile-value { color: var(--crit-ink); }
 .vul-sev-tile.sev-medium .upd-tile-value { color: var(--warn-ink); }
+.vul-sev-tile.sev-low .upd-tile-value { color: var(--muted); }
 .vul-sev-tile.sev-fix .upd-tile-value { color: var(--ok-ink); }
 .vul-sev-tile.sel { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-ink); }
-.vul-vm { border: 1px solid var(--rule); border-radius: var(--r-3); margin-top: 10px; overflow: hidden; }
-.vul-vm-head { padding: 8px 12px; background: var(--panel-2); border-bottom: 1px solid var(--rule); gap: 12px; }
-.vul-props { display: flex; flex-direction: column; }
-.vul-kernel-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; padding: 8px 12px; background: var(--panel-2); border: 0; border-radius: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.vul-kernel-note { padding: 6px 12px; border-top: 1px solid var(--rule); }
-.vul-kernel-list { padding: 6px 12px; border-top: 1px solid var(--rule); }
-.vul-prop { padding: 8px 12px; border-bottom: 1px solid var(--rule); display: flex; flex-direction: column; gap: 4px; }
-.vul-prop:last-child { border-bottom: 0; }
-.vul-prop-main { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.vul-prop-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.vul-table td { vertical-align: top; }
-.vul-table .badge { margin-right: 4px; }
-@media (max-width: 800px) { .vul-sev { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* numbers by severity: one column each, so they stand below one another; what weighs less is quieter */
+.vul-table .vul-n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; width: 72px; }
+.vul-table td.sev-critical { color: var(--crit-ink); font-weight: 700; }
+.vul-table td.sev-high { color: var(--crit-ink); }
+.vul-table td.sev-medium { color: var(--warn-ink); }
+.vul-table td.sev-lower { color: var(--muted); }
+.vul-table .vul-n + :not(.vul-n) { padding-left: 24px; }
+.vul-filter select { width: auto; }
+@media (min-width: 900px) { .vul-filter { flex-wrap: nowrap; } .vul-filter > label { white-space: nowrap; } }
+@media (min-width: 721px) and (max-width: 900px) { .vul-table .vul-n { width: 52px; } .vul-table > :is(thead, tbody) > tr > :is(th, td) { padding-left: 7px; padding-right: 7px; } .vul-table .vul-n + :not(.vul-n) { padding-left: 14px; } }
+@media (min-width: 721px) { .vul-machines > strong { white-space: nowrap; } }
+.vul-note { margin: 8px 0; }
+.vul-machines { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; }
+.vul-reboots { margin-top: 6px; }
+@media (max-width: 720px) {
+  .table.fold.vul-table > tbody > tr > td.vul-n { display: inline-block; width: auto; text-align: left; margin-right: 9px; font-size: var(--fs-sm); }
+  .table.fold.vul-table > tbody > tr > td.vul-n:empty { display: none; }
+  .table.fold.vul-table > tbody > tr > td.vul-n + :not(.vul-n) { padding-left: 0; }
+  .table.fold.vul-table > tbody > tr > td.fold-end { margin-top: 6px; }
+  .table.fold.vul-table > tbody > tr.upd-row { padding-right: 40px; }
+  .table.fold.vul-table > tbody > tr > td.upd-caret { right: 0; }
+  .table.fold.upd-sub > tbody > tr { padding-right: 0; }
+}
+@media (min-width: 721px) { .vul-table > tbody > tr > td.upd-caret { padding: 4px 0; } .vul-table > :is(thead, tbody) > tr > :is(th, td):nth-child(2) { padding-left: 4px; } }
+@media (max-width: 800px) { .vul-sev { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vul-sev-tile:last-child { grid-column: 1 / -1; } }
 
 /* --- system log: the service's own log, a console like the run log ----------------------------- */
 .syslog-tools { flex-wrap: wrap; }
@@ -1303,9 +1316,9 @@ select.ro-pick { width: auto; max-width: 240px; }
 .channel-form .check { align-items: baseline; padding: 3px 0; }
 
 /* --- buttons that are really boxes keep their content at the start ---------------------- */
-.ro-box, .env-card-hit, .env-card.env-all, .vul-sev-tile, .vul-kernel-head, .palette-item, .ref-item, .vault-dir, .copy-code { justify-content: flex-start; white-space: normal; min-height: 0; }
+.ro-box, .env-card-hit, .env-card.env-all, .vul-sev-tile, .palette-item, .ref-item, .vault-dir, .copy-code { justify-content: flex-start; white-space: normal; min-height: 0; }
 .ro-box, .env-card-hit, .palette-item { border-radius: var(--r-2); }
-.ref-item, .vul-sev-tile, .vul-kernel-head { border-radius: 0; }
+.ref-item, .vul-sev-tile { border-radius: 0; }
 .copy-expr.icon-btn, .env-card-edit.icon-btn { width: 28px; min-height: 28px; }
 .env-card { border-radius: var(--r-3); }
 .env-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }

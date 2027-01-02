@@ -1,5 +1,6 @@
 """Update status and upgrades: parsers, the check/upgrade flow over a fake guest, jobs and API."""
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -15,6 +16,8 @@ from proxer.engine.updates import (
     BOOT_ID,
     CHECK_SCRIPT,
     HEALTH_SCRIPT,
+    NEWER_KERNEL,
+    REBOOT_DUE,
     Health,
     Stack,
     UpgradeOptions,
@@ -133,7 +136,7 @@ class Guest:
         if "upgrade --with-new-pkgs" in script:
             return Result(0, "Reading package lists...\n2 upgraded, 1 newly installed, 0 to remove and 3 not "
                              "upgraded.\n", "")
-        if "reboot-required ]" in script:
+        if script == REBOOT_DUE:
             return Result(0, "yes\n", "")
         return Result(0, "", "")
 
@@ -291,12 +294,12 @@ def test_upgrade_selected_stacks_only_and_failures():
 
 
 class Rebooting(Guest):
-    """A guest with a kernel and boot IDs. ``asks``: /var/run/reboot-required is there until it rebooted; ``after``:
-    what it answers once the reboot was started, one per question (the last repeats)."""
+    """A guest with boot IDs. ``asks``: it needs a reboot until it had one; ``after``: what
+    it answers once the reboot was started, one per question (the last repeats)."""
 
-    def __init__(self, asks=False, kernel="6.12.1-amd64", after=(), start=None):
+    def __init__(self, asks=False, after=(), start=None):
         super().__init__()
-        self.asks, self.kernel, self.start = asks, kernel, start or Result(0, "", "")
+        self.asks, self.start = asks, start or Result(0, "", "")
         self.after = list(after) or [Result(255, "", "No route to host"), Result(0, "boot-2\n", "")]
         self.rebooted = 0
 
@@ -306,10 +309,8 @@ class Rebooting(Guest):
             return Result(0, check_output(reboot=self.asks and not self.rebooted, docker=False), "")
         if script == HEALTH_SCRIPT:
             return Result(0, health_out(), "")
-        if "reboot-required ]" in script:
+        if script == REBOOT_DUE:
             return Result(0, "yes\n" if self.asks and not self.rebooted else "no\n", "")
-        if script == "uname -r":
-            return Result(0, self.kernel + "\n", "")
         if script == BOOT_ID:
             if not self.rebooted:
                 return Result(0, "boot-1\n", "")
@@ -326,8 +327,7 @@ ONLY = {"apt": False, "docker": False}
 def test_reboot_only_when_asked_for_unless_forced():
     def go(guest, **kw):
         r, slept = NullReporter(), []
-        ok = upgrade(guest, "web01", r, UpgradeOptions(**ONLY, **{k: v for k, v in kw.items() if k != "old_kernel"}),
-                     sleep=slept.append, old_kernel=kw.get("old_kernel"))
+        ok = upgrade(guest, "web01", r, UpgradeOptions(**ONLY, **kw), sleep=slept.append)
         return ok, guest.rebooted, "\n".join(r.lines)
 
     ok, n, log = go(Rebooting(), reboot=True)
@@ -338,9 +338,6 @@ def test_reboot_only_when_asked_for_unless_forced():
     assert ok and n == 1 and "does not ask for it" in log
     ok, n, log = go(Rebooting(asks=True), force_reboot=True)
     assert ok and n == 1 and "reboot required, rebooting" in log
-    # a newer kernel is installed (Debian writes no file for it): only while the old one still runs
-    assert go(Rebooting(), reboot=True, old_kernel="6.12.1-amd64")[:2] == (True, 1)
-    assert go(Rebooting(kernel="6.12.9-amd64"), reboot=True, old_kernel="6.12.1-amd64")[:2] == (True, 0)
 
 
 def test_reboot_counts_only_with_another_boot_id():
@@ -703,9 +700,6 @@ def test_the_report_no_longer_asks_after_the_reboot(rebooting):
 def test_staged_reboot_of_named_machines_takes_only_those_that_need_it(rebooting):
     c, made, order = rebooting
     made["app01"].asks = False
-    made["db02"].asks = False  # only its last scan knows that a newer kernel waits
-    c.main.store.save_vulns("db02", {"vm": "db02", "findings": [],
-                                     "kernel": {"running": "6.12.1-amd64", "reboot": True}})
     order.clear()
     j = run(c, "upgrade", machines=["app01", "db02", "web01"], pilot="web01", reboot=True, **ONLY)
     assert j["status"] == "succeeded", j["log"]
@@ -774,3 +768,80 @@ def _wait(c, jid):
             return j
         time.sleep(0.05)
     raise AssertionError("job did not finish")
+
+
+def _shell(tmp_path, script, **programs):
+    """Runs a script of the check with stand-ins for what it asks."""
+    for name, body in programs.items():
+        p = tmp_path / name.replace("_", "-")
+        p.write_text("#!/bin/bash\n" + body)
+        p.chmod(0o755)
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60,
+                       env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+NEWER = """[ "$1" = --compare-versions ] && [ "$2" != "$4" ] &&
+[ "$(printf '%s\\n' "$2" "$4" | sort -V | tail -n1)" = "$2" ]
+"""
+
+
+def _dpkg(*rows):
+    """dpkg-query for kernel packages (status, name, version): all of them, or the version of the one named."""
+    lines = "\n".join(" ".join(r) for r in rows)
+    return f"""case "${{@: -1}}" in
+  *'*') cat <<'X'
+{lines}
+X
+  ;;
+  *) awk -v p="${{@: -1}}" '$2 == p {{ print $1 " " $3; f = 1 }} END {{ exit !f }}' <<'X'
+{lines}
+X
+  ;;
+esac
+"""
+
+
+def test_a_kernel_newer_than_the_running_one_asks_for_a_reboot(tmp_path):
+    """Debian writes /var/run/reboot-required only with extra packages."""
+    old, new = "linux-image-6.12.123+deb13-cloud-amd64", "linux-image-6.12.124+deb13-cloud-amd64"
+    rows = [("ii", old, "6.12.123-1"), ("ii", new, "6.12.124-1"), ("ii", "linux-image-cloud-amd64", "6.12.124-1"),
+            ("rc", "linux-image-6.12.200+deb13-cloud-amd64", "6.12.200-1"),
+            ("ii", "linux-image-6.12.300+deb13-cloud-amd64-dbg", "6.12.300-1")]
+
+    def newer(running, rows):
+        return _shell(tmp_path, NEWER_KERNEL + "newer_kernel", uname=f"echo {running}\n", dpkg=NEWER,
+                      dpkg_query=_dpkg(*rows)).strip()
+
+    assert newer("6.12.123+deb13-cloud-amd64", rows) == new
+    assert newer("6.12.124+deb13-cloud-amd64", rows) == ""
+    assert newer("6.17.2-1-pve", rows) == ""  # a container: the kernel of its host
+    assert NEWER_KERNEL in CHECK_SCRIPT and NEWER_KERNEL in REBOOT_DUE
+
+
+def test_a_mirror_that_does_not_answer_is_no_good_news(tmp_path):
+    """apt-get update exits with 0 then and keeps the old lists."""
+    def check(update):
+        out = _shell(tmp_path, CHECK_SCRIPT, docker="exit 1\n", uname="echo none\n",
+                     apt_get=f'case "$1" in update) cat <<X\n{update}\nX\n;; esac\n')
+        return sections(out)["apt-update"]
+
+    assert check("Hit:1 http://deb.debian.org/debian trixie InRelease\nReading package lists...") == ["ok"]
+    got = check("Err:1 http://deb.debian.org/debian trixie InRelease\nReading package lists...\n"
+                "W: Failed to fetch http://deb.debian.org/debian/dists/trixie/InRelease  Could not resolve\n"
+                "W: Some index files failed to download. They have been ignored, or old ones used instead.")
+    assert got[0] == "failed" and len(got) == 3 and "Failed to fetch" in got[1]
+
+
+def test_simulated_upgrade_of_debian_13():
+    pkgs, held, err = parse_apt_sim("""\
+Inst util-linux [2.41-5] (2.41.5-0+deb13u1 Debian:13.8/stable, Debian-Security:13/stable-security [amd64])
+Inst linux-base [4.12] (4.12.1 Debian:13.8/stable [all])
+Inst linux-image-6.12.124+deb13-cloud-amd64 (6.12.124-1 Debian-Security:13/stable-security [amd64])
+Inst linux-image-cloud-amd64 [6.12.38-1] (6.12.124-1 Debian-Security:13/stable-security [amd64])
+""".splitlines())
+    assert [(p.name, p.current, p.security) for p in pkgs] == [
+        ("util-linux", "2.41-5", True), ("linux-base", "4.12", False),
+        ("linux-image-6.12.124+deb13-cloud-amd64", None, True), ("linux-image-cloud-amd64", "6.12.38-1", True)]
+    assert not held and not err
