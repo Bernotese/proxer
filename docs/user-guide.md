@@ -1859,8 +1859,15 @@ more careful. What a machine needs only once a year is not in the last 30 days: 
 The **Updates** page shows, per machine, what could be updated. Proxer reads it over the same
 SSH connection it uses for modules; nothing is installed on the guests for this.
 
-Above the machines, the **Hub** card lists the modules and images of the workspace that have a
-newer version in the hub: the version here, the version there and the state (hub or modified).
+**What is to do comes first.** The card on top lists the machines where something is pending, or where the check failed or
+could not read everything. The most urgent ones are at the top: failed checks and security updates, then reboots, then other
+updates. Below it, folded with their number, are the machines that are **up to date** and those that were **not checked**
+(with the reason). Each row has only the buttons that apply to it: **Reboot…** when it needs one, **Update…** when something
+can be installed. The rest is in its menu (three dots).
+
+Below the machines, the **Hub** card lists the modules and images of the workspace that have a
+newer version in the hub: the version here, the version there and the state (hub or modified). It is folded while there is
+nothing new, and so is the card of the NAS.
 **Review & update…** opens the same preview with the diff as on the Modules and Images pages;
 **Check the hub** reads the hub again now. See [The hub](#the-hub-install-update-remove).
 
@@ -1868,8 +1875,9 @@ newer version in the hub: the version here, the version there and the state (hub
   the list is exactly what an update would install: package, installed version, candidate
   version and the pocket it comes from. Packages from a `-security` pocket get a red
   **security** badge. Packages apt holds back (phased Ubuntu updates, or upgrades that would
-  remove something) are listed separately. **Reboot required** comes from
-  `/var/run/reboot-required`, with the packages that asked for it.
+  remove something) are listed separately. **Reboot needed** comes from
+  `/var/run/reboot-required`, with the packages that asked for it, or from the vulnerability scan when a newer kernel is
+  installed than the one that runs (Debian writes no such file for it).
 - **Docker** (only if docker is installed): every running container with its image, grouped by
   compose project. For each image tag Proxer asks the registry for the current digest
   (`docker buildx imagetools inspect`) and compares it with the local image. Nothing is pulled.
@@ -1882,12 +1890,13 @@ newer version in the hub: the version here, the version there and the state (hub
   [Take over a newer image version](#take-over-a-newer-image-version).
 
 Beside the title are the sums over all machines: how many were checked, and what is pending of packages, security updates,
-reboots, outdated container images and newer image versions. A pending sum of zero is left out. A machine whose package list,
+reboots, outdated container images and newer image versions. A pending sum of zero is left out. Click a sum to see only the
+machines it is about, click it again to see all. A machine whose package list,
 Docker or image registry could not be read counts as *checked only in part*. Click a row for the details. The rows of the
 Machines page show the same data as a small badge (`↑ 12 updates`, red when security updates are
 among them, and `reboot`).
 
-**Check all for updates** (or **Check for updates** on one row) starts an `updates` run. If that
+**Check all for updates** (or **Check for updates** in the menu of a row) starts an `updates` run. If that
 run fails or is cancelled, the page says so and links to it. If the page cannot reach Proxer while
 the run is in progress, it keeps the run and its link, shows **connection lost, retrying…**, asks
 again with a growing pause (2 seconds up to 30) and reloads the results once the run has ended; the
@@ -1904,7 +1913,7 @@ listed as skipped with the reason. The result is kept in `.proxer/updates.json` 
   --remove-orphans` in the stack's directory, then optionally `docker image prune -f`.
   Containers outside a compose stack are shown but not updated.
 - **Reboot if required:** reboots only when `/var/run/reboot-required` exists afterwards, and
-  waits up to five minutes for the guest to come back.
+  waits up to five minutes for the guest to come back (a physical host: 15 minutes).
 
 This starts an `upgrade` run, which checks the machine again at the end. To update on a
 schedule, create a job with an `upgrade` step and a cron schedule (see
@@ -1912,6 +1921,23 @@ schedule, create a job with an `upgrade` step and a cron schedule (see
 automatic update check runs every 6 hours on a new installation (an instance that exists keeps
 what it had, which is off unless it was switched on; the Updates page says so). Change it under **Activity > [Checks](#10-checks-and-schedules)**
 (see [below](#known-vulnerabilities)) or schedule a job with an `updates` step.
+
+#### Reboot what needs it
+
+**Reboot…** is on the row of every machine that needs a reboot, and on the note about its kernel under *Linux kernel*. The
+dialog says why it is needed. The run installs nothing: it restarts the machine, waits until it is back, and checks it again,
+so the note is gone afterwards. A machine you name this way restarts in any case, also without
+`/var/run/reboot-required` (job option `force_reboot`). It counts as restarted only when it answers with a new boot ID.
+
+**Reboot all…** is there when at least two machines need it. They restart one after the other like in a
+[staged update](#staged-updates): the one you pick first, then each once the services of the one before are up again. Only
+the machines the dialog lists are in it, and one that no longer needs a reboot by then is left running.
+
+**A physical host is only ever rebooted on its own.** Everything on it goes down with it; on a Proxmox host that is every VM
+and container, and only those set to start at boot come back by themselves. Runs over several machines (**Update all…**,
+**Reboot all…**, `all`, `machines`, `pilot`) therefore update a host and leave its reboot to you; the log says so. A job step
+without a pilot takes its machines one by one, so there *reboot if required* also counts for a host in its scope. When Proxer
+runs on that host, it goes down too: the run ends as interrupted, and you check the host for updates again once Proxer is back.
 
 #### Take over a newer image version
 
@@ -1996,7 +2022,7 @@ off with the job option `vulns: false`):
 | **no fix yet** | The distribution has not fixed it | Nothing, or remove the package |
 | **newer image available** | The image's tag has a newer image in the registry | Update its compose stack |
 | **fixed upstream, image not rebuilt yet** | The image's base has a fix, but the publisher has not rebuilt the image | Wait, or use another tag |
-| **fixed kernel installed, reboot needed** | A kernel with the fix is installed, the old one still runs | Reboot the machine |
+| **fixed kernel installed, reboot needed** | A kernel with the fix is installed, the old one still runs | [Reboot the machine](#reboot-what-needs-it) |
 
 **The Linux kernel is judged on its own.** A kernel is never upgraded in place: a fix arrives as a
 new kernel package that the kernel meta package (`linux-image-generic`, `linux-image-virtual`,
@@ -3768,14 +3794,15 @@ Job actions: `plan`, `apply`, `deploy`, `configure`, `check`, `image-build` (tar
 image id), `power` (target: VM, `options.action`: `start`, `stop`, `shutdown`, `reboot` or
 `reset`), `drift` (option `guests`, default true: also check the modules on the guests that
 opted in), `updates` (target: VM or none; option `vulns`, default true: also scan for known
-vulnerabilities), `upgrade` (target: VM, or `options.all: true`; options `apt`, `packages` (only
-these apt packages), `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`,
+vulnerabilities), `upgrade` (target: VM, or `options.all: true`, or `options.machines`; options `apt`, `packages` (only
+these apt packages), `docker`, `stacks` (list of names, or `null` for all), `prune`, `reboot`
+(when the machine asks for it), `force_reboot` (in any case, only with a target),
 and for a [staged update](#staged-updates) `pilot` (a machine name) and `health_timeout` (seconds, 10 to
 1800, default 120)),
 and `destroy` (needs a target, or `options.all: true` for every VM in the spec). Options for
 `apply` and `deploy` are `allow_destroy`, `destroy_vmids`, `allow_replace` and `replace_vms`. These
 are the options of ad-hoc runs; in the steps of a job definition they are refused.
-`configure`, `check`, `power` and `updates` also take several machines: no target, and
+`configure`, `check`, `power`, `updates` and `upgrade` also take several machines: no target, and
 `options.machines: ["web01", "web02"]` (a step of a job has its host scope for this).
 The other actions a job step can have ([section 9](#9-jobs-pipelines-runs-and-history)), such as
 `vm-backup`, `restore-test`, `certificate` or `dns-apply`, can be started the same way. Only in jobs

@@ -50,7 +50,11 @@ function proposals(r: VulnReport): Proposal[] {
 }
 
 /** The vulnerability part of the Updates page: totals, proposed updates per machine, every finding. */
-export default function Vulnerabilities({ reports, busy, onStarted }: { reports: Record<string, VulnReport>; busy: boolean; onStarted: () => void }) {
+export default function Vulnerabilities({ reports, busy, onStarted, rebooter }: {
+  reports: Record<string, VulnReport>; busy: boolean; onStarted: () => void
+  /** what opens the question before a reboot of this machine; undefined when it cannot be rebooted from here */
+  rebooter: (vm: string) => (() => void) | undefined
+}) {
   const { can } = useRole()
   const [minSev, setMinSev] = useState<VulnSeverity>('medium')
   const [onlyFix, setOnlyFix] = useState(false)
@@ -141,7 +145,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
       {kernels.length > 0 && (
         <Card title="Linux kernel" actions={<span className="muted small">only the running kernel counts</span>}>
           <p className="muted small">Fixed by installing a newer kernel and rebooting into it.</p>
-          {kernels.map((r) => <KernelRow key={r.vm} vm={r.vm} kernel={r.kernel!} findings={r.findings.filter((f) => f.kernel)} minSev={minSev} />)}
+          {kernels.map((r) => <KernelRow key={r.vm} vm={r.vm} kernel={r.kernel!} findings={r.findings.filter((f) => f.kernel)} minSev={minSev} busy={busy} onReboot={rebooter(r.vm)} />)}
         </Card>
       )}
 
@@ -201,7 +205,7 @@ export default function Vulnerabilities({ reports, busy, onStarted }: { reports:
   )
 }
 
-function KernelRow({ vm, kernel, findings, minSev }: { vm: string; kernel: VulnKernel; findings: VulnFinding[]; minSev: VulnSeverity }) {
+function KernelRow({ vm, kernel, findings, minSev, busy, onReboot }: { vm: string; kernel: VulnKernel; findings: VulnFinding[]; minSev: VulnSeverity; busy: boolean; onReboot?: () => void }) {
   const [open, setOpen] = useState(false)
   const [limit, setLimit] = useState(30)
   const shown = findings.filter((f) => rank(f.severity) <= rank(minSev))
@@ -222,7 +226,8 @@ function KernelRow({ vm, kernel, findings, minSev }: { vm: string; kernel: VulnK
         {none > 0 && <Badge tone="off">{none} no fix yet</Badge>}
       </button>
       {kernel.meta.length === 0 && <div className="warn small vul-kernel-note">No kernel meta package (such as <code>linux-image-generic</code> or <code>linux-image-amd64</code>) is installed, so upgrades bring no new kernel. Install one to get fixes.</div>}
-      {kernel.reboot && <div className="warn small vul-kernel-note">Kernel {kernel.newest} is installed, but {kernel.version} is still running: reboot the machine.</div>}
+      {kernel.reboot && <div className="warn small vul-kernel-note row gap center between wrap"><span>Kernel {kernel.newest} is installed, but {kernel.version} is still running: reboot the machine.</span>
+        {onReboot && <button disabled={busy} aria-label={`Reboot ${vm}…`} onClick={onReboot}><Icon name="reboot" />Reboot…</button>}</div>}
       {open && (
         <div className="vul-kernel-list">
           {shown.length === 0 ? <p className="muted small">Nothing at this severity (the filter of the findings table applies).</p> : (
