@@ -905,7 +905,15 @@ export type OnePasswordStatus = {
   mode?: 'one' | 'two'; vault?: OnePasswordVault; shared?: OnePasswordVault | null; since?: number; by?: string
   pending?: number; waiting_deletes?: number; syncing?: boolean; last_sync?: number | null
   last_error?: { at: number; kind: string; message: string } | null
-  missing?: string[]; failed?: { name: string; why: string }[]; ignored?: { title: string; vault: string; why: string }[]
+  missing?: string[]; failed?: { name: string; why: string }[]
+  /** old: items that still have the name as their title; waiting: being changed */
+  tidy?: { old: number; waiting: number; failed: { name: string; why: string }[] }
+  ignored?: { title: string; vault: string; why: string }[]
+}
+/** GET /api/onepassword/tidy: what an item looks like in 1Password, now and then. new_item: a new one takes its place */
+export type OnePasswordLook = {
+  name: string; title: string; new_title: string; type: string; new_type: string
+  fields: { label: string; value: string }[]; new_item: boolean; note: string
 }
 /** One use of a secret by a module (grants.py). place: a machine, _baseline or _job.<id>; secret '*': the module computes the name */
 export type SecretApproval = {

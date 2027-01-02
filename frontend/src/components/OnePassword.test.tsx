@@ -16,6 +16,10 @@ vi.mock('../api', () => ({ api: {
   checkOnePassword: (t: string | null) => { calls.list.push(['check', t]); return Promise.resolve({ vaults: [{ id: 'v1', title: 'Main', items: 0 }, { id: 'v2', title: 'Agents', items: 2 }] }) },
   connectOnePassword: (b: unknown) => { calls.list.push(['connect', b]); return Promise.resolve(calls.status) },
   resolveOnePassword: (n: string, a: string) => { calls.list.push(['resolve', n, a]); return Promise.resolve(calls.status) },
+  onePasswordLooks: () => Promise.resolve({ items: [
+    { name: 'web/one', title: 'web/one', new_title: 'Shop – Admin', type: 'Password', new_type: 'Login', fields: [{ label: 'username', value: 'admin' }], new_item: true, note: '' },
+    { name: 'web/two', title: 'web/two', new_title: 'Web – Two', type: 'SecureNote', new_type: 'SecureNote', fields: [], new_item: false, note: 'A remark' }] }),
+  tidyOnePassword: (n: string[]) => { calls.list.push(['tidy', n]); return Promise.resolve(calls.status) },
   shareSecrets: (...a: unknown[]) => { calls.list.push(['share', ...a]); return Promise.resolve(calls.status) },
 } }))
 
@@ -60,6 +64,22 @@ describe('1Password', () => {
     expect(calls.list).toEqual([])
     await act(async () => button('Put back').click())
     expect(calls.list).toEqual([['resolve', 'db/main', 'restore']])
+  })
+
+  it('changes only the chosen items, after showing them', async () => {
+    const got = vi.fn()
+    await show(<OnePasswordCard status={{ ...ON, tidy: { old: 2, waiting: 0, failed: [] } }} onStatus={got} />)
+    expect(host.textContent).toContain('2 items still have the internal name')
+    await act(async () => button('Show what would change').click())
+    expect(calls.list).toEqual([])
+    for (const text of ['Shop – Admin', 'Login · new item', 'Secure note', 'A remark', 'username admin']) expect(host.textContent).toContain(text)
+    await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="web/two"]')!.click())
+    await act(async () => button('Change 1 item').click())
+    expect(calls.list).toEqual([['tidy', ['web/one']]])
+    expect(got).toHaveBeenCalledWith(ON)
+    await show(<OnePasswordCard status={{ ...ON, tidy: { old: 1, waiting: 1, failed: [] } }} onStatus={got} />)
+    expect(host.textContent).toContain('One item is being changed')
+    expect(storeState({ ...ON, tidy: { old: 1, waiting: 1, failed: [] } })).toEqual({ tone: 'busy', label: 'changing 1 item' })
   })
 
   it('offers sharing only where there are two vaults', async () => {

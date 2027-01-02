@@ -380,6 +380,9 @@ machine of its own. The page Optimization (`sizing.py`): a better size for a mac
 Done in 0.35: the chat answers faster: the model is loaded when the page is opened, and simple questions take one round
 (`ai/direct.py`).
 
+Done in 0.36: items in 1Password have clear titles, the fitting type, and user name and address (`onepassword_looks.py`); older
+ones are changed on request.
+
 Open: suggestions for saving energy on Proxmox and the NAS, made from what is measured.
 
 Decided against for now (2026-12):

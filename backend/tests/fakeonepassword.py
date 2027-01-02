@@ -6,16 +6,19 @@ import itertools
 from datetime import UTC, datetime, timedelta
 
 import onepassword
+from cryptography.hazmat.primitives import serialization as ser
 from onepassword.errors import RateLimitExceededException
 from onepassword.types import (
     Item,
     ItemField,
+    ItemFieldDetailsSshKey,
     ItemFieldType,
     ItemOverview,
     ItemsDeleteAllResponse,
     ItemsGetAllResponse,
     ItemState,
     ItemsUpdateAllResponse,
+    SshKeyAttributes,
     VaultOverview,
     VaultType,
 )
@@ -28,6 +31,27 @@ def text(at: datetime) -> str:
     return at.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def name_of(item: Item) -> str:
+    return next((f.value for f in item.fields if f.section_id == "proxer" and f.title == "name"), item.title)
+
+
+def field(item: Item, ident: str) -> str | None:
+    return next((f.value for f in item.fields if f.id == ident), None)
+
+
+def kept(f: ItemField, category: str) -> ItemField:
+    """A field the way 1Password keeps it: an SSH key in PKCS#8, with what it computes from it."""
+    f = f.model_copy()
+    if f.field_type == ItemFieldType.SSHKEY:
+        if category != "SshKey":
+            raise Exception("invalid item: ssh key fields need the category")
+        key = (ser.load_ssh_private_key if "OPENSSH" in f.value else ser.load_pem_private_key)(f.value.encode(), None)
+        f.value = key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()).decode()
+        public = key.public_key().public_bytes(ser.Encoding.OpenSSH, ser.PublicFormat.OpenSSH).decode()
+        f.details = ItemFieldDetailsSshKey(content=SshKeyAttributes(public_key=public, fingerprint="x", key_type="x"))
+    return f
+
+
 class FakeOnePassword:
     def __init__(self):
         self.vaults: dict[str, dict] = {}
@@ -36,6 +60,8 @@ class FakeOnePassword:
         self.clock = itertools.count(1)
         self.fail: Exception | None = None
         self.refuse: dict[str, str] = {}  # title -> type of the error
+        self.refuse_types: set[str] = set()
+        self.archived: dict[str, Item] = {}
         self.flatten = False  # line breaks get lost
         self.before = lambda call: None
         for v in ("main", "agents"):
@@ -52,8 +78,12 @@ class FakeOnePassword:
     def titles(self, vid: str) -> list[str]:
         return sorted(i.title for i in self.vaults[vid]["items"].values())
 
-    def item(self, vid: str, title: str) -> Item:
-        return next(i for i in self.vaults[vid]["items"].values() if i.title == title)
+    def names(self, vid: str) -> list[str]:
+        """The entries whose items these are; the title of one Proxer did not write."""
+        return sorted(name_of(i) for i in self.vaults[vid]["items"].values())
+
+    def item(self, vid: str, name: str) -> Item:
+        return next(i for i in self.vaults[vid]["items"].values() if name in (i.title, name_of(i)))
 
     def touch(self, vid: str, item: Item) -> None:
         item.updated_at, item.version = self.now(), item.version + 1
@@ -128,11 +158,13 @@ class _Items(_Api):
         assert len(params) <= 100
         out = []
         for p in params:
-            if p.title in self.fake.refuse:
-                out.append({"error": {"type": self.fake.refuse[p.title]}})
+            if why := self.fake.refuse.get(p.title) or (
+                    "itemValidationError" if p.category.value in self.fake.refuse_types else ""):
+                out.append({"error": {"type": why, "message": "no"}})
                 continue
             item = self.fake.make(vault_id, p.title, p.category.value, p.notes or "")
-            item.fields = [f.model_copy() for f in p.fields if f.value != ""]  # an empty field is not kept
+            item.fields = [kept(f, p.category.value) for f in p.fields if f.value != ""]  # an empty one is not kept
+            item.websites = list(p.websites or [])
             item.sections, item.tags = list(p.sections), list(p.tags)
             if self.fake.flatten:
                 for f in item.fields:
@@ -149,6 +181,13 @@ class _Items(_Api):
         v["items"][item.id] = item = item.model_copy(deep=True)
         self.fake.touch(item.vault_id, item)
         return item.model_copy(deep=True)
+
+    async def archive(self, vault_id, item_id):
+        v = self._call("items.archive", vault_id)
+        if item_id not in v["items"]:
+            raise Exception("item not found")
+        self.fake.archived[item_id] = v["items"].pop(item_id)
+        v["version"] += 1
 
     async def delete_all(self, vault_id, item_ids):
         v = self._call("items.delete_all", vault_id)

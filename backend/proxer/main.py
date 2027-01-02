@@ -179,6 +179,7 @@ from .oidc import Oidc
 from .oidc_api import register as register_oidc
 from .onepassword import Sync as OnePasswordSync
 from .onepassword_api import register as register_onepassword
+from .onepassword_looks import Looks
 from .own_backup_api import register as register_own_backup
 from .ownconfig import FILE_NAME as OWN_CONFIG
 from .ownconfig import OwnConfig
@@ -306,6 +307,7 @@ notes_folder = NotesFolderWriter(store, engine, documentation_pages.build, Notes
                                  busy=monitor.worked_on)
 notes_folder.on_failure = notifier.documentation_failed
 onepassword = OnePasswordSync(vault, WORKSPACE / ".proxer" / "onepassword.json")
+onepassword.looks = Looks(store)
 onepassword.on_pulled = notes_folder.notify
 onepassword.on_failure = notifier.onepassword_failed
 

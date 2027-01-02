@@ -698,7 +698,7 @@ curl -s -X POST -H "X-Proxer-Token: pxj_..." $P/api/hooks/jobs/nightly   # webho
 | `GET/POST /api/secrets`, `GET/PUT/DELETE /api/secrets/{name}`, `POST /api/secrets/{name}/reveal`, `POST /api/secrets/generate`, `GET /api/secrets/audit`, `GET /api/secrets/usage` | secret store: metadata, create/change/delete, value (needs read access to the entry's environment), random value, audit trail, where entries are used |
 | `GET /api/secret-approvals`, `POST /api/secret-approvals/{approve,revoke}` | which module may use which secret where: state of every use; decide about one (`{place, module, secret, version}`) |
 | `GET/POST /api/secret-envs`, `PUT/DELETE /api/secret-envs/{id}` | secret environments (writing: admin) |
-| `GET/PUT/DELETE /api/onepassword`, `POST /api/onepassword/{check,sync,resolve}`, `PUT /api/onepassword/sharing` | 1Password as the secret store (admin; a token may only look and sync) |
+| `GET/PUT/DELETE /api/onepassword`, `POST /api/onepassword/{check,sync,resolve}`, `PUT /api/onepassword/sharing`, `GET/POST /api/onepassword/tidy` | 1Password as the secret store (admin; a token may only look and sync) |
 | `GET/POST /api/users`, `PUT/DELETE /api/users/{name}` | logins and roles (admin) |
 | `GET /api/auth/me` | who this token is, its scope, and whether its deletions need approval |
 | `GET /api/deletions`, `GET /api/deletions/{id}` | what this token asked to delete and what a person decided |

@@ -8,7 +8,7 @@ import type { OnePasswordStatus } from './types'
 export function useOnePassword(): [OnePasswordStatus | null, (s: OnePasswordStatus) => void] {
   const admin = !!useMe()?.admin
   const [status, setStatus] = useState<OnePasswordStatus | null>(null)
-  const moving = !!status?.on && !status.last_error && (!!status.syncing || !!status.pending || !!status.waiting_deletes || !status.last_sync)
+  const moving = !!status?.on && !status.last_error && (!!status.syncing || !!status.pending || !!status.waiting_deletes || !!status.tidy?.waiting || !status.last_sync)
   useEffect(() => {
     if (!admin) return
     let gone = false
@@ -27,9 +27,14 @@ export function storeState(s: OnePasswordStatus): { tone: Tone | 'none'; label: 
   if (!s.on) return { tone: 'none', label: 'off' }
   if (s.last_error) return { tone: s.last_error.kind === 'limit' ? 'warn' : 'bad', label: s.last_error.kind === 'limit' ? 'waiting' : 'not in step' }
   if (s.pending) return { tone: 'busy', label: `${s.entries - s.pending} of ${count(s.entries, 'secret')} transferred` }
+  if (s.tidy?.waiting) return { tone: 'busy', label: `changing ${count(s.tidy.waiting, 'item')}` }
   if (s.missing?.length || s.failed?.length) return { tone: 'warn', label: 'needs a look' }
   return { tone: 'ok', label: 'in step' }
 }
+
+const TYPES: Record<string, string> = { ApiCredentials: 'API credential', SecureNote: 'Secure note', SshKey: 'SSH key' }
+/** A type of item the way the 1Password app calls it. */
+export const itemType = (type: string) => TYPES[type] ?? type
 
 /** What becomes of the secrets when these vaults are chosen; the button says the rest. */
 export function planText(now: OnePasswordStatus, vault: { title: string; items?: number }, shared: { title: string; items?: number } | null): string[] {

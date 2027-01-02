@@ -2586,8 +2586,11 @@ The secrets you have are transferred in the background; the card counts them. Fr
   be reached or its request limit is used up. It is not a store of its own: 1Password is what counts.
 - **A change in Proxer** is in 1Password a few seconds later. **A change in 1Password** is in Proxer after 10 minutes at most, or at
   once with **Sync now**. When both changed in between, the one from Proxer wins; 1Password keeps the other in the item's history.
+- **Items have clear names and types**, such as *GitLab – Root password*, a Login with user name and address. See
+  [Names and types in 1Password](#names-and-types-in-1password). You can rename an item there: your title stays, and Proxer still
+  knows which secret it is.
 - **A new item in 1Password** becomes a secret when its title is a valid name such as `apps/db` (lowercase). Others are listed
-  under *Items Proxer does not use* and stay as they are. Do not rename an item that belongs to Proxer: the title is set back.
+  under *Items Proxer does not use* and stay as they are.
 - **An item deleted or archived in 1Password** is not deleted in Proxer, because runs may need it. It is listed under *Gone in
   1Password*: **Put back** or **Delete here too**. A secret you delete in Proxer is deleted in 1Password as well.
 - **Passwords a run generates**, secret inputs of modules and certificates go there too. The token of the service account, the
@@ -2598,6 +2601,42 @@ The secrets you have are transferred in the background; the card counts them. Fr
 - **Switch off** brings back Proxer's own store with all secrets. The items in 1Password stay and can be deleted there.
 
 Backups of Proxer hold the working copy and the token of the service account. If a backup gets lost, revoke the token in 1Password.
+
+##### Names and types in 1Password
+
+Proxer makes the title, the type and the other fields of an item from what it knows about the secret: the connection that logs in with
+it, or the app, module, notification channel or certificate it belongs to.
+
+| The secret is | Type in 1Password | Filled in |
+|---|---|---|
+| A password with a known user name, also the password of a connection (Nginx Proxy Manager, AdGuard Home, ...) | Login | User name; website for connections and apps |
+| An API token or API key | API Credential | User name and host, where there are any |
+| The password of a PostgreSQL, MariaDB or MySQL database that Proxer sets up | Database | Server, port, database, user name |
+| An SSH key (Ed25519 or RSA, without a passphrase) | SSH Key | 1Password works out the public key |
+| A password nothing more is known about | Password | |
+| Anything else: certificates, texts, webhook addresses | Secure Note | |
+
+- **The title** names the app, service or machine first, then what the secret is. A name you chose yourself is written out:
+  `shop/api-token` becomes *Shop – API token*. Two that would have the same title get an addition in brackets.
+- **The name in Proxer** is in the item, in the section *Proxer*. Leave that section as it is: after a new installation it tells
+  which secret the item is.
+- **What you change in 1Password stays**: a title, a user name or a website Proxer filled in, fields you added. User name, server
+  and so on that Proxer filled in are there for you; changing them in the item does not change anything in Proxer.
+
+**Items from before.** Items made by Proxer 0.33 to 0.35 have the internal name as their title and mostly the type *Password*. They
+stay that way until you change them under **Secrets > 1Password > Names and types in 1Password**:
+
+1. **Show what would change** lists title and type now and then, and what gets filled in. Nothing has changed yet.
+2. Untick what should stay as it is, then **Change items**. It runs in the background, and goes on after an interruption or a restart.
+
+1Password cannot change the type of an item. Where the list says *new item*, Proxer makes a new one, reads it back, compares the
+value, and only then moves the old one to the archive of 1Password, with its history. An item with a file or a field that cannot be
+copied keeps its type. Items you made yourself in 1Password are not in the list.
+
+Secrets in Proxer, and everything that uses them, stay the same. Only what reads the items past Proxer needs a look: a reference such as
+`op://Proxer/shop-login/password` contains the title, so it has to be changed by hand.
+
+The same button later shows items that could say more by now, for example because you connected a service after you saved its password.
 
 ##### One vault or two
 

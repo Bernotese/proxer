@@ -100,7 +100,7 @@ ACCOUNTS = {
     "DELETE /api/machine-groups/{group_id}", "POST /api/machine-groups/limit", "PUT /api/oidc", "DELETE /api/oidc",
     "POST /api/dashboard/link", "DELETE /api/dashboard/link",
     "PUT /api/onepassword", "DELETE /api/onepassword", "POST /api/onepassword/resolve",
-    "PUT /api/onepassword/sharing",
+    "PUT /api/onepassword/sharing", "POST /api/onepassword/tidy",
     "POST /api/auth/password", "POST /api/deletions/{deletion_id}/approve", "POST /api/deletions/{deletion_id}/reject",
 }
 # They create, change, start or stop something. What they overwrite is in the git history.

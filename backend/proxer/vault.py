@@ -352,7 +352,7 @@ class Vault:
         """``quiet``: a note of onepassword.py about an entry, no change of one: nobody has to hear of it."""
         with self._lock, self._file_lock():
             state = self._load_state()
-            items = {n: (e["op"], e.get("created")) for n, e in state["entries"].items() if e.get("op")} \
+            items = {n: (dict(e["op"]), e.get("created")) for n, e in state["entries"].items() if e.get("op")} \
                 if state.get("onepassword") else {}
             yield state
             if state.get("onepassword"):
@@ -370,10 +370,11 @@ class Vault:
                     and not e.pop("op_drop", None):
                 e["op"] = before[name][0]
             e.pop("op_drop", None)
-        used = {e["op"]["item"] for e in state["entries"].values() if e.get("op")}
+        used = {i for e in state["entries"].values() if (op := e.get("op")) for i in (op["item"], op.get("next")) if i}
         trash = {t["item"]: t for t in state["onepassword"].get("trash") or []}
         for op, _ in before.values():
-            trash.setdefault(op["item"], {"vault": op["vault"], "item": op["item"]})
+            for item in filter(None, (op["item"], op.get("next"))):  # next: made to replace it (Sync._tidy)
+                trash.setdefault(item, {"vault": op["vault"], "item": item})
         state["onepassword"]["trash"] = [t for i, t in trash.items() if i not in used]
 
     # --- 1Password (onepassword.py owns what is in it) and what agents may read ------------------------

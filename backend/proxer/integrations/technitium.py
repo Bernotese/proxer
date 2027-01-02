@@ -33,6 +33,7 @@ DEFAULT_TTL = 3600
 class Technitium(TxtProvider):
     type = "technitium"
     label = "Technitium DNS Server"
+    token = True
     products = ("Technitium DNS Server 9.0 or newer (API tokens and zone permissions; checked against the API of "
                 "15.6). Primary zones; the zone must exist.")
     credentials_help = ("An API token (Administration > Sessions > Create Token, best for a user of its own). "
