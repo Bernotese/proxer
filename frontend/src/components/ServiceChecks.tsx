@@ -3,11 +3,15 @@ import { api } from '../api'
 import { useRole } from '../me'
 import { ago } from '../pages/jobUtils'
 import type { ServiceCheck, ServiceMachine } from '../types'
+import { useStateList } from '../stateList'
+import { StateRows } from './StateList'
 import { Card, ErrorBox, Led, type Tone } from './ui'
 import { stampOf } from '../time'
 
 const POLL_MS = 30000
 const TONE: Record<ServiceCheck['status'], Tone | 'none'> = { ok: 'ok', failed: 'bad', unknown: 'none' }
+/** What needs somebody first. */
+const RANK: ServiceCheck['status'][] = ['failed', 'unknown', 'ok']
 const WORD: Record<ServiceCheck['status'], string> = { ok: 'answers', failed: 'does not answer', unknown: 'not known' }
 
 /** Whether the services of one machine answer: every service check of its modules with its last result. `only`: the
@@ -40,6 +44,7 @@ export default function ServiceChecks({ name, only, title = 'Services' }: { name
 
   const found = state?.row
   const row = found && only ? { ...found, checks: found.checks.filter((c) => !c.source && only.includes(c.module)), waiting: found.waiting.filter((w) => only.includes(w)) } : found
+  const list = useStateList([...(row?.checks ?? [])].sort((a, b) => RANK.indexOf(a.status) - RANK.indexOf(b.status)), (c) => c.status, (c) => c.status === 'ok')
   if (!row && !error) return null
   return (
     <Card title={title} actions={<>
@@ -53,7 +58,7 @@ export default function ServiceChecks({ name, only, title = 'Services' }: { name
           <table className="table services">
             <thead><tr><th>Service</th><th>State</th><th>Answer time</th><th>Last 24 hours</th></tr></thead>
             <tbody>
-              {row.checks.map((c) => (
+              <StateRows list={list} cols={4} fine="more, they answer" row={(c) => (
                 <tr key={`${c.source}/${c.module}/${c.name}`}>
                   <td><strong>{c.name}</strong><div className="muted small">{c.module}{c.source ? ` · ${c.source}` : ''} · <span className="mono" title={c.target}>{c.target.includes('\n') ? 'a script' : c.target}</span></div></td>
                   <td><span className="row gap center"><Led tone={TONE[c.status]} />{WORD[c.status]}</span>
@@ -62,7 +67,7 @@ export default function ServiceChecks({ name, only, title = 'Services' }: { name
                   <td>{c.status === 'ok' && c.ms != null ? `${c.ms} ms` : '–'}</td>
                   <td className="svc-day"><History rows={c.history ?? []} /></td>
                 </tr>
-              ))}
+              )} />
             </tbody>
           </table>
         </div>

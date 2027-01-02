@@ -50,7 +50,7 @@ describe('the list of runs', () => {
   })
 
   it('shows runs of jobs and by hand together, and those of the state in the address', async () => {
-    calls.jobs = async () => [run('a'), run('b', { action: 'pipeline', job_def: 'nightly', status: 'failed' }), ...Array.from({ length: 55 }, (_, i) => run(`o${i}`))]
+    calls.jobs = async () => [run('a'), run('b', { action: 'pipeline', job_def: 'nightly', status: 'failed' }), ...Array.from({ length: 55 }, (_, i) => run(`o${i}`, { action: i % 2 ? 'apply' : 'configure' }))]
     await show(<Runs />)
     expect(box.querySelectorAll('.run-list li').length).toBe(50)
     await click('Show older runs (7)')
@@ -63,6 +63,18 @@ describe('the list of runs', () => {
     expect(box.textContent).toContain('Nothing is running right now.')
     await show(<Runs state="waiting" />)
     expect(box.textContent).toContain('No run is waiting.')
+  })
+
+  it('puts runs of a kind that went well on one line, and leaves the others on their own', async () => {
+    calls.jobs = async () => [run('a', { target: 'web' }), run('b', { target: 'db' }), run('c', { target: 'git' }), run('bad', { target: 'mail', status: 'failed' }), run('d'), run('e')]
+    await show(<Runs />)
+    const links = () => [...box.querySelectorAll('.run-list a')].map((a) => a.getAttribute('href'))
+    expect(links()).toEqual(['#/jobs/bad', '#/jobs/d', '#/jobs/e'])
+    const group = box.querySelector<HTMLButtonElement>('.run-group')!
+    expect(group.textContent).toContain('web, db, git')
+    expect(group.textContent).toContain('3 runs')
+    await act(async () => group.click())
+    expect(links().slice(0, 3)).toEqual(['#/jobs/a', '#/jobs/b', '#/jobs/c'])
   })
 
   it('shows a run that waits with what it waits for, and takes it back', async () => {

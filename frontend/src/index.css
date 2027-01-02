@@ -555,6 +555,10 @@ a.mrow-label:hover { color: var(--accent-ink); text-decoration: underline; text-
 .mo-note { margin: 10px 0 0; }
 .wr-row { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 14px 24px; padding: 18px 16px; position: relative; }
 .wr-row + .wr-row { border-top: 1px solid var(--rule); }
+.wr-more { position: absolute; top: 12px; right: 12px; } .wr-row:has(> .wr-more) { padding-right: 52px; }
+.wr-row.brief { grid-template-columns: 220px minmax(0, 1fr) minmax(0, 220px) 130px; gap: 2px 20px; align-items: center; padding: 9px 52px 9px 16px; font-size: var(--fs-sm); }
+.wr-row.brief .wr-more { top: 50%; transform: translateY(-50%); } .wr-name { display: flex; gap: 12px; align-items: center; min-width: 0; } .wr-name > div, .wr-what { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 900px) { .wr-row.brief { grid-template-columns: minmax(0, 1fr); } }
 .wr-who { display: flex; gap: 12px; min-width: 0; } .wr-who > div { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .wr-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 18px 24px; align-items: start; }
 .wr-cells.wide { padding: 8px 16px 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
@@ -943,6 +947,7 @@ details[open] > .files-summary { margin-bottom: 12px; }
 .var-expr-col { white-space: nowrap; }
 .copy-expr { margin-left: 4px; vertical-align: middle; padding: 2px 4px; }
 .var-scroll { overflow-x: auto; }
+.var-list { padding: 4px 18px; } .var-list .var-machine { padding: 8px 0; } .var-machine + .var-machine { border-top: 1px solid var(--rule); } .var-list .var-machine-head h2 { font-size: var(--fs-md); }
 .var-machine { display: flex; flex-direction: column; gap: 12px; }
 .var-machine-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 @media (max-width: 720px) { .var-machine-head { flex-wrap: wrap; } .var-machine-head .icon-btn { margin-left: auto; } }
@@ -1566,11 +1571,14 @@ button.starting .icon { animation: led-pulse 1.4s ease-in-out infinite; }
 .run-list li > button { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); }
 .run-list li + li { border-top: 1px solid var(--rule); }
 .run-list a { display: grid; grid-template-columns: 78px auto minmax(0, 1fr) 120px 80px; gap: 4px 12px; align-items: center; padding: 10px 8px; color: inherit; text-decoration: none; }
+.run-group { display: grid; grid-template-columns: 78px auto minmax(0, 1fr) 120px 80px; gap: 4px 12px; align-items: center; justify-content: initial; width: 100%; min-height: 0; padding: 10px 8px; background: none; border: none; border-radius: 0; box-shadow: none; color: inherit; font-weight: inherit; text-align: left; white-space: normal; }
+.run-group:hover { background: none; } .run-group:hover strong { text-decoration: underline; }
+.run-group + .run-list { margin: 0 0 10px; background: var(--panel-2); }
 .run-list a:hover strong { text-decoration: underline; }
 .run-what { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .run-time, .run-took { font-size: var(--fs-sm); color: var(--muted); }
 .run-took { text-align: right; }
-@media (max-width: 720px) { .run-list a { grid-template-columns: auto minmax(0, 1fr) auto; } .run-list .mod-icon { grid-row: 1; } .run-time { grid-column: 1 / 3; } .run-what { grid-row: 1; } .run-state { grid-row: 1; grid-column: 3; }
+@media (max-width: 720px) { .run-list a, .run-group { grid-template-columns: auto minmax(0, 1fr) auto; } .run-list .mod-icon { grid-row: 1; } .run-time { grid-column: 1 / 3; } .run-what { grid-row: 1; } .run-state { grid-row: 1; grid-column: 3; }
   .run-list li > button { top: auto; bottom: 8px; transform: none; } .run-list li:has(> button) .run-took { min-height: 32px; } }
 
 /* --- audit log: like the runs, but a row is no link: it leads to a run and to commits --- */

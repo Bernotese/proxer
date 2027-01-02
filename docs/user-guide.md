@@ -1773,7 +1773,8 @@ the plan lists it as `destroy` like any other VM that left the spec.
 ### What runs where
 
 **Overview > Map > What runs where** (`#/map/list`) shows every machine with all that Proxer puts on it or points at it, and where each part is
-written down, so you know which job to open when you want to change it:
+written down, so you know which job to open when you want to change it. From four machines on, each is one line until you open it
+(**Open all** opens every one); a search shows what it finds opened:
 
 | Part | What is listed | Where it can come from |
 | --- | --- | --- |
@@ -3395,7 +3396,8 @@ the same in the `X-Proxer-Commit` header of a save's answer (the short hash, `un
 
 ### Audit log
 
-**Activity > History**, switched to **Audit log** at the top (`#/audit`, admins only), says who changed or started what, newest first. Each line names the person or
+**Activity > History**, switched to **Audit log** at the top (`#/audit`, admins only), says who changed or started what, newest first. The same done several times in a row is one line that
+opens, as on the page **Runs**; what failed or was refused always has a line of its own. Each line names the person or
 API token, the way it came (web UI, API, MCP, command line, trigger token, schedule), what was done and to what.
 A change in the workspace links to its commit, a run to its page. Filter by person and by area, or search; the search
 covers the whole log.

@@ -78,3 +78,20 @@ it('does not claim that no job exists when some can be hidden', async () => {
   const text = await show()
   expect(text).toContain('No job you can see backs it up'); expect(text).toContain('by no job you can see')
 })
+
+it('has one line for each of many machines, opens one or all, and shows what a search finds', async () => {
+  api.whatRuns.mockResolvedValue({ ...report, machines: [...report.machines, machine('m3'), machine('m4')] })
+  await act(async () => root.render(<WhatRuns key="many" />))
+  expect(row('web01')!.classList.contains('brief')).toBe(true)
+  expect(row('web01')!.textContent).toContain('2 DNS records, 2 jobs')
+  expect(row('m3')!.textContent).toContain('no modules')
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="All about web01"]')!.click())
+  expect(cell('web01', 'DNS records')).toBeTruthy()
+  expect(row('m3')!.classList.contains('brief')).toBe(true)
+  await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Open all')!.click())
+  expect(document.querySelector('.brief')).toBeNull()
+  await act(async () => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Close all')!.click())
+  const input = document.querySelector('input')!
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Pictures'); input.dispatchEvent(new Event('input', { bubbles: true })) })
+  expect(cell('web01', 'Software')).toBeTruthy()
+})

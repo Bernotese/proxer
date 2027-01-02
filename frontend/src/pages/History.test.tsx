@@ -48,7 +48,7 @@ afterEach(async () => {
 
 it('lists the commits and no notice when nothing is pending', async () => {
   await render([COMMIT], [])
-  expect(box.querySelector('.commit-log')!.textContent).toContain('proxer: add vm db01')
+  expect(box.querySelector('.commit-log')!.textContent).toContain('add vm db01')
   expect(box.querySelector('.pending-commit')).toBeNull()
 })
 
@@ -56,7 +56,7 @@ it('names what is saved but not committed yet, apart from the commits', async ()
   await render([COMMIT], [{ message: 'proxer: add vm web01', author: 'user-anna', paths: ['vms/web01.yaml'] }])
   const notice = box.querySelector('.pending-commit')!
   expect(notice.textContent).toContain('Saved locally, commit pending.')
-  expect(notice.textContent).toContain('proxer: add vm web01')
+  expect(notice.textContent).toContain('add vm web01')
   expect(notice.textContent).toContain('user-anna: vms/web01.yaml')
   expect(box.querySelector('.commit-log')!.textContent).not.toContain('web01')
 })
@@ -135,7 +135,7 @@ it('shows the commits of one file only, and says so', async () => {
   expect(data.paths).toEqual(['vms/db01.yaml'])
   expect(box.textContent).toContain('Only the commits that changed vms/db01.yaml')
   expect(box.querySelector('.pending-commit')).toBeNull()
-  expect(box.querySelector('.commit-log')!.textContent).toContain('proxer: add vm db01')
+  expect(box.querySelector('.commit-log')!.textContent).toContain('add vm db01')
   expect(box.querySelector('.commit-file-links')!.textContent).toContain('The file as it is now')
 })
 

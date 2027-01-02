@@ -114,7 +114,7 @@ function JobsHome() {
                   </a>
                   <TriggerIcons out={o} />
                   <div className="jobdef-runs">
-                    <RunStrip runs={o.runs} />
+                    {last && <RunStrip runs={o.runs} />}
                     <div className="muted small">
                       {last ? <>last: <span className={`status-${last.waiting ? 'waiting' : last.status}`}>{stateWord(last)}</span> {ago(last.created)}</> : 'never ran'}
                       {o.next && <> · next {when(o.next)}</>}

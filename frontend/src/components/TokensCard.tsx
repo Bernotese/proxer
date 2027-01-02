@@ -44,19 +44,26 @@ export function TokensCard({ onChanged }: { onChanged: () => void }) {
         <div className="warn small token-secret"><span>Token <strong>{created.name}</strong> is shown only once. Copy it now:</span><code className="break">{created.token}</code>
           <button className="small" style={{ alignSelf: "flex-start" }} onClick={() => { void copyText(created.token).then(() => setCopied(true)) }}>{copied ? 'Copied' : 'Copy'}</button></div>
       )}
-      {tokens.map((t) => (
-        <div key={t.name} className="list-row">
-          <span><code>{t.name}</code> <span className="chip tag">{t.scope}</span>{' '}
-            {t.scope !== 'admin' && (t.envs?.length
-              ? t.envs.map((g) => <span key={g.env} className="chip" title={`${g.level} in ${g.name}`}><Icon name="key" size={12} />{g.name}: {g.level}</span>)
-              : <span className="muted small">no secrets · </span>)}
-            {' '}<span className="muted small">created {new Date(t.created * 1000).toLocaleDateString()} · {t.expires ? `expires ${new Date(t.expires * 1000).toLocaleDateString()}` : 'no expiry'} · {t.last_used ? `last used ${stampOf(t.last_used)}` : 'never used'}</span></span>
-          <span className="row gap center">
-            {t.scope !== 'read' && <label className="check small"><input type="checkbox" checked={t.approve_deletes} onChange={() => change(t)} aria-label={`Deletions of ${t.name} need approval`} />Deletions need approval</label>}
-            <button onClick={() => revoke(t.name)}>Revoke</button>
-          </span>
-        </div>
-      ))}
+      {tokens.length > 0 && (
+        <table className="table fold">
+          <thead><tr><th>Token</th><th>May</th><th>Secrets</th><th>Last used</th><th>Expires</th><th>Deletions</th><th><span className="sr-only">Actions</span></th></tr></thead>
+          <tbody>
+            {tokens.map((t) => (
+              <tr key={t.name}>
+                <td><code>{t.name}</code><div className="muted small">created {new Date(t.created * 1000).toLocaleDateString()}</div></td>
+                <td><span className="chip tag">{t.scope}</span></td>
+                <td className="small">{t.scope === 'admin' ? '—' : t.envs?.length
+                  ? t.envs.map((g) => <span key={g.env} className="chip" title={`${g.level} in ${g.name}`}><Icon name="key" size={12} />{g.name}: {g.level}</span>)
+                  : <span className="muted">no secrets</span>}</td>
+                <td className="small">{t.last_used ? <><span className="fold-word">last used </span>{stampOf(t.last_used)}</> : <span className="muted">never used</span>}</td>
+                <td className="small">{t.expires ? <><span className="fold-word">expires </span>{new Date(t.expires * 1000).toLocaleDateString()}</> : <span className="muted">no expiry</span>}</td>
+                <td>{t.scope !== 'read' && <label className="check small"><input type="checkbox" checked={t.approve_deletes} onChange={() => change(t)} aria-label={`Deletions of ${t.name} need approval`} /><span><span className="fold-word">deletions </span>need approval</span></label>}</td>
+                <td><button className="small" aria-label={`Revoke ${t.name}`} onClick={() => revoke(t.name)}>Revoke</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <div className="row gap wrap" style={{ marginTop: 12 }}>
         <input style={{ flex: '1 1 200px' }} placeholder="token name, e.g. laptop-cli" aria-label="Name of the new token" value={name} onChange={(e) => setName(e.target.value)} />
         <select style={{ width: 130, flex: "0 0 auto" }} value={scope} onChange={(e) => setScope(e.target.value as TokenScope)} title="What the token may do" aria-label="What the token may do">

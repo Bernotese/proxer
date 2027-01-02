@@ -84,3 +84,13 @@ it('says so when nothing is recorded, and when the log cannot be read', async ()
   await show(() => { throw new Error('not allowed') })
   expect(box.querySelector('.error')!.textContent).toContain('not allowed')
 })
+
+it('puts the same done several times on one line, never what was refused', async () => {
+  await show(() => page([entry('a'), entry('b', { target: 'db' }), entry('c', { target: 'git' }), entry('d', { target: 'mail', outcome: 'refused' })]))
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0].textContent).toContain('refused')
+  const group = box.querySelector<HTMLButtonElement>('.run-group')!
+  expect(group.textContent).toContain('Saved machineweb, db, git')
+  await act(async () => group.click())
+  expect(rows()).toHaveLength(4)
+})

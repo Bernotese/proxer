@@ -229,26 +229,28 @@ function ByMachine({ data, keep, filtered }: { data: VarsData; keep: (i: VarInpu
     setFlipped(n)
   }
   if (!data.machines.length) return <Card><p className="muted">No machines yet. Values appear here once a machine has modules.</p></Card>
+  const lacking = (vm: VarMachine) => vm.modules.reduce((n, m) => n + m.inputs.filter((i) => i.missing).length, 0)
+  const machines = [...data.machines].sort((a, b) => Number(lacking(b) > 0) - Number(lacking(a) > 0))
   return (
-    <div className="stack">
-      {data.machines.map((vm) => {
+    <div className="card var-list">
+      {machines.map((vm) => {
         const mods = vm.modules.map((m) => ({ m, inputs: m.inputs.filter((i) => keep(i, vm.name, m.module, m.name)) }))
         const shown = mods.filter((x) => x.inputs.length || !x.m.inputs.length)
         const total = mods.reduce((n, x) => n + x.inputs.length, 0)
         if (filtered && !total) return null
         const collapsed = flipped.has(vm.name) === openFirst
         const own = vm.modules.reduce((n, m) => n + m.inputs.filter((i) => i.source === 'machine').length, 0)
-        const missing = vm.modules.reduce((n, m) => n + m.inputs.filter((i) => i.missing).length, 0)
+        const missing = lacking(vm)
         return (
-          <section key={vm.name} className="card var-machine">
+          <section key={vm.name} className="var-machine">
             <header className="var-machine-head">
               <Icon name={kindOf(vm) === 'host' ? 'host' : 'server'} size={18} />
               <a href={varMachineHref(vm)}><h2>{vm.name}</h2></a>
               {vm.description && <span className="muted small ellipsis">{vm.description}</span>}
               <span className="grow" />
-              {vm.baseline ? <span className="badge ok">baseline</span> : <span className="badge" title={vm.baseline_note}>no baseline · {vm.baseline_note}</span>}
-              <span className="muted small">{vm.modules.length} module{vm.modules.length === 1 ? '' : 's'} · {total} value{total === 1 ? '' : 's'}{own > 0 && ` · ${own} set here`}</span>
               {missing > 0 && <span className="badge bad">{missing} missing</span>}
+              {!vm.baseline && <span className="badge" title={vm.baseline_note}>no baseline · {vm.baseline_note}</span>}
+              <span className="muted small">{vm.modules.length} module{vm.modules.length === 1 ? '' : 's'} · {total} value{total === 1 ? '' : 's'}{own > 0 && ` · ${own} set here`}</span>
               <button className="icon-btn" aria-expanded={!collapsed} aria-label={`Values of ${vm.name}`} title={collapsed ? 'Show the values' : 'Hide the values'} onClick={() => toggle(vm.name)}><Icon name={collapsed ? 'down' : 'up'} size={16} /></button>
             </header>
             {!collapsed && <>
@@ -264,6 +266,7 @@ function ByMachine({ data, keep, filtered }: { data: VarsData; keep: (i: VarInpu
           </section>
         )
       })}
+      {filtered && !machines.some((vm) => vm.modules.some((m) => m.inputs.some((i) => keep(i, vm.name, m.module, m.name)))) && <p className="muted">Nothing matches the filter.</p>}
     </div>
   )
 }

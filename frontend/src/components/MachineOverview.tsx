@@ -91,16 +91,18 @@ function Modules({ name, modules, row, onModules }: { name: string; modules: Eff
   const open = useOpenChanges()?.machines.find((m) => m.name === name)
   const waiting = new Set((open?.changes ?? []).flatMap((c) => (c.area === 'guest' ? [c.module] : [])))
   const known = new Map((row?.modules ?? []).map((m) => [m.id, m]))
-  return (
+  const all = modules.map((m, i) => ({ m, i, late: waiting.has(m.id) || open?.kind === 'new' }))
+  const calm = all.filter((x) => x.m.source === 'baseline' && !x.late), folds = calm.length > 3 && calm.length < all.length
+  const list = (shown: typeof all) => (
     <ol className="mo-list mo-order">
-      {modules.map((m, i) => {
+      {shown.map(({ m, i, late }) => {
         const label = moduleLabel(m.id, known.get(m.id)?.name ?? baseId(m.id)), app = m.source.startsWith('app:') ? m.source.slice(4) : ''
         const appName = row?.apps.find((a) => a.id === app)?.name ?? app
         return (
           <li key={m.id}>
             <span className="mo-no">{i + 1}</span>
             <span className="mo-main">
-              <span>{baseId(m.id) === 'proxer-users' ? label : <a href={`#/modules/${baseId(m.id)}`}>{label}</a>}{(waiting.has(m.id) || open?.kind === 'new') && <span className="warn-text small"> not rolled out</span>}</span>
+              <span>{baseId(m.id) === 'proxer-users' ? label : <a href={`#/modules/${baseId(m.id)}`}>{label}</a>}{late && <span className="warn-text small"> not rolled out</span>}</span>
               <span className="sub-line">{m.source === 'baseline' ? 'from the baseline' : app ? `from the app ${appName}` : 'of this machine'}</span>
             </span>
             {m.source === 'baseline' ? <a className="mo-change" aria-label={`Change ${label} in the baseline`} href="#/modules/~baseline">Change</a>
@@ -111,6 +113,9 @@ function Modules({ name, modules, row, onModules }: { name: string; modules: Eff
       })}
     </ol>
   )
+  if (!folds) return list(all)
+  // the same on almost every machine: behind its number, each with its place in the order
+  return <>{list(all.filter((x) => !calm.includes(x)))}<details className="ro-fold"><summary>{calm.length} from the baseline</summary>{list(calm)}</details></>
 }
 
 function Row({ look, title, children, side }: { look: Look; title: ReactNode; children: ReactNode; side?: ReactNode }) {
