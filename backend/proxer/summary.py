@@ -107,6 +107,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "update_1": "{m}: 1 update.", "update": "{m}: {n} updates.", "updates": "{n} updates on {k} machines: {names}.",
         "restart": "{m} needs a restart after an update.",
         "restarts": "{n} machines need a restart after an update: {names}.",
+        "restart_change": "{m} needs a restart to take over a change.",
+        "restart_changes": "{n} machines need a restart to take over a change: {names}.",
         "version": "{m}: new major version {tag} of {image}, read its release notes before you update.",
         "versions": "{n} new major versions on {k} machines, read their release notes before you update: {names}.",
         "drift_1": "{m}: 1 difference from the workspace.", "drift": "{m}: {n} differences from the workspace.",
@@ -170,6 +172,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "updates": "{n} Updates auf {k} Maschinen: {names}.",
         "restart": "{m} braucht nach einem Update einen Neustart.",
         "restarts": "{n} Maschinen brauchen nach einem Update einen Neustart: {names}.",
+        "restart_change": "{m} braucht einen Neustart, um eine Änderung zu übernehmen.",
+        "restart_changes": "{n} Maschinen brauchen einen Neustart, um eine Änderung zu übernehmen: {names}.",
         "version": "{m}: neue Hauptversion {tag} von {image}, vor dem Update die Release Notes lesen.",
         "versions": "{n} neue Hauptversionen auf {k} Maschinen, vor dem Update die Release Notes lesen: {names}.",
         "drift_1": "{m}: 1 Abweichung vom Workspace.", "drift": "{m}: {n} Abweichungen vom Workspace.",
@@ -406,6 +410,7 @@ class Collector:
         security: dict[str, int | None] = {}
         other: dict[str, int | None] = {}
         restart: dict[str, int | None] = {}
+        taken: dict[str, int | None] = {}  # it takes a change of the spec over with its next start
         major: dict[str, list[tuple[str, str]]] = {}
         seen = False
         for name, rep in self.store.load_updates().items():
@@ -423,11 +428,12 @@ class Collector:
             if n := (s.get("packages") or 0) - n + (s.get("images_outdated") or 0) + len(same):
                 other[name] = n
         for m in self.states():
-            if m["state"] == "restart":
-                restart[m["name"]] = None
+            if m["restart"]:
+                (restart if m["restart"]["updates"] else taken)[m["name"]] = None
         self.each("soon", "update", "security", security, "#/updates")
         self.each("info", "update", "update", other, "#/updates")
         self.each("soon", "restart", "restart", restart, "#/machines")
+        self.each("soon", "restart", "restart_change", taken, "#/machines")
         found = [(m, image, tag) for m, rows in sorted(major.items()) for image, tag in rows]
         if len(found) <= EACH:
             for m, image, tag in found:

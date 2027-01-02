@@ -65,12 +65,15 @@ export function StateBadge({ st, vm, report }: { st?: VMStatus; vm: VM; report: 
   return <Badge tone={tone === 'none' ? 'neutral' : tone}>{text}{hint ? ` · ${hint}` : ''}</Badge>
 }
 
-/** `calm`: a high value is nothing to worry about, so the bar keeps its colour. */
-export function Meter({ label, value, text, title, calm }: { label: string; value: number; text: string; title?: string; calm?: boolean }) {
+/** From here a disk or storage is almost full, as the space check has it (SPACE_LIMIT in models.py). */
+export const DISK_FULL = 85
+
+/** Amber above 80%. `hot` decides otherwise: false where a high value is normal (memory with a cache in it), for a disk its own limit. */
+export function Meter({ label, value, text, title, hot = value > 80 }: { label: string; value: number; text: string; title?: string; hot?: boolean }) {
   return (
     <div className="meter" title={title ?? `${label}: ${text}`}>
       <div className="meter-head"><span className="muted">{label}</span><span>{text}</span></div>
-      <div className="meter-track"><div className={`meter-fill${value > 80 && !calm ? ' hot' : ''}`} style={{ transform: `translateX(${Math.min(100, value) - 100}%)` }} /></div>
+      <div className="meter-track"><div className={`meter-fill${hot ? ' hot' : ''}`} style={{ transform: `translateX(${Math.min(100, value) - 100}%)` }} /></div>
     </div>
   )
 }
@@ -84,7 +87,7 @@ export function MiniUsage({ st, vm }: { st?: VMStatus; vm: boolean }) {
   return (
     <div className="meters">
       <Meter label="CPU" value={Math.round(st.cpu * 100)} text={`${Math.round(st.cpu * 100)}%`} title={`CPU: ${Math.round(st.cpu * 100)}% of ${st.cpus} vCPU`} />
-      <Meter label="RAM" value={pct(st.mem, st.maxmem)} text={`${pct(st.mem, st.maxmem)}%`} calm={vm} title={`RAM: ${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}${vm ? CACHE : ''}`} />
+      <Meter label="RAM" value={pct(st.mem, st.maxmem)} text={`${pct(st.mem, st.maxmem)}%`} hot={vm ? false : undefined} title={`RAM: ${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}${vm ? CACHE : ''}`} />
     </div>
   )
 }
@@ -125,7 +128,7 @@ export function LivePanel({ vm, report, web, address, proxmox }: { vm: VM; repor
             <div className="meters">
               <Meter label="CPU" value={Math.round(st.cpu * 100)} text={`${Math.round(st.cpu * 100)}% of ${st.cpus} vCPU`} />
               <Meter label="Memory" value={pct(st.mem, st.maxmem)} text={`${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}`}
-                calm={vm.type !== 'container'} title={vm.type === 'container' ? undefined : `Memory: ${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}${CACHE}`} />
+                hot={vm.type === 'container' ? undefined : false} title={vm.type === 'container' ? undefined : `Memory: ${fmtBytes(st.mem)} / ${fmtBytes(st.maxmem)}${CACHE}`} />
             </div>
           )}
         </>

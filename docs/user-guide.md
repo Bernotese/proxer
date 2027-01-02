@@ -320,7 +320,12 @@ many there are. The page changes nothing itself; every part opens the page behin
 - **Apps:** every [app](#apps-finished-applications): whether it answers, its last 24 hours, its machine and the last
   backup of that machine. Without an app this part is not there.
 - **Machines:** VMs, containers and hardware with their state, the answers of their services in the last 24 hours, load,
-  last backup, drift and pending updates. What needs a look comes first.
+  last backup and what there is to do. **Now** says how the machine is, **To do** lists everything that waits for you there: a
+  rollout, a reboot, updates, drift, a service that is down, a missing backup, a disk that is almost full. Each entry leads to
+  the place where it is done. What needs a look comes first. A grey word in place of a value says why there is none: *no checks*
+  (none of its modules has a service check), *not checked* (an appliance), *not needed* (the backup server itself is not
+  backed up), *unknown* (a storage could not be read). The bar of **CPU** turns amber above 80%, that of **RAM** only for a container:
+  Proxmox counts the file cache of a VM as used, so nearly full is normal there. [Optimization](#optimization-does-a-machine-have-the-right-size) knows what a VM really uses.
 - **Where there is room:** what the memory of each Proxmox node is used for and how much of it is free, and the
   free space of the storages that hold their disks.
 - **Today:** what is still scheduled, and what ran since midnight. The same check with the same result is one line with
@@ -1231,10 +1236,14 @@ beside it. An app that is ready shows whether it answers in place of the word *R
 | **Incomplete** | A run did not get to its end: something failed, somebody cancelled it, or Proxer stopped. The reason names the module and the step, **see the run** opens its log | **Continue** rolls it out again. The machine is not created again, and what is done already stays |
 | **No access** | It is on Proxmox and runs, but Proxer could not log in the last time | **Try again** logs in and compares the software, it changes nothing |
 | **Changes open** | Something is saved that is [not rolled out](#changes-not-rolled-out) | **Roll out** |
-| **Restart needed** | Rolled out, but it takes effect with the next start: new cores or memory, or installed updates | **Restart…** |
 | **Not handed over** | [Imported](#import-vms-that-already-exist-on-proxmox), and Proxer leaves it alone so far | **Hand over** |
 | **Only on Proxmox** | Out of the spec, but still there | **Review** the rollout that removes it |
-| **Ready** | Nothing to do | |
+| **Ready** | Everything that is saved is rolled out | |
+
+**Reboot needed** is no state but something to do, and stands beside whatever state the machine is in: new cores or memory count with
+the next start, or installed updates ask for it, such as a kernel that is newer than the running one. The button **Reboot…** asks first. The Overview, the
+machines, Updates and the map all take it from the same place, so a machine waits for a reboot on all of them or on none. Updates
+leaves out a machine that waits only for a change of its size. In the API such a machine has the state `restart`, and the field `restart` says why.
 
 While a run works on a machine, the row says so instead, with a link to the run. The states come from what runs left
 behind and from the list of Proxmox: showing them asks no machine. `GET /api/states` has the same.
@@ -1900,7 +1909,7 @@ reboots, outdated container images and newer image versions. A pending sum of ze
 machines it is about, click it again to see all. A machine whose package list,
 Docker or image registry could not be read counts as *checked only in part*. Click a row for the details. The rows of the
 Machines page show the same data as a small badge (`↑ 12 updates`, red when security updates are
-among them, and `reboot`).
+among them); a reboot stands there as `reboot needed`.
 
 **Check all for updates** (or **Check for updates** in the menu of a row) starts an `updates` run. If that
 run fails or is cancelled, the page says so and links to it. If the page cannot reach Proxer while

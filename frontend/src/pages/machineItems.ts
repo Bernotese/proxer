@@ -2,6 +2,7 @@ import { liveState } from '../components/LiveStatus'
 import type { Tone } from '../components/ui'
 import { machineHref } from '../machines'
 import { moduleKey } from '../modules'
+import { rebootDue } from '../todo'
 import type { BackupMachine, BackupOverview, HostOut, MachineState, StatusReport, UpdateReport, VMOut, VMStatus } from '../types'
 import { connectionState } from './hostUtils'
 import { ago } from './jobUtils'
@@ -40,7 +41,7 @@ export function vmItem(v: VMOut, live: StatusReport | null, report?: UpdateRepor
     ips: [...(st?.ipv4 ?? []), ...(v.address ? [v.address] : [])], vmid, state: tone, tone, text, hint, node: st?.node ?? vm.node ?? '',
     address, addressNote: vmid ? `${container ? 'CT' : 'VM'} ${vmid}` : container ? 'container, no ID' : 'no VM ID',
     size: `${vm.cores} CPU, ${gb(vm.memory_mb)}`, sizeNote: `${vm.disk.size_gb} GB disk${vm.imported ? '' : `, ${vm.image}`}`,
-    ...modulesOf(vm.modules, v.modules_effective), drift: v.drift, updates: hasUpdates(report), report, st, vm: v, own, is: own?.state,
+    ...modulesOf(vm.modules, v.modules_effective), drift: v.drift, updates: hasUpdates(report), report, st, vm: v, own, is: own?.state, reboot: !!rebootDue(own),
   }
 }
 
@@ -56,7 +57,7 @@ export function hostItem(h: HostOut, report?: UpdateReport, own?: MachineState):
     address: host.address, addressNote: host.ssh_port !== 22 ? `port ${host.ssh_port}` : '',
     size: f ? [f.cpus ? `${f.cpus} CPU` : '', f.memory_mb ? gb(Math.round(f.memory_mb / 102.4) * 102.4) : ''].filter(Boolean).join(', ') : '',
     sizeNote: f ? [f.os_name || f.os_id, f.arch].filter(Boolean).join(', ') : 'not known yet',
-    ...modulesOf(host.modules, h.modules_effective), drift: h.drift, updates: hasUpdates(report), report, host: h, own, is: own?.state,
+    ...modulesOf(host.modules, h.modules_effective), drift: h.drift, updates: hasUpdates(report), report, host: h, own, is: own?.state, reboot: !!rebootDue(own),
   }
 }
 
@@ -97,4 +98,13 @@ export function backupText(b: BackupMachine | undefined, all: BackupOverview | n
     // the storage could not be read: the Backups page says so once, not every row
     default: return { text: '', tone: '' }
   }
+}
+
+/** The same for a cell of a table, which says also why there is no backup to speak of: it does not apply, or nobody knows. */
+export function backupCell(b: BackupMachine | undefined, all: BackupOverview | null, kind?: MachineKind): { text: string; tone: '' | 'warn' | 'bad'; none?: boolean; why?: string } {
+  const says = backupText(b, all), none = (text: string, why: string) => ({ text, tone: '' as const, none: true, why })
+  if (says.text) return says
+  if (kind === 'host') return none('not covered', 'Proxmox backs up VMs and containers, not hardware')
+  if (b?.state === 'none') return b.server ? none('not needed', 'It is the backup server itself') : none('not created yet', 'It is not on Proxmox yet')
+  return none('unknown', all?.error ?? 'No backup storage could be read')
 }

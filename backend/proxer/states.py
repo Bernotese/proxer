@@ -11,6 +11,11 @@ A machine is in exactly one of these, the first that holds:
     ready        nothing to do
     leftover     only on Proxmox: it has Proxer's tag, and no spec any more
 
+``restart`` is a field as well, beside every state: a machine with open changes may wait for a restart too. It is the
+one answer to "must it be rebooted" for every page, from three sources: a change of the spec, the last check for
+updates and the last vulnerability scan (``_restart``). The pages show such a machine as ready, and the reboot as
+something to do.
+
 Whether it is switched on stands beside it (``power``), and so does the run that works on it right now (``busy``). An
 app has the same states, without ``unmanaged``, ``restart`` and ``leftover``. ``next`` is what a person can do about it.
 
@@ -57,7 +62,7 @@ class States:
         rows = live.guests if live.ok else live.last
         self.rows = {n: match_vm(m, (known.get(n) or {}).get("vm_id"), rows, s.default_node)
                      for n, m in self.machines.items() if isinstance(m, VM)}
-        self.updates = store.load_updates()
+        self.updates, self.scans = store.load_updates(), store.load_vulns()
         self.baseline = store.load_baseline()
         self._done: dict[str, dict[str, Any]] = {}
 
@@ -73,7 +78,10 @@ class States:
         out: dict[str, Any] = {"name": m.name, "kind": kind, "appliance": bool(m.appliance), "power": power,
                                "busy": self.busy.get(m.name), "run": None, "module": None, "step": None}
         state, reason, more = self._state(m, note, row, power)
-        return {**out, "state": state, "reason": reason, "next": NEXT.get(state), **more}
+        restart = None if state in ("new", "unmanaged") else self._restart(m, note, row)
+        if state == "ready" and restart:
+            state, reason = "restart", restart["reason"]
+        return {**out, "state": state, "reason": reason, "next": NEXT.get(state), "restart": restart, **more}
 
     def _state(self, m: Machine, note: dict, row: dict | None, power: str | None) -> tuple[str, str, dict[str, Any]]:
         if isinstance(m, Host):
@@ -98,8 +106,6 @@ class States:
         if m.name in self.open:
             n = len(self.open[m.name]["changes"])
             return "changes", f"{n} {'change' if n == 1 else 'changes'} not rolled out", {"changes": n}
-        if why := self._restart(m, note, row):
-            return "restart", why, {}
         return "ready", "", {}
 
     @staticmethod
@@ -133,19 +139,37 @@ class States:
         return {"reason": why, "run": work.get("run"), "module": work.get("module"), "step": work.get("step"),
                 "modules": left, "since": work.get("at")}
 
-    def _restart(self, m: Machine, note: dict, row: dict | None) -> str | None:
-        """Why the machine has to be restarted, as far as it has not been since."""
+    def _restart(self, m: Machine, note: dict, row: dict | None) -> dict[str, Any] | None:
+        """Why the machine has to be restarted, as far as it has not been since. ``updates``: the part of it that comes
+        from installed updates, None when only a change of the spec waits."""
         up = int(row.get("uptime") or 0) if row and row.get("status") == "running" else None
         since = time.time() - up if up is not None else None
         if isinstance(m, VM) and since is None:
             return None  # it is off, or nobody knows: it takes everything over when it starts
+        spec = None
         due = note.get("reboot")
         if due and since is not None and since < due["at"]:
             words = sorted({_FIELDS.get(f, "network" if f.startswith("ipconfig") else f) for f in due["fields"]})
-            return f"{', '.join(words)}: taken over with the next start"
-        rep = self.updates.get(m.name) or {}
-        if (rep.get("summary") or {}).get("reboot") and (since is None or since < float(rep.get("checked") or 0)):
-            return "installed updates need a restart"
+            spec = f"{', '.join(words)}: taken over with the next start"
+        updates = self._restart_for_updates(m.name, since)
+        if not (spec or updates):
+            return None
+        return {"reason": "; ".join(x for x in (spec, updates) if x), "updates": updates}
+
+    def _restart_for_updates(self, name: str, since: float | None) -> str | None:
+        """What the checks found since the machine started (``since``, None for a host: nobody knows it there)."""
+        rep, scan = self.updates.get(name) or {}, self.scans.get(name) or {}
+        looked, scanned = float(rep.get("checked") or 0), float(scan.get("checked") or 0)
+        if (rep.get("summary") or {}).get("reboot") and (since is None or since < looked):
+            by = rep.get("reboot_packages") or []
+            return f"asked for by {', '.join(by[:4])}" + (f" and {len(by) - 4} more" if len(by) > 4 else "") if by \
+                else "installed updates ask for it"
+        # A kernel that waits is found by the scan as well. The newer look counts: a guest that restarted itself keeps
+        # its uptime on Proxmox, and a scan that failed after it keeps the older result. A failed check says nothing.
+        kernel = scan.get("kernel") or {}
+        if kernel.get("reboot") and (rep.get("error") or scanned >= looked) and (since is None or since < scanned):
+            return f"kernel {kernel.get('newest')} is installed, " \
+                   f"{kernel.get('version') or kernel.get('running')} is still running"
         return None
 
     def app(self, app: App, told: dict[str, Any]) -> dict[str, Any]:
@@ -196,7 +220,7 @@ class States:
                 out.append({"name": name, "kind": "container" if (row or {}).get("type") == "lxc" else "vm",
                             "state": "leftover", "reason": "not in the spec any more", "next": "remove",
                             "vmid": note.get("vmid"), "power": (row or {}).get("status"), "busy": None, "run": None,
-                            "module": None, "step": None, "appliance": False})
+                            "module": None, "step": None, "appliance": False, "restart": None})
         return out
 
     def report(self) -> list[dict[str, Any]]:

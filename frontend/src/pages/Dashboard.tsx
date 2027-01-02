@@ -2,23 +2,25 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import FirstSteps from '../components/FirstSteps'
 import { seen } from '../answers'
 import { api } from '../api'
-import { AppTable } from '../components/AppParts'
+import { AppTable, BackupLink } from '../components/AppParts'
 import { Icon } from '../components/icons'
 import { AREA_HUE, IconTile, KIND_LOOK, runLook } from '../components/looks'
-import { Meter, MiniUsage, fmtBytes, fmtUptime, useLiveStatus } from '../components/LiveStatus'
+import TodoList, { NoValue } from '../components/Todo'
+import { DISK_FULL, Meter, MiniUsage, fmtBytes, fmtUptime, useLiveStatus } from '../components/LiveStatus'
 import { NodeMemory } from '../components/NodeMemory'
 import RunButtons from '../components/RunButtons'
 import { History } from '../components/ServiceChecks'
 import { Badge, Card, Led, PageSkeleton } from '../components/ui'
 import { useRole } from '../me'
-import type { AppOut, AppSetOut, BackupOverview, Job, NodesInfo, RestoreTestBrief, ScheduleRow, ServiceMachine, StatusReport } from '../types'
+import type { AppOut, AppSetOut, BackupOverview, Job, NodesInfo, RestoreTestBrief, ScheduleRow, ServiceMachine, SpaceReport, StatusReport } from '../types'
 import { ago, duration, runTitle, stateWord, tone as runTone } from './jobUtils'
 import { isGoing } from './runList'
 import StateLine from '../components/StateLine'
-import { machineState, stateLook, useStates } from '../states'
-import { backupText, hostItem, vmItem, type MachineItem } from './machineItems'
+import { machineState, useStates } from '../states'
+import { machineTodos, urgency } from '../todo'
+import { backupCell, backupText, hostItem, vmItem, type MachineItem } from './machineItems'
 import {
-  attention, headline, mergedHistory, nextSchedules, nodeUsage, pendingUpdates, startOfDay, todaysRuns, until,
+  attention, headline, mergedHistory, nextSchedules, nodeUsage, startOfDay, todaysRuns, until,
   type AttentionItem, type DashboardData,
 } from './dashboardUtils'
 import { stampOf } from '../time'
@@ -159,7 +161,7 @@ export default function Dashboard() {
 
       <div className="stack">
         {apps.data && apps.data.apps.length > 0 && <Apps apps={apps.data.apps} sets={sets.data?.sets ?? NONE} services={data.services} backups={backups.data} tests={tests.data?.tests ?? NONE} />}
-        {machines.length > 0 && <Machines items={machines} live={live} services={data.services} backups={backups.data} />}
+        {machines.length > 0 && <Machines items={machines} live={live} services={data.services} backups={backups.data} space={space.data} />}
         <div className="over-two">
           <Room nodes={nodes} items={machines} whole={!limited} />
           <Today jobs={jobs.data} schedules={limited ? [] : data.schedules} now={now} />
@@ -212,16 +214,16 @@ function answers(s?: ServiceMachine): { text: string; tone: '' | 'bad' | 'warn' 
   return { text: good === 1 ? `${s.checks.find((c) => c.status === 'ok')!.name} answers` : `${good} services answer`, tone: '' }
 }
 
-function Machines({ items, live, services, backups }: { items: MachineItem[]; live: StatusReport | null; services: ServiceMachine[]; backups: BackupOverview | null }) {
-  const down = (m: MachineItem) => services.find((s) => s.name === m.name)?.checks.some((c) => c.status === 'failed')
+function Machines({ items, live, services, backups, space }: { items: MachineItem[]; live: StatusReport | null; services: ServiceMachine[]; backups: BackupOverview | null; space: SpaceReport | null }) {
+  const saving = (m: MachineItem) => backups?.machines.find((b) => b.name === m.name)
+  const todos = (m: MachineItem) => machineTodos(m, { services: services.find((s) => s.name === m.name), backup: backupText(saving(m), backups), full: space?.machines.find((s) => s.name === m.name)?.disks.filter((d) => d.low).map((d) => d.name) })
   // what needs a look comes first, then the order of the workspace
-  const own = (m: MachineItem) => m.own && stateLook(m.own).tone
-  const rank = (m: MachineItem) => (m.tone === 'bad' || own(m) === 'bad' || down(m) ? 0 : m.tone === 'warn' || own(m) === 'warn' ? 1 : m.drift > 0 ? 2 : 3)
+  const rank = (m: MachineItem) => Math.min(urgency(todos(m)), m.tone === 'bad' ? 0 : m.tone === 'warn' ? 1 : 3)
   const shown = [...items].sort((a, b) => rank(a) - rank(b)).slice(0, MACHINES_SHOWN)
   // a column that would stay empty is left out
   const checked = shown.some((m) => services.some((s) => s.name === m.name && s.checks.length))
-  const saved = shown.some((m) => backupText(backups?.machines.find((b) => b.name === m.name), backups).text)
-  const todo = shown.some((m) => m.drift > 0 || pendingUpdates(m.report) > 0)
+  const saved = shown.some((m) => backupText(saving(m), backups).text)
+  const todo = shown.some((m) => todos(m).length)
   return (
     <Card title="Machines" mark={<IconTile look={['machines', AREA_HUE.machines]} size={14} />} actions={<More href="#/machines">{items.length > shown.length ? `All ${items.length} machines` : 'All machines'}</More>}>
       {live && !live.ok && live.configured && <p className="dash-note warn-text" role="status">Live status unavailable: {live.error}</p>}
@@ -230,19 +232,14 @@ function Machines({ items, live, services, backups }: { items: MachineItem[]; li
         <tbody>
           {shown.map((m) => {
             const checks = services.find((s) => s.name === m.name), says = answers(checks)
-            const backup = backupText(backups?.machines.find((b) => b.name === m.name), backups)
-            const pending = pendingUpdates(m.report)
             return (
               <tr key={m.name}>
                 <td className="fold-mid"><div className="over-who"><IconTile look={KIND_LOOK[m.kind]} size={14} /><div><a className="over-name" href={m.href}>{m.name}</a><div className="sub-line">{m.address || (m.st?.found ? 'no address yet' : '')}</div></div></div></td>
-                <td className="fold-mid">{m.own && <StateLine s={m.own} reason={false} />}{m.own?.state !== 'new' && !(m.kind === 'host' && m.own?.state === 'no_access') && <span className={`mrow-state ${m.own && m.tone === 'ok' ? '' : m.tone}`}><Led tone={m.tone} /><span>{m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span>}</td>
-                {checked && <td>{checks && says.text ? <><History rows={mergedHistory(checks)} /><div className={`small ${says.tone ? `${says.tone}-text` : 'muted'}`}>{says.text}</div></> : null}</td>}
-                <td className="over-load">{m.st?.status === 'running' ? <MiniUsage st={m.st} vm={m.kind === 'vm'} /> : null}</td>
-                {saved && <td className="small">{backup.text ? <a className={backup.tone ? `${backup.tone}-text` : 'muted'} href="#/backups"><span className="fold-word">backup </span>{backup.text.replace(/^backup /, '')}</a> : null}</td>}
-                {todo && <td>{m.drift > 0 || pending > 0 ? <span className="chips">
-                  {m.drift > 0 && <a className="badge drift" href={`#/rollout/~drift/${encodeURIComponent(m.name)}`}>{m.drift} drift</a>}
-                  {pending > 0 && <a className="badge warn" href="#/updates">{pending} {pending === 1 ? 'update' : 'updates'}</a>}
-                </span> : null}</td>}
+                <td className="fold-mid">{m.own && <StateLine s={m.own} reason={false} reboot={false} />}{m.own?.state !== 'new' && !(m.kind === 'host' && m.own?.state === 'no_access') && <span className={`mrow-state ${m.own && m.tone === 'ok' ? '' : m.tone}`}><Led tone={m.tone} /><span>{m.text}{m.st?.status === 'running' && m.st.uptime ? ` ${fmtUptime(m.st.uptime)}` : ''}{m.hint ? `, ${m.hint}` : ''}</span></span>}</td>
+                {checked && <td>{checks && says.text ? <><History rows={mergedHistory(checks)} /><div className={`small ${says.tone ? `${says.tone}-text` : 'muted'}`}>{says.text}</div></> : m.own?.appliance ? <NoValue why="An appliance: Proxer does not log in to it">not checked</NoValue> : <NoValue why="None of its modules has a service check">no checks</NoValue>}</td>}
+                <td className="over-load">{m.st?.status === 'running' ? <MiniUsage st={m.st} vm={m.kind === 'vm'} /> : m.kind === 'host' ? <NoValue why="The load of hardware is not read">not measured</NoValue> : <NoValue>{m.st?.found ? 'not running' : 'unknown'}</NoValue>}</td>
+                {saved && <td className="small"><BackupLink b={backupCell(saving(m), backups, m.kind)} /></td>}
+                {todo && <td><TodoList items={todos(m)} empty /></td>}
               </tr>
             )
           })}
@@ -271,7 +268,7 @@ function Room({ nodes, items, whole }: { nodes: Polled<NodesInfo>; items: Machin
               <Led tone={n.online ? 'ok' : 'bad'} label={n.online ? 'online' : 'offline'} />
               <strong>{n.node}</strong>
               <span className="muted small">{n.online ? `up ${fmtUptime(n.uptime)}, ${n.cpus} CPU at ${Math.round(n.cpu * 100)}%` : 'offline'}
-                {n.online && full > 0 && <span className={full >= 85 ? 'warn-text' : undefined}>, system disk {full}% full</span>}</span>
+                {n.online && full > 0 && <span className={full >= DISK_FULL ? 'warn-text' : undefined}>, system disk {full}% full</span>}</span>
             </div>
             {/* somebody who sees only some machines would read a wrong sum */}
             {whole ? <NodeMemory node={n} items={items} /> : n.online && <p className="mem-text">{fmtBytes(Math.max(0, n.maxmem - n.mem))} memory free right now</p>}
@@ -282,7 +279,7 @@ function Room({ nodes, items, whole }: { nodes: Polled<NodesInfo>; items: Machin
         <li key={s.storage}>
           <Icon name="disc" size={15} />
           <span className="store-name"><strong>{s.storage}</strong></span>
-          <Meter label={`${fmtBytes(s.maxdisk! - (s.disk ?? 0))} free`} value={Math.round(((s.disk ?? 0) / s.maxdisk!) * 100)} text={`of ${fmtBytes(s.maxdisk!)}`} title={`${s.storage}: ${fmtBytes(s.disk ?? 0)} of ${fmtBytes(s.maxdisk!)} used`} />
+          <Meter label={`${fmtBytes(s.maxdisk! - (s.disk ?? 0))} free`} value={Math.round(((s.disk ?? 0) / s.maxdisk!) * 100)} text={`of ${fmtBytes(s.maxdisk!)}`} title={`${s.storage}: ${fmtBytes(s.disk ?? 0)} of ${fmtBytes(s.maxdisk!)} used`} hot={(s.disk ?? 0) / s.maxdisk! * 100 >= DISK_FULL} />
         </li>
       ))}</ul>}
     </Card>

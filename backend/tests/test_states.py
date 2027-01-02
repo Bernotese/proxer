@@ -201,3 +201,62 @@ def test_a_half_made_machine_without_a_spec_gets_its_tag(c):
     engine.tidy_half_made()
     assert c.pve.vms[177]["config"]["tags"] == "proxer" and not c.pve.vms[178]["config"].get("tags")
     assert engine.open.half_made() == {}
+
+
+# --- the reboot a machine waits for: one answer for every page ---------------------------------
+KERNEL = {"newest": "6.12.9", "version": "6.12.8", "running": "6.12.8-amd64", "reboot": True}
+
+
+@pytest.fixture
+def ready(c):
+    assert run(c, "deploy", "web01")["status"] == "succeeded"
+    fresh(c)
+    c.store = c.main.store
+    return c
+
+
+def looked(c, name="web01", *, reboot=False, kernel=None, at=0.0, scanned=0.0, **more):
+    """What the last check for updates and the last scan said, seconds from now."""
+    now = time.time()
+    c.store.save_update(name, {"vm": name, "checked": now + at, "error": None, "summary": {"reboot": reboot}, **more})
+    c.store.save_vulns(name, {"vm": name, "checked": now + scanned, "kernel": kernel})
+
+
+def test_a_kernel_that_only_the_scan_saw_needs_a_reboot_too(ready):
+    looked(ready, reboot=True, reboot_packages=["a", "b", "c", "d", "e"])
+    s = state(ready)
+    assert (s["state"], s["next"]) == ("restart", "restart")
+    assert s["restart"] == dict.fromkeys(("reason", "updates"), "asked for by a, b, c, d and 1 more")
+    looked(ready, kernel=KERNEL, scanned=1)  # Debian without reboot-required, found by the scan of the same run
+    s = state(ready)
+    assert s["state"] == "restart" and s["reason"] == "kernel 6.12.9 is installed, 6.12.8 is still running"
+    assert s["restart"]["updates"] == s["reason"]
+    looked(ready, kernel=KERNEL, at=5)  # a later check says that it is done
+    assert state(ready)["restart"] is None and state(ready)["state"] == "ready"
+    looked(ready, kernel=KERNEL, at=5, error="no route to host")  # a failed one says nothing
+    assert state(ready)["state"] == "restart"
+
+
+def test_nothing_waits_once_the_machine_was_started_again(ready):
+    looked(ready, reboot=True, kernel=KERNEL, at=-5000, scanned=-4999)
+    assert state(ready)["restart"] is None  # the fake VM runs for less than that
+    looked(ready, reboot=True)
+    for vm in ready.pve.vms.values():
+        vm["status"] = "stopped"
+    fresh(ready)
+    assert state(ready)["restart"] is None  # off: it takes everything over when it starts
+
+
+def test_a_reboot_stands_beside_other_states_and_names_both_reasons(ready):
+    vm = ready.get("/api/vms/web01").json()["vm"]
+    ready.put("/api/vms/web01", json={**vm, "cores": 6})
+    run(ready, "apply", "web01")
+    fresh(ready)
+    s = state(ready)
+    assert s["restart"] == {"reason": "cores: taken over with the next start", "updates": None}
+    looked(ready, reboot=True)
+    assert state(ready)["restart"] == {"reason": "cores: taken over with the next start; installed updates ask for it",
+                                       "updates": "installed updates ask for it"}
+    ready.put("/api/vms/web01", json={**vm, "cores": 6, "memory_mb": 8192})
+    s = state(ready)
+    assert s["state"] == "changes" and s["next"] == "rollout" and s["restart"]

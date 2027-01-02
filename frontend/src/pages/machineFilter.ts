@@ -5,7 +5,8 @@ import type { StateId, UpdateReport } from '../types'
  * The filter of the Machines page: a search text plus the status counters used as switches.
  * `state` is an LED tone of liveState() (`ok` running, `off` stopped, `busy`, `warn` not as specified, `bad` unknown,
  * `none` not created or without status) or, for a host, `up` connected, `away` not connected, `lost` last check failed; one
- * at a time. `is` is the one state of src/states.ts. `drift`, `updates` and `kind` add to it.
+ * at a time. `is` is the one state of src/states.ts; `restart` are all that wait for a
+ * reboot, whatever their state. `drift`, `updates` and `kind` add to it.
  * Everything that is set must match.
  */
 export type MachineKind = 'vm' | 'container' | 'host'
@@ -13,14 +14,14 @@ export interface MachineFilter { q: string; kind: MachineKind | null; state: str
 export const NO_FILTER: MachineFilter = { q: '', kind: null, state: null, is: null, drift: false, updates: false }
 
 /** What the filter looks at, per machine. */
-export interface MachineFacts { name: string; kind: MachineKind; ips: string[]; vmid: number | null; tags: string[]; state: string; is?: StateId; drift: number; updates: boolean }
+export interface MachineFacts { name: string; kind: MachineKind; ips: string[]; vmid: number | null; tags: string[]; state: string; is?: StateId; reboot?: boolean; drift: number; updates: boolean }
 
 export const isFiltered = (f: MachineFilter) => f.q.trim() !== '' || f.kind !== null || f.state !== null || f.is !== null || f.drift || f.updates
 
-/** Does this machine have something on the Updates page: packages, outdated images or a pending reboot. */
+/** Does this machine have something on the Updates page: packages or outdated images. A reboot is a filter of its own. */
 export function hasUpdates(report: UpdateReport | undefined): boolean {
   const s = report?.summary
-  return !!s && (s.packages + s.images_outdated + (s.images_newer ?? 0) > 0 || s.reboot)
+  return !!s && !report?.error && s.packages + s.images_outdated + (s.images_newer ?? 0) > 0
 }
 
 /**
@@ -36,8 +37,11 @@ export function matchesSearch(m: MachineFacts, q: string): boolean {
   })
 }
 
+/** A machine with open changes may wait for a reboot too. */
+export const isIn = (m: Pick<MachineFacts, 'is' | 'reboot'>, is: StateId) => (is === 'restart' ? !!m.reboot : m.is === is)
+
 export const matches = (m: MachineFacts, f: MachineFilter) =>
-  (f.kind === null || m.kind === f.kind) && (f.state === null || m.state === f.state) && (f.is === null || m.is === f.is) && (!f.drift || m.drift > 0) && (!f.updates || m.updates) && matchesSearch(m, f.q)
+  (f.kind === null || m.kind === f.kind) && (f.state === null || m.state === f.state) && (f.is === null || isIn(m, f.is)) && (!f.drift || m.drift > 0) && (!f.updates || m.updates) && matchesSearch(m, f.q)
 
 // Kept for the browser tab, so the filter is still there after a look into a machine, a run or another page.
 const KINDS: MachineKind[] = ['vm', 'container', 'host']

@@ -5,7 +5,7 @@ import { plural } from '../hub'
 import DocsLink from '../components/DocsLink'
 import GoodToKnow from '../components/GoodToKnow'
 import { copyText } from '../copy'
-import { Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
+import { DISK_FULL, Meter, fmtBytes, fmtUptime } from '../components/LiveStatus'
 import { StateFacts, StateRows } from '../components/StateList'
 import RowMenu, { type MenuEntry } from '../components/RowMenu'
 import { Badge, Card, Empty, ErrorBox, Field, Led, ReadOnlyNote, type Tone } from '../components/ui'
@@ -25,7 +25,7 @@ const STATE: Record<BackupState, { tone: Tone | 'none'; word: string; help: stri
   ok: { tone: 'ok', word: 'backed up', help: 'The newest backup is recent enough.' },
   overdue: { tone: 'warn', word: 'overdue', help: 'The newest backup is older than the connection allows.' },
   failed: { tone: 'bad', word: 'damaged', help: 'The newest backup did not pass the verification of the backup server.' },
-  missing: { tone: 'bad', word: 'no backup', help: 'No backup on any storage Proxer can see.' },
+  missing: { tone: 'warn', word: 'no backup', help: 'No backup on any storage Proxer can see.' },
   unknown: { tone: 'none', word: 'unknown', help: 'A backup storage could not be read, or there is none.' },
   none: { tone: 'off', word: 'not needed', help: 'Nothing to back up.' },
 }
@@ -602,7 +602,7 @@ function Server({ id, name, endpoint, machine, onRun }: BackupOverview['connecti
       {data && ds && (
         <div className="stack tight">
           <p className="muted small">Proxmox Backup Server {data.version}{machine && <> on <a href={machineHref(machine)}>{machine}</a></>}{data.node.uptime ? ` · up ${fmtUptime(data.node.uptime)}` : ''}</p>
-          {pct != null && <Meter label={`Datastore ${ds.name}`} value={pct} text={`${fmtBytes(ds.used!)} of ${fmtBytes(ds.total!)} (${pct}%)`} />}
+          {pct != null && <Meter label={`Datastore ${ds.name}`} value={pct} text={`${fmtBytes(ds.used!)} of ${fmtBytes(ds.total!)} (${pct}%)`} hot={pct >= DISK_FULL} />}
           <dl className="facts wide">
             <dt>Kept per machine</dt><dd>{keepText(data.keep)} <span className="muted small">set in {data.rules_job ? <>the job <a href={`#/jobs/def/${encodeURIComponent(data.rules_job)}`}>{data.rules_job}</a></> : <>the <a href={`#/integrations/${encodeURIComponent(id)}`}>connection</a></>}</span></dd>
             <dt>Deduplication</dt><dd>{ds.dedup ? `${ds.dedup.toFixed(1)}×: ${fmtBytes(ds.data)} of backups in ${fmtBytes(ds.stored)}` : 'known after the first garbage collection'}</dd>

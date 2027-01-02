@@ -241,6 +241,8 @@ frontend/                React 19 + TypeScript + Vite; builds into backend/proxe
   src/openChanges.ts     The changes that are not rolled out, one answer for the whole app; components/OpenChangesBar.tsx
   src/pages/rolloutParts.ts  What is open, by baseline, apps and machines, and the runs a selection takes; components/RolloutParts.tsx
   src/pages/runSteps.ts  The steps and the line per machine of a run, from its events; components/RunResult.tsx, RunSteps.tsx
+  src/todo.ts            What there is to do about a machine or an app, each with its link (the column To do, the badges of the machines). A new
+                         task = a line there, never a word of its own on one page; components/Todo.tsx draws it
   src/stateList.ts       useStateList(): the rows of a list that need somebody, and those that are fine, folded; components/StateList.tsx draws it
   src/updateList.ts      The page Updates without its looks: what is open on a machine, how urgent, why it needs a reboot; components/RebootDialog.tsx
   src/vulnList.ts        The vulnerabilities without their looks: which machines and packages share a row, the order, what to do; pages/Vulns.tsx

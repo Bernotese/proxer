@@ -4,7 +4,7 @@ import { api } from '../api'
 import { baseId, moduleLabel } from '../modules'
 import { useOpenChanges } from '../openChanges'
 import { ago, runTitle, stateWord, tone, until } from '../pages/jobUtils'
-import { backupText } from '../pages/machineItems'
+import { backupCell } from '../pages/machineItems'
 import { stepLabel } from '../runWords'
 import { RUNS_LOOK, whenRuns } from '../whatRuns'
 import type { BackupOverview, Baseline, Job, LoginUser, RunsJob, RunsMachine, ScheduleRow, VMOut } from '../types'
@@ -133,7 +133,7 @@ export function WhatHappens({ name, kind, row, failed, appliance }: { name: stri
   const jobs = row?.jobs ?? []
   const next = (j: RunsJob) => { const at = schedules.filter((s) => s.job_def === j.id && s.enabled && s.next).map((s) => s.next!); return j.enabled && at.length ? until(Math.min(...at)) : undefined }
   const checks = schedules.filter((s) => s.enabled && !s.job_def && (s.action === 'drift' || s.action === 'updates'))
-  const last = backupText(backups?.machines.find((b) => b.name === name), backups)
+  const saved = backups?.machines.find((b) => b.name === name), last = backupCell(saved, backups, kind)
   const rollsOut = jobs.some((j) => j.enabled && j.schedules.length > 0 && j.actions.some((a) => SOFTWARE.includes(a)))
   return (
     <Card title="What happens when" actions={<a className="dash-more" href="#/checks/schedules">Schedules<Icon name="right" size={14} /></a>}>
@@ -142,7 +142,7 @@ export function WhatHappens({ name, kind, row, failed, appliance }: { name: stri
           {!rollsOut && !appliance && <Row look={['play', 'teal']} title="Rollout">Only when you start one. No schedule changes this machine.</Row>}
           {jobs.map((j) => <Row key={j.id} look={RUNS_LOOK.jobs} title={<a href={`#/jobs/def/${j.id}`}>{j.name}</a>} side={next(j)}>{j.actions.map((a, i) => (i ? stepLabel(a).toLowerCase() : stepLabel(a))).join(', ')} · {whenRuns(j)}</Row>)}
           {kind !== 'host' && <Row look={RUNS_LOOK.backup} title={<a href="#/backups">Backup</a>}>
-            {last.text ? <span className={last.tone ? `${last.tone}-text` : undefined}>{last.text}</span> : 'no backup known'}{!jobs.some((j) => j.actions.includes('vm-backup')) && ' · no job makes one'}</Row>}
+            <span className={last.tone ? `${last.tone}-text` : undefined}>{last.none ? `${last.text}${last.why ? `: ${last.why.charAt(0).toLowerCase()}${last.why.slice(1)}` : ''}` : last.text}</span>{saved?.state !== 'none' && !jobs.some((j) => j.actions.includes('vm-backup')) && ' · no job makes one'}</Row>}
           {checks.map((s) => <Row key={s.id} look={runLook(s.action)} title={<a href="#/checks">{s.name}</a>} side={until(s.next)}>changes nothing</Row>)}
         </ul>
       )}

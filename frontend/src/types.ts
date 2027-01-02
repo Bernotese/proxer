@@ -1309,8 +1309,12 @@ type StateOut = { state: StateId; reason: string; next: NextStep | null; busy: {
 /** `run`: the one that did not finish, `module` and `step`: where it stopped. `power`: what Proxmox says, null when unknown or for a host. */
 export type MachineState = StateOut & {
   name: string; kind: 'vm' | 'container' | 'host'; appliance: boolean; power: string | null; module: string | null; step: string | null; vmid?: number | null
+  /** how many changes wait, in the state `changes` */
+  changes?: number
+  /** why it has to be rebooted, whatever its state; updates: the part from installed updates */
+  restart?: { reason: string; updates: string | null } | null
 }
-export type AppState = StateOut & { id: string; machine: string }
+export type AppState = StateOut & { id: string; machine: string; changes?: number }
 export type States = { proxmox: boolean; machines: MachineState[]; apps: AppState[] }
 
 /** Where the database of an app is; fixed with the first save. */

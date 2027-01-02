@@ -340,7 +340,8 @@ TOOLS: list[Tool] = [
     Tool("list_states", "The one state of every machine and app, as the web UI shows it: new (not rolled out), "
                         "incomplete (a run failed, was cancelled or interrupted; a deploy or app-install goes on "
                         "there), changes (saved, not rolled out), restart, no_access, ready, unmanaged, leftover (only "
-                        "on Proxmox). `reason` says why, `run` which run did not finish, `busy` which one is at it.",
+                        "on Proxmox). `reason` says why, `run` which run did not finish, `busy` which one is at it, "
+                        "`restart` why a machine must be rebooted, whatever its state.",
          "GET", lambda a: "/api/states", sample="/api/states"),
     Tool("plan", "The Proxmox plan only: what an apply would change right now.", "GET", lambda a: "/api/plan",
          sample="/api/plan"),

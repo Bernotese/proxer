@@ -45,12 +45,12 @@ describe('matches', () => {
 
 describe('hasUpdates', () => {
   const report = (summary: Partial<UpdateReport['summary']>) => ({ summary: { packages: 0, security: 0, images_outdated: 0, reboot: false, ...summary } }) as UpdateReport
-  it('counts packages, outdated images and a pending reboot', () => {
+  it('counts packages and outdated images, a reboot has its own filter', () => {
     expect(hasUpdates(undefined)).toBe(false)
     expect(hasUpdates(report({}))).toBe(false)
     expect(hasUpdates(report({ packages: 3 }))).toBe(true)
     expect(hasUpdates(report({ images_outdated: 1 }))).toBe(true)
-    expect(hasUpdates(report({ reboot: true }))).toBe(true)
+    expect(hasUpdates(report({ reboot: true }))).toBe(false)
   })
 })
 

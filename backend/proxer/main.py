@@ -1783,8 +1783,9 @@ def _states(request: Request) -> States:
 def get_states(request: Request) -> dict:
     """The one state of every machine and every app, as each page shows it (states.py): ``state`` (new, incomplete,
     changes, restart, no_access, ready, unmanaged, leftover), ``reason``, ``next`` (what to do about it), ``power``,
-    ``busy`` (the run that works on it) and ``run`` (the one that did not finish). Asks no machine. ``proxmox``: whether
-    Proxmox answered, without it nothing is said about ``power``."""
+    ``busy`` (the run that works on it), ``run`` (the one that did not finish) and, for a machine in any state,
+    ``restart`` (why it has to be rebooted: ``reason``, and ``updates`` = the part from installed updates). Asks no
+    machine. ``proxmox``: whether Proxmox answered, without it nothing is said about ``power``."""
     found = _states(request)
     return {"proxmox": found.live.ok, "machines": found.report(), "apps": _app_states(found)}
 

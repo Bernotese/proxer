@@ -1,13 +1,11 @@
 import { askedText } from '../deletions'
 import { liveState } from '../components/LiveStatus'
 import { machineHref } from '../machines'
+import { pendingUpdates, rebootDue, sentence } from '../todo'
 import { ADDRESS_CHECK, appHref, appState, waitingVersion } from '../apps'
 import type { AppOut, BackupOverview, CertificateOut, Deletion, Drift, HostOut, IntegrationOut, Job, NasUpdate, ScheduleRow, ServiceMachine, SpaceReport, States, StatusReport, UpdateReport, VMOut } from '../types'
 import { problemWord } from './connections'
 import { runTitle } from './jobUtils'
-
-/** Pending package and container image updates of one machine. */
-export const pendingUpdates = (r?: UpdateReport) => (r?.summary && !r.error ? r.summary.packages + r.summary.images_outdated + (r.summary.images_newer ?? 0) : 0)
 
 const DAY = 86400
 const active = (j: Job) => j.status === 'running' || j.status === 'queued'
@@ -213,8 +211,13 @@ export function attention(d: DashboardData, now: number): AttentionItem[] {
     const total = security.reduce((n, r) => n + (r.summary?.security ?? 0), 0)
     items.push({ key: 'security', tone: 'bad', text: `${plural(total, 'security update')} pending`, detail: names(security.map((r) => r.vm)), href: '#/updates', action: 'Review the updates' })
   }
-  const reboot = reports.filter((r) => !r.error && r.summary?.reboot)
-  if (reboot.length) items.push({ key: 'reboot', tone: 'warn', text: `${plural(reboot.length, 'machine')} ${reboot.length === 1 ? 'asks' : 'ask'} for a reboot`, detail: names(reboot.map((r) => r.vm)), href: '#/updates', action: 'See the machines' })
+  const reboot = (d.states?.machines ?? []).filter((m) => rebootDue(m))
+  if (reboot.length) {
+    const [one] = reboot, single = reboot.length === 1
+    // the page Updates reboots what installed updates wait for; a change of the spec is taken over from the page of the machine
+    const href = reboot.every((m) => m.restart!.updates) ? '#/updates' : single ? machineHref(one.name) : '#/machines'
+    items.push({ key: 'reboot', tone: 'warn', text: single ? `${one.name} needs a reboot` : `${reboot.length} machines need a reboot`, detail: single ? sentence(one.restart!.reason) : names(reboot.map((m) => m.name)), href, action: single ? 'See the machine' : 'See the machines' })
+  }
   const other = reports.filter((r) => pendingUpdates(r) > 0 && !(r.summary?.security ?? 0))
   if (other.length) {
     const total = other.reduce((n, r) => n + pendingUpdates(r), 0)

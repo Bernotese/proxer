@@ -1398,6 +1398,9 @@ input[aria-invalid='true'] { border-color: var(--led-crit); }
 .over-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; align-items: start; }
 .over-name { display: inline-block; padding-block: 2px; font-weight: 600; overflow-wrap: anywhere; } .over-name:hover { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
 .over-machines td .badge { white-space: nowrap; }
+/* in place of an empty cell: does not apply, missing or not known. A card on a phone leaves it out */
+.no-value { font-size: var(--fs-sm); color: var(--muted); }
+.over-machines td > .no-value, .over-machines td > a[href='#/backups'] { white-space: nowrap; }
 .over-load { width: 170px; }
 .over-disks { margin-top: 14px; border-top: 1px solid var(--rule); }
 .over-part { margin: 0 0 4px; font-size: var(--fs-sm); font-weight: 500; color: var(--muted); }
@@ -1410,6 +1413,7 @@ input[aria-invalid='true'] { border-color: var(--led-crit); }
 }
 @media (max-width: 720px) {
   .over-machines tr { padding-right: 0; }
+  .over-machines td:has(> .no-value) { display: none; }
   .over-act > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
